@@ -1,0 +1,155 @@
+/*
+ * recomp32.h - the machine the recompiled 32-bit DOS/4GW program runs on.
+ *
+ * Slipstream 5000 is a Watcom C/C++32 program loaded by DOS/4GW into one flat 32-bit
+ * address space: every stored pointer is a linear address, there is no segment
+ * operator and calls use the Watcom register convention.  The generated C therefore
+ * needs what the 16-bit project's cpu16.h provided, minus segmentation:
+ *
+ *   - one flat memory image (g_mem) addressed by linear address;
+ *   - the register file, addressed the way Ghidra numbers the x86 registers, so that
+ *     AL/AH/AX/EAX alias automatically (little endian):
+ *
+ *       EAX=0x000 ECX=0x004 EDX=0x008 EBX=0x00c ESP=0x010 EBP=0x014 ESI=0x018 EDI=0x01c
+ *       ES=0x100 CS=0x102 SS=0x104 DS=0x106 FS=0x108 GS=0x10a
+ *       CF=0x200 PF=0x202 AF=0x204 ZF=0x206 SF=0x207 TF=0x208 IF=0x209 DF=0x20a OF=0x20b
+ *       eflags=0x280 EIP=0x284
+ *       FPU control/status/tag word 0x10a0/0x10a2/0x10a4, C0..C3 at 0x1090..0x1093
+ *
+ *   - the x87 register stack.  Ghidra expands the x87 stack rotation into explicit
+ *     COPY ops among ST0..ST7, so the eight registers are plain storage; they live in
+ *     g_st[] (fpu_t) rather than in g_regs because no 32-bit compiler has a 10-byte
+ *     scalar.  fpu_t is long double where the compiler has one and double otherwise
+ *     (MSVC); the only x87 code in the program is a 64-bit integer square root, so the
+ *     narrower type is noted in tools/README.md instead of being emulated.
+ *
+ * This header is the contract between the emitted code and the runtime.  The runtime
+ * that satisfies it today is runtime32.c (a headless harness); the Unity port
+ * implements the same names in C# or in native code.
+ */
+#ifndef SLIPSTREAM_RECOMP32_H
+#define SLIPSTREAM_RECOMP32_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+/* The image is 0x7A69F bytes (obj1 0x10000..0x6D4C3, obj2 0x6F000..0x6F485,
+ * obj3 0x70000..0x7A69F).  The rest is the DPMI heap the game asks for through
+ * INT 31h 0501h; 16 MiB covers everything DOS/4GW hands out. */
+#define GUEST_RAM_SIZE (16u << 20)
+
+#if defined(_MSC_VER)
+typedef double fpu_t;
+#else
+typedef long double fpu_t;
+#endif
+
+extern uint8_t  g_mem[GUEST_RAM_SIZE];
+/* 0x1200 covers the architectural registers; the tail is scratch for the wider
+ * registers (XMMn_Qb at 0x1280..) that bodies recovered from pointer tables decode out
+ * of what is really data - storing there keeps the translation total. */
+extern uint8_t  g_regs[0x1400];
+extern fpu_t    g_st[8];
+extern int      g_iflag;          /* CLI/STI, delivered by host_poll() */
+extern uint32_t g_entry;          /* re-entry offset for call_near() into a body */
+
+#define R8(o)  (*(uint8_t  *)(g_regs + (o)))
+#define R16(o) (*(uint16_t *)(g_regs + (o)))
+#define R32(o) (*(uint32_t *)(g_regs + (o)))
+#define R64(o) (*(uint64_t *)(g_regs + (o)))
+
+/* ---- flat memory ------------------------------------------------------------- */
+uint8_t  mem_read8(uint32_t a);
+uint16_t mem_read16(uint32_t a);
+uint32_t mem_read32(uint32_t a);
+uint64_t mem_read64(uint32_t a);
+/* 6-byte access: the 48-bit far pointer a CALLF reads; a, b are byte copies */
+uint64_t mem_read_n(uint32_t a, unsigned n);
+void     mem_write8(uint32_t a, uint8_t v);
+void     mem_write16(uint32_t a, uint16_t v);
+void     mem_write32(uint32_t a, uint32_t v);
+void     mem_write64(uint32_t a, uint64_t v);
+void     mem_write_n(uint32_t a, unsigned n, uint64_t v);
+
+#define MEM8(a)     mem_read8((uint32_t)(a))
+#define MEM16(a)    mem_read16((uint32_t)(a))
+#define MEM32(a)    mem_read32((uint32_t)(a))
+#define MEM64(a)    mem_read64((uint32_t)(a))
+#define MEMW8(a,v)  mem_write8((uint32_t)(a), (uint8_t)(v))
+#define MEMW16(a,v) mem_write16((uint32_t)(a), (uint16_t)(v))
+#define MEMW32(a,v) mem_write32((uint32_t)(a), (uint32_t)(v))
+#define MEMW64(a,v) mem_write64((uint32_t)(a), (uint64_t)(v))
+
+/* ---- services the guest asks for --------------------------------------------- */
+uint8_t port_in(uint16_t port);
+void    port_out(uint16_t port, uint8_t value);
+/* INT 10h/11h/16h/21h/2Fh/31h/33h/4Bh: BIOS, DOS and the DOS/4GW DPMI host.  The
+ * service reads and writes g_regs (and g_mem) exactly like the real handler: the
+ * emitted code calls this instead of calling through the real-mode IVT. */
+void    dos_int(uint8_t vector);
+/* CALL FAR through a 48-bit pointer - DOS/4GW's real-mode callback path. */
+void    call_far(uint32_t pointer_address);
+
+/* ---- control transfer -------------------------------------------------------- */
+void call_near(uint32_t offset);   /* call a translated function / re-enter a body */
+void jump_to(uint32_t offset);     /* tail transfer to another translated function */
+void bad_call(uint32_t offset);
+void bad_entry(uint32_t offset);
+/* Where the guest expects time to pass (loop heads).  Timer and keyboard interrupts
+ * are delivered from here, never in the middle of a comparison. */
+void host_poll(void);
+
+/* x86 raises #DE on a zero divisor; the harness reports it and returns 0 so the
+ * surrounding expression stays defined. */
+uint64_t guest_div_zero(void);
+
+/* ---- x87 --------------------------------------------------------------------- */
+fpu_t fpu_from_i32(int32_t v);
+fpu_t fpu_from_i64(int64_t v);
+fpu_t fpu_from_f32(uint32_t bits);
+fpu_t fpu_from_f64(uint64_t bits);
+int32_t fpu_to_i32(fpu_t v);       /* FISTP dword: truncate toward zero */
+int64_t fpu_to_i64(fpu_t v);
+fpu_t fpu_sqrt(fpu_t v);
+fpu_t fpu_round(fpu_t v);          /* FRNDINT: round per the control word */
+fpu_t fpu_abs(fpu_t v);
+fpu_t fpu_ceil(fpu_t v);
+fpu_t fpu_floor(fpu_t v);
+int   fpu_isnan(fpu_t v);
+fpu_t fpu_scale(fpu_t v, fpu_t st1);   /* FSCALE */
+void  fpu_free(void);              /* FFREE: tag word bookkeeping only */
+void  fpu_store80(fpu_t v, uint32_t a);
+fpu_t fpu_load80(uint32_t a);
+
+/* Portable population count: Ghidra computes PF as POPCOUNT(x & 0xff) & 1. */
+static inline uint32_t guest_popcount(uint32_t v)
+{
+    v = v - ((v >> 1) & 0x55555555u);
+    v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u);
+    return (((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24;
+}
+
+/* ---- guarded arithmetic ------------------------------------------------------- */
+static inline uint32_t udiv32(uint32_t a, uint32_t b) { return b ? a / b : (uint32_t)guest_div_zero(); }
+static inline uint32_t urem32(uint32_t a, uint32_t b) { return b ? a % b : (uint32_t)guest_div_zero(); }
+static inline int32_t  sdiv32(int32_t a, int32_t b)   { return b ? a / b : (int32_t)guest_div_zero(); }
+static inline int32_t  srem32(int32_t a, int32_t b)   { return b ? a % b : (int32_t)guest_div_zero(); }
+static inline uint64_t udiv64(uint64_t a, uint64_t b) { return b ? a / b : guest_div_zero(); }
+static inline uint64_t urem64(uint64_t a, uint64_t b) { return b ? a % b : guest_div_zero(); }
+static inline int64_t  sdiv64(int64_t a, int64_t b)   { return b ? a / b : (int64_t)guest_div_zero(); }
+static inline int64_t  srem64(int64_t a, int64_t b)   { return b ? a % b : (int64_t)guest_div_zero(); }
+
+/* ---- bit casts ---------------------------------------------------------------- */
+static inline uint32_t f32_bits(float f)    { uint32_t u; memcpy(&u, &f, 4); return u; }
+static inline float    bits_f32(uint32_t u) { float f;    memcpy(&f, &u, 4); return f; }
+static inline uint64_t f64_bits(double d)   { uint64_t u; memcpy(&u, &d, 8); return u; }
+static inline double   bits_f64(uint64_t u) { double d;   memcpy(&d, &u, 8); return d; }
+
+/* ---- instrumentation hooks ---------------------------------------------------- */
+/* ENTRY(addr) is called on entry to every translated function: the runtime records it
+ * for the call trace (`--log-calls`) and for state fixtures.  A no-op hook is valid. */
+void guest_entry(uint32_t addr);
+#define ENTRY(a) guest_entry(a)
+
+#endif /* SLIPSTREAM_RECOMP32_H */

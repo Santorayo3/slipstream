@@ -20,6 +20,9 @@ Slipstream 5000/[Uu]ser[Ss]ettings/
 # Decompilation output: rebuild with tools/ghidra/run-ghidra-32bit.ps1
 /re/
 
+# 32-bit translation build (tools/recomp32/build32.ps1)
+/build32/
+
 # Memory Profiler generated files
 # MemoryCaptures can get excessive in size
 # They also could contain extremely sensitive data

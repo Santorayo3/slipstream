@@ -9,15 +9,28 @@ Refinery / Gremlin Interactive, 1995) into Unity.
 |------|----------|
 | `Slipstream 5000/` | the Unity project (6000.3.23f1) |
 | `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, … |
-| `tools/` | the Ghidra pipeline and harness scripts, copied from the Tubular Worlds recompilation and being adapted — see [tools/README.md](tools/README.md) |
+| `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness — see [tools/README.md](tools/README.md) |
 | `reference/tubular-recomp/` | frozen copy of the 16-bit Tubular Worlds project (MIT) the toolchain came from: its C runtime, oracle and docs — see [reference/README.md](reference/README.md) |
 
 ## Status
 
-The toolchain and the machine models are not yet ported to the 32-bit protected-mode
-target.  [tools/README.md](tools/README.md) has the verified facts about the
-executables (DOS/4GW LE, Watcom C/C++32, x87, DPMI, VESA), the reuse matrix for every
-copied piece, and the concrete adaptation plan.
+The analysis, the code emitter and the code-recovery pass are done.
+`tools/ghidra/le-image.ps1` builds the flat LE image (verified byte-for-byte against a
+memory dump of the running game), `tools/ghidra/run-ghidra-32bit.ps1` decompiles it and
+`tools/ghidra/scripts/ExtraEntries32.java` recovers the 1,002 functions that are only
+reachable through pointer tables (2,527 functions, 43.5 KB of instructions left outside
+any function), and `tools/ghidra/scripts/EmitC32.java` translates the whole program from
+p-code to C.  That C compiles and links with the MSVC x86 toolchain
+(`tools/recomp32/build32.ps1`, under 30 s, no warnings) and `build32\slipstrm32.exe` boots
+the flat image and runs the Watcom startup through its DOS and DPMI initialisation — until
+it asks for a heap block (`INT 31h 0501h`) the runtime does not allocate yet.
+
+What is left is the machine: DOS/DPMI services (`INT 21h`, `INT 31h`, `INT 16h`/`10h`/`33h`),
+VGA/VESA, OPL2, PIT/PIC, and the Unity front end.
+
+[tools/README.md](tools/README.md) has the verified facts about the executables
+(DOS/4GW LE, Watcom C/C++32, x87, DPMI, VESA), the reuse matrix for every copied piece,
+the emitter's design and the survey it is based on.
 
 ## Legal
 
