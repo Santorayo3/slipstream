@@ -1,0 +1,27 @@
+/*
+ * tubular.rc - the Windows resources of build\tubular.exe.
+ *
+ * Only the icon: it is the game's own artwork (assets\custom\app_icon.png), which
+ * tools\recomp\make-icon.py turns into the multi-size build\app_icon.ico.  Compiled by
+ * llvm-rc and linked into the windowed executable, it gives the .exe its icon in
+ * Explorer and the window its title bar / taskbar / Alt-Tab icon - both are the same
+ * resource, fetched by LoadImage() with TUBULAR_ICON_ID (winres.h).
+ *
+ * The menu pointer, the shield bar and the 16:9 title background are the port's own
+ * artwork (assets\custom\mouse_cursor.png, shield_bar.png, title_16_9.png), and
+ * assets\export\menu_background.png is the title picture's 320x200 backdrop, which the
+ * frontend keys the game's own drawing against.  They are embedded as RCDATA so a
+ * distribution (dist\, without an assets directory) still draws them; a file of the
+ * same path beside the executable still wins, which is what a development tree uses.
+ * The build passes -I assets\custom -I assets\export (tools\recomp\build.ps1).
+ */
+#include "winres.h"
+
+TUBULAR_ICON_ID ICON "app_icon.ico"
+TUBULAR_CURSOR_ID RCDATA "mouse_cursor.png"
+TUBULAR_SHIELD_ID RCDATA "shield_bar.png"
+TUBULAR_TITLE_ID RCDATA "title_16_9.png"
+/* The title picture's backdrop at its original 320x200 - what the game draws the logo,
+ * the menu and the copyright over.  The frontend uses it to tell that drawing from the
+ * backdrop, so the wide artwork can be the picture with only that drawing laid on it. */
+TUBULAR_TITLE_REF_ID RCDATA "menu_background.png"

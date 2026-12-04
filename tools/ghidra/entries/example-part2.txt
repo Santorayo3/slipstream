@@ -1,0 +1,43 @@
+; Code entry points that recursive descent cannot find: the program calls them through
+; pointer tables that are built or indexed at run time (action-script handlers, object
+; method tables).  ExtraEntries.java turns each address into a function before the
+; export runs.
+;
+; Two kinds of line:
+;   0x90cc              one entry point
+;   range 0xa78f 0xca36 every aligned data word pointing into the range is an entry
+;
+; How to extend this list: run the recompiled program and look for
+;   machine: entry XXXX is not an instruction of fn_YYYYYY
+;   machine: bad call to XXXX
+; on stdout, or look at the "orphan instruction bytes" in re\<target>-stats.txt (a code
+; region with no functions at all is only reachable through pointer tables).
+
+0x90cc   ; handler table at DGROUP:0x9142, word 0 (level action-script dispatch)
+0x7429   ; jump/call target of the tile engine (0x73f6, 0x740d, 0x7414 jump here)
+0x99a4   ; action table DGROUP:0x921c/0x9224; 0x99a3 is the alignment byte before it
+
+; object behaviour library: spawn descriptors at DGROUP:0x6b82 (8-byte records of
+; {handler, ?, create, param}) and the action tables at DGROUP:0x9142 (4-byte records)
+; point into these regions, which no call in the code reaches
+range 0x7238 0x7244
+range 0x72e7 0x76c5
+range 0xa78f 0xca36
+range 0xd485 0xdc36
+range 0xf0ec 0xf330
+
+; Functions the linear sweep decoded from the wrong offset.  The compiler pads functions
+; to even addresses with one 0x00 byte; where such a byte follows a RET the sweep folds it
+; into a fake instruction and every following instruction is off by one or two bytes, so
+; the analyzer could not place the real body (0xad4a/0xb582 were left as orphan code that
+; no function owns, and 0xb724 kept only its first three instructions - EmitC drops the
+; rest of the handler with it).  Each line re-decodes one function's extent from scratch.
+;   0xad4a   text/status box handler, CALLed from 0xadd1, 0xaef3, 0xb042 (pad at 0xad49)
+;   0xb582   text/status box handler, CALLed from 0xb61a, 0xb6b8 (pad at 0xb581)
+;   0xb724   spawn "create" handler of DGROUP:0x6b82, the demo level's containers
+;   0xe31e   spawn "create" handler of every world's table (the common cell is the
+;            one that spawns cell 0x20); 0xe31d is the pad byte before it
+force 0xad4a 0xad63
+force 0xb582 0xb5a2
+force 0xb724 0xb753
+force 0xe31e 0xe332

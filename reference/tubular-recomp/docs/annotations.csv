@@ -1,0 +1,41 @@
+# Names derived from the evidence report (re/model/part2/evidence.txt):
+# ports, interrupts, referenced strings and the code itself. Applied by
+# tools/ghidra/scripts/ApplyNames.java; format: address,name,note
+00079a,snd_opl_detect,AdLib status read (port 388) with delay
+0007a4,snd_opl_write,AdLib register write AX=reg<<8|value with the required delays
+000800,file_load,int 21h 3Dh/3Fh open+read
+00082b,file_open_write,int 21h 3Ch/3Dh create+open
+000855,gfx_crtc_out,CRTC index/data (3D4/3D5)
+000868,gfx_gc_out,graphics controller (3CE/3CF)
+000876,gfx_attr_out,attribute controller (3C0)
+000882,gfx_init,int 10h AH=0 + DAC + CRTC setup
+0008c5,gfx_set_line_compare,CRTC split screen
+0008f6,gfx_attr_init,attribute controller reset sequence
+000903,gfx_clear_vram,map mask 0F + fill A000
+00091d,gfx_wait_vretrace_start,3DA bit 3 set
+000926,gfx_wait_vretrace_end,3DA bit 3 clear
+00092f,gfx_wait_display_start,3DA bit 0 set
+000938,gfx_wait_display_end,3DA bit 0 clear
+000941,video_set_text_mode,int 10h AH=0 AL=3
+000948,gfx_set_palette,AX=first index SI=rgb data CL=count (3C8/3C9)
+000958,gfx_clear_tables,clears the 16 sprite slots and the two 0x300 buffers
+000bc3,timer_install,hooks int 8 and programs the PIT
+000be6,timer_start,restarts the counter and syncs to the retrace
+000bfa,timer_set_divisor,PIT channel 0 divisor from AX
+000c0b,timer_read_counter,latches and reads the PIT counter
+000c18,timer_sync_to_vretrace,waits for the retrace and samples the counter
+000e7c,video_detect,int 10h AH=0Fh adapter detection
+000f82,joy_read,joystick port 201
+000fb2,mouse_init,int 33h reset, sets the presence flag
+000fd1,mouse_get_position,int 33h AX=3, coordinates /8
+000fe6,mouse_read,int 33h AX=3 + AX=0Bh, returns the motion in AX/BX and the button bits in CL
+001016,game_main,called by entry, runs the menu loop
+001068,game_run_level,level/gameplay loop
+001528,level_start,initialises the objects and loads the level song
+0017f5,res_build_shp_path,"SCON/VGA/" + name + ".SHP"
+00185c,res_build_col_path,"SCON/COL/" + name + ".COL" and load
+001a7c,render_strip,horizontal strip renderer
+001d24,render_tube,the tube/tunnel renderer (320-byte rows, 0x1e00 column wrap)
+003003,dl_emit,appends a 6-byte command record to the display list at [DI+0x11]
+000b24,timer_isr,int 8 handler installed by timer_install
+000c60,kbd_isr,int 9 handler, reads scancode from port 60
