@@ -7,15 +7,18 @@
 #
 .utmp/
 Slipstream 5000/[Ll]ibrary/
-Slipstream 5000//[Tt]emp/
-Slipstream 5000//[Oo]bj/
-Slipstream 5000//[Bb]uild/
-Slipstream 5000//[Bb]uilds/
-Slipstream 5000//[Ll]ogs/
-Slipstream 5000//[Uu]ser[Ss]ettings/
+Slipstream 5000/[Tt]emp/
+Slipstream 5000/[Oo]bj/
+Slipstream 5000/[Bb]uild/
+Slipstream 5000/[Bb]uilds/
+Slipstream 5000/[Ll]ogs/
+Slipstream 5000/[Uu]ser[Ss]ettings/
 
 /res/
 *.log
+
+# Decompilation output: rebuild with tools/ghidra/run-ghidra-32bit.ps1
+/re/
 
 # Memory Profiler generated files
 # MemoryCaptures can get excessive in size
