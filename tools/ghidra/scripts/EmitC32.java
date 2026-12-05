@@ -737,10 +737,14 @@ public class EmitC32 extends GhidraScript {
                 return;
             }
             case "segment": {
-                // real-mode segment:offset -> linear (FS in the flat image is 0)
+                // A selector-based access: DOS/4GW runs in protected mode, so the value
+                // is a selector and its base comes from the descriptor table (0 for every
+                // selector the loader built for the program, the module's own base for a
+                // driver it loads).  sel*16 was the real-mode rule and reads the PSP at
+                // 0x240 instead of linear 0.
                 Varnode sel = op.getInput(1), off = op.getInput(2);
-                store(op.getOutput(), "(uint32_t)((uint32_t)(" + expr(sel, sel.getSize())
-                    + ") * 16u + (uint32_t)(" + expr(off, off.getSize()) + "))", sb);
+                store(op.getOutput(), "(uint32_t)(seg_base((uint16_t)(" + expr(sel, sel.getSize())
+                    + ")) + (uint32_t)(" + expr(off, off.getSize()) + "))", sb);
                 return;
             }
             case "swi": {
@@ -887,6 +891,16 @@ public class EmitC32 extends GhidraScript {
             return;
         }
         sb.append("  ").append(lv).append(" = (").append(ctype(sz)).append(")(").append(e).append(");\n");
+        /* A segment override is (base + offset) in the p-code, and the base is a
+         * variable of its own (FS_OFFSET at 0x110, GS_OFFSET at 0x114).  Loading the
+         * selector has to load the base with it: a module the program loads at run time
+         * has its own base, and `MOV EAX,FS:[ESI]` then means base+ESI, not ESI. */
+        if (isRegister(out) && sz == 2 && (out.getOffset() == 0x108 || out.getOffset() == 0x10a)) {
+            long base = out.getOffset() == 0x108 ? 0x110 : 0x114;
+            sb.append("  R32(0x").append(Long.toHexString(base))
+              .append(") = seg_base(R16(0x").append(Long.toHexString(out.getOffset()))
+              .append("));\n");
+        }
     }
 
     /** A value of width `size`: ram varnodes are direct loads. */

@@ -22,11 +22,15 @@ reachable through pointer tables (2,527 functions, 43.5 KB of instructions left 
 any function), and `tools/ghidra/scripts/EmitC32.java` translates the whole program from
 p-code to C.  That C compiles and links with the MSVC x86 toolchain
 (`tools/recomp32/build32.ps1`, under 30 s, no warnings) and `build32\slipstrm32.exe` boots
-the flat image and runs the Watcom startup through its DOS and DPMI initialisation — until
-it asks for a heap block (`INT 31h 0501h`) the runtime does not allocate yet.
+the flat image and runs the Watcom startup through its DOS/DPMI initialisation, reads
+`CONFIG.INI`, loads the SOS sound drivers out of `HMIDRV.386`/`HMIMDRV.386` into DPMI blocks
+- and runs them, in a 386 interpreter with real segment bases, against a modelled Sound
+Blaster 16 (`tools/recomp32/i386.c`, `sb16.c`).  It then derives its resource path from the
+DOS environment block and opens `SLIPSTRM.RES`.
 
-What is left is the machine: DOS/DPMI services (`INT 21h`, `INT 31h`, `INT 16h`/`10h`/`33h`),
-VGA/VESA, OPL2, PIT/PIC, and the Unity front end.
+What is left is the machine: the OPL2 and the DMA/PIC interrupt path the drivers use, then
+VGA/VESA, PIT/PIC and `INT 16h`/`33h` input, and the Unity front end.  The state-parity
+harness (`--mem-hash`, `--dump-mem`, `GUEST_WATCH`) is in `tools/recomp32/runtime32.c`.
 
 [tools/README.md](tools/README.md) has the verified facts about the executables
 (DOS/4GW LE, Watcom C/C++32, x87, DPMI, VESA), the reuse matrix for every copied piece,

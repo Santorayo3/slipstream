@@ -172,8 +172,12 @@ ground truth, an interpretation of it is not.
 | `ghidra/scripts/PcodeSurvey32.java` | the p-code shapes: opcodes, spaces, register map, CALLOTHER and FLOAT forms |
 | `ghidra/scripts/DumpInsn32.java` | complete p-code of an address range with register names (x87/INT debugging) |
 | `recomp32/recomp32.h` | the machine contract the generated C is written against |
-| `recomp32/runtime32.c` | headless runtime: flat ram, registers, ports, DOS/DPMI entry points, x87 helpers |
+| `recomp32/runtime32.c` | headless runtime: flat ram, registers, ports, DOS/DPMI entry points, x87 helpers, the state-parity harness |
+| `recomp32/dos32.c` | DOS/DPMI/BIOS service models: file I/O, descriptors, memory blocks, the PSP and its environment |
+| `recomp32/i386.c` | a 386 interpreter with real segment bases, for the driver modules the program loads at run time |
+| `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model (the handshake the sound driver performs) |
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` into `build32\slipstrm32.exe` (MSVC x86) |
+| `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/run-ghidra-16bit.ps1` | the old 16-bit runner — the template for the new one |
 | `ghidra/entries/example-part2.txt` | example of the extra-entry-point list format |
 | `oracle/*.ps1` | differential-oracle harness (per-function replay, poll sites, build) |
@@ -291,28 +295,150 @@ build32\slipstrm32.exe --polls 300000
 
 The translation compiles and links without warnings and runs: the machine loads the flat
 image, the entry thunk jumps to the Watcom startup at `0x639F0`, and the guest then runs
-**622 function entries** through its own code - DPMI heap setup, interrupt vectors,
-`CONFIG.INI` and `HMIDRV.386` opened successfully - until it reaches the game's General
-MIDI probe at `0x69B9F` (`MOV EAX,0x71783` = "hmidrv.386", load it with size 0x200, call
-`0x6BD54`).  With no sound hardware in the model the probe fails, the loader reports error
-0xF, and the game terminates itself with `exit(1)`; the harness stops exactly there
-(`guest: the program terminated (INT 21h 4Ch)`, exit code 0).  Getting past that probe is
-the machine's job (OPL2/MPU-401), not the translation's.
+its own code - DPMI heap setup, interrupt vectors, `CONFIG.INI` read (it gets
+`SoundCard=0xE015` = SB16/AWE32 and `MusicCard=0xA002` = AdLib out of it, the values of
+the GOG install), `HMIDRV.386` opened, the loader walks the file's driver records until
+one carries the requested device id `0xE015`, allocates a DPMI block, builds a
+descriptor for it and reads the module (`0x6F2` bytes, "HMI DMA Driver For SB16 8
+Mono") into it.  It then enters the driver with `CALLF [EBP+8]` at `0x64E2F` - and stops
+there (`541` entries, `call_far`), because the target of that call is a **second
+program**, not part of the translated image.
 
 Two harness rules learned here: `INT 21h 4Ch` must end the run (a real DOS process never
 returns from it, and continuing executed the bytes after the INT until the guest stack was
 destroyed), and a fault reporter that reads the guest stack must not fault itself.
 
+### The state-parity harness (`runtime32.c`)
+
+The oracle compares state, never pictures, so the run has to be able to say *which byte*
+differs.  Until the PIT gives the guest a frame clock, the poll counter is the clock: a
+hash is taken every N polls and at exit.
+
+```
+build32\slipstrm32.exe --mem-hash            # hash at exit only
+build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
+    --hash-range 0:800000                    # narrow the RAM the hash covers (hex lo:hi)
+    --dump-mem 800000:6f2:block.bin          # dump start:len:path (hex, repeatable)
+    --dump-at 540                            # ... also dump when entry 540 is reached
+GUEST_WATCH=70b84:6                          # report writes into a range
+GUEST_WATCH_READ=71a64:8                     # ... and reads
+SLIP_TRACE_DPMI=1                            # every descriptor/block the guest builds
+```
+
+`hash N <why> ram=… all=… polls=… entries=… pc=…` hashes guest RAM on its own (`ram`) and
+together with the register file and the x87 stack (`all`), so a differing line says
+whether memory moved or the two builds are simply at different instructions.  A watch line
+`watch: #n write 00800000 (4) <- e9e20100 at pc=0006c0b6 …` names the address, the value
+and the function that produced it (`pc` is the last function entry, which is what the
+emitted code records).  The two runs must be identical: with the same image and the same
+`res/game`, `--mem-hash` prints the same line on every run.
+
+### What the sound probe actually is (measured, 2026-12)
+
+The note that "every probe believes a device is present because `port_in` answers 0xFF"
+does not describe this program.  `SLIPSTRM.EXE` performs **no port I/O at all** before it
+hands the job to the driver (`run: … ports in/out 0/0`), and it never asks for General
+MIDI: the music card in `CONFIG.INI` is AdLib (`0xA002`), so the MPU-401/GM path is not
+taken and the executable does not touch `0x388`/`0x389` either.  The hardware questions
+are asked by the **loaded driver module**, which is why they cannot be answered yet:
+
+| what | evidence |
+|---|---|
+| the executable reads its devices from `CONFIG.INI` | guest globals `0x54084` = `0xE015`, `0x54088` = `0xA002`, exactly the file's `SoundCard`/`MusicCard` |
+| the loader searches `HMIDRV.386` for a record with that id | the record walk at `0x69BF5` (0x2c-byte header reads + lseek) compares `[0x71A64]` with `0xE015` and `[0x71A69] & 0x80` |
+| the module is data until it is loaded | `HMIDRV.386` at file offset `0x166FB`: `E9 E2 01 00 00 15 E0 00 80 0D` then "   HMI DMA Driver For SB16 8 Mono", size `0x6F2`, id `0xE015` |
+| the machine state is the original's up to the call | the block at `0x800000` holds those bytes, descriptor `0x47` has base `0x800000`, the SOS table at `0x70B88` holds `{offset 0, sel 0x47}` and `0x70BA6` `{0, 0x4F}` |
+| the driver, not the executable, touches the hardware | 43 port-I/O opcodes inside the 0x6F2-byte module; none in `SLIPSTRM.EXE` before the call |
+
+So "get past the sound probe" means running that module.  It is **32-bit code** (`E9 E2 01 00
+00` = JMP rel32 to +0x1E7, then `66 8C 1D <disp32>` = `MOV [0xBA],DS`), entered at offset 0,
+with a service dispatcher at +0x1E7 - `AX` selects a dword offset from the table at +0x100
+and `CALL EBX` enters it.  Its addressing is *segment-relative*: the table holds offsets, the
+data references mean "offset in DS", and the far call the loader makes sets both CS and DS to
+descriptors based at the block.  That is why it cannot be part of the translated image (whose
+code carries absolute addresses because every selector it uses has base 0), and why it is run
+by an interpreter instead: `tools/recomp32/i386.c`, a 386 core with real segment bases taken
+from the DPMI descriptor table, sharing `g_mem`, the stack, the port hooks and `--mem-hash`
+with the translation.  `call_far` enters it when the selector has a base of its own.
+
+Two things this needed from the rest of the machine, both verified against the guest:
+
+* **The card.** The driver was written for the SB16 (`SoundCard=0xE015`), and it performs the
+  standard dialogue: DSP reset on 0x226 → 0xAA, version with 0xE1, sample rate with 0x41,
+  transfer with 0x14/0x24, mixer through 0x224/0x225, and the 8237 DMA controller written
+  directly.  `tools/recomp32/sb16.c` models the DSP's read/write buffers, its command parser
+  and the mixer register file; with it the card's handshake succeeds where it succeeds on
+  hardware (6.7 M polled reads and 6 writes before the model, 1748/130 after - the bounded
+  `LOOP 0xFFFF` reset waits now exit on the first 0xAA instead of timing out).
+* **Segment bases in the *translation*.** Ghidra lifts `FS:[x]` to `base + offset` and keeps
+  the base in a variable of its own (FS_OFFSET 0x110, GS_OFFSET 0x114), but nothing loaded
+  that variable when a selector was loaded, so `MOV EAX,FS:[ESI]` read linear ESI.  `EmitC32`
+  now emits `R32(0x110/0x114) = seg_base(sel)` after any store to FS/GS, and resolves the
+  `segment` userop through the descriptor table instead of `sel*16` (which read the PSP at
+  0x240 instead of linear 0 - the startup keeps it at linear 0 because ES is folded to base 0).
+
+What the stage *after* sound costs can be measured without the driver by pointing `SLIP_RES`
+at a copy of `CONFIG.INI` with `SoundCard=0`/`MusicCard=0` (the installer's own "NoAudio"
+choice, so the machine is still one the original supports).  The guest then skips the whole
+SOS install (`FUN_00010AA4` returns 0 immediately for a zero card id) and goes on to
+`ResInstall`, which loads `SLIPSTRM.RES` through the DPMI allocator:
+
+* `FUN_00025507` (`INT 31h 0500h`, free memory) and `FUN_00025577` (`0501h`, allocate)
+  ask for the whole free pool and retry 0x20 times in 4 KiB steps;
+* `FUN_000256CA` probes with `INT 31h 0100h BX=0xFFFF` (1 MiB of *DOS* memory) and reports
+  "ResInstall - DOS memory damaged" if that **succeeds** - the check exists because a real
+  machine cannot give it away.  A model that answers "here is 1 MiB" fails the check, which
+  is what `0100h` did until the DOS pool was given a size (512 KiB from paragraph 0x100).
+  With that fixed the guest opens `SLIPSTRM.RES` and reads it.
+
+### Where the run stands (measured)
+
+With the SB16 selected - the configuration the GOG install ships - the guest now:
+
+1. reads `CONFIG.INI` and gets `SoundCard=0xE015`, `MusicCard=0xA002`;
+2. loads the SB16 module out of `HMIDRV.386`, builds its descriptors, calls service 8 and
+   copies the 0x6A-byte driver record into its own table;
+3. loads a second module (selector 0x67 at 0x801000, the DSP "detect" body) and calls it;
+4. performs the DSP reset, mixer and DMA programming - the SB16 model answers;
+5. loads the AdLib module out of `HMIMDRV.386` (selector 0x7F at 0x807000, record id
+   0xA002), copies its 0x40-byte record, and *calls the entry points the record names*
+   (`far 0x54A:0x7F` and `0x5AE:0x7F` = the module's service 4 and 6 bodies);
+6. then derives its resource path from the **program path in the DOS environment block**
+   (`FUN_0001EF74`: INT 21h 6200h → PSP → environment → the string after the terminating
+   NUL), which needed a real environment (`COMSPEC` and `PATH`, then the count word and
+   `C:\SLIP5000\SLIPSTRM.EXE` - the walk skips exactly to the empty entry, so the block must
+   have the layout DOS produces), and opens `C:\SLIP5000\SLIPSTRM.RES`;
+7. seeks and reads that archive (0xBA4 bytes at 0x37F38D0), then exits 1 without a message.
+
+Between steps 5 and 7 the state hash is reproducible run to run
+(`ram=1a9125fd3fad8dfa all=6f5fff6e79eeb0f1 polls=8280 entries=969`), so the next divergence
+is a real one to chase with `--dump-mem`/`GUEST_WATCH`, not noise: something in the resource
+archive's header check fails silently after the read.
+
 ### What is deliberately not modelled yet
 
-* **Sound hardware.**  The guest reaches its General MIDI probe and aborts there
-  (`0x69B9F`): `port_in` answers 0xFF for everything, so every probe "sees" a device and,
-  in this case, the driver load fails.  OPL2/MPU-401 models are the next machine step.
+* **Sound hardware beyond the handshake.**  `tools/recomp32/sb16.c` answers the DSP's
+  status/command ports, its reset and the version query, and stores the mixer registers; it
+  does not synthesise sound or run the DMA channels (the 8237 is written, not modelled), and
+  the OPL2 the AdLib module talks to at 0x388/0x389 is not there yet, so that module's
+  synthesiser accesses go to open bus.  `reference/tubular-recomp/src/recomp/opl.c` is the
+  porting starting point for it.
+* **Interrupts from hardware.**  No timer, keyboard or DMA interrupt is delivered yet
+  (`host_poll` only counts), so a driver's ISR never fires; the modules' `IRET` paths are
+  implemented but nothing reaches them.
 * `dos_int` reports the vector and its registers and returns: `INT 21h` (0x3000, 0x4400,
-  file I/O, ...), `INT 31h` (DPMI 0500h/0501h/0502h, 0300h - the startup already depends
-  on the allocator) and `INT 16h/33h/4Bh/67h` need real service models before the guest
-  gets any further.
-* `call_far` reports and stops (the 45 real-mode callbacks).
+  file I/O, ...), `INT 31h` (DPMI 0500h/0501h/0502h, 0100h, 0300h) and `INT 16h/33h/4Bh/67h`
+  need real service models before the guest gets any further.  Handles 0/1/2 are the
+  console (a character device, so the runtime does not try to seek them), and the DOS
+  memory pool that `INT 31h 0100h` hands out is 512 KiB from paragraph 0x100, because a
+  program can (and this one does) test for "no DOS memory left" by asking for 1 MiB.
+* Descriptors are modelled as far as the program uses them: `INT 31h 0000h` hands out a
+  selector, `0006h/0600h` reports its base and `0007h/0601h` sets it, `0008h/0009h` take
+  the limit and the rights.  A loaded module resolves its own bases inside the interpreter;
+  the *translated* code resolves FS/GS through `seg_base()` and treats DS/ES/SS as base 0,
+  which is what the loader gives the program's own selectors.
+* `call_far` enters a module when the selector has a base of its own; a far pointer whose
+  selector has no base is still reported as an unmodelled real-mode callback.
 * x87: `fpu_t` is `long double` where the compiler has one and `double` under MSVC
   (`_MSC_VER`); `FRNDINT` uses round-to-nearest and does not consult `FLDCW` yet.  With
   one integer-square-root helper in the whole program this is noted, not worked around.
@@ -369,12 +495,15 @@ destroyed), and a fault reporter that reads the guest stack must not fault itsel
 6. **Model the services**: `dos_int` for `INT 21h` (DOS), `INT 31h` (DPMI - the startup
    already asks 0500h for its transfer buffer and 0501h twice for heap blocks),
    `INT 16h` (keyboard), `INT 10h` (BIOS video), `INT 33h` (mouse), `INT 2Fh`/`INT 4Bh`,
-   `INT 67h` and `call_far` (the real-mode callbacks).  This is where the run stops now.
+   `INT 67h` and `call_far` (the real-mode callbacks).  In progress: DOS file I/O on
+   selector-resolved pointers, the descriptor table, DPMI blocks and the console handles
+   are in; the run now stops at the first `CALLF` into a loaded driver.
 7. **Port the machine to Unity C#**: VGA/VESA, OPL2, PIT/PIC, DOS/BIOS/DPMI services,
    and the fixture/state-diff harness.  Keep a headless path (a console or EditMode
    tests) so state parity can be checked without the editor.
 8. Keep the old discipline: state parity first (`--mem-hash`, `--dump-mem`,
-   watchpoints), screenshots only for orientation.
+   watchpoints), screenshots only for orientation.  The harness is in and documented
+   above ("The state-parity harness").
 
 **Status**: steps 1-5 are done.  `le-image.ps1` builds the image (page area
 located through the fixup records, fixups applied, run-time object bases),
@@ -390,9 +519,11 @@ Step 4 (`EmitC` 32-bit) and step 5 (the pointer-table code) are done: `EmitC32.j
 translates 2,527 functions into 14 C files (692 093 p-code ops, no unsupported ops),
 `tools\recomp32\build32.ps1` compiles and links them with MSVC x86 in under 30 s without
 warnings, and `build32\slipstrm32.exe` boots the flat image and runs the Watcom startup
-through its DOS/DPMI initialisation until the unmodelled `INT 31h 0501h` leaves the guest
-without a heap block.  Step 6 (the services and the machine) is what stands between that
-and a picture.
+through its DOS/DPMI initialisation, reads `CONFIG.INI`, loads the SOS sound drivers out of
+`HMIDRV.386`/`HMIMDRV.386` into DPMI blocks, initialises them against a modelled Sound
+Blaster 16, derives its resource path from the DOS environment block and opens
+`SLIPSTRM.RES`.  Step 6 (the services and the machine) is what stands between that and a
+picture.
 
 ## Pitfalls carried over from the 16-bit project
 

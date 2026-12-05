@@ -16,6 +16,8 @@
  */
 #include "recomp32.h"
 #include "dos32.h"
+#include "i386.h"
+#include "sb16.h"
 #include "slipstrm_recomp.h"
 
 #include <stdio.h>
@@ -38,6 +40,92 @@ static unsigned long long g_int_calls[256];
 static unsigned long long g_io_in, g_io_out;
 static uint32_t g_pc_hint;
 
+/* ---- state parity harness ------------------------------------------------------ */
+/* The oracle compares state, never pictures.  A run is characterised by an FNV-1a hash
+ * of guest RAM plus the register file, taken at the same point in both builds; the
+ * first differing hash names the window, --dump-mem then names the bytes, and a
+ * watchpoint names the function that wrote them.  Until the PIT exists the only clock
+ * available is the poll counter, so a hash is taken every --mem-hash N polls and at
+ * exit.  Everything is printed to stderr, like the rest of the trace. */
+static int              g_hash_on;               /* --mem-hash given */
+static unsigned long long g_hash_every;          /* polls between hashes; 0 = at exit only */
+static unsigned long long g_hash_n;
+static uint32_t         g_hash_lo, g_hash_hi = GUEST_RAM_SIZE;
+
+#define MAX_DUMPS 8
+static struct { uint32_t lo, len; char path[512]; } g_dumps[MAX_DUMPS];
+static int              g_dumps_n;
+static unsigned long long g_dump_at;             /* --dump-at N: dump when entry N is reached */
+
+/* GUEST_WATCH=a:len reports writes, GUEST_WATCH_READ=a:len reads, in the 16-bit
+ * project's format: the address, the value and the function that did it. */
+static int      g_watch_w, g_watch_r;
+static uint32_t g_watch_w_lo, g_watch_w_hi, g_watch_r_lo, g_watch_r_hi;
+static unsigned long long g_watch_n;
+
+static void watch_init(void)
+{
+    const char *s;
+    unsigned long a, n;
+    if ((s = getenv("GUEST_WATCH")) && sscanf(s, "%lx:%lx", &a, &n) == 2 && n) {
+        g_watch_w = 1; g_watch_w_lo = (uint32_t)a; g_watch_w_hi = (uint32_t)(a + n);
+    }
+    if ((s = getenv("GUEST_WATCH_READ")) && sscanf(s, "%lx:%lx", &a, &n) == 2 && n) {
+        g_watch_r = 1; g_watch_r_lo = (uint32_t)a; g_watch_r_hi = (uint32_t)(a + n);
+    }
+}
+
+static void watch_hit(int write, uint32_t a, unsigned n, uint64_t v)
+{
+    fprintf(stderr, "watch: #%llu %s %08x (%u) %s %08llx at pc=%08x esp=%08x ds=%04x es=%04x"
+            " gs=%04x fs=%04x\n",
+            g_watch_n++, write ? "write" : "read ", a, n, write ? "<-" : "->",
+            (unsigned long long)v, g_pc_hint, R32(0x010),
+            R16(0x106), R16(0x100), R16(0x10a), R16(0x108));
+}
+
+static inline void watch_mem(int write, uint32_t a, unsigned n, uint64_t v)
+{
+    if (write ? (g_watch_w && a >= g_watch_w_lo && a < g_watch_w_hi)
+              : (g_watch_r && a >= g_watch_r_lo && a < g_watch_r_hi))
+        watch_hit(write, a, n, v);
+}
+
+static uint64_t fnv(uint64_t h, const void *p, size_t n)
+{
+    const uint8_t *b = (const uint8_t *)p;
+    while (n--) { h ^= *b++; h *= 0x100000001b3ULL; }
+    return h;
+}
+
+/* ram is hashed on its own so that a differing line names the *kind* of state that
+ * moved: guest memory, or the register file (the instruction pointer makes the whole
+ * hash differ whenever the two builds are not at the same instruction). */
+static void hash_report(const char *why)
+{
+    uint64_t h = 0xcbf29ce484222325ULL;
+    size_t n = g_hash_hi > g_hash_lo ? (size_t)(g_hash_hi - g_hash_lo) : 0;
+    h = fnv(h, g_mem + g_hash_lo, n);
+    uint64_t ram = h;
+    h = fnv(h, g_regs, 0x1200);
+    h = fnv(h, g_st, sizeof g_st);
+    fprintf(stderr, "hash %llu %s ram=%016llx all=%016llx polls=%llu entries=%llu pc=%08x\n",
+            g_hash_n++, why, (unsigned long long)ram, (unsigned long long)h,
+            g_polls, g_entries, g_pc_hint);
+}
+
+static void dump_now(const char *tag)
+{
+    for (int i = 0; i < g_dumps_n; i++) {
+        FILE *f = fopen(g_dumps[i].path, "wb");
+        if (!f) { fprintf(stderr, "dump: cannot write %s\n", g_dumps[i].path); continue; }
+        fwrite(g_mem + g_dumps[i].lo, 1, g_dumps[i].len, f);
+        fclose(f);
+        fprintf(stderr, "dump: %s %08x+%x (%s, polls=%llu entries=%llu)\n",
+                g_dumps[i].path, g_dumps[i].lo, g_dumps[i].len, tag, g_polls, g_entries);
+    }
+}
+
 /* ---- memory ------------------------------------------------------------------ */
 static void trace_print(void);
 
@@ -54,42 +142,61 @@ static inline void mem_check(uint32_t a, unsigned n)
     if (a > GUEST_RAM_SIZE - n) guest_bad_mem(a, n);
 }
 
-uint8_t  mem_read8(uint32_t a)             { mem_check(a, 1); return g_mem[a]; }
-uint16_t mem_read16(uint32_t a)            { uint16_t v; mem_check(a, 2); memcpy(&v, g_mem + a, 2); return v; }
-uint32_t mem_read32(uint32_t a)            { uint32_t v; mem_check(a, 4); memcpy(&v, g_mem + a, 4); return v; }
-uint64_t mem_read64(uint32_t a)            { uint64_t v; mem_check(a, 8); memcpy(&v, g_mem + a, 8); return v; }
-void mem_write8(uint32_t a, uint8_t v)     { mem_check(a, 1); g_mem[a] = v; }
-void mem_write16(uint32_t a, uint16_t v)   { mem_check(a, 2); memcpy(g_mem + a, &v, 2); }
-void mem_write32(uint32_t a, uint32_t v)   { mem_check(a, 4); memcpy(g_mem + a, &v, 4); }
-void mem_write64(uint32_t a, uint64_t v)   { mem_check(a, 8); memcpy(g_mem + a, &v, 8); }
+uint8_t  mem_read8(uint32_t a)             { uint8_t v; mem_check(a, 1); v = g_mem[a]; watch_mem(0, a, 1, v); return v; }
+uint16_t mem_read16(uint32_t a)            { uint16_t v; mem_check(a, 2); memcpy(&v, g_mem + a, 2); watch_mem(0, a, 2, v); return v; }
+uint32_t mem_read32(uint32_t a)            { uint32_t v; mem_check(a, 4); memcpy(&v, g_mem + a, 4); watch_mem(0, a, 4, v); return v; }
+uint64_t mem_read64(uint32_t a)            { uint64_t v; mem_check(a, 8); memcpy(&v, g_mem + a, 8); watch_mem(0, a, 8, v); return v; }
+void mem_write8(uint32_t a, uint8_t v)     { mem_check(a, 1); watch_mem(1, a, 1, v); g_mem[a] = v; }
+void mem_write16(uint32_t a, uint16_t v)   { mem_check(a, 2); watch_mem(1, a, 2, v); memcpy(g_mem + a, &v, 2); }
+void mem_write32(uint32_t a, uint32_t v)   { mem_check(a, 4); watch_mem(1, a, 4, v); memcpy(g_mem + a, &v, 4); }
+void mem_write64(uint32_t a, uint64_t v)   { mem_check(a, 8); watch_mem(1, a, 8, v); memcpy(g_mem + a, &v, 8); }
 
 uint64_t mem_read_n(uint32_t a, unsigned n)
 {
     uint64_t v = 0;
     mem_check(a, n);
     for (unsigned i = 0; i < n && i < 8; i++) v |= (uint64_t)g_mem[a + i] << (8 * i);
+    watch_mem(0, a, n, v);
     return v;
 }
 
 void mem_write_n(uint32_t a, unsigned n, uint64_t v)
 {
     mem_check(a, n);
+    watch_mem(1, a, n, v);
     for (unsigned i = 0; i < n && i < 8; i++) g_mem[a + i] = (uint8_t)(v >> (8 * i));
 }
 
 /* ---- ports ------------------------------------------------------------------- */
+/* SLIP_TRACE_PORT=n prints the first n port accesses with the value and the address of
+ * the instruction that made them: the sound driver's dialogue with the card is the
+ * evidence a card model has to answer. */
+static long g_port_trace;
+
+static void port_trace_hit(int out, uint16_t port, unsigned value)
+{
+    if (g_port_trace == 0) return;
+    if (g_port_trace > 0) {
+        g_port_trace--;
+        fprintf(stderr, "port: %s %03x %s %02x at %08x\n", out ? "out" : "in ",
+                port, out ? "<-" : "->", value, g_pc_hint);
+    }
+}
+
 uint8_t port_in(uint16_t port)
 {
+    uint8_t v = 0xff;
     g_io_in++;
-    (void)port;
-    return 0xff;
+    if (sb16_has_port(port)) v = sb16_in(port);
+    port_trace_hit(0, port, v);
+    return v;
 }
 
 void port_out(uint16_t port, uint8_t value)
 {
     g_io_out++;
-    (void)port;
-    (void)value;
+    if (sb16_has_port(port)) sb16_out(port, value);
+    port_trace_hit(1, port, value);
 }
 
 /* ---- interrupts -------------------------------------------------------------- */
@@ -127,8 +234,53 @@ void dos_int(uint8_t vector)
 
 void call_far(uint32_t pointer_address)
 {
-    fprintf(stderr, "guest: CALL FAR through 0x%08x (real-mode callback) - not modelled yet\n",
-            pointer_address);
+    /* The 48-bit pointer lives in guest memory (the emitted code hands over its
+     * address, e.g. `CALLF [EBP+8]`).  A pointer whose selector has a base of its own
+     * is a loaded driver module - the executable builds those descriptors through
+     * DPMI (INT 31h 0000h/0007h) - so the interpreter runs it on this stack and
+     * returns when it does a far return to us.  Anything else is a real-mode callback,
+     * which is still unmodelled. */
+    uint32_t off = mem_read32(pointer_address);
+    uint16_t sel = mem_read16(pointer_address + 4);
+    uint32_t base = dos32_seg_base(sel);
+    uint32_t lin = base + off;
+
+    fprintf(stderr, "guest: CALL FAR %08x:%04x (slot %08x) -> linear %08x",
+            off, sel, pointer_address, lin);
+    if (lin + 8 <= GUEST_RAM_SIZE)
+        fprintf(stderr, ", bytes %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                g_mem[lin], g_mem[lin + 1], g_mem[lin + 2], g_mem[lin + 3],
+                g_mem[lin + 4], g_mem[lin + 5], g_mem[lin + 6], g_mem[lin + 7]);
+    else
+        fprintf(stderr, "\n");
+
+    if (base != 0) {
+        /* A module answers with pointers in its own DS.  The callers that use them are in
+         * the translator's book, because the caller's own instructions say so: both
+         * `FUN_00064E1A` (resume 0x64E32, the SOS driver record) and `FUN_000699AC`
+         * (resume 0x699C4, the music driver record) do `LDS ESI,[EBP+0x10]; MOV ESI,EDX;
+         * REP MOVSB`, i.e. EDX is a DS-relative pointer at exactly those two boundaries.
+         * The translation addresses memory absolutely, so there - and only there - the
+         * pointer is converted to the linear address it denotes: the same bytes the
+         * machine would read through DS.  Offsets and selectors that stay inside a
+         * structure are left as the module produced them, because that is what the next
+         * CALLF needs. */
+        uint32_t resume = R32(0x010) <= GUEST_RAM_SIZE - 4 ? mem_read32(R32(0x010)) : 0;
+        if (!i386_call_far(off, sel)) {
+            fprintf(stderr, "guest: the loaded module stopped without returning\n");
+            exit(10);
+        }
+        if (resume == 0x64e32u || resume == 0x699c4u) {
+            fprintf(stderr, "guest: module returned its record at DS:%08x -> linear %08x\n",
+                    R32(0x008), R32(0x008) + base);
+            R32(0x008) += base;
+        }
+        return;
+    }
+
+    fprintf(stderr, "       the target has no base of its own: a real-mode callback,"
+            " which this machine does not model yet\n");
+    trace_print();
     exit(5);
 }
 
@@ -185,6 +337,7 @@ void host_poll(void)
         fprintf(stderr, "guest: stopping at the DOS termination (INT 21h 4Ch)\n");
         exit(0);
     }
+    if (g_hash_on && g_hash_every && g_polls % g_hash_every == 0) hash_report("poll");
     if (g_max_polls && g_polls >= g_max_polls) {
         fprintf(stderr, "guest: stopping after %llu polls (--polls) at 0x%08x\n",
                 g_polls, g_pc_hint);
@@ -207,6 +360,10 @@ void guest_entry(uint32_t addr)
     g_trace_n++;
     if (g_entries <= (unsigned long long)trace_entry())
         fprintf(stderr, "guest: entry %08x esp=%08x eax=%08x\n", addr, R32(0x010), R32(0x000));
+    if (g_dumps_n && g_dump_at && g_entries >= g_dump_at) {
+        dump_now("entry");
+        g_dump_at = 0;
+    }
     if (g_max_entries && g_entries >= g_max_entries) {
         fprintf(stderr, "guest: stopping after %llu function entries (--max-entries) at 0x%08x\n",
                 g_entries, addr);
@@ -220,8 +377,11 @@ uint64_t guest_div_zero(void)
     exit(8);
 }
 
-/* ---- x87 --------------------------------------------------------------------- */
-/* The x87 stack registers are plain storage here: Ghidra expands the stack rotation
+void guest_pc(uint32_t linear) { g_pc_hint = linear; }
+
+uint32_t seg_base(uint16_t selector) { return dos32_seg_base(selector); }
+
+/* ---- x87 --------------------------------------------------------------------- *//* The x87 stack registers are plain storage here: Ghidra expands the stack rotation
  * into COPY ops, so only the arithmetic has to be provided.  FRNDINT uses the default
  * round-to-nearest control word; FNINIT/FSTCW/FLDCW writes are kept in g_regs but do
  * not change the rounding here yet (documented in tools/README.md). */
@@ -309,6 +469,39 @@ static void report(void)
     for (int v = 0; v < 256; v++)
         if (g_int_calls[v])
             fprintf(stderr, "     INT %02xh: %llu\n", v, g_int_calls[v]);
+    if (g_hash_on) hash_report("exit");
+    if (g_dumps_n) dump_now("exit");
+}
+
+/* --dump-mem start:len:path (hex start and length, repeatable) */
+static int parse_dump(const char *s)
+{
+    unsigned long lo = 0, len = 0;
+    char path[512];
+    int n = 0;
+    if (g_dumps_n >= MAX_DUMPS) return 0;
+    if (sscanf(s, "%lx:%lx:%511s", &lo, &len, path) != 3 || !len) {
+        fprintf(stderr, "--dump-mem wants start:len:path (hex), got \"%s\"\n", s);
+        return 0;
+    }
+    g_dumps[g_dumps_n].lo = (uint32_t)lo;
+    g_dumps[g_dumps_n].len = (uint32_t)len;
+    snprintf(g_dumps[g_dumps_n].path, sizeof g_dumps[g_dumps_n].path, "%s", path);
+    g_dumps_n++;
+    return 1;
+}
+
+/* --hash-range lo:hi (hex) narrows the RAM the hash covers, for a fast periodic hash */
+static void parse_hash_range(const char *s)
+{
+    unsigned long lo = 0, hi = 0;
+    if (sscanf(s, "%lx:%lx", &lo, &hi) == 2 && hi > lo && hi <= GUEST_RAM_SIZE) {
+        g_hash_lo = (uint32_t)lo;
+        g_hash_hi = (uint32_t)hi;
+    } else {
+        fprintf(stderr, "--hash-range wants lo:hi (hex, hi <= 0x%x), got \"%s\"\n",
+                GUEST_RAM_SIZE, s);
+    }
 }
 
 int main(int argc, char **argv)
@@ -317,6 +510,14 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--polls") && i + 1 < argc) g_max_polls = strtoull(argv[++i], 0, 0);
         else if (!strcmp(argv[i], "--max-entries") && i + 1 < argc) g_max_entries = strtoull(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--mem-hash")) {
+            g_hash_on = 1;
+            /* a bare --mem-hash hashes at exit only */
+            if (i + 1 < argc && argv[i + 1][0] != '-') g_hash_every = strtoull(argv[++i], 0, 0);
+        }
+        else if (!strcmp(argv[i], "--hash-range") && i + 1 < argc) parse_hash_range(argv[++i]);
+        else if (!strcmp(argv[i], "--dump-mem") && i + 1 < argc) parse_dump(argv[++i]);
+        else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) g_dump_at = strtoull(argv[++i], 0, 0);
         else image = argv[i];
     }
     if (!load_image(image)) return 2;
@@ -331,6 +532,9 @@ int main(int argc, char **argv)
     g_iflag = 1;
 
     { const char *r = getenv("SLIP_RES"); if (r && *r) dos32_set_root(r); }
+    { const char *t = getenv("SLIP_TRACE_PORT"); g_port_trace = t ? atol(t) : 0; }
+    sb16_init();
+    watch_init();
     dos32_init();
 
     atexit(report);

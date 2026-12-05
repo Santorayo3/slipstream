@@ -60,8 +60,7 @@ extern uint32_t g_entry;          /* re-entry offset for call_near() into a body
 #define R64(o) (*(uint64_t *)(g_regs + (o)))
 
 /* ---- flat memory ------------------------------------------------------------- */
-uint8_t  mem_read8(uint32_t a);
-uint16_t mem_read16(uint32_t a);
+uint8_t  mem_read8(uint32_t a);uint16_t mem_read16(uint32_t a);
 uint32_t mem_read32(uint32_t a);
 uint64_t mem_read64(uint32_t a);
 /* 6-byte access: the 48-bit far pointer a CALLF reads; a, b are byte copies */
@@ -81,10 +80,14 @@ void     mem_write_n(uint32_t a, unsigned n, uint64_t v);
 #define MEMW32(a,v) mem_write32((uint32_t)(a), (uint32_t)(v))
 #define MEMW64(a,v) mem_write64((uint32_t)(a), (uint64_t)(v))
 
+/* A selector's base.  Every selector the loader built for the program has base 0, so a
+ * translated memory reference is an absolute address; a module the program loads at run
+ * time lives at its own base, and the p-code's FS/GS offset register needs it. */
+uint32_t seg_base(uint16_t selector);
+
 /* ---- services the guest asks for --------------------------------------------- */
 uint8_t port_in(uint16_t port);
-void    port_out(uint16_t port, uint8_t value);
-/* INT 10h/11h/16h/21h/2Fh/31h/33h/4Bh: BIOS, DOS and the DOS/4GW DPMI host.  The
+void    port_out(uint16_t port, uint8_t value);/* INT 10h/11h/16h/21h/2Fh/31h/33h/4Bh: BIOS, DOS and the DOS/4GW DPMI host.  The
  * service reads and writes g_regs (and g_mem) exactly like the real handler: the
  * emitted code calls this instead of calling through the real-mode IVT. */
 void    dos_int(uint8_t vector);
@@ -151,5 +154,10 @@ static inline double   bits_f64(uint64_t u) { double d;   memcpy(&d, &u, 8); ret
  * for the call trace (`--log-calls`) and for state fixtures.  A no-op hook is valid. */
 void guest_entry(uint32_t addr);
 #define ENTRY(a) guest_entry(a)
+
+/* The instruction the interpreter is about to execute, so traces made by services it
+ * calls (port I/O, DOS) name the module's own address rather than the translated
+ * function that entered it. */
+void guest_pc(uint32_t linear);
 
 #endif /* SLIPSTREAM_RECOMP32_H */

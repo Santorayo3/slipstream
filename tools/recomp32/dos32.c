@@ -2,24 +2,26 @@
  * dos32.c - DOS, DPMI and BIOS service models for the recompiled program.
  *
  * The guest is a DOS/4GW program, so "DOS" here means what the extender presents: a flat
- * 32-bit address space, a PSP with a memory block big enough for the heap, and DOS file
- * calls whose names point into real-mode memory.  Everything is a function of g_regs /
- * g_mem, so the same object can be used by the C harness and, later, by the Unity port.
+ * 32-bit address space, a PSP with a memory block big enough for the heap, and DOS calls
+ * whose pointers are linear addresses resolved against the DS selector.  Everything is a
+ * function of g_regs / g_mem, so the same object can be used by the C harness and, later,
+ * by the Unity port.
  *
  * What is modelled (each with the exact register contract DOS or DPMI documents):
  *
  *   INT 21h  30 version (+'DX' extender signature), 25/35 vectors, 09/02/40 output,
- *            3C/3D/3E/3F/42/43/44 file I/O, 47 cwd, 48/49/4A memory, 4C exit, 4E/56/57,
- *            19/1A/2A/2C/33/36/51/62 misc, ED (DOS/4GW "no extended block").
+ *            3C/3D/3E/3F/42/43/44 file I/O (handles 0/1/2 are the console), 47 cwd,
+ *            48/49/4A memory, 4C exit, 4E/56/57, 19/1A/2A/2C/33/36/51/62 misc, ED.
  *   INT 21h  FF00 with BX='PHAR': the Phar Lap/DOS-4GW API entry - returns the PSP
  *            segment in ES and AL=0xFF (extender present).
  *   INT 2Fh  1600 (Windows multiplex): AL=0, "not running under Windows".
- *   INT 31h  0006/0007/0008/0009 descriptor queries, 0100/0101 DOS memory, 0200/0201
- *            real-mode vectors, 0300 simulate real-mode interrupt, 0500/0501/0502/0503
- *            the memory-block allocator the Watcom runtime's heap uses.
+ *   INT 31h  0000/0001 descriptor allocation, 0006/0007/0008/0009 and the 0600h forms
+ *            base/limit/rights, 0100/0101 DOS memory (a pool with a real size),
+ *            0200/0201 real-mode vectors, 0300 simulate real-mode interrupt, and
+ *            0500/0501/0502/0503 the memory-block allocator the Watcom runtime's heap
+ *            and the SOS driver loader use.
  *
- * File names arrive as real-mode DS:DX pointers into the "transfer buffer" the runtime
- * keeps; they are resolved against res/game (override with SLIP_RES).
+ * File names arrive as flat pointers, resolved against res/game (override with SLIP_RES).
  */
 #include "dos32.h"
 
@@ -39,16 +41,23 @@
 #define ENV_SEG      0x2f                 /* environment block (empty) */
 #define DOS_TOP      0x00600000u          /* the heap ceiling the PSP reports */
 #define DPMI_HEAP    0x00800000u          /* DPMI blocks are handed out from here */
-
-/* DOS calls take DS:DX.  The runtime's DS selector is based at the automatic data
- * object (0x70000): the message it prints at the pointer 0x70680 arrives as DX=0x680,
- * and the config file name at 0x70164 as DX=0x164. */
-#define DOS_DATA_BASE 0x70000u
+#define DOS_MEM_BASE 0x0100u              /* first paragraph the DOS pool hands out */
+#define DOS_MEM_END  0x8100u              /* ... and its end: 512 KiB, as DOS leaves it */
 
 static uint32_t g_psp_selector = PSP_SEG;
 static uint32_t g_ivt[256];               /* vectors the guest installed */
 static char     g_root[512] = "res/game";
 static int      g_exited;
+static uint32_t g_dos_next = DOS_MEM_BASE, g_dos_end = DOS_MEM_END;
+
+/* SLIP_TRACE_DPMI=1: every descriptor and block the guest builds, so the selector a
+ * pointer resolves through is visible in the log. */
+static int trace_dpmi(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SLIP_TRACE_DPMI"); on = (e && *e && *e != '0'); }
+    return on;
+}
 
 /* ---- register helpers --------------------------------------------------------- */
 #define AX() R16(0x000)
@@ -63,8 +72,59 @@ static int      g_exited;
 
 static void set_cf(int on)  { R8(0x200) = on ? 1 : 0; }
 static void set_zf(int on)  { R8(0x206) = on ? 1 : 0; }
-/* A DOS pointer: the runtime keeps DS based at the data object */
-static uint32_t dos_ptr(uint16_t off) { return DOS_DATA_BASE + off; }
+
+/* ---- descriptors -------------------------------------------------------------- */
+/* DOS/4GW runs the program on flat selectors (base 0, limit 4 GiB) and lets it build
+ * its own for memory it allocates: the SOS driver loader does that with INT 31h 0000h
+ * (allocate a descriptor), 0501h (allocate the block) and 0007h/0601h (point the
+ * descriptor at the block).  The base is part of the machine state - the same 32-bit
+ * pointer means different bytes depending on it - so a selector whose base was set has
+ * to be resolved, and a flat DOS pointer is `base(DS) + the full 32-bit register` (the
+ * Watcom runtime passes a linear pointer in EDX and DOS/4GW resolves it at the INT).
+ *
+ * Selectors the guest did not allocate (CS/DS/SS from the image, 0, 6, 7, ...) keep
+ * base 0: the program's own data references are absolute linear addresses
+ * (obj3 is loaded at 0x70000 and `MOV EAX,[0x71978]` means exactly that address). */
+#define MAX_DESC 256
+static struct { uint16_t sel; uint32_t base, limit, rights; int used; } g_desc[MAX_DESC];
+
+/* Only a selector this model handed out resolves to a base: matching the exact value
+ * keeps the program's own selectors (0xD2A0 for DS, 6/7 for the extender's scratch
+ * descriptors - all GDT selectors) from ever aliasing one of our LDT entries. */
+static int desc_index(uint16_t sel)
+{
+    unsigned i;
+    if (!(sel & 4)) return -1;                /* ours are LDT selectors: TI = 1 */
+    i = (unsigned)sel >> 3;
+    if (i >= MAX_DESC) return -1;
+    return (g_desc[i].used && g_desc[i].sel == sel) ? (int)i : -1;
+}
+
+static uint32_t seg_base(uint16_t sel)
+{
+    int i = desc_index(sel);
+    return i < 0 ? 0 : g_desc[i].base;
+}
+
+static uint16_t alloc_desc(void)
+{
+    for (int i = 8; i < MAX_DESC; i++) {      /* 0..7 are the system's own selectors */
+        if (!g_desc[i].used) {
+            g_desc[i].used = 1;
+            g_desc[i].sel = (uint16_t)((i << 3) | 0x7);   /* LDT, RPL 3 */
+            g_desc[i].base = 0;
+            g_desc[i].limit = 0xffff;
+            g_desc[i].rights = 0x00f3;
+            return g_desc[i].sel;
+        }
+    }
+    return 0;
+}
+
+/* A DOS pointer: the guest hands DOS a 32-bit offset in EDX (or SI) and DOS/4GW
+ * resolves it against the DS selector at the INT. */
+static uint32_t dos_ptr32(void) { return seg_base(DS()) + R32(0x008); }
+static uint32_t dos_ptrsi(void) { return seg_base(DS()) + R32(0x018); }
 
 static char *guest_str(uint32_t addr, char *buf, size_t n)
 {
@@ -97,18 +157,22 @@ static FILE *get_handle(int h)
     return g_files[h];
 }
 
-/* DOS name -> host path.  The game asks for names like "SLIPSTRM.RES" or "5000"; both
- * live in the game directory. */
+/* DOS name -> host path.  The game builds absolute names (from SourcePath in CONFIG.INI
+ * and from the program path in the environment), but the files all live in one
+ * directory here, so a name resolves by its last component. */
 static void host_path(const char *dos_name, char *out, size_t n)
 {
     const char *base = dos_name;
     char upper[256];
     size_t i;
-    for (i = 0; i + 1 < sizeof upper && dos_name[i]; i++) upper[i] = (char)toupper((unsigned char)dos_name[i]);
+    for (i = 0; dos_name[i]; i++)
+        if (dos_name[i] == ':' || dos_name[i] == '\\' || dos_name[i] == '/')
+            base = dos_name + i + 1;
+    for (i = 0; i + 1 < sizeof upper && base[i]; i++)
+        upper[i] = (char)toupper((unsigned char)base[i]);
     upper[i] = 0;
     if (!upper[0]) { out[0] = 0; return; }
     snprintf(out, n, "%s/%s", g_root, upper);
-    (void)base;
 }
 
 /* ---- DPMI memory blocks -------------------------------------------------------- */
@@ -146,6 +210,32 @@ static void dpmi_fill_free_info(void)
 }
 
 /* ---- the PSP ------------------------------------------------------------------- */
+/* The DOS environment block: NUL-terminated "VAR=value" strings, an empty entry, then a
+ * word with the number of strings that follow and the program's own full path.  Programs
+ * read that path (INT 21h AX=6200h -> PSP, PSP:2Ch -> environment, walk to the double
+ * NUL, skip the count word) to find the files next to their executable - Slipstream
+ * derives SLIPSTRM.RES from it by replacing the "EXE" extension. */
+static void build_env(uint32_t at)
+{
+    static const char *vars[] = {
+        "COMSPEC=C:\\COMMAND.COM", "PATH=C:\\SLIP5000"
+    };
+    static const char prog[] = "C:\\SLIP5000\\SLIPSTRM.EXE";
+    uint32_t n = 0;
+
+    for (unsigned v = 0; v < sizeof vars / sizeof vars[0]; v++) {
+        for (const char *s = vars[v]; *s; s++) mem_write8(at + n++, (uint8_t)*s);
+        mem_write8(at + n++, 0);
+    }
+    mem_write8(at + n++, 0);                    /* end of the variable list */
+    mem_write16(at + n, 1);                     /* one string follows */
+    n += 2;
+    for (const char *s = prog; ; s++) {
+        mem_write8(at + n++, (uint8_t)*s);
+        if (!*s) break;
+    }
+}
+
 static void build_psp(void)
 {
     uint32_t p = PSP_LINEAR;
@@ -163,8 +253,17 @@ static void build_psp(void)
     memcpy(g_mem + p + 0x81, " 5000", 5);
     mem_write8(p + 0x86, 0x0d);
 
-    /* empty environment: one zero word */
-    mem_write16((uint32_t)ENV_SEG * 16, 0);
+    /* The program reads the environment through the selector the PSP names, so that
+     * segment needs a base of its own (the descriptor table is what resolves it). */
+    build_env((uint32_t)ENV_SEG * 16u);
+    if (ENV_SEG >= 8 && ENV_SEG / 8 < MAX_DESC) {
+        int i = ENV_SEG / 8;
+        g_desc[i].used = 1;
+        g_desc[i].sel = ENV_SEG;
+        g_desc[i].base = (uint32_t)ENV_SEG * 16u;
+        g_desc[i].limit = 0xffff;
+        g_desc[i].rights = 0x00f3;
+    }
 }
 
 void dos32_set_root(const char *dir)
@@ -174,16 +273,21 @@ void dos32_set_root(const char *dir)
 
 void dos32_init(void)
 {
-    build_psp();
     for (int i = 0; i < 256; i++) g_ivt[i] = 0;
+    memset(g_desc, 0, sizeof g_desc);
     memset(g_files, 0, sizeof g_files);
     memset(g_files_used, 0, sizeof g_files_used);
     memset(g_blocks, 0, sizeof g_blocks);
     dpmi_next = DPMI_HEAP;
+    g_dos_next = DOS_MEM_BASE;
+    g_dos_end = DOS_MEM_END;
     g_exited = 0;
+    build_psp();                    /* registers the environment's descriptor */
 }
 
 int dos32_exited(void) { return g_exited; }
+
+uint32_t dos32_seg_base(uint16_t selector) { return seg_base(selector); }
 
 /* ---- INT 21h ------------------------------------------------------------------- */
 static int int21(void)
@@ -195,7 +299,7 @@ static int int21(void)
     switch (AX() & 0xff00) {
         case 0x0900: {                      /* print string DS:DX up to '$' */
             char buf[512];
-            uint32_t at = dos_ptr(DX());
+            uint32_t at = dos_ptr32();
             int n = 0;
             while (n < (int)sizeof buf - 1) {
                 char c = (char)mem_read8(at + (uint32_t)n);
@@ -220,7 +324,7 @@ static int int21(void)
             set_cf(0);
             return 1;
         case 0x2500:                        /* set interrupt vector (AL = number) */
-            g_ivt[AX() & 0xff] = dos_ptr(DX());
+            g_ivt[AX() & 0xff] = R32(0x008);   /* the handler as a flat 32-bit offset */
             set_cf(0);
             return 1;
         case 0x3500:                        /* get interrupt vector -> ES:BX */
@@ -251,7 +355,7 @@ static int int21(void)
             set_cf(0);
             return 1;
         case 0x4700:                        /* get current directory */
-            mem_write8(dos_ptr(SI()), 0);
+            mem_write8(dos_ptrsi(), 0);
             set_cf(0);
             return 1;
         case 0x4800:                        /* allocate memory block: 64 KB at 0x9000 */
@@ -272,12 +376,12 @@ static int int21(void)
         case 0x3d00:                        /* open file */
         case 0x3c00: {                      /* create file */
             int create = (AX() & 0xff00) == 0x3c00;
-            guest_str(dos_ptr(DX()), name, sizeof name);
+            guest_str(dos_ptr32(), name, sizeof name);
             host_path(name, path, sizeof path);
             f = create ? fopen(path, "wb") : fopen(path, (AX() & 3) ? "r+b" : "rb");
             if (getenv("SLIP_TRACE_DOS"))
-                fprintf(stderr, "guest: DOS %s DX=%04x -> \"%s\" -> %s%s\n",
-                        create ? "create" : "open  ", DX(), name, path,
+                fprintf(stderr, "guest: DOS %s %08x -> \"%s\" -> %s%s\n",
+                        create ? "create" : "open  ", (unsigned)R32(0x008), name, path,
                         f ? "" : "  (not found)");
             if (!f) { R32(0x000) = 2; set_cf(1); return 1; }     /* file not found */
             h = alloc_handle(f);
@@ -289,6 +393,7 @@ static int int21(void)
             return 1;
         }
         case 0x3e00:                        /* close */
+            if (h >= 0 && h <= 2) { R32(0x000) = 0; set_cf(0); return 1; }  /* the console */
             f = get_handle(h);
             if (!f) { R32(0x000) = 6; set_cf(1); return 1; }
             fclose(f);
@@ -298,8 +403,13 @@ static int int21(void)
             set_cf(0);
             return 1;
         case 0x3f00: {                      /* read CX bytes into DS:DX */
-            uint32_t at = dos_ptr(DX());
+            uint32_t at = dos_ptr32();
             uint32_t n;
+            if (h == 0) {                   /* the console never has input in this harness */
+                R32(0x000) = 0;
+                set_cf(0);
+                return 1;
+            }
             f = get_handle(h);
             if (!f) { R32(0x000) = 6; set_cf(1); return 1; }
             n = (uint32_t)fread(g_mem + at, 1, CX(), f);
@@ -308,7 +418,7 @@ static int int21(void)
             return 1;
         }
         case 0x4000: {                      /* write CX bytes from DS:DX */
-            uint32_t at = dos_ptr(DX());
+            uint32_t at = dos_ptr32();
             if (h == 2 || h == 1) {         /* the runtime prints its errors to "handle 2",
                                              * which is the DOS error code for "not found" */
                 fwrite(g_mem + at, 1, CX(), h == 1 ? stdout : stderr);
@@ -324,6 +434,11 @@ static int int21(void)
         }
         case 0x4200: {                      /* lseek: CX:DX = signed offset, AL = whence */
             long off, pos;
+            if (h >= 0 && h <= 2) {         /* a character device: position 0, no seeking */
+                DX() = 0; AX() = 0;
+                set_cf(0);
+                return 1;
+            }
             f = get_handle(h);
             if (!f) { AX() = 6; set_cf(1); return 1; }
             off = (long)(int32_t)(((uint32_t)CX() << 16) | DX());   /* signed! */
@@ -340,8 +455,14 @@ static int int21(void)
             if ((AX() & 0xff) == 0) { CX() = 0; set_cf(0); }
             else set_cf(0);
             return 1;
-        case 0x4400:                        /* IOCTL: report a disk file */
-            if ((AX() & 0xff) == 0) { DX() = 0; set_cf(0); }
+        case 0x4400:                        /* IOCTL: device information */
+            if ((AX() & 0xff) == 0) {
+                /* 0x80: character device, 0x01/0x02: stdin/stdout, 0x04: NUL-like output,
+                 * 0x20: binary mode.  The runtime only asks so that it does not try to
+                 * seek a stream it cannot seek. */
+                DX() = (h >= 0 && h <= 2) ? 0x80d3 : 0x0002;
+                set_cf(0);
+            }
             else set_cf(0);
             return 1;
         case 0x4e00: case 0x4f00:            /* find first/next: no more files */
@@ -377,31 +498,72 @@ static int int31(void)
 {
     uint32_t size, base;
     switch (AX()) {
-        case 0x0000:                        /* allocate LDT descriptors: CX of them */
-            DX() = 0x0100;                  /* a throwaway selector base */
+        case 0x0000: {                      /* allocate CX LDT descriptors; AX = the first */
+            int n = CX() ? CX() : 1;
+            uint16_t first = 0;
+            for (int k = 0; k < n; k++) {
+                uint16_t s = alloc_desc();
+                if (!s) { AX() = 0x8011; set_cf(1); return 1; }   /* out of descriptors */
+                if (!k) first = s;
+            }
+            DX() = 0;                        /* the whole result is in AX, as DPMI defines */
+            AX() = first;
+            if (trace_dpmi())
+                fprintf(stderr, "dpmi: 0000h -> selector %04x\n", first);
             set_cf(0);
             return 1;
-        case 0x0001:                        /* free descriptor */
+        }
+        case 0x0001:                        /* free descriptor: BX = selector */
+            if (desc_index(BX()) >= 0) g_desc[desc_index(BX())].used = 0;
             set_cf(0);
-            return 1;
-        case 0x0006:                        /* get segment base: BX = selector */
+            return 1;        case 0x0006:                        /* get segment base: BX = selector -> CX:DX */
         case 0x0600:                        /* DOS/4GW's own form of the same query */
-            CX() = 0; DX() = 0;             /* every selector in this model has base 0 */
+            base = seg_base(BX());
+            CX() = (uint16_t)(base >> 16);
+            DX() = (uint16_t)base;
+            if (trace_dpmi())
+                fprintf(stderr, "dpmi: %04xh sel %04x base %08x\n", AX(), BX(), base);
             set_cf(0);
             return 1;
-        case 0x0007:                        /* set segment base */
+        case 0x0007:                        /* set segment base: BX = selector, CX:DX = base */
+        case 0x0601:
+            if (desc_index(BX()) >= 0) g_desc[desc_index(BX())].base = ((uint32_t)CX() << 16) | DX();
+            if (trace_dpmi())
+                fprintf(stderr, "dpmi: %04xh sel %04x base := %08x%s\n", AX(), BX(),
+                        ((uint32_t)CX() << 16) | DX(),
+                        desc_index(BX()) < 0 ? "  (selector not allocated here)" : "");
+            set_cf(0);
+            return 1;
         case 0x0008:                        /* set segment limit */
-        case 0x0009:                        /* set access rights */
-        case 0x0601:                        /* DOS/4GW's own form of the same calls */
         case 0x0602:
+            if (desc_index(BX()) >= 0)
+                g_desc[desc_index(BX())].limit = ((uint32_t)CX() << 16) | DX();
+            set_cf(0);
+            return 1;
+        case 0x0009:                        /* set access rights: BX = selector, CX = rights */
         case 0x0603:
+            if (desc_index(BX()) >= 0) g_desc[desc_index(BX())].rights = CX();
             set_cf(0);
             return 1;
-        case 0x0100:                        /* allocate DOS memory: BX = paragraphs */
-            AX() = 0x1000;                  /* the block, as a real-mode segment */
-            DX() = 0x0100;                  /* and as a selector */
+        case 0x0100: {                      /* allocate DOS memory: BX = paragraphs */
+            /* A real machine's DOS memory pool is ~600 KiB and almost all of it is
+             * taken; the resource installer probes for exactly that by asking for
+             * 0xFFFF paragraphs and reporting "DOS memory damaged" if the request
+             * *succeeds* (FUN_000256CA).  So the pool has to have a real size. */
+            if (BX() > g_dos_end - g_dos_next) { AX() = 8; set_cf(1); return 1; }
+            AX() = (uint16_t)g_dos_next;              /* the block, as a segment */
+            {
+                uint16_t sel = alloc_desc();
+                if (sel) g_desc[desc_index(sel)].base = (uint32_t)g_dos_next * 16u;
+                DX() = sel;                           /* ... and as a selector */
+            }
+            if (trace_dpmi())
+                fprintf(stderr, "dpmi: 0100h %04x paragraphs -> seg %04x sel %04x\n",
+                        BX(), AX(), DX());
+            g_dos_next += BX();
             set_cf(0);
             return 1;
+        }
         case 0x0101:                        /* free DOS memory: DX = selector */
             set_cf(0);
             return 1;
@@ -442,12 +604,18 @@ static int int31(void)
             dpmi_fill_free_info();
             set_cf(0);
             return 1;
-        case 0x0501:                        /* allocate memory block: BX:CX size */
+        case 0x0501:                        /* allocate memory block: BX:CX = size */
+            /* The loader computes the descriptor base as (BX<<16)|CX from this call
+             * (FUN_00064c86: MOV DX,CX / MOV CX,BX / INT 31h 0007h), so the pair it
+             * wants back is the linear address split high:low, not the DPMI literal
+             * "selector in BX".  Keep that; the guest's own arithmetic is the contract. */
             size = ((uint32_t)BX() << 16) | CX();
             base = dpmi_alloc(size);
             if (!base) { AX() = 0x8012; set_cf(1); return 1; }   /* out of memory */
             BX() = (uint16_t)(base >> 16);
             CX() = (uint16_t)base;
+            if (trace_dpmi())
+                fprintf(stderr, "dpmi: 0501h alloc %06x -> base %08x\n", size, base);
             set_cf(0);
             return 1;
         case 0x0502:                        /* resize: SI:DI = handle, BX:CX = size */
