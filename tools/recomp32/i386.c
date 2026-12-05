@@ -1276,9 +1276,22 @@ static int step(cpu *c)
         case 0x90: return 1;
         case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: {
             int r = op & 7;
-            uint32_t t = c->r[EAX];
-            c->r[EAX] = c->r[r];
-            c->r[r] = t;
+            /* The operand-size prefix decides the width: `66 93` is XCHG AX,BX and
+             * exchanges the low halves only, leaving the upper halves alone.  It used to
+             * swap the whole 32-bit registers, which is machine state the program reads:
+             * FUN_0002260A does `MOV BX,CX / XCHG AX,BX / NEG BX` and then passes EAX/EBX
+             * to the fixed-point transform, so the upper halves 0x0044/0x0010 ended up in
+             * each other's registers - the first divergent byte of the race path
+             * (0x2245E: 44 against 10, EBP at 0x2240A). */
+            if (c->os == 2) {
+                uint32_t a = c->r[EAX] & 0xffffu, b = c->r[r] & 0xffffu;
+                set_reg(c, EAX, 2, b);
+                set_reg(c, r, 2, a);
+            } else {
+                uint32_t t = c->r[EAX];
+                c->r[EAX] = c->r[r];
+                c->r[r] = t;
+            }
             return 1;
         }
         case 0x98:

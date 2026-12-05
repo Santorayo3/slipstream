@@ -191,7 +191,20 @@ static void hash_report(const char *why)
     size_t n = g_hash_hi > g_hash_lo ? (size_t)(g_hash_hi - g_hash_lo) : 0;
     h = fnv(h, g_mem + g_hash_lo, n);
     uint64_t ram = h;
-    h = fnv(h, g_regs, 0x1200);
+    /* The whole register file except the two segment-base *caches* (0x110 FS, 0x114 GS):
+     * the emitted code keeps seg_base() results there because Ghidra lifts FS:[x] to
+     * base+offset with the base in a variable of its own, and the interpreter resolves the
+     * base through the descriptor and never needs them.  They are derived state, recomputed
+     * from the selector the moment it is loaded, so a difference in them is not a state
+     * difference - and including them made `all=` differ for the whole race while every
+     * byte of RAM agreed, which hid what the hash is for. */
+    static const struct { uint32_t off, len; } skip[] = { { 0x110, 8 } };
+    uint32_t pos = 0;
+    for (unsigned k = 0; k < sizeof skip / sizeof skip[0]; k++) {
+        h = fnv(h, g_regs + pos, skip[k].off - pos);
+        pos = skip[k].off + skip[k].len;
+    }
+    h = fnv(h, g_regs + pos, 0x1200 - pos);
     h = fnv(h, g_st, sizeof g_st);
     fprintf(stderr, "hash %llu %s ram=%016llx all=%016llx polls=%llu entries=%llu pc=%08x\n",
             g_hash_n++, why, (unsigned long long)ram, (unsigned long long)h,
@@ -646,6 +659,18 @@ static void machine_mouse(int event, int dx, int dy)
                 " (buttons %d) %s\n", event, g_polls, handler, mask, 0,
                 (handler && (mask & event)) ? "delivering" : "no handler");
     if (!handler || !(mask & event)) return;
+    /* The driver *is* the machine here, so it owns the interrupted context: it calls the
+     * client's event handler from its own interrupt service routine, which saves the whole
+     * register file (and the flags its IRET gives back) before it loads the handler's
+     * arguments, and restores them afterwards.  Skipping that save handed the interrupted
+     * code the callback arguments instead of its own registers: a button-up delivered
+     * inside the timer handler's prologue - before its PUSH EBX/ECX/EDX - left dx=0000009b
+     * (the cursor row) and bx=0 (no buttons) in fn_0002CB95's dirty-rectangle blit, whose
+     * `SUB EDI,EBX`/`ADD EDI,EDX` then aimed the copy at the top of guest RAM instead of
+     * the framebuffer, and the blit's rep movsd walked off the end of memory. */
+    uint32_t saved[8];
+    for (int i = 0; i < 8; i++) saved[i] = R32((uint32_t)i * 4);
+    uint32_t saved_flags = guest_flags();
     R32(0x000) = (uint32_t)event;
     dos32_mouse_state((int *)&R32(0x00c), (int *)&R32(0x004), (int *)&R32(0x008));
     /* The driver calls the client's handler with a far call, and the handler at 0x1FED6
@@ -657,9 +682,10 @@ static void machine_mouse(int event, int dx, int dy)
     uint32_t esp_in = R32(0x010);
     R32(0x010) -= 4; MEMW32(R32(0x010), (uint32_t)R16(0x102));   /* the caller's CS */
     R32(0x010) -= 4; MEMW32(R32(0x010), 0u);                     /* the driver's EIP */
-    /* Like an interrupt: the CPU saves no general register, so a handler that uses one
-     * and does not push it hands the interrupted code a different value.  Snapshot the
-     * file and name the first one that comes back changed. */
+    /* The callback is entered with AX/BX/CX/DX loaded, so this snapshot only says whether
+     * it handed the driver its arguments back - a canary for a handler whose body was cut
+     * short (a PUSHAD with no POPAD shows up here at once).  The interrupted file is put
+     * back from `saved` below either way. */
     uint32_t regs_in[8];
     for (int i = 0; i < 8; i++) regs_in[i] = R32((uint32_t)i * 4);
     machine_enter(handler);
@@ -678,6 +704,12 @@ static void machine_mouse(int event, int dx, int dy)
         fprintf(stderr, "mouse: handler %08x returned with esp %08x, entered with %08x"
                 " (%d bytes leaked) polls=%llu\n", handler, R32(0x010), esp_in,
                 (int)(esp_in - R32(0x010)), g_polls);
+    /* the driver's PUSHAD/POPAD (and the frame its IRET gives back): this is what makes
+     * the delivery invisible to the code it interrupted */
+    R32(0x010) = esp_in;
+    for (int i = 0; i < 8; i++)
+        if (i != 4) R32((uint32_t)i * 4) = saved[i];
+    set_guest_flags(saved_flags);
 }
 
 static void mouse_tick(void)

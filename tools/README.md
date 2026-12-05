@@ -510,10 +510,22 @@ pointer width.
 |---|---|---|---|
 | boot, no input (logo/attract loop) | 2 097 152 | 284 of 3 824 (7.4 %) | 21 755 |
 | keyboard walk to the menu (Enter/Space/Enter...) | 8 388 608 | 430 of 3 824 (11.2 %) | 369 421 |
+| clicks to the vehicle screen, no race (`SLIP_MOUSE`, script in [Where the run stands](#where-the-run-stands-measured)) | 31 457 280 | 610 of 3 824 (16.0 %) | 1 039 212 |
+| ... + Accept, then a track (Arizona): the front end's **Choose Track** screen and the track loader | 36 457 365 | 792 of 3 824 (20.7 %) | 1 260 231 |
 
-So the oracle validates the machine and the ISA completely, but only the eleventh of the program
-that our runs have walked through.  The rest needs input scripts that reach the vehicle screen and
-a race - and a race is what the remaining machine models are for.
+So the oracle validates the machine and the ISA completely, but only a fifth of the program
+that our runs have walked through.  The rest needs the race to load - the last row is where the
+first race code (`TrackInitDoors`/`TrackSlotAdd`) runs at all.
+
+**`all=` does not hash the segment-base caches.**  `R32(0x110)`/`R32(0x114)` are where the
+emitted code keeps `seg_base()` results for FS/GS (Ghidra lifts `FS:[x]` to base + offset and
+keeps the base in a variable of its own); the interpreter resolves the base through the
+descriptor and never writes them.  They are *derived* state, recomputed from the selector, so
+hashing them made `all=` differ for the whole race path while every byte of RAM agreed - which
+hides what the hash is for.  `hash_report()` now skips them; a wrong base still shows up as RAM,
+because that is what it is used for.  With that, the scripted run below has `ram=` **and**
+`all=` identical at all 242 hash points.
+
 
 The four steps, as they closed:
 
@@ -800,22 +812,117 @@ current build; `fb` is `--hash-range a0000:a7d00` (the mode-13h framebuffer thro
 
 | configuration | polls | framebuffer | whole RAM | entries |
 |---|---|---|---|---|
-| SB16 + AdLib, timer live, no input | 18 874 368 | `e0bebe30dd354a06` | `adae23061c9ed007` | 60 377 |
-| ... keys to **SELECT YOUR VEHICLE**, then Enter (cancel): the program shuts down and exits | 41 036 580 | `ca662abe6cef6725` | `1e15e115e5018b9f` | 697 387 |
-| ... click a vehicle (**Cobra** profile) | 41 943 040 | `49996c4e4c8390d2` | `c672f444651030d0` | 596 013 |
-| ... + click View (320x199 position 270,173) | 41 943 040 | `ffb09a7e2077af39` | `13e4f74b1a56cd0d` | 4 425 803 |
-| ... + click Accept (position 258,155): the front end's **Choose Track** screen (globe + ten tracks) | 41 943 040 | `e7952a23cff9ebdb` | - | 2 481 490 |
-| ... + click a track (Arizona, 250,33) | 27 328 707 | - | - | 889 591 (**stops** in the timer chain: `0x518a0dc8 + 1`) |
-| sound disabled (`SoundCard=0`, `SLIP_RES=re\noaudio`), timer live | 4 194 304 | - | `576025edfef5af9a` | 25 031 |
-| SB16 + AdLib, `SLIP_NO_IRQ=1` | 4 194 304 | - | `07f86a9f1a7e23d6` | 21 014 |
+| SB16 + AdLib, timer live, no input | 18 874 368 | `e0bebe30dd354a06` | `d7ffbee5d8806eb0` | 60 350 |
+| ... the task's script to the vehicle screen (SELECT YOUR VEHICLE, the blue vehicle, the **Cobra** profile): `ram=` and `all=` identical in both builds at all 242 hash points | 31 457 280 | - | `706ddcc1d2bcb1b7` | 1 039 337 |
+| ... + a click that closes the **View** panel, then Accept: the front end's **Choose Track** screen (globe + ten tracks) | 28 311 552 | `e7952a23cff9ebdb` | - | 1 043 079 |
+| ... + click Arizona: the **track loader** runs (`TrackInitDoors` -> `TrackSlotAdd`) and the program reports its own error (below) | 32 132 431 | mode 03h | - | 1 196 713 |
+| sound disabled (`SoundCard=0`, `SLIP_RES=re\noaudio`), timer live *(earlier build)* | 4 194 304 | - | `576025edfef5af9a` | 25 031 |
+| SB16 + AdLib, `SLIP_NO_IRQ=1` *(earlier build)* | 4 194 304 | - | `07f86a9f1a7e23d6` | 21 014 |
 
-The input rows come from one script (polls are hex): `SLIP_PRESS=400000:1c:100000,600000:39:100000,
+The rows above the two marked ones were re-measured after the mouse-context and AF fixes below
+(both move guest state, so the old `whole RAM` hashes for the input rows are superseded).  The
+**framebuffer** hash of Choose Track is unchanged (`e7952a23cff9ebdb`) - the picture is a weak
+check, but it is a check that the video path did not move while the input path did.
+
+The task's script (polls are hex): `SLIP_PRESS=400000:1c:100000,600000:39:100000,
 800000:1c:100000,e00000:1c:100000,1100000:1c:100000` (Enter, Space, Enter, Enter, Enter - credits,
-main menu, race type, SELECT YOUR VEHICLE, then cancel) and the mouse events that follow
-(`SLIP_MOUSE=c90000:1:-100:-67,cb0000:2:0:0,cd0000:4:0:0,1300000:1:-15:62,1310000:2:0:0,
-1320000:4:0:0,...` - move and click One Player at (60,33), then the blue vehicle at (45,95), then
-View at (270,173), then Accept at (258,155), then Arizona at (250,33)).  A press needs an explicit
-`hold` (100 000 polls here): the 8-poll default is shorter than the guest's own key scan.
+main menu, race type, SELECT YOUR VEHICLE, then cancel) and
+`SLIP_MOUSE=c90000:1:-100:-67,cb0000:2:0:0,cd0000:4:0:0,1300000:1:-15:62,1310000:2:0:0,
+1320000:4:0:0,1580000:1:225:78,1590000:2:0:0,15a0000:4:0:0,1800000:1:-12:-18,1810000:2:0:0,
+1820000:4:0:0,1b00000:1:-8:-122,1b10000:2:0:0,1b20000:4:0:0` - move and click One Player at
+(60,33), the blue vehicle at (45,95), View at (270,173), Accept at (258,155), Arizona at (250,33).
+A press needs an explicit `hold` (100 000 polls here): the 8-poll default is shorter than the
+guest's own key scan.
+
+That script stops at 25 296 923 polls in an earlier build.  The click on **View** opens the
+Cobra description panel, so the click the script calls "Accept" only *closes* it: reaching
+**Choose Track** needs one more click first (the row above inserts `1700000:1:-120:-73` plus a
+button down/up at a neutral spot before the Accept click).  That is script geometry, not
+machine state.
+
+### What closed the stop in the front end, and where the race stops now (measured, 2026-12)
+
+Three divergences, each named by a byte of machine state:
+
+* **The mouse delivery handed the interrupted code the driver's arguments.**  `machine_mouse()`
+  loaded AX = event, BX = buttons, CX = x, DX = y for the callback and never put the
+  *interrupted* register file back - but on the machine the mouse driver calls its client from
+  its own ISR, which saves the whole file (and the flags its IRET gives back) before it loads
+  the arguments.  A button-up delivered inside the timer handler's prologue, before its
+  `PUSH EBX/ECX/EDX`, left `dx=0000009b` (the cursor row) and `bx=0` (no buttons) in
+  `fn_0002CB95`'s dirty-rectangle blit, whose `SUB EDI,EBX`/`ADD EDI,EDX` then aimed the copy
+  at the top of guest RAM instead of the framebuffer: `memory access out of range: 0x03ffffff +
+  4`, ESI `03ffff68`, EDI `04000003`, at 25 296 923 polls.  `machine_mouse()` now snapshots all
+  eight registers and the flags before loading the arguments and restores them after the
+  handler returns; the arguments' own preservation is still reported (a canary for a body that
+  was cut short).
+* **AF was never computed for the string compares.**  `auxCarryKind()` is keyed on the
+  mnemonic, and Ghidra reports `CMPSW.REPE`/`CMPSD.REPNE`/`SCASD.REP` - never `CMP` - so all
+  29 string compares left `R8(0x204)` stale.  The first differing byte of the whole scripted
+  run: `0x7A5AC: 06 != 16` - one byte of guest stack, the AFLAGS slot of an interrupt frame
+  pushed by the REP charge after the last comparison of the `CMPSW.REPE` at `0x1F392`.
+  `auxCarryKind()` now maps `CMPS*`/`SCAS*` to `AUX_SUB` (AF helpers 37 552 -> 37 586).
+* **`INT_MULT` widened its operands unsignedly.**  The p-code for `IMUL r/m16` sign-extends
+  both operands to four bytes first, so a negative operand is `0xFFFFFFFF`; widening that with
+  `(uint64_t)` turns -1 into 4 294 967 295 and corrupts the *high* half of every signed product
+  (the low half stays right, which is why it hid).  `EmitC32` now multiplies as
+  `(int64_t)(int32_t)(a) * (int64_t)(int32_t)(b)`, which also keeps a zero-extended operand
+  (an unsigned `MUL`) correct; at eight bytes the low 64 bits are the same either way.
+* **The interpreter's `XCHG eAX, r32` ignored the operand-size prefix.**  `66 93` is
+  `XCHG AX,BX` - the low halves only - and the raised registers keep whatever their upper halves
+  held.  `i386.c` swapped the whole 32-bit registers for opcodes `0x91`-`0x97` regardless of
+  `c->os`, which is state the program *reads*: `FUN_0002260A` does `MOV BX,CX / XCHG AX,BX /
+  NEG BX` and hands EAX/EBX to the fixed-point transform `FUN_00022407`.  Found by diffing the
+  two builds' entry streams with `SLIP_TRACE_REGS=1` at the poll of the first differing byte
+  (`0x2245E`, EBP at `0x2240A`): at the entry to `0x22826` the translation had `eax=00443f9e
+  ebx=001006f0` (the 16-bit result) and the oracle `eax=00103f9e ebx=004406f0` - the upper
+  halves 0x0044/0x0010 in each other's registers, which is exactly a 32-bit exchange.  The
+  *translation* was right here; the oracle was not.  With the fix the register files agree at
+  that poll and every byte of RAM agrees at 0x1E9E000, 0x1EA0000, 0x1EA0500 and 0x1EA0700.
+
+With those, the scripted run has `ram=` **and** `all=` identical in both builds at all 242 hash
+points over 31 457 280 polls, the same port counts, and 15 of 15 mouse events delivered.  The
+`entries=` counter still drifts (`1 039 337` against `1 039 212` at that poll, one entry at
+poll 0x820000): the run logs `entry 0006794e ... re-enter=00068408` where the oracle goes
+straight on to `entry 00010f08`, i.e. the two builds call a different address at that instant
+and converge again - an accounting difference of transfers into a body's middle, not state.
+
+**The race now starts and stops on its own check.**  Clicking Arizona runs the track loader
+(`TrackDraw` -> `TrackInitDoors` -> `TrackSlotAdd` at `0x348D0`) and it reports
+
+```
+TrackSlotAdd - the extent of the collision type slot is too large      (string 0x34AD7)
+guest: INT 21h 4Ch - the program terminated (exit code 0)              (mode 03h first)
+```
+
+at 32 132 431 polls.  The check is `MOV EDX,[EDI+0x2C]` (through `FUN_00011B0F`) then
+`ADD EDX,0xC8; CMP EDX,0x2250; JG error` at `0x3499F`-`0x349AB` / `0x349FA`.  RAM and the
+register file are still identical at poll 0x1EA0700 (32 114 304); the next divergence is inside
+the following 665 polls, and its shape is a *branch*: at poll 32 114 937 the translation is in
+`FUN_000233BD`'s shift loop (`0x233E9`) where the oracle is in the similar transform at
+`0x3BA4D`.  Behind it the oracle stops at 36 457 365 polls on
+`oracle: entry 00042bd5 is not a body (call=1)` - a call target the analysis has no body for,
+so `extra32.txt` needs `0x42BD5` before the race can be walked further in either build.
+
+**What the race asks of the machine so far:** not the device models yet.  The run to this point
+prints this port report (`--port-report`, `ports in/out 6628991/135387`):
+
+```
+3dah 6392727   40h 65538   43h 32767   388h 139983   389h 33789
+3c8h 12843     3c9h 39297   20h 31432   03h 10126    0ch 5064   22ch 16   201h 774
+```
+
+- the retrace wait (`0x3DA`), the PIT (`0x40`/`0x43`), the PIC (`0x20`) and the gameport - modelled;
+- the OPL2 register stream (`0x388`/`0x389`, the AdLib driver's - latched, not synthesised, which
+  is documented) and the DAC (`0x3C8`/`0x3C9`);
+- the 8237 *is* written - channel 1's address register (`0x03`) and the flip-flop reset
+  (`0x0C`) - but no transfer is started, IRQ5 is never raised, and the SB16 only ever sees its
+  reset port (`0x22C`, 16 accesses).
+
+So the loader gives up **before** it needs a sample stream, a planar/VESA mode or a DMA
+completion interrupt: the next thing the run asks for is the one expression below, not a device.
+The device models become necessary when the track data actually loads, because that is what
+starts the stream and the mode change.
 
 Every row reproduces byte for byte across runs.  The framebuffer hash of the logo
 (`e0bebe30dd354a06`) has not moved across the whole far-jump, short-body, interpreter,

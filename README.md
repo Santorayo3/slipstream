@@ -188,6 +188,36 @@ byte-identical across runs.  Clicking a track is the next divergence and it is n
 selection faults at 27 328 707 polls in the timer/music chain that interrupts the mouse handler
 (the last entry is `0x3194B`), reading a dword inside the code block and then dereferencing it.
 
+That fault is closed, and it was not in the front end: the **mouse delivery** loaded the
+driver's callback arguments (AX = event, BX = buttons, CX/DX = the cursor) and never put the
+*interrupted* register file back, so a button-up that landed inside the timer handler's prologue
+handed the dirty-rectangle blit `bx=0`/`dx=0000009b` and its `ADD EDI,EDX` aimed the copy at the
+top of guest RAM.  The driver now saves and restores the whole file and the flags, as its ISR and
+IRET do.  Driving the same script again then made the *state parity* disagree with the builds'
+own agreement, and that found two more translation defects - the interpreter and the generated C
+had been comparing equal only at the single exit hash: **AF was never computed for the string
+compares** (Ghidra reports `CMPSW.REPE`, never `CMP`, so 29 compares left `R8(0x204)` stale; the
+first differing byte was one word of guest stack, `0x7A5AC: 06 != 16`) and **`INT_MULT` widened
+its operands unsignedly** (a sign-extended -1 became 4 294 967 295, corrupting the high half of
+every signed product).  A fourth was in the *interpreter*, not the emitter: `XCHG eAX,r32`
+ignored the operand-size prefix, so `66 93` (`XCHG AX,BX`) swapped the whole 32-bit registers -
+and the program reads the stale upper halves, which the transform helpers pass around in
+EBP/EBX.  With them the scripted run is byte-identical in RAM and in the register file at all 242
+hash points over 31 457 280 polls.
+
+The race then **starts**: the extra click the View panel needs reaches **Choose Track**
+(framebuffer `e7952a23cff9ebdb`, the same picture as before), and clicking Arizona runs the track
+loader (`TrackDraw` -> `TrackInitDoors` -> `TrackSlotAdd`) at 20.7 % of the program's bodies.
+It stops there on its own check - "TrackSlotAdd - the extent of the collision type slot is too
+large" - and the remaining divergence is a branch inside a 665-poll window at 32.1 M polls (the
+translation is in `FUN_000233BD`'s shift loop where the oracle is in the similar transform at
+`0x3BA4D`), with every byte of RAM and the whole register file still identical at poll 0x1EA0700.
+The oracle itself stops at 36 457 365 polls on a call target the analysis has no body for
+(`0x42BD5`).  The run's own port and `INT 10h` traffic says the loader gives up before it needs a
+device: the 8237 is written (channel 1's address register and the flip-flop) but no transfer
+starts, IRQ5 is never raised, and the video mode never leaves 13h (except mode 03h to print the
+error).  So the next work is that one expression, not the DMA/OPL/VESA models.
+
 The work now goes into the tooling rather than into the next screen, because the remaining
 divergences are of a kind that only a state diff against the original can settle cheaply: the
 port has its own **differential oracle** - `tools/recomp32/i386.c` promoted from "runs the sound
@@ -197,10 +227,12 @@ and never a DOSBox model difference.  **It reaches parity**: after 2 097 152 pol
 interpreter (`--oracle`) and the generated C are byte-identical in all 64 MiB of guest RAM, in
 the whole register file and in the x87 stack, with the same 21 755 function entries and the same
 658 152/35 659 port accesses, and the per-function harness replays every recorded fixture in both
-builds.  It has already found and closed seven translation defects (the REP charge capture, the
-upper half of `PUSH <segment>` and of a far call's `CS` slot, `MOV r32, Sreg`, `IDIV r/m16`'s
-AX/DX, the BIOS-tick stand-in's stack, the interrupt frame's pushed IP, and `POPFD`/`IRETD` not
-reaching the condition-code bytes) - each one named by a byte of guest memory, not by a picture.
+builds.  It has already found and closed ten defects - nine in the emitter (the REP charge
+capture, the upper half of `PUSH <segment>` and of a far call's `CS` slot, `MOV r32, Sreg`,
+`IDIV r/m16`'s AX/DX, the BIOS-tick stand-in's stack, the interrupt frame's pushed IP,
+`POPFD`/`IRETD` not reaching the condition-code bytes, the string compares' missing AF and
+`INT_MULT`'s unsigned widening) and one in the interpreter (`XCHG eAX,r32` ignoring the 16-bit
+operand-size prefix) - each one named by a byte of guest memory, not by a picture.
 The steps, the measured evidence and the handful of documented model deviations are in
 [tools/README.md](tools/README.md#the-differential-oracle-for-this-port-i386c-as-the-ground-truth).
 

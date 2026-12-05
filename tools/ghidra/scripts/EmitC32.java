@@ -1272,10 +1272,26 @@ public class EmitC32 extends GhidraScript {
             case PcodeOp.INT_XOR:
                 store(op.getOutput(), expr(op.getInput(0), osz) + " ^ " + expr(op.getInput(1), osz), sb);
                 return;
-            case PcodeOp.INT_MULT:
-                store(op.getOutput(), "(uint64_t)(" + expr(op.getInput(0), osz) + ") * (uint64_t)("
-                    + expr(op.getInput(1), osz) + ")", sb);
+            case PcodeOp.INT_MULT: {
+                /* A multiply has to be widened *signedly*: the p-code for `IMUL r/m16`
+                 * extends both operands to four bytes first, so a negative operand is
+                 * 0xFFFFFFFF - and widening that with (uint64_t) turns -1 into
+                 * 4294967295, which corrupts the high half of every signed product while
+                 * the low half stays right.  `(int64_t)(int32_t)` reads the same bytes as
+                 * the two's-complement value they denote, so it is also correct for a
+                 * zero-extended operand (an unsigned MUL's 0x0000FFFF stays 65535).  At
+                 * eight bytes the low 64 bits of a signed and an unsigned product are the
+                 * same, so that width keeps the unsigned form. */
+                if (osz >= 8) {
+                    store(op.getOutput(), "(uint64_t)(" + expr(op.getInput(0), osz) + ") * (uint64_t)("
+                        + expr(op.getInput(1), osz) + ")", sb);
+                } else {
+                    String t = stype(osz);
+                    store(op.getOutput(), "(int64_t)(" + t + ")(" + expr(op.getInput(0), osz)
+                        + ") * (int64_t)(" + t + ")(" + expr(op.getInput(1), osz) + ")", sb);
+                }
                 return;
+            }
             case PcodeOp.INT_DIV:
                 store(op.getOutput(), divCall("udiv", osz, op.getInput(0), op.getInput(1)), sb);
                 return;
@@ -1687,6 +1703,14 @@ public class EmitC32 extends GhidraScript {
     // 16-bit emitter and the interpreter, so AAA/AAS/DAA/DAS and PUSHF see the truth.
     // ---------------------------------------------------------------------------
     static int auxCarryKind(String m) {
+        /* The string compares are subtractions, and the CPU sets AF from them: CMPS from
+         * dst - src, SCAS from AL/AX/EAX - ES:[EDI].  Ghidra reports them as `CMPSB.REP`,
+         * `CMPSW.REPE`, `SCASD.REPNE`, ... - never as `CMP` - so the switch below missed
+         * every one of them and R8(0x204) kept whatever the previous arithmetic left.
+         * Measured: an interrupt delivered by the REP charge after the last comparison of
+         * the CMPSW.REPE at 0x1F392 pushed EFLAGS with af=1 in the interpreter and af=0 in
+         * the translation, one byte of guest stack (0x7A5AC: 06 != 16). */
+        if (m.startsWith("CMPS") || m.startsWith("SCAS")) return AUX_SUB;
         switch (m) {
             case "ADD": return AUX_ADD;
             case "ADC": return AUX_ADC;
