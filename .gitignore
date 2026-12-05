@@ -23,6 +23,10 @@ Slipstream 5000/[Uu]ser[Ss]ettings/
 # 32-bit translation build (tools/recomp32/build32.ps1)
 /build32/
 
+# 64-bit build of the same translation: the same source, the same hashes - the shape a
+# Unity plugin needs (tools/recomp32/build32.ps1 -VcVars ...vcvars64.bat -Out build64)
+/build64/
+
 # Memory Profiler generated files
 # MemoryCaptures can get excessive in size
 # They also could contain extremely sensitive data

@@ -71,6 +71,7 @@ void oracle_set_active(int on) { g_oracle_active = on; }
  * --call ADDR       ... entering ADDR instead of the recorded entry
  * --state-out FILE  write the state the replay produced
  * --diff-state A --diff-state B   compare two fixtures
+ * --bodies-report   count the distinct bodies the run enters (coverage, no fixtures)
  *
  * A fixture is never overwritten, so several runs (the logo, a scripted menu walk, a
  * race start) accumulate coverage in one directory.
@@ -82,6 +83,8 @@ static const char *g_diff_a, *g_diff_b;
 static uint32_t    g_call_addr;
 static uint32_t    g_replay_entry, g_replay_target;
 static int         g_replay_active;
+static int         g_body_report;
+unsigned           g_body_seen_n;      /* bodies entered so far (i386.c counts them) */
 
 void oracle_option(int argc, char **argv)
 {
@@ -89,6 +92,7 @@ void oracle_option(int argc, char **argv)
         if (!strcmp(argv[i], "--state-dir") && i + 1 < argc) g_state_dir = argv[++i];
         else if (!strcmp(argv[i], "--state") && i + 1 < argc) g_state_in = argv[++i];
         else if (!strcmp(argv[i], "--state-out") && i + 1 < argc) g_state_out = argv[++i];
+        else if (!strcmp(argv[i], "--bodies-report")) g_body_report = 1;
         else if (!strcmp(argv[i], "--call") && i + 1 < argc)
             g_call_addr = (uint32_t)strtoul(argv[++i], 0, 16);
         else if (!strcmp(argv[i], "--diff-state") && i + 1 < argc) {
@@ -96,6 +100,17 @@ void oracle_option(int argc, char **argv)
             else g_diff_b = argv[++i];
         }
     }
+}
+
+int oracle_wants_body_report(void) { return g_body_report; }
+
+void oracle_body_report(void)
+{
+    if (g_body_report)
+        fprintf(stderr, "bodies: %u of %u entered (%.1f %%), polls=%llu\n",
+                g_body_seen_n, g_oracle_body_count,
+                g_oracle_body_count ? 100.0 * g_body_seen_n / g_oracle_body_count : 0.0,
+                host_polls());
 }
 
 /* --diff-state A --diff-state B: run the comparison and exit with 0 when the two

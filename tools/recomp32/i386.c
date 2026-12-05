@@ -2057,6 +2057,7 @@ static void body_enter(cpu *c, runctx *r, uint32_t target, int is_call)
         ptrdiff_t i = b - g_oracle_bodies;
         if (g_body_seen && i >= 0 && (size_t)i < g_oracle_body_count && !g_body_seen[i]) {
             g_body_seen[i] = 1;
+            g_body_seen_n++;
             oracle_record_entry(b->start);
         }
     }

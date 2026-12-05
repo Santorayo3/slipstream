@@ -57,6 +57,13 @@ void oracle_replay_end(const char *cause);
 /* --state-dir/--state/--state-out/--call/--diff-state on the command line. */
 void oracle_option(int argc, char **argv);
 
+/* --bodies-report: count the distinct translated bodies a run enters (the oracle's
+ * coverage: a body it never enters is a body the per-function harness can only reach
+ * through a synthetic entry).  Takes no fixture, so it costs a byte per body. */
+int  oracle_wants_body_report(void);
+void oracle_body_report(void);
+extern unsigned g_body_seen_n;         /* bodies entered so far */
+
 /* --diff-state A --diff-state B: compare and exit (1 when they differ). */
 int  oracle_diff_and_exit(void);
 int  oracle_diff_requested(void);

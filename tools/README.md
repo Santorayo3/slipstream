@@ -344,6 +344,7 @@ build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
     --state FILE [--oracle] --state-out FILE # replay one fixture and write what it produced
     --call ADDR                              # ... entering at ADDR instead of the recorded EIP
     --diff-state A --diff-state B            # diff two states, byte by byte (exit 1 if they differ)
+    --bodies-report                          # how many of the 3 824 bodies the run entered
     --hash-range 0:800000                    # narrow the RAM the hash covers (hex lo:hi)
     --dump-mem 800000:6f2:block.bin          # dump start:len:path (hex, repeatable)
     --dump-at 540                            # ... also dump when entry 540 is reached
@@ -495,6 +496,24 @@ ora: run: 2097152 polls, 21755 function entries, ports in/out 658152/36559
 the two files is the ground-level check - both were used to get here.  A longer run holds up too:
 at 6 553 600 polls both builds print `ram=8c61017cb0f3e98f all=d3a6cfa5281ce96a`, 32 000 entries,
 `pc=0x2CBB3`.)
+
+**The translation is host-width independent.**  Built with `vcvars64.bat` instead of `vcvars32.bat`
+(`build32.ps1 -VcVars ...\vcvars64.bat -Out build64`) the same sources print the *same* two lines -
+`ram=93cd51d3ec870225 all=9e17ca82fb387124` - for the translation and for `--oracle`.  That is
+what makes the x64 native plugin for the Unity player possible: `g_mem` is one flat 64 MiB array
+and every guest address in the emitted C is a `uint32_t`, so nothing in it depends on the host's
+pointer width.
+
+**Coverage, measured** (`--bodies-report` counts the distinct translated bodies a run enters):
+
+| run | polls | bodies entered | entries |
+|---|---|---|---|
+| boot, no input (logo/attract loop) | 2 097 152 | 284 of 3 824 (7.4 %) | 21 755 |
+| keyboard walk to the menu (Enter/Space/Enter...) | 8 388 608 | 430 of 3 824 (11.2 %) | 369 421 |
+
+So the oracle validates the machine and the ISA completely, but only the eleventh of the program
+that our runs have walked through.  The rest needs input scripts that reach the vehicle screen and
+a race - and a race is what the remaining machine models are for.
 
 The four steps, as they closed:
 

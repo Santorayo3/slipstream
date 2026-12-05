@@ -1183,6 +1183,7 @@ static void report(void)
         else fprintf(stderr, "dump: cannot write %s\n", g_dump_regs);
     }
     if (g_hash_on) hash_report("exit");
+    oracle_body_report();
     if (g_dumps_n) dump_now("exit");
 }
 
@@ -1247,6 +1248,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--state-dir") || !strcmp(argv[i], "--state")
               || !strcmp(argv[i], "--state-out") || !strcmp(argv[i], "--call")
               || !strcmp(argv[i], "--diff-state")) i++;   /* parsed by oracle_option() */
+        else if (!strcmp(argv[i], "--bodies-report")) ;      /* parsed by oracle_option() */
         else image = argv[i];
     }
     if (oracle_diff_requested()) return oracle_diff_and_exit();
