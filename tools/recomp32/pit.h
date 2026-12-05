@@ -6,9 +6,9 @@
 
 #include <stdint.h>
 
-/* The counter advances with the harness's poll clock (no real-time source yet).  Returns 1
- * when the channel-0 counter wrapped, which is IRQ0. */
-int      pit_tick(unsigned long long polls);
+/* The counter runs at its real 1.193182 MHz off the harness's virtual clock (microseconds).
+ * Returns 1 when the channel-0 counter wrapped, which is IRQ0. */
+int      pit_tick(unsigned long long micros);
 
 int      pit_has_port(uint16_t port);
 uint8_t  pit_in(uint16_t port);

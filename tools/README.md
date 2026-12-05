@@ -594,23 +594,31 @@ every IRETD leak two bytes of the guest stack, which showed up as `00000202` on 
 wild pointer 1.5 M polls later), calls the handler, and restores the interrupted flags from the
 frame afterwards, because the handler's own instructions have overwritten the condition codes.
 
-With it the handler runs - 2 665 music ticks, `intr: vector 08h -> 0x000289d7`, the driver's
-`BTS [0x28ae4],0` / `OUT 0x20` / `IRETD` path executing, its private stack at 0x29ae8 saved and
-restored - and the guest does 154 558 function entries in 3.18 M polls instead of 19 089 in 5 M.
-Then it diverges: `memory access out of range: 0x01000014` inside the 64-bit division and
-integer-square-root helpers (`0x33507`/`0x33757`/`0x337bf`/`0x33668`, EDI=0xFFFFDC, EBP
-garbage), **outside** the handler (`in_isr=0`).  The suspects, in order:
+With it the handler runs - `intr: vector 08h -> 0x000289d7`, the driver's `BTS [0x28ae4],0` /
+`OUT 0x20` / `IRETD` path, its private stack at 0x29ae8 saved and restored - and each tick also
+enters the Watcom 64-bit helpers: the entry stream per tick is `0x289d7, 0x33757, 0x337bf,
+0x33668, 0x33507` (the music tick does a division and an integer square root).
 
-* the tick's rate - our poll clock is also the PIT's counter, and the guest reprograms channel 0
-  (32 767 writes to 0x43, 65 536 reads of 0x40 in a run) for its own delays, so a delay that
-  reprograms the divisor also moves the tick;
-* those helpers are not reentrant (they keep state at 0x33634..0x33640) and the tick can land
-  inside them, as it can on the real machine - only the original also has the music callback
-  running from the handler, so whether the callback divides is the question to answer.
+**The clock had to become a real one.**  The first version gave the 8253 counter *one tick per
+poll*, and a poll is a loop iteration, not a duration: the guest calibrates its own rate by
+latching the counter at `0x28908` (32 767 latch commands, 65 534 byte reads, and only two
+writes of the divisor - it never reprograms the counter for a delay, it only measures it), so a
+counter that shares the poll count with the raster gives a calibration off by whatever the chain
+length happens to be.  `runtime32.c` now advances a virtual clock by `VIRTUAL_US_PER_POLL`
+(10 us) per poll, and the models derive their real rates from it: the 8253 at 1.193182 MHz, the
+VGA raster at 70.09 Hz with a 1.2 ms retrace (~1 400 polls per frame, ~12 PIT counts per poll).
 
-Both are state questions, and the next evidence is the *first* difference between this run and
-the same build with `SLIP_NO_IRQ=1` (a tick counter and the handler's own counters), plus
-DOSBox-X for the rate.
+With the real clock the run reaches 184 018 function entries and then diverges:
+`memory access out of range: 0x01000014` at 3 324 157 polls, `in_isr=0`, EDI=`0xFFFFDC`,
+EBP=`0x1631` - inside the division/square-root helpers, *after* a tick's handler returned (the
+pc hint still names the handler because it is only updated on entry).  The helpers keep their
+temporaries in statics (`0x33634..0x33640`), so a tick that lands inside one and then calls
+one from the handler would corrupt the interrupted computation - but that hypothesis did **not**
+survive its test: refusing delivery while the pc hint is in `0x33500..0x33800` moved the crash
+*earlier* (520 720 polls) and made the handler appear fifteen times in a row, so the delivery
+point is not the cause.  What is left to check is the *handler's own* work: whether the 64-bit
+division it performs every tick is what the original performs every tick, which needs the tick
+counter and the driver's counters side by side (DOSBox-X for the rate).
 
 ### What is deliberately not modelled yet
 

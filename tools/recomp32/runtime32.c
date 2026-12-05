@@ -187,8 +187,8 @@ static void trace_print(void);
 static void guest_bad_mem(uint32_t a, unsigned n)
 {
     fprintf(stderr, "guest: memory access out of range: 0x%08x + %u (ram is 0x%x)"
-            " polls=%llu entries=%llu in_isr=%d esp=%08x\n",
-            a, n, GUEST_RAM_SIZE, g_polls, g_entries, g_in_isr, R32(0x010));
+            " polls=%llu entries=%llu in_isr=%d esp=%08x pc=%08x\n",
+            a, n, GUEST_RAM_SIZE, g_polls, g_entries, g_in_isr, R32(0x010), g_pc_hint);
     fprintf(stderr, "guest: eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x ebp=%08x\n",
             R32(0x000), R32(0x00c), R32(0x004), R32(0x008), R32(0x018), R32(0x01c), R32(0x014));
     trace_print();
@@ -460,12 +460,29 @@ void bad_entry(uint32_t offset)
     exit(7);
 }
 
+/* ---- the virtual clock --------------------------------------------------------- */
+/* There is no real-time source in this machine, so the harness is the clock: every
+ * host_poll() advances a virtual time by VIRTUAL_US_PER_POLL microseconds, and the models
+ * that need a *duration* derive it from that at their real rates - the 8253 counter at
+ * 1.193182 MHz, the VGA raster at 70.09 Hz.  (The OPL2 timers still count polls; they are
+ * only structural until a run starts one.)  The first version gave the PIT and the raster
+ * one tick per *poll*, which conflates a loop iteration with a duration: the guest
+ * calibrates its own tick rate by measuring a blanking pulse against the counter, so the
+ * ratio has to be real for that measurement to mean anything.
+ *
+ * 10 us per poll puts a 70 Hz frame at ~1400 polls, a retrace at ~120 and a horizontal
+ * line at ~6, and the PIT at ~12 counts per poll - fine enough for the calibration loop
+ * at 0x28908 (it latches the counter and reads it in pairs) to see a real number. */
+#define VIRTUAL_US_PER_POLL 10ull
+static unsigned long long g_vt_us;
+
 void host_poll(void)
 {
     g_polls++;
+    g_vt_us += VIRTUAL_US_PER_POLL;
     opl_tick((uint32_t)g_polls);
-    vga_tick(g_polls);
-    int ticked = pit_tick(g_polls);
+    vga_tick(g_vt_us);
+    int ticked = pit_tick(g_vt_us);
 
     /* The timer is delivered as DOS/4GW delivers it, not through the PIC: the extender
      * keeps the 8259 masked (the guest never unmasks IRQ0 - the SOS driver reads 0xFF from

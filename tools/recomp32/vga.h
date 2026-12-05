@@ -7,8 +7,8 @@
 
 #include <stdint.h>
 
-/* The beam's position advances with the harness's poll clock (no PIT yet). */
-void    vga_tick(unsigned long long polls);
+/* The beam's position comes from the harness's virtual clock (microseconds). */
+void    vga_tick(unsigned long long micros);
 
 /* Input Status Register 1: bit 3 = vertical retrace, bit 0 = display enable. */
 uint8_t vga_status(void);

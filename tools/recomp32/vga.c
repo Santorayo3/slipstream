@@ -15,11 +15,13 @@
  * The picture is for orientation only - parity is the state.
  *
  * The raster: Input Status Register 1 (0x3DA) reports bit 3 = vertical retrace and bit 0 =
- * display enable, advancing with the harness's poll clock - the same time base the OPL2
- * timers use, because the PIT is not modelled yet.  One frame is VGA_POLLS_PER_FRAME
- * polls, the last VGA_RETRACE_POLLS of which are retrace.  Without it the program's frame
- * wait (FUN_0002CB82) spins forever: the RAM hash froze at polls=800000 with 1.49 M port
- * reads and not one memory byte changing.
+ * display enable, from the harness's *virtual clock* (runtime32.c advances it
+ * VIRTUAL_US_PER_POLL microseconds per poll) at a real 70.09 Hz frame with a 1.2 ms
+ * vertical retrace - the 320x200 timing the BIOS sets up.  The first version advanced the
+ * raster one step per *poll*, which is a loop iteration and not a duration: the guest
+ * calibrates itself by measuring a blanking pulse against the 8253 counter, so a raster and
+ * a counter that both use the poll count as their tick give a calibration off by whatever
+ * the loop rate happens to be.
  *
  * Not modelled: the CRTC/sequencer/graphics-controller register files and planar modes
  * (only mode 13h's linear framebuffer has a meaning here), text output, and the INT 10h
@@ -31,23 +33,23 @@
 #include <stdio.h>
 #include <string.h>
 
-#define VGA_POLLS_PER_FRAME 32u
-#define VGA_RETRACE_POLLS   3u
+#define VGA_FRAME_US   13968ull     /* 70.09 Hz */
+#define VGA_RETRACE_US 1200ull      /* ~5.5 lines + the vertical blank */
 
 #define VGA_FB_BASE   0xa0000u
 #define VGA_FB_WIDTH  320u
 #define VGA_FB_HEIGHT 200u
 
-static unsigned long long g_vga_clock;      /* the poll counter, as of the last tick */
+static unsigned long long g_vga_us;         /* the virtual clock, in microseconds */
 static uint8_t g_vga_mode = 0x03;           /* BIOS default: 80x25 text */
 static uint8_t g_dac[256 * 3];              /* 6 bits per component, as written */
 static uint8_t g_dac_write_index;
 static uint8_t g_dac_read_index;
 static unsigned g_dac_phase;                /* 0=R 1=G 2=B of the current 0x3C9 access */
 
-void vga_tick(unsigned long long polls)
+void vga_tick(unsigned long long micros)
 {
-    g_vga_clock = polls;
+    g_vga_us = micros;
 }
 
 /* ---- mode set ----------------------------------------------------------------- */
@@ -76,8 +78,8 @@ uint8_t vga_mode(void) { return g_vga_mode; }
 /* ---- status register ---------------------------------------------------------- */
 uint8_t vga_status(void)
 {
-    unsigned phase = (unsigned)(g_vga_clock % VGA_POLLS_PER_FRAME);
-    int retrace = phase >= (VGA_POLLS_PER_FRAME - VGA_RETRACE_POLLS);
+    unsigned long long phase = g_vga_us % VGA_FRAME_US;
+    int retrace = phase >= (VGA_FRAME_US - VGA_RETRACE_US);
     return (uint8_t)((retrace ? 0x08u : 0x00u) | (retrace ? 0x00u : 0x01u));
 }
 
