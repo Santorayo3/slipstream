@@ -2095,8 +2095,18 @@ static int run_loop(cpu *c, runctx *r)
                 break;
             case TR_JUMP: {
                 uint32_t t = sbase(c, S_CS) + c->eip;
-                if (r->start[r->depth] <= t && t <= r->end[r->depth]) break;  /* a goto */
                 if (t == MACHINE_BIOS_TICK) break;                            /* handled above */
+                /* A jump inside the body this frame is running is a goto; a jump to the
+                 * start of *another* body is a tail transfer and an entry, even when that
+                 * address happens to lie inside this body's range.  The ranges come from
+                 * the emitter's g_fns[], and a body it had to *cut short* stays "one body"
+                 * for the emitted C but hands over with call_near() - so the range alone
+                 * swallows the hand-over: measured, the entry sequences parted at
+                 * 0x29C58 -> 0x29C67 (translation, where fn_00029C67 is its own body)
+                 * against 0x29C58 -> 0x29C9E (the oracle, which ran the hand-over as a
+                 * goto and only logged the jump out of the loop). */
+                const oracle_body *tb = oracle_body_for(t);
+                if (tb && tb->start == r->start[r->depth]) break;              /* a goto */
                 body_enter(c, r, t, 0);
                 break;
             }
@@ -2106,6 +2116,17 @@ static int run_loop(cpu *c, runctx *r)
                 break;
             default:
                 break;
+        }
+        /* A body the emitter had to cut short hands the rest over with a tail transfer
+         * (`g_tail = X; return;`), so in the translation a *fall-through* into the start of
+         * another body still begins an entry there.  The bytes do not change, so the
+         * interpreter has to look at the boundary itself: measured at 0x29C58, where the
+         * cut body ends at 0x29C67 - the translation logs an entry, the guest keeps
+         * executing, and every occurrence cost four entries of drift. */
+        if (c->tr == TR_NONE) {
+            uint32_t t = sbase(c, S_CS) + c->eip;
+            const oracle_body *tb = oracle_body_for(t);
+            if (tb && tb->start == t && t != r->start[r->depth]) body_enter(c, r, t, 0);
         }
         if ((long)g_steps >= g_budget) {
             cpu_stop(c, "step budget exhausted");
