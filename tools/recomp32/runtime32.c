@@ -509,6 +509,7 @@ static void press_init(void)
         s += n;
         while (*s == ',' || *s == ' ') s++;
     }
+    if (s && *s) fprintf(stderr, "key: SLIP_PRESS list truncated at %d presses\n", g_presses);
 }
 
 static uint8_t ascii_of(uint8_t sc)
@@ -580,7 +581,7 @@ static void press_tick(void)
  * 4 = left button up (the driver's event-mask bits).  The driver moves the cursor, then
  * calls the handler the program installed with INT 33h 000Ch with AX = the event, which is
  * exactly how the program's own mouse handler learns about it. */
-#define MAX_EVENTS 8
+#define MAX_EVENTS 64                  /* clicks in a row (One Player, vehicle, Accept, ...) */
 static struct { unsigned long long at; int event, dx, dy; } g_mouse_ev[MAX_EVENTS];
 static int g_mouse_ev_n;
 static unsigned long long g_mouse_served;
@@ -600,6 +601,7 @@ static void mouse_init(void)
         s += n;
         while (*s == ',' || *s == ' ') s++;
     }
+    if (s && *s) fprintf(stderr, "mouse: SLIP_MOUSE list truncated at %d events\n", g_mouse_ev_n);
 }
 
 static void machine_mouse(int event, int dx, int dy)

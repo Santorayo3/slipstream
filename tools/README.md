@@ -244,6 +244,7 @@ What changes from the 16-bit emitter, and why:
 | a decode the analyser refuses | - | `DisassembleCommand` reports success and creates *nothing* when an instruction that starts inside the bytes the frontier needs is already there, and such an instruction was decoded from a wrong seed.  Ghidra's `0x29C66` (`3D 8B 35 F8 9A` - "CMP EAX,0x9AF8358B") is one byte early, so the real `MOV ESI,[0x29AF8]` at `0x29C67` never got an instruction and `FUN_00029C58` looked like a 15-byte function that returns in its middle.  The fill now drops a blocking instruction (never one a function owns) and asks again: 1 991 recovered |
 | a short body | a body is `fn_XXXX()` | a body that ends without a control transfer emits `g_tail = <next instruction>; return;` so the machine continues where it would: `bodies cut short : 112 continue at the next instruction, 628 have nothing to continue in` (was 983).  A body that continues in *nothing* is a defect when it had pushes on the stack: `SLIP_TRACE_STACK` measures the result (see the harness section) |
 | addresses the analysis missed entirely | - | one hex address per line in `ghidra/extra32.txt` (`extraEntries()`): the address is cleared and decoded, and a `guest: call to 0xXXXXXXXX, which is not inside any translated function` report names the next one to add.  The list is **authoritative**: it now re-decodes even where an instruction already exists (the hole filler's boundary is not the program's - it decoded `2E 00` in front of `0x26DE6` as a `CS:`-prefixed instruction and swallowed the `JMP`), and it keeps decoding until the 31-byte window has no undefined byte left, because one `DisassembleCommand` stops at the first control transfer and the code behind it (0x136B8's `PUSHAD` prologue and the `CALL 0x26F35` that fills EBX) would then be silently deleted.  Two entries can be needed for one routine: a byte that refuses to decode from a sweep does decode as an entry of its own (0x26DE8, 0x1FE21).  12 entries; the same list also carries the *stack* defects (0x12639, 0x249A6), where a body was cut short in the middle of a push sequence |
+| a body whose *head* the analysis left as data | - | a function's first instruction is not always at its entry: `FUN_00023538`'s body started at `0x23539` and the entry byte (`56` = `PUSH ESI`) was data, so entering the function pushed nothing and its `POP ESI` took the return address - the caller's `ESI` became a data address and four bytes of the guest stack were lost per call.  `FUN_00047150`'s head is `PUSHAD` with `0x47151` inside an instruction the analysis had decoded from before the entry, so its body was one instruction and the `POPAD` lived in another body (-36 bytes per call).  `fillBodyHeads()` gives every such entry the entry list's treatment - clear the window, decode it linearly, stop at the body's own first instruction - and `run()` prepends the result to the body; the analysis' address set is left alone.  14 entries (0x15c38, 0x16d6e, 0x17220, 0x20a87, 0x2124f, 0x23538, 0x44812, 0x458c8, 0x47150, 0x49d12, 0x4c6fe, 0x5135e, 0x53da9, 0x5c06d, 0x639f0 - the program entry's `STI`) |
 | re-emitting | - | `-readOnly` in `emit32.args` keeps every model mutation of the run *transient*.  Without it headless saves the program, the fills accumulate (1 006 -> 1 309 -> 692 in three runs) and the emitted code stops being reproducible from the analysis |
 | calls and jumps | `CALL`/`JMP` to another function | **every** call goes through `call_near()`, because the callee may end in a jump: a jump is a tail transfer, so the body stores the target in `g_tail` and returns, and the frame that can observe `g_tail` resolves the chain (`jump_to()`, one C frame per chain instead of one per transfer).  The program dispatches through tables of 2-byte `JMP` stubs (`0x5BBD9 + 3*i`), 15 600 transfers in a single poll, which nested the host stack until it overflowed |
 | far jumps | - | `JMPF` transfers through a 48-bit pointer whose bytes are part of the instruction - and the program patches them: the SOS timer handler writes the vector it saved into the operand of its own `JMPF 0000:00000000` at `0x28AD9` and chains to it.  So `emitFarJump()` emits `R16(0x102) = MEM16(sel slot)` and `g_tail = seg_base(CS) + MEM32(off slot)` - the same bytes the CPU fetches - instead of the constant Ghidra lifted from the image (that constant turned the chain into a jump to 0, and every tick then leaked twelve bytes of guest stack) |
@@ -455,6 +456,57 @@ Two things the harness had to learn for the 32-bit program:
   only `0x5db74`, the entry of the routine, and the routine writes four different pointers.
 
 
+### The differential oracle for *this* port (`i386.c` as the ground truth)
+
+The 16-bit project settled this question and the answer carries over unchanged: **ground truth is
+the original bytes running on the same machine model**, not DOSBox.  A custom oracle shares
+`g_mem`, the port hooks, the virtual clock and every video/PIT/SB16/OPL model with the generated
+C, so *any* difference between the two is a translation or analysis bug.  A DOSBox comparison
+shares nothing, so every difference is first a *model* difference - the one thing
+`reference/tubular-recomp/docs/status.md` forbids debugging from - and its debugger cannot be
+driven frame by frame anyway (`verify-image.ps1` uses it exactly once, to validate the LE image).
+
+What exists for the 32-bit program: [`i386.c`](recomp32/i386.c) is already a 386 interpreter with
+real segment bases that runs on `g_mem`, the hooks and the models (it runs the SOS driver modules
+and, via `SLIP_RUN_AT`, any single region of the program's own bytes); `tools/oracle/*` is the
+16-bit oracle and its `function-diff.ps1` flow, kept as the template.  What is missing is that the
+interpreter cannot yet run the *whole program* and cannot yet record/replay state.
+
+Four steps, each with a check that closes it:
+
+| step | shape | acceptance |
+|---|---|---|
+| 1. runner | boot the same machine (`dos32_init`, image, ESP `0x7A6A0`, flat CS, `EIP = 0x63978`) and `i386_step` in a loop, calling `host_poll()` on the same rule the emitter uses (a backward branch); an unhandled opcode prints `unsupported opcode 0xNN at 0xADDR` instead of misbehaving | the interpreted run reaches the frame loop, and the unhandled list is *data* |
+| 2. instruction completeness | the families the program actually uses: x87 (17 opcodes, through the existing `fpu_*` helpers), `0F 8x` Jcc rel32, `MOVZX/MOVSX`, `SHRD/SHLD`, `IMUL r,r/m`, `BSR`, `BT/BTS/0F BA`, `SETZ/SETNZ`, `LGS/LFS/LSS`, `PUSH/POP FS/GS` | a full run prints **zero** unsupported opcodes |
+| 3. frame parity | hash RAM + registers + x87 once per frame on both builds (`--mem-hash` is already the translation's side); the first differing line names the first differing frame, `--dump-mem` keeps that frame's evidence | both builds produce the **same function-entry sequence** for a short window *before* any RAM byte is compared, then the same RAM hash |
+| 4. per-function differential | `--state-dir` records the whole machine state at every function entry of an interpreted run; `--state FILE` replays one state in either build; `--diff-state` diffs the result byte for byte - `function-diff.ps1`'s flow, ported | 3 827 functions replayed and compared; a differing function names its first differing byte |
+
+Measured gap for step 2 (static, from the 111 561 instructions of the listing; prefixes such as
+`66`/`65`/`3e`/`f3` are *not* gaps - the interpreter handles those in its prefix loop):
+
+| family | uses | why it matters |
+|---|---|---|
+| `0F 8x` Jcc rel32 | ~1 470 | without it the interpreter cannot take a single conditional branch |
+| `MOVZX`/`MOVSX` `0FB6/B7/BE/BF` | ~2 000 | the front end's whole 16-bit arithmetic goes through them |
+| `SHRD` `0FAC` | 337 | the fixed-point maths |
+| `LGS`/`LFS`/`LSS` | 361 | far pointers |
+| `PUSH/POP FS/GS` | 97 | the program's FS-based structures |
+| `IMUL 0FAF`, `BSR 0FBD`, `BT*`, `SETZ/SETNZ` | 31 | |
+| x87 `D8-DF` | 29 | the integer-square-root helper and the float compares |
+
+Two traps that would make the oracle lie, so both get an explicit test before any RAM comparison:
+
+* **Poll placement.**  A poll is a backward branch in the translation.  If the interpreter calls
+  `host_poll()` somewhere else, the tick stream differs and *every* hash differs for a model
+  reason.  Hence step 3's first acceptance test compares entry sequences, not bytes.
+* **x87 precision.**  The translation uses `fpu_t` (`long double` where available, `double` under
+  MSVC).  The interpreter must call the same helpers with the same type, or the 29 x87
+  instructions differ in the last bits and present as 29 bugs.
+
+The oracle is also the referee for what comes after the front end: 8237 DMA + IRQ5, CRTC/planar
+modes and VESA are *machine models*, and a model that is merely plausible produces a picture that
+"looks right" - state parity is the only thing that says so.
+
 ### What the sound probe actually is (measured, 2026-12)
 
 The note that "every probe believes a device is present because `port_in` answers 0xFF"
@@ -625,27 +677,30 @@ current build; `fb` is `--hash-range a0000:a7d00` (the mode-13h framebuffer thro
 
 | configuration | polls | framebuffer | whole RAM | entries |
 |---|---|---|---|---|
-| SB16 + AdLib, timer live, no input | 18 874 368 | `e0bebe30dd354a06` | `08cc2f6e9adbc928` | 60 377 |
-| ... keys to **SELECT YOUR VEHICLE**, then Enter (cancel): the program shuts down and exits | 41 036 580 | `ca662abe6cef6725` | `92df7b8aded92f06` | 697 387 |
-| ... click a vehicle (**Cobra** profile) | 41 943 040 | `49996c4e4c8390d2` | `9f3095995e7bd9f5` | 597 146 |
-| ... + click View/Accept (320x199 position 270,173) | 41 943 040 | `ffb09a7e2077af39` | `0981b5f2a99d0954` | 4 426 935 |
-| ... + click Accept (position 258,155) | 23 573 058 | `b7900f6808c5bbc4` | - | 510 573 (**stops**: `0x464c5372 + 2` in the allocator) |
-| ... + Enter after the profile instead of the Accept click | 41 943 040 | `b7900f6808c5bbc4` | `5dae81d92f42a06c` | 782 416 |
-| sound disabled (`SoundCard=0`, `SLIP_RES=re\noaudio`), timer live | 4 194 304 | - | `43078ce2721c5212` | 25 031 |
-| SB16 + AdLib, `SLIP_NO_IRQ=1` | 4 194 304 | - | `bc3a5b2109497067` | 21 014 |
+| SB16 + AdLib, timer live, no input | 18 874 368 | `e0bebe30dd354a06` | `adae23061c9ed007` | 60 377 |
+| ... keys to **SELECT YOUR VEHICLE**, then Enter (cancel): the program shuts down and exits | 41 036 580 | `ca662abe6cef6725` | `1e15e115e5018b9f` | 697 387 |
+| ... click a vehicle (**Cobra** profile) | 41 943 040 | `49996c4e4c8390d2` | `c672f444651030d0` | 596 013 |
+| ... + click View (320x199 position 270,173) | 41 943 040 | `ffb09a7e2077af39` | `13e4f74b1a56cd0d` | 4 425 803 |
+| ... + click Accept (position 258,155): the front end's **Choose Track** screen (globe + ten tracks) | 41 943 040 | `e7952a23cff9ebdb` | - | 2 481 490 |
+| ... + click a track (Arizona, 250,33) | 27 328 707 | - | - | 889 591 (**stops** in the timer chain: `0x518a0dc8 + 1`) |
+| sound disabled (`SoundCard=0`, `SLIP_RES=re\noaudio`), timer live | 4 194 304 | - | `576025edfef5af9a` | 25 031 |
+| SB16 + AdLib, `SLIP_NO_IRQ=1` | 4 194 304 | - | `07f86a9f1a7e23d6` | 21 014 |
 
 The input rows come from one script (polls are hex): `SLIP_PRESS=400000:1c:100000,600000:39:100000,
 800000:1c:100000,e00000:1c:100000,1100000:1c:100000` (Enter, Space, Enter, Enter, Enter - credits,
 main menu, race type, SELECT YOUR VEHICLE, then cancel) and the mouse events that follow
 (`SLIP_MOUSE=c90000:1:-100:-67,cb0000:2:0:0,cd0000:4:0:0,1300000:1:-15:62,1310000:2:0:0,
 1320000:4:0:0,...` - move and click One Player at (60,33), then the blue vehicle at (45,95), then
-the button).  A press needs an explicit `hold` (100 000 polls here): the 8-poll default is
-shorter than the guest's own key scan.
+View at (270,173), then Accept at (258,155), then Arizona at (250,33)).  A press needs an explicit
+`hold` (100 000 polls here): the 8-poll default is shorter than the guest's own key scan.
 
 Every row reproduces byte for byte across runs.  The framebuffer hash of the logo
 (`e0bebe30dd354a06`) has not moved across the whole far-jump, short-body, interpreter,
-selector, mouse, `REP` and entry-list work below: the picture is a weak check, but it is a check
-that the video path did not change while the machine model did.
+selector, mouse, `REP` and entry-list work below - nor across the body-head work: the picture is
+a weak check, but it is a check that the video path did not change while the machine model did.
+The **whole-RAM** hashes did move with the body heads, and that is the fix showing: the STI at
+the program entry and the pushes of 13 other prologues are now executed, so registers, flags and
+everything derived from them differ from the runs that skipped them.
 
 Past the dispatch region the guest starts its **frame loop**: it loads the resource, then calls
 `FUN_0002CB82`, the classic vertical-retrace wait
@@ -877,6 +932,8 @@ result is the same linear address the original machine computes, so the state ca
 `INT 33h` reports a driver again (two buttons), the game polls it a few hundred times a run and draws its
 own cursor (`--dump-fb` shows the pointer over the menu), and scripted events reach the program's
 handler: `SLIP_MOUSE=<poll>:<event>:<dx>:<dy>`, event 1 = movement, 2 = left down, 4 = left up.
+The table holds 64 events and 16 presses; a script longer than that used to be cut off silently
+(three event-dropping runs were spent on that), so both now print a `truncated at N` line.
 
 A click on the vehicle screen makes the program leave it, which also flushed out another analysis
 hole - the emitter's own report named it:
@@ -1029,11 +1086,29 @@ addresses as data, and the front end's resource free wrote a heap flag word over
 global at `0x543FC`, which the next screen read as a track index of 2546 and used to index a table
 of 30 palette names (`0xbf930005`).  `0x249A6` in `extra32.txt` closes it.
 
-The open divergence is now one step later: 23 573 058 polls, `memory access out of range:
-0x464c5372 + 2` in the allocator, `esi=008bfc00` with framebuffer data where the block header
-should be (`AZ_WQNOQVSLFI...`), because `0x25D80` (`PUSH ESI; CALL 0x248A5`) was called with
-`SI = 0x4B4E` - the low half of the `0x5B4BE` the drawing routine `0x5B597` restores at `0x5B670`
-before calling it.  So the next question is what `0x5B4D2`/`0x573B7` are supposed to leave in ESI.
+That divergence was closed, and it was not a value in the front end at all: it was **a function
+whose head the analysis had left as data**.  Following the values backwards named it exactly:
+`0x594B3` (the globe loader) was called with a track index of 2546 from `[0x543FC]`, which the
+front-end event loop (the orphan body `0x55A60`) stores from the return value of `0x5AD44`; that
+init had taken the resource-error path (`0x4A86C`), so it returned `0x209F2` instead of an index.
+`SLIP_TRACE_STACK` then named the stack, and the stack named the code: `call 0458c8 ... -6660`,
+`call 05ad44 ... -72`, `call 047150 ... -36`.  The `-36` is a `PUSHAD` plus a return:
+`FUN_00047150`'s body began at `0x47152` because its entry byte (`0x47150 PUSHAD`) and the byte
+behind it (`0x47151 CMP [0x543F4],1`, inside an instruction the analysis decoded from before the
+entry) were not instructions - so entering it pushed nothing and its `POPAD` lived in the next
+body.  `FUN_00023538` had the same shape (`0x23538 PUSH ESI`), and that is what had put
+`0x5B4BE`, its caller's `EDI`, into the resource-handle lookup in the first place.  `EmitC32`
+now decodes each such head the way `extra32.txt` treats an address the program ran
+(`fillBodyHeads`) and prepends it to the body; 14 entries had it, including the program entry's
+own `STI` at `0x639F0`.
+
+With the guest stack whole the Accept click reaches the front end's **Choose Track** screen -
+`GLOBE.MAT`/`CHICAGO.PAL`, the globe and the ten tracks - and stays there drawing: 41 943 040
+polls, 2 481 490 entries, framebuffer `e7952a23cff9ebdb`, no stack drift, no fault, byte-identical
+across runs.  The next divergence is the track click: `Arizona` at (250,33) faults at 27 328 707
+polls inside the timer/music chain that interrupts the mouse handler (the last entry is `0x3194B`,
+and `0x1FED6` is below it on the stack), reading a dword inside the *code* block and dereferencing
+it (`0x518a0dc8 + 1`).
 
 The menu's own mouse handling is solid: clicking "Two Players" on the main menu opens the
 "Split Screen / Serial / Modem / Network" submenu instead of "Practice / Single Race /
@@ -1130,7 +1205,8 @@ that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
 | `NarrowRet` | 16-bit (functions return in `AX`, not `DX:AX`); irrelevant for 32-bit returns |
 | `EmitC` | the 16-bit emitter; kept as the reference.  **Ported**: `EmitC32.java` (see "The 32-bit code emitter") |
 | `mz-image.ps1` | reuse for the two 16-bit installers; the LE exes need an `le-image.ps1` |
-| `oracle/cpu86.c` | an 8086/186 **16-bit** interpreter.  Extend to 386 protected mode (or use a 386 core such as Unicorn with the same memory/port hooks) and add DPMI; the structure (memory accessors, flags, state fixtures, `host_poll`) is the model to follow |
+| `oracle/cpu86.c` | an 8086/186 **16-bit** interpreter.  For this port the ISA side is `tools/recomp32/i386.c` (386, real segment bases, same `g_mem`/hooks/models); what is *reused* from `cpu86.c` is the structure and the fixture flow - see "The differential oracle for *this* port" |
+| `oracle/function-diff.ps1` | the template for the port's per-function differential (record entry states, replay in both builds, diff byte for byte); it needs the `--state-dir`/`--state`/`--diff-state` modes described above |
 | `oracle/function-diff.ps1` | the harness flow is reusable; the CLI and fixture format follow the new machine |
 | `oracle/build-oracle.ps1`, `recomp/build.ps1`, `recomp/gen-c.ps1` | build wiring is reusable |
 | `recomp/make-pack.py`, `recomp/make-icon.py` | packaging helpers; Unity has its own packaging, but `make-icon.py` is useful for the window icon |
@@ -1140,7 +1216,7 @@ that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
 | `../reference/tubular-recomp/src/recomp/machine.c` | **port/adapt** — memory map, PIT/PIC, port I/O, virtual clock, input queue, interrupt delivery |
 | `../reference/tubular-recomp/src/recomp/dos.c`, `bios.c` | **port/adapt** — INT 21h/10h/16h service table; add INT 31h (DPMI) and Watcom runtime behaviour |
 | `../reference/tubular-recomp/src/recomp/state.c` | **port/adapt** — machine-state fixture format and byte diff |
-| `../reference/tubular-recomp/src/oracle/cpu86.c` | **extend** to 386 protected mode (see above) |
+| `../reference/tubular-recomp/src/oracle/cpu86.c` | **read** as the structure to follow for the 386 oracle (fixtures, state diff, `host_poll` placement); the interpreter itself is this port's `i386.c` |
 | `../reference/tubular-recomp/src/recomp/{overlay,shield,lives,cheat,wide,settings,music}.c`, `frontend_win.c` | Tubular-specific enhancements/front end; read for patterns only |
 | `../reference/tubular-recomp/docs/status.md`, `oracle.md` | **read first** — the debugging methodology and the pitfalls that cost days |
 
@@ -1177,6 +1253,12 @@ that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
 8. Keep the old discipline: state parity first (`--mem-hash`, `--dump-mem`,
    watchpoints), screenshots only for orientation.  The harness is in and documented
    above ("The state-parity harness").
+9. **The port's differential oracle**: promote `tools\recomp32\i386.c` to run the whole
+   program on the shared machine, complete its instruction set, and add per-function
+   state record/replay (`function-diff.ps1`'s flow).  This is what turns "the state looks
+   wrong" into "function X's first differing byte is Y" without a DOSBox in the loop - see
+   "The differential oracle for *this* port".  Planned; steps 1-4 and their acceptance
+   tests are in that section.
 
 **Status**: steps 1-5 are done.  `le-image.ps1` builds the image (page area
 located through the fixup records, fixups applied, run-time object bases),

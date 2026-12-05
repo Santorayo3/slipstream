@@ -100,6 +100,8 @@ public class EmitC32 extends GhidraScript {
     Set<Long> functionEntries = new TreeSet<>();
     long functionEntry, functionEnd;
     String currentFunctionName;
+    /* instructions decoded at a function entry whose head the analysis left as data */
+    final Map<Long, List<Instruction>> heads = new LinkedHashMap<>();
 
     /* One emitted function: a Ghidra Function, or a run of instructions that the listing
      * decodes but no function body contains (see orphanBodies()). */
@@ -113,7 +115,7 @@ public class EmitC32 extends GhidraScript {
     // ---- statistics ------------------------------------------------------------
     int opCount, insnCount, fallThroughs, cutShort, cutShortDead, auxMissing, afEmitted, intSites,
         indirectCalls, computedJumps, x87Insns, farCalls, farJumps, relBranchInsns, orphanInsns,
-        filledInsns, clearedBlockers, extraInsns, repStringOps;
+        filledInsns, clearedBlockers, extraInsns, repStringOps, headInsns;
     int[] intVectors = new int[256];
     Map<String, Integer> unsupported = new TreeMap<>();
 
@@ -149,6 +151,7 @@ public class EmitC32 extends GhidraScript {
         // boundaries; bytes the analysis defined (data, existing code) are left alone.
         filledInsns = fillCodeHoles();
         extraInsns = extraEntries();
+        headInsns = fillBodyHeads();
 
         // One C function per entry address: Ghidra can hold two Function objects at the
         // same address (a real function and a thunk recovered later), and emitting both
@@ -171,6 +174,23 @@ public class EmitC32 extends GhidraScript {
             bodies.add(new Body(f.getEntryPoint().getOffset(), f.getName(),
                                 f.getBody().getNumAddresses(), instructionsOf(f.getBody())));
         }
+        /* A body whose entry byte was not an instruction keeps the instructions decoded
+         * at its head (fillBodyHeads): a CALL enters at the entry, so they are part of the
+         * body even though the analysis' address set does not hold them. */
+        for (int k = 0; k < bodies.size(); k++) {
+            Body b = bodies.get(k);
+            List<Instruction> head = heads.get(b.entry);
+            if (head == null || head.isEmpty() || b.insns.isEmpty()) continue;
+            long first = b.insns.get(0).getAddress().getOffset();
+            List<Instruction> merged = new ArrayList<>();
+            for (Instruction i : head)
+                if (i.getMaxAddress().getOffset() < first) merged.add(i);
+            if (merged.isEmpty()) continue;
+            merged.addAll(b.insns);
+            bodies.set(k, new Body(b.entry, b.name, b.bytes, merged));
+        }
+        for (List<Instruction> h : heads.values())
+            for (Instruction i : h) covered.add(i.getAddress());
         bodies.addAll(orphanBodies(covered));
 
         // ---- one emitted body per contiguous run ------------------------------
@@ -368,6 +388,7 @@ public class EmitC32 extends GhidraScript {
         r.append(String.format("hole fill        : %d instruction(s) decoded in undefined bytes%n", filledInsns));
         r.append(String.format("blocked decode   : %d unreached instruction(s) dropped to recover a boundary%n", clearedBlockers));
         r.append(String.format("extra entries    : %d address(es) from tools/ghidra/extra32.txt decoded%n", extraInsns));
+        r.append(String.format("body heads       : %d function entr(ies) decoded where the analysis had no instruction%n", headInsns));
         r.append(String.format("far calls        : %d%n", farCalls));
         r.append(String.format("far jumps        : %d%n", farJumps));
         r.append(String.format("rep string ops   : %d (charged as one instruction, no poll per element)%n", repStringOps));
@@ -498,30 +519,7 @@ public class EmitC32 extends GhidraScript {
              * bytes. */
             Address end = t.add(31);
             listing.clearCodeUnits(t, end, false);
-            Address cur = t;
-            for (int rounds = 0; rounds < 64; rounds++) {
-                boolean ok = new DisassembleCommand(cur, new AddressSet(t, tb.getEnd()), false)
-                                 .applyTo(currentProgram, monitor);
-                Address hole = null;
-                for (Address p = t; p.compareTo(end) < 0; p = p.add(1)) {
-                    if (listing.isUndefined(p, p)) { hole = p; break; }
-                }
-                if (hole == null) break;
-                if (hole.equals(cur) && !ok) {
-                    /* The byte is undefined and still will not decode: a stale unit
-                     * contains it.  Drop that unit and ask again (bounded), the way the
-                     * hole filler does; if nothing contains it, the byte is really data and
-                     * the window is done. */
-                    CodeUnit cont = listing.getCodeUnitContaining(hole);
-                    if (cont != null) {
-                        listing.clearCodeUnits(cont.getMinAddress(), cont.getMaxAddress(), false);
-                        clearedBlockers++;
-                        continue;
-                    }
-                    break;
-                }
-                cur = hole;
-            }
+            decodeWindow(t, end, tb);
             if (listing.getInstructionAt(t) != null) {
                 n++;
                 filledInsns++;
@@ -609,6 +607,97 @@ public class EmitC32 extends GhidraScript {
 
     // =========================================================================
     // function body
+    /* A function's first instruction is not always at its entry.  The byte at 0x23538 is
+     * `PUSH ESI`, the analysis had it as data while the body began at 0x23539, so the
+     * emitted body never pushed: every call to FUN_00023538 came back with the return
+     * address in ESI and four extra bytes off the guest stack.  Measured: the drawing
+     * routine 0x5B597 calls it 0x22B40 -> 0x23538, and the stack slot that call returned
+     * with held 0x5B4BE (the caller's EDI) instead of the saved ESI, so 0x25D80 received a
+     * *data address* as a resource handle and the allocator walked a block header built
+     * from it (0x464C5372 in EAX at 0x25A23).  A call enters at the entry, so the entry
+     * byte is code: clear whatever code unit straddles it, decode from it, and keep going
+     * while the next byte is still undefined - 0x47150's head is `PUSHAD`, and the byte
+     * behind it (0x47151, `CMP [0x543F4],1`) needs its own decode too, otherwise the body
+     * is one instruction and its POPAD (32 bytes of PUSHAD) is never reached.  The decoded
+     * instructions are prepended to the body in run(); the analysis' address set is left
+     * alone.  A body that starts after an instruction which *does* exist needs nothing -
+     * find_insn() enters that instruction and the body continues through it (0x15C38). */
+    int fillBodyHeads() {
+        int n = 0;
+        var listing = currentProgram.getListing();
+        for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+            Address e = f.getEntryPoint();
+            MemoryBlock b = currentProgram.getMemory().getBlock(e);
+            if (b == null || !b.isExecute() || !b.isInitialized()) continue;
+            if (listing.getInstructionAt(e) != null) continue;
+            CodeUnit cu = listing.getCodeUnitContaining(e);
+            if (cu != null) {
+                listing.clearCodeUnits(cu.getMinAddress(), cu.getMaxAddress(), false);
+                clearedBlockers++;
+            }
+            long stopAt;
+            {
+                List<Instruction> bodyInsns = instructionsOf(f.getBody());
+                stopAt = bodyInsns.isEmpty() ? e.getOffset() + 64
+                                             : bodyInsns.get(0).getAddress().getOffset();
+            }
+            List<Instruction> head = new ArrayList<>();
+            Address cur = e;
+            for (int rounds = 0; rounds < 32 && cur.getOffset() < stopAt; rounds++) {
+                /* the same treatment extraEntries gives an address the program ran: clear
+                 * the window and decode it, so a unit that straddles the entry (0x47151 is
+                 * inside the instruction the analysis decoded from before the entry) goes
+                 * and the boundary is the program's */
+                listing.clearCodeUnits(cur, cur.add(31), false);
+                decodeWindow(cur, cur.add(31), b);
+                Instruction i = listing.getInstructionAt(cur);
+                if (i == null) break;                 /* a data byte: no instruction here */
+                head.add(i);
+                cur = i.getMaxAddress().add(1);
+            }
+            if (head.isEmpty()) {
+                println(String.format("body head: 0x%x did not decode", e.getOffset()));
+                continue;
+            }
+            heads.put(e.getOffset(), head);
+            n++;
+            filledInsns += head.size();
+            println(String.format("body head: 0x%x decoded %d instruction(s), first %s",
+                                  e.getOffset(), head.size(), head.get(0)));
+        }
+        return n;
+    }
+
+    /* Linear-decode the bytes of [t, end) until none of them is undefined.  One
+     * DisassembleCommand stops *at* a control transfer, so a window that starts at a
+     * function head needs several: decoding from 0x136A7 restored the 12-byte thunk and
+     * left the function it calls (0x136B8 `PUSHAD`) without instructions.  A byte that is
+     * undefined and still refuses to decode is inside a stale unit - drop that unit and
+     * ask again (bounded); if nothing contains it, the byte is really data. */
+    void decodeWindow(Address t, Address end, MemoryBlock tb) {
+        var listing = currentProgram.getListing();
+        Address cur = t;
+        for (int rounds = 0; rounds < 64; rounds++) {
+            boolean ok = new DisassembleCommand(cur, new AddressSet(t, tb.getEnd()), false)
+                             .applyTo(currentProgram, monitor);
+            Address hole = null;
+            for (Address p = t; p.compareTo(end) < 0; p = p.add(1)) {
+                if (listing.isUndefined(p, p)) { hole = p; break; }
+            }
+            if (hole == null) break;
+            if (hole.equals(cur) && !ok) {
+                CodeUnit cont = listing.getCodeUnitContaining(hole);
+                if (cont != null) {
+                    listing.clearCodeUnits(cont.getMinAddress(), cont.getMaxAddress(), false);
+                    clearedBlockers++;
+                    continue;
+                }
+                break;
+            }
+            cur = hole;
+        }
+    }
+
     /* Instructions that the listing decodes but no function body contains.  They are not
      * decoration: the guest reaches some of them through *computed* calls, which no static
      * sweep can see - the switch of FUN_0005BB6E is a table of 3-byte JMP entries at

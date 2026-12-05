@@ -166,13 +166,36 @@ then wrote a heap flag word over its own race/track global at `0x543FC` - which 
 read as a track index of 2546 and used to index a table of 30 palette names.  With `0x249A6` in
 `extra32.txt` that whole chain is gone.
 
-Where the accept click stands now: 23 573 058 polls, `memory access out of range: 0x464c5372 + 2`
+The accept click then failed at 23 573 058 polls, `memory access out of range: 0x464c5372 + 2`
 inside the allocator, with `esi=008bfc00` and the block header there holding framebuffer data
-(`AZ_WQNOQVSLFI...`) instead of a header.  The lookup was called with `SI = 0x4B4E` - the low half
-of the `0x5B4BE` the front end had in ESI, which is a *data* address - from `0x25D80`
-(`PUSH ESI; CALL 0x248A5`), and `0x5B4BE` is what the drawing routine `0x5B597` restores from the
-stack at `0x5B670` before calling it.  So the next question is what `0x5B4D2`/`0x573B7` are
-supposed to leave in ESI on the way in.
+instead of a header, and **that** divergence is closed too: it was not a value in the front end
+but a function whose first instruction the analysis had left as data.  Following the values
+backwards named it exactly - `0x594B3` (the globe loader) was called with a track index of 2546
+from `[0x543FC]`, which the front-end event loop had stored from the return value of `0x5AD44`,
+whose *init* had taken the resource-error path (`0x4A86C`); `SLIP_TRACE_STACK` then named the
+innermost leaks: `call 0458c8 ... -6660`, `call 05ad44 ... -72` and `call 047150 ... -36`.  The
+`-36` is one `PUSHAD` plus a return: `FUN_00047150`'s body began at `0x47152` because its entry
+byte (`0x47150 PUSHAD`) and the byte behind it (`0x47151 CMP [0x543F4],1`) were not instructions,
+so entering it pushed nothing and the *POPAD* was in another body; and `FUN_00023538`'s
+`PUSH ESI` was missing for the same reason - which is what put `0x5B4BE`, its caller's `EDI`,
+into the resource-handle lookup in the first place.  14 function entries had this shape; the
+emitter now decodes each head the way the entry list does (`fillBodyHeads`) and prepends it to
+the body.  With the guest stack whole, the Accept click reaches the front end's **Choose Track**
+screen - `GLOBE.MAT` and `CHICAGO.PAL`, the globe and the ten tracks (Arizona, Chicago, Amazon,
+London, Norway, Egypt, France, Hawaii, Tokyo, New York) - and stays there drawing: 41 943 040
+polls, 2 481 490 function entries, framebuffer `e7952a23cff9ebdb`, **no stack drift and no fault**,
+byte-identical across runs.  Clicking a track is the next divergence and it is named too: the
+selection faults at 27 328 707 polls in the timer/music chain that interrupts the mouse handler
+(the last entry is `0x3194B`), reading a dword inside the code block and then dereferencing it.
+
+The work now goes into the tooling rather than into the next screen, because the remaining
+divergences are of a kind that only a state diff against the original can settle cheaply: the
+port gets its own **differential oracle** - `tools/recomp32/i386.c` promoted from "runs the sound
+modules and one region" to "runs the whole program on the same machine", with per-function state
+record/replay and a port of `function-diff.ps1`, so a diff is a translation bug by construction
+and never a DOSBox model difference.  The four steps, their acceptance tests, the measured opcode
+gap and the two traps that would make the oracle lie (poll placement, x87 precision) are in
+[tools/README.md](tools/README.md#the-differential-oracle-for-this-port-i386c-as-the-ground-truth).
 
 [tools/README.md](tools/README.md) has the verified facts about the executables
 (DOS/4GW LE, Watcom C/C++32, x87, DPMI, VESA), the reuse matrix for every copied piece,
