@@ -27,10 +27,16 @@ static unsigned long long pit_epoch;        /* the poll count when the divisor w
 static uint32_t pit_latch;
 static int      pit_latch_phase;            /* 0 = not latched, 1 = low byte read */
 static unsigned long long pit_now;
+static unsigned long long pit_wraps;        /* how many times the counter has reloaded */
 
-void pit_tick(unsigned long long polls)
+int pit_tick(unsigned long long polls)
 {
     pit_now = polls;
+    /* a channel-0 wrap is IRQ0: mode 2/3 reload the counter at zero, so every whole
+     * divisor of elapsed ticks is one interrupt */
+    unsigned long long n = (polls - pit_epoch) / pit_divisor;
+    if (n != pit_wraps) { pit_wraps = n; return 1; }
+    return 0;
 }
 
 static uint32_t pit_live_count(void)
@@ -61,6 +67,7 @@ void pit_out(uint16_t port, uint8_t value)
                 uint32_t d = (uint32_t)pit_low | ((uint32_t)pit_high << 8);
                 pit_divisor = d ? d : 0x10000u;
                 pit_epoch = pit_now;        /* the counter restarts at the divisor */
+                pit_wraps = 0;
             }
             break;
         case 0x43:

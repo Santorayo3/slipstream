@@ -20,6 +20,7 @@
 #include "opl.h"
 #include "vga.h"
 #include "pit.h"
+#include "intr.h"
 #include "sb16.h"
 #include "slipstrm_recomp.h"
 
@@ -44,6 +45,8 @@ static unsigned long long g_io_in, g_io_out;
 /* Which ports the guest actually touches: the machine work is driven by this table, and a
  * port that is polled but never modelled shows up here before it shows up as a hang. */
 static unsigned g_port_hits[0x10000];
+static int      g_in_isr;                       /* inside a delivered interrupt handler */
+static int g_no_irq;                       /* SLIP_NO_IRQ=1: deliver nothing (for A/B) */
 static uint32_t g_pc_hint;
 
 /* ---- state parity harness ------------------------------------------------------ */
@@ -183,8 +186,9 @@ static void trace_print(void);
 
 static void guest_bad_mem(uint32_t a, unsigned n)
 {
-    fprintf(stderr, "guest: memory access out of range: 0x%08x + %u (ram is 0x%x)\n",
-            a, n, GUEST_RAM_SIZE);
+    fprintf(stderr, "guest: memory access out of range: 0x%08x + %u (ram is 0x%x)"
+            " polls=%llu entries=%llu in_isr=%d esp=%08x\n",
+            a, n, GUEST_RAM_SIZE, g_polls, g_entries, g_in_isr, R32(0x010));
     fprintf(stderr, "guest: eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x ebp=%08x\n",
             R32(0x000), R32(0x00c), R32(0x004), R32(0x008), R32(0x018), R32(0x01c), R32(0x014));
     trace_print();
@@ -247,6 +251,7 @@ uint8_t port_in(uint16_t port)
     else if (sb16_has_port(port)) v = sb16_in(port);
     else if (vga_has_port(port)) v = vga_in(port);  /* 0x3DA retrace, 0x3C7..0x3C9 DAC */
     else if (pit_has_port(port)) v = pit_in(port);  /* 0x40: the delay counter */
+    else if (intr_has_port(port)) v = intr_in(port); /* 0x20/0x21, 0xA0/0xA1: the PICs */
     else if (port == 0x201) v = 0xf0;               /* gameport: axes timed out, no buttons */
     port_trace_hit(0, port, v);
     return v;
@@ -260,10 +265,74 @@ void port_out(uint16_t port, uint8_t value)
     else if (sb16_has_port(port)) sb16_out(port, value);
     else if (vga_has_port(port)) vga_out(port, value);
     else if (pit_has_port(port)) pit_out(port, value);
+    else if (intr_has_port(port)) intr_out(port, value);
     port_trace_hit(1, port, value);
 }
 
 /* ---- interrupts -------------------------------------------------------------- */
+/* Deliver a hardware interrupt to the handler the guest installed for it.
+ *
+ * The translation has no single EIP to hand back: a body is a C function and the address
+ * being executed lives in the C call stack.  So delivery pushes the guest's frame the way
+ * the CPU would (EFLAGS, CS, EIP - the last entered body address stands in for EIP) and
+ * *calls* the handler; the handler's IRET returns through the C call, and the interrupted
+ * body continues where it was.  The pushed EIP is therefore visible to a handler that
+ * inspects its caller but never used to resume - which is why it is the body address and
+ * not the exact instruction. */
+static uint32_t guest_flags(void)
+{
+    return 0x2u
+         | (R8(0x200) ? 0x0001u : 0)     /* CF */
+         | (R8(0x202) ? 0x0004u : 0)     /* PF */
+         | (R8(0x204) ? 0x0010u : 0)     /* AF */
+         | (R8(0x206) ? 0x0040u : 0)     /* ZF */
+         | (R8(0x207) ? 0x0080u : 0)     /* SF */
+         | (g_iflag   ? 0x0200u : 0)     /* IF */
+         | (R8(0x20a) ? 0x0400u : 0)     /* DF */
+         | (R8(0x20b) ? 0x0800u : 0);    /* OF */
+}
+
+/* The IRETD at the end of a handler pops EFLAGS into the flag *register*; the translated
+ * code keeps its condition codes in R8(0x200..0x20b), which the handler's own instructions
+ * will have overwritten - so the interrupted flags come back from the frame we pushed. */
+static void set_guest_flags(uint32_t f)
+{
+    R8(0x200) = (f & 0x0001u) ? 1 : 0;
+    R8(0x202) = (f & 0x0004u) ? 1 : 0;
+    R8(0x204) = (f & 0x0010u) ? 1 : 0;
+    R8(0x206) = (f & 0x0040u) ? 1 : 0;
+    R8(0x207) = (f & 0x0080u) ? 1 : 0;
+    R8(0x20a) = (f & 0x0400u) ? 1 : 0;
+    R8(0x20b) = (f & 0x0800u) ? 1 : 0;
+    g_iflag   = (f & 0x0200u) ? 1 : 0;
+}
+
+static void deliver_vector(uint8_t vec, int irq)
+{
+    uint32_t handler = dos32_vector(vec);
+    if (!handler) return;
+    /* a 32-bit interrupt gate pushes EFLAGS, CS and EIP as *dwords* - IRETD pops twelve
+     * bytes, so the CS slot must be a full dword or every interrupt leaks two bytes of the
+     * guest's stack (and the handler reads a CS of "0x0202" out of EFLAGS) */
+    R32(0x010) -= 4; MEMW32(R32(0x010), guest_flags());
+    R32(0x010) -= 4; MEMW32(R32(0x010), R16(0x102));
+    R32(0x010) -= 4; MEMW32(R32(0x010), g_pc_hint);
+    uint32_t saved_flags = guest_flags();
+    g_iflag = 0;                                    /* an interrupt gate clears IF */
+    g_in_isr++;
+    if (irq >= 0) intr_note_delivery(irq, handler);
+    call_near(handler);
+    g_in_isr--;
+    set_guest_flags(saved_flags);                   /* the IRETD's restore */
+    if (irq >= 0 && intr_in_service(irq)) {
+        static int logged[16];
+        if (!logged[irq & 15])
+            fprintf(stderr, "intr: IRQ%d handler returned without an EOI\n", irq);
+        logged[irq & 15] = 1;
+        intr_eoi(irq);
+    }
+}
+
 /* An interrupt is a modelled service: the emitted code calls dos_int(vector) with the
  * argument registers already loaded.  SLIP_TRACE_INT=1 prints every call with the
  * registers DOS/DPMI services actually read; a vector that is not modelled is reported
@@ -396,7 +465,21 @@ void host_poll(void)
     g_polls++;
     opl_tick((uint32_t)g_polls);
     vga_tick(g_polls);
-    pit_tick(g_polls);
+    int ticked = pit_tick(g_polls);
+
+    /* The timer is delivered as DOS/4GW delivers it, not through the PIC: the extender
+     * keeps the 8259 masked (the guest never unmasks IRQ0 - the SOS driver reads 0xFF from
+     * 0x21 and leaves it), hooks the real-mode tick itself and reflects it to the
+     * protected-mode vector 08h the client installed.  That is exactly the state this run
+     * shows: vector 08h -> 0x289d7, IMR 0xFF.
+     *
+     * Everything else still comes through the PIC, and only where the guest is not inside a
+     * handler and has interrupts enabled.  host_poll() runs at the loop heads the emitter
+     * identified, which is where the original spends its time. */
+    if (g_iflag && !g_in_isr && !g_no_irq) {
+        if (ticked) deliver_vector(0x08, -1);
+        else { int irq = intr_ack(); if (irq >= 0) deliver_vector((uint8_t)(0x08 + irq), irq); }
+    }
     /* DOS termination never returns: the emitted code keeps running after the INT, which
      * on real DOS cannot happen.  Stop at the next poll so the run ends where the program
      * ends instead of executing whatever follows the INT. */
@@ -549,8 +632,6 @@ static void report(void)
         if (g_int_calls[v])
             fprintf(stderr, "     INT %02xh: %llu\n", v, g_int_calls[v]);
     if (g_port_report) {
-        /* the twelve busiest ports, so the next machine model is chosen from the guest's
-         * own traffic instead of from a guess */
         unsigned best[12] = { 0 }, port[12] = { 0 }, lowest;
         for (unsigned p = 0; p < 0x10000; p++) {
             unsigned c = g_port_hits[p];
@@ -562,6 +643,8 @@ static void report(void)
         for (unsigned k = 0; k < 12; k++)
             if (best[k])
                 fprintf(stderr, "     port %03xh: %u access(es)\n", port[k], best[k]);
+        intr_report();
+        fprintf(stderr, "     pit divisor %u\n", pit_divisor_value());
     }
     if (g_dump_fb) vga_dump_framebuffer(g_dump_fb);
     if (g_hash_on) hash_report("exit");
@@ -631,7 +714,9 @@ int main(int argc, char **argv)
     { const char *r = getenv("SLIP_RES"); if (r && *r) dos32_set_root(r); }
     { const char *t = getenv("SLIP_TRACE_PORT"); g_port_trace = t ? atol(t) : 0; }
     g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
+    g_no_irq = getenv("SLIP_NO_IRQ") != 0;   /* A/B: the same build without interrupts */
     sb16_init();
+    intr_init();
     watch_init();
     dos32_init();
 

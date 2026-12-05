@@ -308,6 +308,9 @@ int dos32_exited(void) { return g_exited; }
 
 uint32_t dos32_seg_base(uint16_t selector) { return seg_base(selector); }
 
+uint32_t dos32_vector(uint8_t n) { return g_ivt[n]; }
+void     dos32_set_vector(uint8_t n, uint32_t off) { g_ivt[n] = off; }
+
 /* ---- INT 21h ------------------------------------------------------------------- */
 static int int21(void)
 {
@@ -614,6 +617,15 @@ static int int31(void)
             return 1;
         case 0x0201:                        /* set real-mode vector */
             g_ivt[BX() & 0xff] = ((uint32_t)CX() << 4) + DX();
+            set_cf(0);
+            return 1;
+        case 0x0204:                        /* get protected-mode vector: BL = number */
+            CX() = 0;                        /* every selector the loader built is base 0 */
+            R32(0x008) = g_ivt[BX() & 0xff];
+            set_cf(0);
+            return 1;
+        case 0x0205:                        /* set protected-mode vector: BL, CX:EDX */
+            g_ivt[BX() & 0xff] = dos32_seg_base(CX()) + R32(0x008);
             set_cf(0);
             return 1;
         case 0x0300: {                      /* simulate real-mode interrupt: BL = number */

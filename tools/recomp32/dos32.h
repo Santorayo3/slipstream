@@ -36,4 +36,10 @@ void dos32_set_root(const char *dir);
  * selector was given through INT 31h (0 for the program's own flat selectors). */
 uint32_t dos32_seg_base(uint16_t selector);
 
+/* The interrupt vector table the program builds through INT 21h 25h/35h and INT 31h
+ * 0204h/0205h.  A vector is a linear address (every selector the loader built has base
+ * 0), which is exactly what the delivery path in runtime32.c needs. */
+uint32_t dos32_vector(uint8_t n);
+void     dos32_set_vector(uint8_t n, uint32_t off);
+
 #endif /* SLIPSTREAM_DOS32_H */

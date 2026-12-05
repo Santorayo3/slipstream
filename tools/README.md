@@ -178,6 +178,7 @@ ground truth, an interpretation of it is not.
 | `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model (the handshake the sound driver performs) |
 | `recomp32/vga.c` | the VGA: the status register at 0x3DA (vertical retrace) on a poll-driven raster, the mode state (INT 10h 00h/0Fh/13h), the DAC at 0x3C7..0x3C9, and the mode 13h framebuffer - the guest's own bytes in guest RAM, dumpable through the DAC it programmed |
 | `recomp32/pit.c` | the 8253's channel 0 (0x40/0x43), the counter the guest's delay loops latch and read - ported from the 16-bit project's timer, on the poll clock |
+| `recomp32/intr.c` | the 8259A pair (mask/request/in-service, EOI, 0x20/0x21/0xA0/0xA1) and the vector table the guest installs, so the timer tick reaches its handler |
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` into `build32\slipstrm32.exe` (MSVC x86) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
@@ -571,6 +572,46 @@ with their low/high byte phases, the latch command a read-the-counter sequence i
 live count.  With it the delay loops terminate by counting polls instead of spinning on open
 bus, and the 0x201 reads the guest used to do 131 070 times collapse to 14.
 
+### Interrupt delivery (new, and where it stands)
+
+The program installs its own handlers - `INT 21h 2508h` puts `0x289d7` on vector 08h (the
+music tick), `INT 31h 0205h` puts `0x000533` on vector 15h, and `INT 21h 25xx` fills 07h, 0Fh,
+23h, 24h, 2Fh - and then waits for the timer.  `tools/recomp32/intr.c` has the 8259A pair
+(mask/request/in-service registers, EOI, the 0x20/0x21/0xA0/0xA1 ports) and `dos32.c` now
+stores the vectors (DPMI 0204h/0205h and the DOS 25h/35h calls share one table).
+
+**The tick does not come through the PIC** - and the run says why: the SOS driver reads 0x21
+(0xFF), sets both masks to 0xFF and never unmasks, so IRQ0 stays masked for the whole run while
+vector 08h is installed.  That is DOS/4GW's arrangement: the extender keeps the 8259 masked,
+hooks the real-mode tick itself and reflects it to the protected-mode vector the client set.
+So the model delivers vector 08h from the PIT wrap, independent of the IMR, and everything else
+through the PIC - which is also what the 16-bit project's `machine.c` does (it calls the
+handler at the real-mode IVT entry and never touches the mask).
+
+Delivery itself is a *call into the translated program*: the translation has no single EIP, so
+delivery pushes the guest's frame (EFLAGS, CS, EIP as **three dwords** - a 16-bit CS slot made
+every IRETD leak two bytes of the guest stack, which showed up as `00000202` on the stack and a
+wild pointer 1.5 M polls later), calls the handler, and restores the interrupted flags from the
+frame afterwards, because the handler's own instructions have overwritten the condition codes.
+
+With it the handler runs - 2 665 music ticks, `intr: vector 08h -> 0x000289d7`, the driver's
+`BTS [0x28ae4],0` / `OUT 0x20` / `IRETD` path executing, its private stack at 0x29ae8 saved and
+restored - and the guest does 154 558 function entries in 3.18 M polls instead of 19 089 in 5 M.
+Then it diverges: `memory access out of range: 0x01000014` inside the 64-bit division and
+integer-square-root helpers (`0x33507`/`0x33757`/`0x337bf`/`0x33668`, EDI=0xFFFFDC, EBP
+garbage), **outside** the handler (`in_isr=0`).  The suspects, in order:
+
+* the tick's rate - our poll clock is also the PIT's counter, and the guest reprograms channel 0
+  (32 767 writes to 0x43, 65 536 reads of 0x40 in a run) for its own delays, so a delay that
+  reprograms the divisor also moves the tick;
+* those helpers are not reentrant (they keep state at 0x33634..0x33640) and the tick can land
+  inside them, as it can on the real machine - only the original also has the music callback
+  running from the handler, so whether the callback divides is the question to answer.
+
+Both are state questions, and the next evidence is the *first* difference between this run and
+the same build with `SLIP_NO_IRQ=1` (a tick counter and the handler's own counters), plus
+DOSBox-X for the rate.
+
 ### What is deliberately not modelled yet
 
 * **Sound hardware.**  `tools/recomp32/sb16.c` answers the DSP's status/command ports, its
@@ -592,11 +633,12 @@ bus, and the 0x201 reads the guest used to do 131 070 times collapse to 14.
   modes a VESA driver would set up.
 * **PIT and interrupts.**  `tools/recomp32/pit.c` is the 8253 channel 0 counter with the poll
   clock as its time base (gate inputs, BCD counting and channels 1/2 are not modelled), and
-  the counter does not raise IRQ0: no timer, keyboard or DMA interrupt is delivered yet
-  (`host_poll` only counts), so a driver's ISR never fires and the modules' `IRET` paths are
-  implemented but unreachable.  `INT 31h 0204h/0205h` (get/set the protected-mode vector - the
-  program installing its own handlers) are reported as unmodelled, and the gameport answers as
-  "no joystick" (0xF0) rather than being read.
+  `tools/recomp32/intr.c` is the 8259A pair and the vector table.  The timer is delivered as
+  DOS/4GW delivers it (directly to vector 08h, the PIC stays masked as the extender leaves it);
+  IRQ5 for the SB16's DMA completion is *not* there yet, and the guest's own `INT 21h 25h`
+  handling of a real-mode vector does not chain into the real-mode handler.  A pending request
+  is dropped if the guest is inside a handler or has IF clear, where the real machine would hold
+  it until the next STI.
 * `dos_int` reports the vector and its registers and returns: `INT 21h` (0x3000, 0x4400,
   file I/O, ...), `INT 31h` (DPMI 0500h/0501h/0502h, 0100h, 0300h) and `INT 16h/33h/4Bh/67h`
   need real service models before the guest gets any further.  Handles 0/1/2 are the
