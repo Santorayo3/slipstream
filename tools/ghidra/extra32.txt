@@ -1,0 +1,17 @@
+# Addresses the running program proved to be code and the analysis left without an
+# instruction: one hex address per line, read by EmitC32.java.  Each one clears whatever
+# the analysis put there and decodes from that address, so the translation is total over
+# the code the program actually runs.  A gap shows itself as
+#     guest: call to 0xXXXXXXXX, which is not inside any translated function
+# and the address printed there is what goes on a line here.
+
+# 0x24779: entry of the routine after the "ResAddType - insufficient space ... type"
+# string, which sits *inside* the code object.  The analysis decoded the tail of that
+# string as instructions (0x24761..0x2477E), so the real entry - `PUSHAD`, one byte past
+# the string's terminator - had no instruction of its own; the input path calls it
+# directly from 0x25CB8 and the poll stopped there.
+24779
+
+# 0x1EB68: reached by a direct call once a vehicle is clicked on the SELECT YOUR VEHICLE
+# screen; 0x1EB68 is CMP dword [0x1EB3C],0, real code the analysis left as data.
+1eb68

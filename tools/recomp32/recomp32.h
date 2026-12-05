@@ -97,6 +97,17 @@ void    dos_int(uint8_t vector);
 /* CALL FAR through a 48-bit pointer - DOS/4GW's real-mode callback path. */
 void    call_far(uint32_t pointer_address);
 
+/* ---- the addresses the machine owns ------------------------------------------ */
+/* A few code addresses belong to the machine, not to the program: the default
+ * timer handler a protected-mode client chains to is the BIOS tick (F000:FEA5),
+ * reached through whatever vector was installed before its own.  The guest saves
+ * that vector with INT 31h 0204h and patches a far jump with it, so the chain
+ * arrives here as a jump to a linear address no translated body occupies; running
+ * it is the machine's job (the BIOS tick counter, INT 1Ch, the EOI the chaining
+ * handler delegated - and the IRET that gives the interrupt frame back). */
+#define MACHINE_BIOS_TICK 0x000FFEA5u
+int  guest_machine_handler(uint32_t offset);   /* 1 when it owned the address */
+
 /* ---- control transfer -------------------------------------------------------- */
 void call_near(uint32_t offset);   /* call a translated function / re-enter a body */
 void bad_call(uint32_t offset);

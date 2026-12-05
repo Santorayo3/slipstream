@@ -46,6 +46,7 @@ import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.listing.CodeUnit;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Instruction;
+import ghidra.program.model.mem.MemoryAccessException;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.pcode.PcodeOp;
 import ghidra.program.model.pcode.Varnode;
@@ -111,7 +112,8 @@ public class EmitC32 extends GhidraScript {
 
     // ---- statistics ------------------------------------------------------------
     int opCount, insnCount, fallThroughs, cutShort, cutShortDead, auxMissing, afEmitted, intSites,
-        indirectCalls, computedJumps, x87Insns, farCalls, relBranchInsns, orphanInsns, filledInsns;
+        indirectCalls, computedJumps, x87Insns, farCalls, farJumps, relBranchInsns, orphanInsns,
+        filledInsns, clearedBlockers, extraInsns;
     int[] intVectors = new int[256];
     Map<String, Integer> unsupported = new TreeMap<>();
 
@@ -146,6 +148,7 @@ public class EmitC32 extends GhidraScript {
         // executable, so a linear sweep over their undefined bytes recovers the
         // boundaries; bytes the analysis defined (data, existing code) are left alone.
         filledInsns = fillCodeHoles();
+        extraInsns = extraEntries();
 
         // One C function per entry address: Ghidra can hold two Function objects at the
         // same address (a real function and a thunk recovered later), and emitting both
@@ -251,7 +254,9 @@ public class EmitC32 extends GhidraScript {
         dispatch.append("}\n\n");
         dispatch.append("/* One invocation of a translated body, at its entry or at a re-entry offset. */\n");
         dispatch.append("static void enter(uint32_t off)\n{\n");
-        dispatch.append("  const struct fn_entry *f = find_entry(off);\n");
+        dispatch.append("  const struct fn_entry *f;\n");
+        dispatch.append("  if (guest_machine_handler(off)) return;\n");
+        dispatch.append("  f = find_entry(off);\n");
         dispatch.append("  if (!f) f = find_insn(off);\n");
         dispatch.append("  if (!f) { bad_call(off); return; }\n");
         dispatch.append("  g_entry = (off != f->start) ? off : 0;\n");
@@ -359,7 +364,10 @@ public class EmitC32 extends GhidraScript {
         r.append(String.format("enterable insns  : %d besides the %d entries%n", insnFn.size(), bodies.size()));
         r.append(String.format("orphan code      : %d instruction(s) in no function body%n", orphanInsns));
         r.append(String.format("hole fill        : %d instruction(s) decoded in undefined bytes%n", filledInsns));
+        r.append(String.format("blocked decode   : %d unreached instruction(s) dropped to recover a boundary%n", clearedBlockers));
+        r.append(String.format("extra entries    : %d address(es) from tools/ghidra/extra32.txt decoded%n", extraInsns));
         r.append(String.format("far calls        : %d%n", farCalls));
+        r.append(String.format("far jumps        : %d%n", farJumps));
         r.append(String.format("x87 instructions : %d%n", x87Insns));
         if (!unsupported.isEmpty()) {
             r.append("unsupported ops  :\n");
@@ -439,12 +447,70 @@ public class EmitC32 extends GhidraScript {
     }
 
     // =========================================================================
-    // hole fill
+    // extra entries
+    /* Addresses the running program proved to be code and the analysis left without an
+     * instruction, one hex address per line in tools/ghidra/extra32.txt.  A gap shows itself
+     * as `guest: call to 0xXXXXXXXX, which is not inside any translated function`: the
+     * analysis decodes a message string that sits inside the code object as instructions,
+     * so the function entry right behind the string's terminator never got one (0x24779 is
+     * `PUSHAD` three bytes after "ResAddType - insufficient space ... type" ends).  Adding
+     * the address here clears whatever the analysis put there and decodes from it; the
+     * translation is then total over the code the program actually runs. */
+    int extraEntries() {
+        int n = 0;
+        java.io.File f = new java.io.File("tools/ghidra/extra32.txt");
+        if (!f.isFile()) return 0;
+        var listing = currentProgram.getListing();
+        java.util.List<String> lines;
+        try {
+            lines = java.nio.file.Files.readAllLines(f.toPath());
+        } catch (java.io.IOException e) {
+            println("extra32: cannot read " + f + ": " + e);
+            return 0;
+        }
+        for (String line : lines) {
+            line = line.replaceAll("#.*", "").trim();
+            if (line.isEmpty()) continue;
+            long a;
+            try { a = Long.parseLong(line.replaceFirst("^0[xX]", ""), 16); }
+            catch (NumberFormatException e) { println("extra32: bad address " + line); continue; }
+            Address t = toAddr(a);
+            MemoryBlock tb = currentProgram.getMemory().getBlock(t);
+            if (tb == null || !tb.isExecute() || !tb.isInitialized()) {
+                println(String.format("extra32: 0x%x is not in an executable block", a));
+                continue;
+            }
+            if (listing.getInstructionAt(t) != null) continue;
+            listing.clearCodeUnits(t, t.add(31), false);
+            new DisassembleCommand(t, new AddressSet(t, tb.getEnd()), false)
+                .applyTo(currentProgram, monitor);
+            if (listing.getInstructionAt(t) != null) {
+                n++;
+                filledInsns++;
+                println(String.format("extra32: 0x%x decoded %s", a, listing.getInstructionAt(t)));
+            } else {
+                println(String.format("extra32: 0x%x did not decode", a));
+            }
+        }
+        return n;
+    }
+
     /* Decode every still-undefined byte in an executable, initialised block, one
      * instruction at a time from the current frontier.  Linear at each step, so the
      * instructions it makes never overlap each other or the ones the analysis decoded,
      * and a byte that does not decode is stepped over.  Defined code units (instructions
-     * and data) are skipped: this only fills holes, it never re-interprets the analysis. */
+     * and data) are skipped: this only fills holes, it never re-interprets the analysis.
+     *
+     * A code unit that *contains* the frontier was decoded from a bad seed: it starts
+     * before the address a linear walk reached, so it straddles a boundary the bytes do
+     * not have.  Ghidra produced one at 0x29c66 (3D 8B 35 F8 9A - "CMP EAX,0x9AF8358B")
+     * by decoding one byte late, which left 0x29C67 - the real `MOV ESI,[0x29AF8]` - with
+     * no instruction of its own.  FUN_00029C58 then looked like a 15-byte function, the
+     * emitted body returned at 0x29C67, and the timer callback never reached its pop
+     * sequence at 0x29CA4: every tick left the interrupted code's ECX, EDX and EBX
+     * clobbered, and the page blit that was interrupted walked off the end of RAM.
+     * Clearing the straddling unit and decoding from the frontier restores the real
+     * boundaries. */
     int fillCodeHoles() {
         int n = 0;
         var listing = currentProgram.getListing();
@@ -452,14 +518,46 @@ public class EmitC32 extends GhidraScript {
             if (!b.isExecute() || !b.isInitialized()) continue;
             Address a = b.getStart();
             while (a != null && a.compareTo(b.getEnd()) <= 0) {
-                CodeUnit cu = listing.getCodeUnitAt(a);
+                CodeUnit cu = listing.getCodeUnitContaining(a);
                 if (cu != null && !listing.isUndefined(a, a)) {
+                    if (cu.getMinAddress().compareTo(a) < 0) {
+                        listing.clearCodeUnits(cu.getMinAddress(), cu.getMaxAddress(), false);
+                        continue;                       /* straddles the frontier: re-decode */
+                    }
                     a = cu.getMaxAddress().add(1);
                     continue;
                 }
                 boolean ok = new DisassembleCommand(a, new AddressSet(a, b.getEnd()), false)
                                  .applyTo(currentProgram, monitor);
                 CodeUnit made = ok ? listing.getCodeUnitAt(a) : null;
+                /* Undefined bytes are normally decoded.  They are refused when an
+                 * instruction that starts *inside* the bytes the frontier needs is
+                 * already there - and such an instruction was itself decoded from a wrong
+                 * seed (0x29C69's one-byte `CLC` sits inside the real `MOV ESI,[0x29AF8]`
+                 * at 0x29C67).  Dropping it and asking again is bounded and only ever
+                 * removes code the analysis and this fill disagree about; FUN_00029C58
+                 * then keeps its real length instead of ending at 0x29C67, so the timer
+                 * callback reaches its pop sequence instead of leaving the interrupted
+                 * code's ECX, EDX and EBX clobbered. */
+                for (int tries = 0; made != null && !(made instanceof Instruction) && tries < 4
+                                    && listing.isUndefined(a, a); tries++) {
+                    Instruction blocker = null;
+                    for (long p = a.getOffset() + 1; p < a.getOffset() + 16 && blocker == null; p++) {
+                        if (p > b.getEnd().getOffset()) break;
+                        CodeUnit u = listing.getCodeUnitAt(toAddr(p));
+                        /* only code the analysis did not give to a function: deleting one of
+                         * its instructions would empty part of a real body, and the fill
+                         * that follows would put different boundaries there */
+                        if (u instanceof Instruction && getFunctionContaining(u.getAddress()) == null)
+                            blocker = (Instruction) u;
+                    }
+                    if (blocker == null) break;
+                    listing.clearCodeUnits(blocker.getMinAddress(), blocker.getMaxAddress(), false);
+                    clearedBlockers++;
+                    new DisassembleCommand(a, new AddressSet(a, b.getEnd()), false)
+                        .applyTo(currentProgram, monitor);
+                    made = listing.getCodeUnitAt(a);
+                }
                 if (made != null && made instanceof Instruction) {
                     n++;
                     a = made.getMaxAddress().add(1);
@@ -678,6 +776,7 @@ public class EmitC32 extends GhidraScript {
             return;
         }
         if (m.startsWith("CALLF")) { emitFarCall(insn, sb); return; }
+        if (m.startsWith("JMPF"))  { emitFarJump(insn, sb); return; }
 
         String auxM = m;
         int aux = auxCarryKind(auxM);
@@ -755,6 +854,47 @@ public class EmitC32 extends GhidraScript {
         // CS:retaddr push above is what the callee's RETF pops.
         sb.append("  call_far((uint32_t)(")
           .append(target == null ? "0" : expr(target, target.getSize())).append("));\n");
+    }
+
+    /* A far jump is a transfer through a 48-bit pointer whose bytes are part of the
+     * instruction - and the program patches them.  The SOS timer handler saves the
+     * vector it found with INT 31h 0204h / INT 21h 3508h, then overwrites the operand of
+     * its own `JMPF 0000:00000000` (0x28ADA the offset, 0x28ADE the selector) with it,
+     * so the CPU fetches the chain target when the jump executes.  Ghidra decoded the
+     * image's bytes and lifted the branch to the constant they hold, which turned the
+     * chain into a jump to 0: the handler "returned" without the IRET that gives the
+     * interrupt frame back, and every tick leaked twelve bytes of guest stack.  So the
+     * pointer is read from the same bytes the CPU reads, and the target is the
+     * selector's base plus the offset (base 0 for the program's own flat selectors). */
+    void emitFarJump(Instruction insn, StringBuilder sb) {
+        farJumps++;
+        byte[] bytes;
+        try { bytes = insn.getBytes(); } catch (MemoryAccessException e) { bytes = new byte[0]; }
+        long at = insn.getAddress().getOffset();
+        if (bytes.length == 7 && (bytes[0] & 0xff) == 0xea) {   /* JMP FAR ptr16:32 */
+            sb.append(String.format("  R16(0x102) = (uint16_t)(MEM16(0x%08xu));\n", at + 5));
+            sb.append(String.format("  g_tail = (uint32_t)(seg_base(R16(0x102)) + MEM32(0x%08xu));\n",
+                                    at + 1));
+            sb.append("  return;\n");
+            return;
+        }
+        boolean csLoaded = false;
+        for (PcodeOp op : insn.getPcode()) {                    /* JMPF [mem] / [reg] */
+            int oc = op.getOpcode();
+            if (oc == PcodeOp.BRANCHIND) {
+                Varnode t = op.getInput(0);
+                /* the selector only contributes when this instruction loaded one: a
+                 * `JMPF [reg]` lifts to the offset alone, and CS is then not ours to add */
+                sb.append(csLoaded ? "  g_tail = (uint32_t)(seg_base(R16(0x102)) + ("
+                                   : "  g_tail = (uint32_t)(")
+                  .append(expr(t, t.getSize())).append(");\n  return;\n");
+                continue;
+            }
+            if (oc == PcodeOp.BRANCH) continue;
+            if (op.getOutput() != null && op.getOutput().isRegister()
+                && op.getOutput().getOffset() == 0x102) csLoaded = true;
+            emitOp(op, sb);
+        }
     }
 
     // =========================================================================

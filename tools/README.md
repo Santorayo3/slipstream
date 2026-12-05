@@ -167,6 +167,8 @@ ground truth, an interpretation of it is not.
 | `ghidra/scripts/LePrep.java` | pre-script for the LE image: CODE/DATA blocks, entry function, analyzer options |
 | `ghidra/scripts/LeClean.java` | post-script: drops the code the aggressive scanner invents inside GAP/DATA |
 | `ghidra/scripts/EmitC32.java` | the 32-bit code emitter: p-code -> C for the whole program (see below) |
+| `ghidra/extra32.txt` | addresses the running program proved to be code that the analysis left without an instruction; `EmitC32` decodes each one (a `guest: call to 0xXXXXXXXX, which is not inside any translated function` report names the next entry) |
+| `ghidra/scripts/DumpCode.java` | "what does the analysis think is at this address": the code units of a range, any that straddle it, and the function body that contains it - the first question when an emitted body stops in the middle of real code |
 | `ghidra/scripts/ExtraEntries32.java` | recovers functions that are only reachable through pointer tables or code addresses loaded as immediates |
 | `ghidra/scripts/Survey32.java` | inventory of what an emitter has to handle (x87, INT, indirect, code outside functions) |
 | `ghidra/scripts/PcodeSurvey32.java` | the p-code shapes: opcodes, spaces, register map, CALLOTHER and FLOAT forms |
@@ -238,8 +240,13 @@ What changes from the 16-bit emitter, and why:
 | p-code-internal branches | - | an instruction the SLEIGH spec writes with labels (BSR/BSF/CMPXCHG use `<start>`/`<done>`) arrives as a `BRANCH`/`CBRANCH` whose target is in the **constant** space: the value is the position of the labelled p-code operation *relative to the branching op* (BSR's three branches are at ops 3/6/8 and name +6, +3 and -4, i.e. ops 9, 9 and 4). Those become labels in the instruction's emitted body (`L_<insn>_<op>`); treating them as addresses sent the first `BSR` in `FUN_00033668` to `0xfffffffc`. 9 instructions use them |
 | x87 | - | `ST0..ST7` are storage `g_st[]` (Ghidra expands the stack rotation into COPYs); the arithmetic goes through `fpu_*` helpers |
 | AF | computed from `a ^ b ^ result` | same rule (`R8(0x204)`), 37 596 carry helpers emitted |
-| code the analysis left undefined | - | a function body can be *shorter than its own address set*: `FUN_0005bc2a`'s body covers `0x5BC81..0x5BC85` and those bytes are still `??`.  Before collecting bodies the emitter linear-sweeps every undefined byte of an executable, initialised block (`fillCodeHoles()`), stepping over bytes that do not decode and leaving every defined code unit alone.  This only fills holes; it never re-interprets the analysis.  1 006 instructions came back in the `CODE` blocks (headless saves the program, so a second run reports 0 and emits the same code) |
+| code the analysis left undefined | - | a function body can be *shorter than its own address set*: `FUN_0005bc2a`'s body covers `0x5BC81..0x5BC85` and those bytes are still `??`.  Before collecting bodies the emitter linear-sweeps every undefined byte of an executable, initialised block (`fillCodeHoles()`), stepping over bytes that do not decode and leaving every defined code unit alone.  This only fills holes; it never re-interprets the analysis.  2 499 instructions come back in the `CODE` blocks |
+| a decode the analyser refuses | - | `DisassembleCommand` reports success and creates *nothing* when an instruction that starts inside the bytes the frontier needs is already there, and such an instruction was decoded from a wrong seed.  Ghidra's `0x29C66` (`3D 8B 35 F8 9A` - "CMP EAX,0x9AF8358B") is one byte early, so the real `MOV ESI,[0x29AF8]` at `0x29C67` never got an instruction and `FUN_00029C58` looked like a 15-byte function that returns in its middle.  The fill now drops a blocking instruction (never one a function owns) and asks again: 1 991 recovered |
+| a short body | a body is `fn_XXXX()` | a body that ends without a control transfer emits `g_tail = <next instruction>; return;` so the machine continues where it would: `bodies cut short : 107 continue at the next instruction, 626 have nothing to continue in` (was 983) |
+| addresses the analysis missed entirely | - | one hex address per line in `ghidra/extra32.txt` (`extraEntries()`): the address is cleared and decoded, and a `guest: call to 0xXXXXXXXX, which is not inside any translated function` report names the next one to add |
+| re-emitting | - | `-readOnly` in `emit32.args` keeps every model mutation of the run *transient*.  Without it headless saves the program, the fills accumulate (1 006 -> 1 309 -> 692 in three runs) and the emitted code stops being reproducible from the analysis |
 | calls and jumps | `CALL`/`JMP` to another function | **every** call goes through `call_near()`, because the callee may end in a jump: a jump is a tail transfer, so the body stores the target in `g_tail` and returns, and the frame that can observe `g_tail` resolves the chain (`jump_to()`, one C frame per chain instead of one per transfer).  The program dispatches through tables of 2-byte `JMP` stubs (`0x5BBD9 + 3*i`), 15 600 transfers in a single poll, which nested the host stack until it overflowed |
+| far jumps | - | `JMPF` transfers through a 48-bit pointer whose bytes are part of the instruction - and the program patches them: the SOS timer handler writes the vector it saved into the operand of its own `JMPF 0000:00000000` at `0x28AD9` and chains to it.  So `emitFarJump()` emits `R16(0x102) = MEM16(sel slot)` and `g_tail = seg_base(CS) + MEM32(off slot)` - the same bytes the CPU fetches - instead of the constant Ghidra lifted from the image (that constant turned the chain into a jump to 0, and every tick then leaked twelve bytes of guest stack) |
 | non-contiguous bodies | a body is one contiguous range | Ghidra's bodies are address *sets*, and the entry is not necessarily in the first range: `FUN_0005BC74` is `[[0x5BC14,0x5BC18],[0x5BC74,0x5BC79]]`.  Emitted in address order, *entering* the function ran the `0x5BC14` block (`JMP 0x5BB8F`) and the entry's own `SAR EDX,1 / JNC` came after it, unreachable - the dispatch loop's counter register was never shifted, so it never terminated.  `splitRanges()` emits one body per contiguous run with the run holding the entry first (cutting it at the entry if the entry is inside), so a CALL always starts at the address the machine calls: 4 171 bodies instead of 3 285 |
 | entry | `fn_XXXX()` | `call_near(RECOMP_ENTRY_ADDR)`: the entry at `0x63978` is itself a jump thunk to `0x639F0` |
 | output | one `recomp.c` | 18 parts of 192 bodies plus a dispatch unit, so a 40 MB translation compiles and stays readable |
@@ -294,7 +301,7 @@ powershell -ExecutionPolicy Bypass -File tools\ghidra\run-ghidra-32bit.ps1 `
 
 # emit (re\recomp32\*.c, ~5 min)
 & "$env:GHIDRA_HOME\support\analyzeHeadless.bat" re\ghidra slipstream `
-    -scriptPath tools\ghidra\scripts -process slipstrm.img -noanalysis `
+    -scriptPath tools\ghidra\scripts -process slipstrm.img -noanalysis -readOnly `
     -postScript EmitC32.java re\recomp32 slipstrm 0x63978 192
 
 # compile + link with the MSVC x86 toolchain (the only 32-bit C compiler on this box)
@@ -359,6 +366,25 @@ the interpreter reports the instruction it is about to run).  The two runs must 
 identical: with the same image and the same `res/game`, `--mem-hash` prints the same line
 on every run.
 
+Four things the harness learned while chasing the tick's twelve lost bytes:
+
+* **A delivery must give the guest stack back.**  `deliver_vector` compares the ESP it
+  pushed the interrupt frame at with the ESP the handler returned with and reports
+  `intr: vector 08 returned with esp …, entered with … (12 bytes leaked)` - the state that
+  names a handler whose IRETD never ran.  Measuring 12 bytes per tick instead of
+  subtracting `esp` at two points eight million polls apart is what turned a wild pointer
+  into a one-line report.
+* **A fault must keep its evidence.**  `--dump-mem` windows are written on the fault path
+  too (they used to be written only at exit, i.e. never, because a fault exits).
+* **The access ring has to tell reads from writes.**  `mem_check()` stamped every entry as
+  a read, so a store past the end of memory looked like a load; it now records the kind,
+  and `guest_bad_mem()` prints 32 dwords of the guest stack, which is the call chain (the
+  emitted CALL pushes its return address there).
+* **`--polls` ends a run with the same report an exit does** (`atexit(report)`), plus the
+  last 64 entries, so a healthy run is as diagnosable as a faulting one.  `--dump-mem` is
+  bounds-checked against RAM: an 8-digit address that is a typo for a 7-digit one used to
+  crash the host instead of reporting it.
+
 Two things the harness had to learn for the 32-bit program:
 
 * **A watchpoint has to see every store.**  `g_mem` is also written by the 386
@@ -372,6 +398,25 @@ Two things the harness had to learn for the 32-bit program:
   puts on the structures it converts were found, and so which buffers it actually walked).
 * `SLIP_CPU_STEPS` stops a driver mid-loop and prints the last 16 instructions, which turns
   "the module needs 7 M steps" into "it is inside this loop of its own code".
+* **A handler must leave the interrupted code's registers alone.**  The CPU saves no
+  general register, so `deliver_vector` snapshots all eight before the delivery and reports
+  the first one that comes back different (`intr: vector 08 left ecx=000004a9 (was
+  00000000)`).  That one line was the whole of a wild-pointer hunt: the timer callback
+  `fn_00029c58` returned in its middle, so its `POP EDI/POP ESI/POP ECX/POP EBX/POP EAX`
+  never ran and the page blit it interrupted continued with the driver's pointers.
+* **The access ring records the caller, not the last function entry.**  `guest_pc()` only
+  knows the body that was entered, which is useless when the fault is 2 KB into a body;
+  `mem_check()` now takes `_ReturnAddress()`, and `build32.ps1` links with `/MAP` and
+  `/OPT:NOICF /OPT:NOREF` so the address can be named as `fn_XXXXXXXX` (identical-code
+  folding otherwise points several bodies at one symbol).
+* **`_ReturnAddress()` is not always an instruction boundary**, and a map that names a body
+  is not a witness: the guest stack is.  When the two disagreed, the stack (the return
+  addresses the emitted `CALL`s push) named the routine, and the emitted C for that routine
+  named the instruction.
+* **The watch prints the caller now.**  `watch: write 7155d (2) <- 00000407 ... caller=0x…`
+  names the instruction that stored, which is what turned "some pointer is wrong" into "the
+  program registered its own callback as `(CS, 0x672BB)` at `0x61D45`": the `pc` hint said
+  only `0x5db74`, the entry of the routine, and the routine writes four different pointers.
 
 
 ### What the sound probe actually is (measured, 2026-12)
@@ -466,15 +511,16 @@ With the SB16 selected - the configuration the GOG install ships - the guest now
    0xBD = 0xC0);
 9. then enters its frame loop: it calls the vertical-retrace wait `FUN_0002CB82` (`IN AL,3DA`
    until bit 3 rises), sets **mode 13h** (`INT 10h 0013h`), programs the DAC through
-   0x3C8/0x3C9, reads the mouse (`INT 33h ax=0000`), installs protected-mode vectors
-   (`INT 31h 0204h/0205h`, reported as unmodelled) and draws into 0xA0000 - 40 000 000 polls,
-   29 855 function entries, `pc` alternating between `0x25a23` and `0x2cb95`, the state
-   changing on every hash.  `--dump-fb` shows the publisher logo in the framebuffer, decoded
-   through the DAC the guest wrote (orientation only - the state is the evidence).  The Watcom
-   heap fault that used to end this run at 630 413 polls (`malloc` writing to `0xa0a06404` after
-   the FM driver's record walk ran past the second patch bank) no longer happens: it was a
-   symptom of the non-contiguous-body bug below, not of the driver - though whether the
-   driver's own walk is correct is still unchecked.
+   0x3C8/0x3C9, reads the mouse (`INT 33h ax=0000`, still unmodelled), saves and installs the
+   protected-mode vector 08h, builds its shading tables and draws into 0xA0000 - and it now
+   stays there **with the timer live**: 60 000 000 polls, 119 485 function entries, `pc`
+   in the retrace wait (`0x2CB82`) and the per-frame work, the state changing on every hash,
+   the tick reaching the game's own 64-bit time accumulator at `0x12E3A`.  `--dump-fb` shows
+   the publisher logo in the framebuffer, decoded through the DAC the guest wrote (orientation
+   only - the state is the evidence).  The Watcom heap fault that used to end this run at
+   630 413 polls (`malloc` writing to `0xa0a06404` after the FM driver's record walk ran past
+   the second patch bank) was a symptom of the non-contiguous-body bug below, not of the
+   driver - though whether the driver's own walk is correct is still unchecked.
 
 Two divergences were closed on the way there, both with the state as the evidence:
 
@@ -521,14 +567,45 @@ Two more came out of running the same program with the sound cards *disabled*
   `splitRanges()` now emits one body per contiguous run with the run holding the entry first,
   so a CALL always starts at the address the machine calls (4 171 bodies, 18 of them keep a
   declared entry one or two bytes *before* the first instruction the analysis has).
+* **A self-modifying far jump was translated as a constant.**  The SOS timer handler chains to
+  the tick handler that was installed before it by writing that vector into the operand of its
+  own `JMPF 0000:00000000` (`0x28ADA`/`0x28ADE`) - and the translation had the image's `0:0`
+  baked in, so the chain became a jump to 0 and the handler returned without its IRETD.  Every
+  tick then leaked twelve bytes of guest stack; the interrupted `PUSH EBX`/`POP EBX` of the
+  video-init table builder's loop counter picked up the leftovers, the loop restarted, and EDI
+  walked past the top of RAM (`0x04000014`).  `emitFarJump()` reads the pointer from the
+  instruction's bytes and adds the selector's base (see the emitter table); the harness now
+  checks that a delivered handler gives the guest stack back, which is what named the leak.
+* **The machine had no default tick handler.**  Vector 08h's *previous* handler is the BIOS
+  tick (`F000:FEA5`): 18.2 Hz into `0x0040:006C`, INT 1Ch, the EOI, IRET.  It is the machine's,
+  so `dos32_init()` installs it as vector 08h's initial value, `INT 31h 0204h` /
+  `INT 21h 3508h` report it through a selector over real-mode segment F000 (the handler saves
+  the pair and reloads DS from it), and the dispatcher hands the address
+  `MACHINE_BIOS_TICK` to `guest_machine_handler()` instead of a translated body.
 
-Both paths are reproducible and no longer stop (2 runs identical, hashes differ every 500 k
-polls):
+Both paths are reproducible and no longer stop (2 runs identical).  Measured with the
+current build; `fb` is `--hash-range a0000:a7d00` (the mode-13h framebuffer through the DAC),
+`all` is the whole of RAM:
 
-| configuration | state after 2 M polls |
-|---|---|
-| SB16 + AdLib | `ram=621da6309c1d2a54 all=7c3520237a9889a4 entries=18130 pc=00025a23` |
-| sound disabled | `ram=47f8bdfd2b31f098 all=3791b1c778577941 entries=17432 pc=00025a23` |
+| configuration | polls | framebuffer | whole RAM | entries |
+|---|---|---|---|---|
+| SB16 + AdLib, timer live, no input | 18 874 368 | `e0bebe30dd354a06` | `4368c3f3acd807f4` | 49 381 |
+| ... Enter at poll 0x400000 (credits screen) | 18 874 368 | `511ae46082572d77` | `daf05c9bc237d43a` | 563 381 |
+| ... Enter, Space, Enter (**main menu**) | 18 874 368 | `ce10f35e7eb6faa1` | `f4d81562fa6d26a9` | 221 745 |
+| ... Enter, Space, Enter, Enter (race-type submenu) | 18 874 368 | `6584e544c85f1fc0` | `1b1a70eba3c26c56` | 220 898 |
+| ... then Enter (SELECT YOUR VEHICLE, no mouse event) | 18 874 368 | `bee7f042bbfbe0ff` | `4d64eab81de0f126` | 220 743 |
+| sound disabled (`SoundCard=0`), timer live | 4 194 304 | - | `c702e5d873e5948b` | 22 793 |
+| SB16 + AdLib, `SLIP_NO_IRQ=1` | 4 194 304 | - | `f17f102406529c1c` | 18 805 |
+
+Every row reproduces byte for byte across runs.  The framebuffer hash of the logo
+(`e0bebe30dd354a06`) has not moved across the whole far-jump, short-body, interpreter,
+selector and mouse work below: the picture is a weak check, but it is a check that the video
+path did not change while the machine model did.
+
+Every row reproduces byte for byte across runs.  The framebuffer hash of the logo
+(`e0bebe30dd354a06`) has not moved across the whole far-jump, short-body, interpreter and
+selector work below: the picture is a weak check, but it is a check that the video path did
+not change while the machine model did.
 
 Past the dispatch region the guest starts its **frame loop**: it loads the resource, then calls
 `FUN_0002CB82`, the classic vertical-retrace wait
@@ -555,16 +632,22 @@ centred crest and the red wordmark).  That is *orientation*, exactly what a pict
 for: it says the mode, the palette and the framebuffer geometry are coherent, and that the
 frame loop is running; it proves no state.
 
-The port report then names the next machine model from the guest's own traffic:
+The port report then names the next machine model from the guest's own traffic (20 M polls,
+timer live):
 
 | port | accesses in 20 M polls | what it is |
 |---|---|---|
-| 0x040 | 65 536 | 8253 channel 0 - the Watcom delay loop latches and reads the counter |
+| 0x3DA | 462 877 | the retrace bit - the frame loop waits on it |
+| 0x040 | 65 536 | 8253 channel 0 - the driver's calibration reads and the delay loops |
 | 0x043 | 32 767 | its command register (latch / mode set) |
-| 0x3C9 | 1 536 | DAC data (the palette) |
-| 0x3DA | 1 481 | the retrace bit |
+| 0x020 | 19 518 | the master PIC's EOI - the tick handler sends one per tick it completes |
+| 0x003 / 0x00C | 9 342 / 4 672 | the 8237 pair (channel 1 address, clear-flip-flop): the SB16's DMA is *not* modelled, so these read exactly as the driver's own code wrote them |
+| 0x3C8 / 0x3C9 | 256 / 1 536 | the DAC (the palette) |
 | 0x388/0x389 | 609 / 147 | YM3812 |
-| 0x22C/0x22E | 14 / 2 | SB16 DSP status |
+| 0x201 | 482 | the gameport probe |
+
+The 8237 pair is the next machine model the guest asks for: the SB16 driver programs a DMA
+transfer and then waits for IRQ5, which `intr.c` can raise but nothing does yet.
 
 `tools/recomp32/pit.c` is that timer, ported from the 16-bit project's `machine.c` with the
 poll counter as its clock (there is no real-time source yet): channels 0..2 register writes
@@ -605,51 +688,199 @@ latching the counter at `0x28908` (32 767 latch commands, 65 534 byte reads, and
 writes of the divisor - it never reprograms the counter for a delay, it only measures it), so a
 counter that shares the poll count with the raster gives a calibration off by whatever the chain
 length happens to be.  `runtime32.c` now advances a virtual clock by `VIRTUAL_US_PER_POLL`
-(10 us) per poll, and the models derive their real rates from it: the 8253 at 1.193182 MHz, the
-VGA raster at 70.09 Hz with a 1.2 ms retrace (~1 400 polls per frame, ~12 PIT counts per poll).
+(1 us) per poll, and the models derive their real rates from it: the 8253 at 1.193182 MHz (1.19
+counts per poll), the VGA raster at 70.09 Hz with a ~1.2 ms retrace (~14 300 polls per frame).
+1 us keeps the machine at a period-plausible clock: a translated body between two polls is a
+handful of guest instructions, so ~1-5 M instructions per second.  At 10 us the tick's duty
+cycle was wrong (a 1 kHz tick fired every ~100 polls while the handler's own loops polled about
+as often, and the guest never got back to its frame loop).
 
-With the real clock the run reaches 184 018 function entries and then diverges:
-`memory access out of range: 0x01000014` at 3 324 157 polls, `in_isr=0`, EDI=`0xFFFFDC`,
-EBP=`0x1631` - inside the division/square-root helpers, *after* a tick's handler returned (the
-pc hint still names the handler because it is only updated on entry).  The helpers keep their
-temporaries in statics (`0x33634..0x33640`), so a tick that lands inside one and then calls
-one from the handler would corrupt the interrupted computation - but that hypothesis did **not**
-survive its test: refusing delivery while the pc hint is in `0x33500..0x33800` moved the crash
-*earlier* (520 720 polls) and made the handler appear fifteen times in a row, so the delivery
-point is not the cause.  What is left to check is the *handler's own* work: whether the 64-bit
-division it performs every tick is what the original performs every tick, which needs the tick
-counter and the driver's counters side by side (DOSBox-X for the rate).
+With the real clock the run reached 184 018 function entries and then diverged:
+`memory access out of range: 0x04000014` at 3 837 803 polls, `in_isr=0`, EDI=`0x03FFFFDC`,
+inside the video init's table builder.  That divergence is **closed**; it was two bugs, and the
+state named both:
+
+* **A far jump's operand was baked in as a constant.**  The SOS timer handler is a converted
+  real-mode one: `INT 31h 0204h` (and, on the branch it actually takes, `INT 21h 3508h`) gives
+  it the vector that was installed *before* its own, and at `0x28896`/`0x2889D` it overwrites
+  the operand of its own `JMPF 0000:00000000` at `0x28AD9` (`0x28ADA` = offset, `0x28ADE` =
+  selector) with it.  When its countdown has not expired it sends no EOI and chains to that
+  handler, which is what completes the tick.  Ghidra had lifted the branch from the *image's*
+  bytes (`0:0`), so the emitted code was `g_tail = 0` - the chain never happened, the handler
+  fell off the end of its body, and the IRETD that gives the interrupt frame back never ran.
+  `emitFarJump()` now reads the pointer from the instruction's own bytes, exactly as the CPU
+  does, and adds the selector's base (base 0 for the program's flat selectors, so nothing else
+  changes).  The harness's new invariant named it immediately: `deliver_vector` compares the
+  guest ESP it pushed the frame at with the ESP the handler returned with, and the run said
+  `intr: vector 08 returned with esp 0007a624, entered with 0007a630 (12 bytes leaked)` on
+  every tick - 67 times in 3.8 s, 12 bytes each, exactly the drift that corrupted the
+  interrupted `PUSH EBX`/`POP EBX` of the table builder's loop counter.
+* **The machine had no default tick handler to chain to.**  Vector 08h's *previous* handler is
+  the BIOS tick, and that belongs to the machine, not to the program: it counts 18.2 Hz into
+  the BIOS data area, calls the user hook at INT 1Ch, sends the EOI the client delegated, and
+  IRETs.  `dos32_init()` now installs it as vector 08h's initial value (before the program
+  installs its own), `INT 31h 0204h` / `INT 21h 3508h` report it as the far pointer
+  `F000:FEA5` through a selector over real-mode segment F000 (the handler saves the pair and
+  reloads DS from it, so it has to be a selector), and the dispatcher asks
+  `guest_machine_handler()` before it looks for a body, so entering the address
+  `MACHINE_BIOS_TICK` (`0x000FFEA5`) runs the machine's tick instead of a translation.
+
+With both, the interrupted code no longer drifts: **0 leaks in 60 M polls**, the BIOS tick
+counter at `0x0040:006C` equals the number of chained ticks (1 091 in 60 s = 18.2 Hz), and the
+tick now reaches the game's own time accumulator (`0x12E3A`: `[0x12E58] += [0x12D64]`,
+`[0x12E54] += [0x12D60]` - a 64-bit game clock) through the guest-to-guest part of the chain
+(the FM driver's `0x64835` → the SOS driver's `0x289d7` → the BIOS tick).
+
+The countdown also shows the driver is right about its own rate: the guest programs the 8253
+with divisor 1193 (1 kHz) and ~98 % of the ticks take the driver's own path (58 795 `OUT 0x20`
+EOIs in 60 s); every ~55th one chains, i.e. 18.2 a second - the rate its music clock actually
+needs.
+
+**Where the next divergence was.**  The guest was not stuck: with the tick live the game's own
+64-bit time accumulator advanced and it kept re-entering the retrace wait, but hashing only the
+framebuffer gave `e0bebe30dd354a06` at 4 M polls and at 40 M polls while the register hash
+differed at every sample.  So the logo was drawn once and then the program waited, inside its own
+loop, for input.  That was the next thing to model, and it is modelled now - see below.
+
+### Input: the keyboard hook, the BIOS buffer and the mouse
+
+The program does not read port 0x60.  It allocates a DOS block (`INT 31h 0100h`, 0x18
+paragraphs → segment 0x349), copies a 0x171-byte real-mode template from `0x6f2c0` into it and
+installs it as the real-mode `INT 15h` handler at `0x349:0x109`.  That hook is the machine's
+keyboard intercept: it consumes scan codes delivered with `AH=4F` and sets bits 0 and 1 of its
+own table at `0x3490 + scancode` (make) or clears them (break, the scan code with bit 7 set),
+discarding the BIOS buffer on the way; the protected-mode side then scans that table
+(`get_key` `0x2029B` / `peek_key` `0x20309`) or falls back to `INT 16h` when the marker
+`[0x3490+0x100]` is nonzero.  So the machine delivers a key the way IRQ1 does - through the
+program's own hook - and only what the hook declines (CF on return) goes into the BIOS buffer at
+`0x400` that `INT 16h` reads.
+
+Measured, not assumed: `SLIP_PRESS=<poll>:<scan>[:<hold>]` schedules presses in the harness,
+`SLIP_TRACE_KEY=1` prints what the delivery found, and watching the table byte shows the make
+writing `3` to `0x34AD` for Ctrl (`0x3490+0x1D`) and the break clearing it.  `INT 33h` is
+modelled as well (present, two buttons, position, delta, event mask, handler at 000Ch,
+`SLIP_MOUSE=<poll>:<event>:<dx>:<dy>` to script events, `SLIP_TRACE_MOUSE=1` to trace); the
+program installs its handler at `0x1FED6` and the mouse buttons map to its pseudo-key 0x80.
+
+Three findings on this path are worth keeping:
+
+* **`OR AL,AL` at `0x139` was `OR DL,AL`.**  The 386 interpreter took the ALU destination
+  register from the *opcode's* low three bits (`op & 7`) instead of the modrm `reg` field, so
+  every `r8/r16/r32, r/m` form (opcodes 0x02/0x0A/0x12/0x1A/0x22/0x2A/0x32/0x3A) computed on
+  DL/CL/BL.  In the hook that made the "is this a break?" test read `0x97 | 0x1D = 0x9F`, SF
+  came out set, and every make code took the break path: the key table was never set and the
+  intro could not advance.  Found with `SLIP_TRACE_CPU_AT=<lo>:<hi>` (trace only instructions in
+  a range) plus `SLIP_TRACE_REGS=1`, which showed EDX change across an instruction that cannot
+  touch it.
+* **A handler returned in the middle of a real function.**  `FUN_00029C58` (a timer callback)
+  is 0x52 bytes and the analysis had it as 15, because one instruction had been decoded from a
+  bad seed and the emission stopped at the hole; the callback returned before its
+  `POP EDI/ESI/ECX/EBX/EAX`, so the page blit it interrupted continued with the driver's
+  pointers and read `0x07F7ADBA`.  The `deliver_vector` register snapshot named the clobber
+  (`intr: vector 08 left ecx=000004a9 (was 00000000)`) and the fixed hole fill named the cause.
+* **A direct call into a string.**  The `guest: call to 0x00024779, which is not inside any
+  translated function` report is the emitter's own gap detector: 0x24779 is `PUSHAD`, one byte
+  past the terminator of the "ResAddType - insufficient space ..." string that sits inside the
+  code object, and the analysis had decoded the string's tail as instructions.  The address now
+  lives in `tools/ghidra/extra32.txt` and `extraEntries()` decodes it.
+
+**With the key path working, a key press advances the intro.**  One Enter at poll 0x400000 takes
+the run from 49 381 function entries (the logo sitting still) to 563 381, and `--dump-fb` shows
+the *Software Refinery* credits screen with its "Lipsynch / Wai-Ming Yuen" line - the first time
+the state leaves the first screen.  `ram=511ae46082572d77` and `all=daf05c9bc237d43a` reproduce
+exactly across runs.  Enter, Space, Enter walks on to the game's **main menu** ("One Player /
+Two Players / Saved Game / Configuration / Best Drivers"), 221 745 entries, and one more Enter
+opens the race-type submenu ("Practice / Single Race / Championship"), 220 898 entries - both
+reproducible, both following the program's own logic.
+
+Getting past the credits needed one more machine-model correction, and the program's own
+arithmetic named it.  Once a key moves the program on, it calls the driver-service table entry it
+registered as `(CS, 0x672BB)` and our run stopped at
+`CALL FAR 000672bb:0407 -> linear 000772bb, bytes 00 00 00 00`.  `0x672BB` is a *linear* address
+in the image (the routine's bytes are right there: `PUSH EBX; PUSH ECX; ...`), and the program
+builds its far pointers that way at two independent sites - `MOV EBX,0x10F08; MOV ECX,CS` at
+`0x10FE1` and `MOV EAX,0x672BB; MOV EDX,CS` at `0x61D29` - so the client's code selector is
+**flat**, as DOS/4GW's flat model makes it.  Our boot CS was instead an alias of real-mode
+segment 0x1000 (base 0x10000), which meant +0x10000 on every such pointer.  That alias existed
+for one reason: the mouse registration `PUSH CS; POP ES; MOV EDX,0x1FED6; INT 33h 000Ch` stores
+`ES:DX` = `CS:0xFED6`, which only reaches the handler at linear 0x1FED6 if CS carries the code
+object's base - the two conventions cannot both hold, and the 16-bit truncation says the mouse
+path was never exercised on a PM client.  So the model now boots with a flat CS
+(`dos32_flat_selector()`), `INT 33h` reports **no driver installed** unless `SLIP_MOUSE` asks for
+one (a machine without a mouse driver is a real machine, and the program then skips the handler
+it cannot express), and `call_far()` treats a far pointer whose selector is one of ours and whose
+base is 0 as a call into the *translated* program (`call_near`) instead of an unmodelled
+real-mode callback - the emitted CALLF has already pushed CS and the return offset, which is
+exactly what the callee's far RET pops.
+
+Scheduling more presses now walks through the whole intro instead of stopping: Enter, Space, Enter
+reaches the main menu, one more Enter the race-type submenu, and one more the **SELECT YOUR
+VEHICLE** screen - where the keyboard does nothing.  That screen is not hung: it polls `get_key`
+every frame (the watch on the key table shows `0x2029b` scanning it), keeps its frame loop and
+its music running (`0x3DA` 690 762, `0x388` 29 580, `0x20` 18 412 accesses in 18.9 M polls) and
+waits for a **mouse**.
+
+So the mouse driver is modelled now, and the interesting part is how its handler is reached.  The
+program registers it with `PUSH CS; POP ES; MOV EDX,0x1FED6; INT 33h 000Ch` (0x1FD5E) - a 16-bit
+*offset* under its own code selector, for a handler that lives at linear 0x1FED6.  A protected-mode
+client whose mouse driver is a real-mode TSR can only express that through the extender's
+real-mode window over one of its objects, which is what `dos32_mouse_handler()` builds:
+`DOS32_CODE_WINDOW + offset` when the selector is one of ours and the offset is 16-bit.  The
+result is the same linear address the original machine computes, so the state can agree on it.
+`INT 33h` reports a driver again (two buttons), the game polls it 443 times a run and draws its
+own cursor (`--dump-fb` shows the pointer over the menu), and scripted events reach the program's
+handler: `SLIP_MOUSE=<poll>:<event>:<dx>:<dy>`, event 1 = movement, 2 = left down, 4 = left up.
+
+A click on the vehicle screen makes the program leave it, which also flushed out another analysis
+hole - the emitter's own report named it:
+
+```
+guest: call to 0x0001eb68, which is not inside any translated function
+```
+
+`0x1EB68` is `CMP dword [0x1EB3C],0`, real code the analysis had left as data, so it went into
+`tools/ghidra/extra32.txt` next to 0x24779 (`extra32: 0x1eb68 decoded CMP dword ptr
+[0x0001eb3c],0x0`).  With it the click is handled and the run completes 18.9 M polls with the
+program back at the main menu, its own cursor drawn at the position the model reported.
+
+What the race needs next is what a race start asks for: a click on a vehicle.  That click is
+handled, the program leaves the vehicle screen - and then, at 13 511 724 polls, it faults in the
+Watcom allocator (`memory access out of range: 0x5a5b5a76 + 2`, `pc=00025a23`, `eax=5a5b5a5a`,
+`esi=0086b020`, the entry ring repeating `malloc/free/0x3259e`).  The value says where the fault
+comes from: `SLIP_WATCH_VALUE=2d2d2d2d:2d2d2d2d` shows the pattern `0x2D2D2D2D` being stored into
+the framebuffer (`0x0A33D8`, `0x0A3518`, …) - it is a *dash line*, text drawn on the screen - and
+the faulting emitted code is `esi = eax + eax`, the carry computation of `ADD reg,0x2D2D2D2D`,
+i.e. a 32-bit `ADD` of that constant.  So the click path reaches a *data* region and executes it
+(the analysis can only see that as an instruction because `81 C? 2D 2D 2D 2D` decodes).  That is
+the next divergence to chase: a control transfer into data taken by the vehicle-select logic, most
+likely a hit-test index computed from the mouse position (the click was at a position no original
+run produces) rather than a missing machine feature.
+
+The menu's own mouse handling is solid: clicking "Two Players" on the main menu opens the
+"Split Screen / Serial / Modem / Network" submenu instead of "Practice / Single Race /
+Championship", i.e. the click reaches the program's hit test with the position the model reported.
 
 ### Memory: what the guest asks for, and what it does with it
 
 The guest sizes its buffers from **INT 31h 0500h** ("largest free memory block"), not from a
-constant: it reports the free block, the guest allocates *all of it* (`0x7F4000` on a 16 MiB
-machine, `0x37F4000` on a 64 MiB one, at base `0x0080B000`), and a walker then runs past the
-end of that allocation by a fixed ~`0x1014` bytes.  With `GUEST_RAM_SIZE` = 16 MiB the overrun
-landed at exactly `0x01000014` - the top of RAM - and ended the run; `dos32.c` now reserves
-`DPMI_RESERVE` (64 KiB) from the reported block, as an extender does, which moved the end of
-the run from 3.32 M to 4.01 M polls but did not remove the overrun, and the fault report says
-so plainly: `memory access out of range: 0x04000014`, `polls=4010715`, and
-`guest: interrupted at: 00033757` repeated - every one of the last eight ticks landed inside
-`FUN_00033757`, the Watcom 64-bit division normaliser the music tick uses.
+constant: it reports the free block, the guest allocates *all of it* (`0x37E4000` on a 64 MiB
+machine, at base `0x0080B000`, inside which the Watcom heap lives), and `dos32.c` reserves
+`DPMI_RESERVE` (64 KiB) from the reported block, as an extender does.  The heap *is* that block
+(the arena base `0x0080B000` and size `0x37E4000` sit in its own globals at `0x2433C`/`0x24324`)
+and it cannot grow afterwards: the growth path (`0x25507`: 0500h, minus `[0x24334]` and
+`[0x2432c]`, rounded down to 64 KiB) finds no block large enough, exactly as on a machine whose
+extender has already given the client everything.
+
+The ~`0x1014`-byte overrun that used to end every run was a *symptom*, not a sizing problem:
+the last block the video init allocates (`0x8000` bytes for the shading tables, requested at
+`0x33316`) lands at `0x03FA641C`, and its builder advances EDI by 0x40 per entry until `EBX`
+passes `0xFA80`.  While the tick leaked twelve bytes per delivery, the interrupted
+`PUSH EBX`/`POP EBX` of that loop counter returned the interrupt frame's leftovers instead of
+the counter, the loop restarted at `0x80`, and EDI walked past the top of RAM.  With the leak
+gone the loop runs its 501 iterations and EDI stops at `0x03FAE29C`, inside its block.
 
 `GUEST_RAM_SIZE` is 64 MiB so that the guest's 56 MiB allocation has room after it; the cost is
 that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
-
-**The interrupted code is the scaler, not the music driver.**  `0x333xx` calls
-`FUN_00033507` eight times (one per pixel format); `0x33507` is a 64-step loop that computes a
-stepping increment with `MUL [0x33630]` / `SHRD` / `DIV` and calls `0x33668` and `0x337BF`
-(which calls `0x33757`), so the tick lands in the middle of a scaling routine that walks a
-destination pointer upward.  The harness now keeps the last 64 memory accesses and prints them
-at a fault, which shows the walk:
-
-```
-... r7a30c/4  r3fffff4/2  r3fffff6/2  r3ffffdc/2  r3ffffde/2  r4000014/2(fault)
-```
-
-word reads stepping through the *top of RAM* - the pointer is a buffer end, and the next step
-is to name the instruction that computes it (a per-access `GUEST_WATCH_READ` on
-`0x3ffffc0:0x60`, or an address marker in the emitted code).
 
 ### What is deliberately not modelled yet
 
@@ -674,10 +905,16 @@ is to name the instruction that computes it (a per-access `GUEST_WATCH_READ` on
   clock as its time base (gate inputs, BCD counting and channels 1/2 are not modelled), and
   `tools/recomp32/intr.c` is the 8259A pair and the vector table.  The timer is delivered as
   DOS/4GW delivers it (directly to vector 08h, the PIC stays masked as the extender leaves it);
-  IRQ5 for the SB16's DMA completion is *not* there yet, and the guest's own `INT 21h 25h`
-  handling of a real-mode vector does not chain into the real-mode handler.  A pending request
-  is dropped if the guest is inside a handler or has IF clear, where the real machine would hold
-  it until the next STI.
+  the handler's *chain* to the previous vector now works, all the way down to the machine's own
+  BIOS tick (`guest_machine_handler()`, `MACHINE_BIOS_TICK`), which counts `0x0040:006C`, runs
+  INT 1Ch and gives the interrupt frame back.  **Still missing:** the chained handler's EOI is
+  only sent when the model actually has IRQ0 in service, which the DOS/4GW-style delivery never
+  does (so the PIC's in-service register is not exercised by the tick); IRQ5 for the SB16's DMA
+  completion is *not* raised by anything yet (the 8237 is written, not modelled); nothing in
+  real mode runs - `INT 21h 25h` also accepts a selector:offset pair (the SOS driver restores
+  the tick vector through it on uninstall) but a chain into a *real-mode* handler would need the
+  interpreter.  A pending request is dropped if the guest is inside a handler or has IF clear,
+  where the real machine would hold it until the next STI.
 * `dos_int` reports the vector and its registers and returns: `INT 21h` (0x3000, 0x4400,
   file I/O, ...), `INT 31h` (DPMI 0500h/0501h/0502h, 0100h, 0300h) and `INT 16h/33h/4Bh/67h`
   need real service models before the guest gets any further.  Handles 0/1/2 are the

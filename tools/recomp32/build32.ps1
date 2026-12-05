@@ -68,7 +68,13 @@ try {
         $objs = @($sources | ForEach-Object {
             '"' + (Join-Path $outDir ([IO.Path]::GetFileNameWithoutExtension($_) + '.obj')) + '"'
         })
-        $linkLine = 'link /nologo /out:"' + (Join-Path $outDir 'slipstrm32.exe') + '" ' + ($objs -join ' ')
+        # /MAP: the access ring records the caller of every access, so a fault can be
+        # named as the emitted body (fn_XXXXXXXX) instead of a bare address.
+        # /OPT:NOICF: the hole-filled bodies are byte-identical to each other, and folding
+        # them would make the map name the wrong body; /OPT:NOREF keeps every body so a
+        # target reached only through a computed jump still has a symbol.
+        $mapFile = Join-Path $outDir 'slipstrm32.map'
+        $linkLine = 'link /nologo /OPT:NOICF /OPT:NOREF /MAP:"' + $mapFile + '" /out:"' + (Join-Path $outDir 'slipstrm32.exe') + '" ' + ($objs -join ' ')
         $lines.Add($linkLine)
     }
     $lines.Add('exit /b %ERRORLEVEL%')

@@ -117,7 +117,14 @@ static uint32_t seg_base(uint16_t sel)
 
 static uint16_t alloc_desc(void)
 {
-    for (int i = 8; i < MAX_DESC; i++) {      /* 0..7 are the system's own selectors */
+    /* The selectors this model hands out must not collide with the ones DOS/4GW gave the
+     * client for its own segments: the program's CS is 0x8F and its FS has been 0x5F, both
+     * LDT selectors of the extender's own table, and a model selector with the same number
+     * would make `seg_base()` return a base for a segment that has none (the mouse handler
+     * at CS:0xFED6 resolved to 0xFFED6, outside any body, the first time it happened).
+     * So ours are allocated from the top of the range the extender's low selectors leave
+     * free: index 0x80..0xFF, selectors 0x407..0x7FF. */
+    for (int i = 0x80; i < MAX_DESC; i++) {   /* 0..0x7F stay unused: the extender's own */
         if (!g_desc[i].used) {
             g_desc[i].used = 1;
             g_desc[i].sel = (uint16_t)((i << 3) | 0x7);   /* LDT, RPL 3 */
@@ -134,6 +141,128 @@ static uint16_t alloc_desc(void)
  * resolves it against the DS selector at the INT. */
 static uint32_t dos_ptr32(void) { return seg_base(DS()) + R32(0x008); }
 static uint32_t dos_ptrsi(void) { return seg_base(DS()) + R32(0x018); }
+
+/* ---- the vectors the machine owns --------------------------------------------- */
+/* The only handler the machine owns is the BIOS tick on vector 08h (MACHINE_BIOS_TICK),
+ * and a real-mode program reaches it as the far pointer F000:FEA5.  So the machine
+ * answers that vector with a *selector over real-mode segment F000* rather than with a
+ * flat one: the SOS timer handler saves whatever it is given, writes it into the operand
+ * of its own `JMPF` and chains to it when its count has not expired, so what it needs is
+ * a selector:offset pair whose sum is the handler.  A client's own handler stays flat
+ * (selector 0 plus the linear address), which is what DOS/4GW gives the program's
+ * selectors. */
+#define BIOS_TICK_SEG  0xF000u
+#define BIOS_TICK_OFF  0xFEA5u
+#define BIOS_INT15_SEG 0xF000u
+#define BIOS_INT15_OFF 0xF84Du
+
+/* The linear base of the client's code object: the window a 16-bit offset under the
+ * client's own code selector means (see dos32_mouse_handler). */
+#define DOS32_CODE_WINDOW 0x10000u
+
+static uint16_t rm_alias(uint16_t seg)
+{
+    static struct { uint16_t seg, sel; } cache[8];
+    static int n;
+    for (int i = 0; i < n; i++) if (cache[i].seg == seg) return cache[i].sel;
+    uint16_t sel = alloc_desc();
+    if (!sel) return 0;
+    g_desc[desc_index(sel)].base = (uint32_t)seg * 16u;
+    g_desc[desc_index(sel)].limit = 0xffff;
+    if (n < 8) { cache[n].seg = seg; cache[n].sel = sel; n++; }
+    return sel;
+}
+
+/* A flat selector (base 0, 4 GiB): DOS/4GW's flat model puts the client's code, data and
+ * stack in one address space, so the program's own `(CS, linear)` far pointers resolve
+ * without adding an object base. */
+/* Is this one of the selectors this model allocated?  A far pointer whose selector is ours
+ * and whose base is 0 is the program's own `(CS, linear)` pair, not a real-mode callback. */
+int dos32_is_our_selector(uint16_t sel)
+{
+    int i = desc_index(sel);
+    return i >= 0 && g_desc[i].used;
+}
+
+uint16_t dos32_flat_selector(void)
+{
+    uint16_t s = alloc_desc();
+    if (s) {
+        int i = desc_index(s);
+        if (i >= 0) { g_desc[i].base = 0; g_desc[i].limit = 0xFFFFF; }  /* 4 KiB gran: 4 GiB */
+    }
+    return s;
+}
+
+uint16_t dos32_rm_alias(uint16_t seg) { return rm_alias(seg); }
+
+/* ---- the real-mode vector table ------------------------------------------------ */
+/* INT 31h 0200h/0201h are the real-mode vectors and a real-mode handler is a
+ * segment:offset pair, so they live in their own table.  (DOS/4GW extends INT 21h
+ * 25h/35h to the *protected-mode* table, which is why those stay in g_ivt: the SOS timer
+ * driver installs vector 08h with them and expects the reflected tick to reach it.) */
+static uint32_t g_rm_ivt[256];
+
+uint32_t dos32_rm_vector(uint8_t n) { return g_rm_ivt[n]; }
+void     dos32_set_rm_vector(uint8_t n, uint16_t seg, uint16_t off)
+{
+    g_rm_ivt[n] = ((uint32_t)seg << 16) | off;
+}
+
+/* ---- the BIOS keyboard buffer -------------------------------------------------- */
+/* 0040:001A is the head, 001C the tail, both *offsets* in the BIOS data segment (linear
+ * 0x400 here - the same base the tick counter at 0040:006C lives at), and the ring is 16
+ * scan/ascii pairs at 001E..003D. */
+#define BDA          0x400u
+#define KBD_HEAD_OFF 0x1Au
+#define KBD_TAIL_OFF 0x1Cu
+#define KBD_BUF_OFF  0x1Eu
+#define KBD_END_OFF  0x3Eu
+
+static uint16_t kbd_next(uint16_t p) { p = (uint16_t)(p + 2u); return p >= KBD_END_OFF ? KBD_BUF_OFF : p; }
+
+void dos32_kbd_flush(void)
+{
+    mem_write16(BDA + KBD_TAIL_OFF, mem_read16(BDA + KBD_HEAD_OFF));
+}
+
+int dos32_kbd_empty(void)
+{
+    return mem_read16(BDA + KBD_HEAD_OFF) == mem_read16(BDA + KBD_TAIL_OFF);
+}
+
+int dos32_kbd_push(uint8_t scan, uint8_t ascii)
+{
+    uint16_t tail = mem_read16(BDA + KBD_TAIL_OFF);
+    uint16_t next = kbd_next(tail);
+    if (next == mem_read16(BDA + KBD_HEAD_OFF)) return 0;    /* full: the BIOS beeps */
+    mem_write8(BDA + tail, ascii);
+    mem_write8(BDA + tail + 1u, scan);
+    mem_write16(BDA + KBD_TAIL_OFF, next);
+    return 1;
+}
+
+int dos32_kbd_peek(uint8_t *scan, uint8_t *ascii)
+{
+    uint16_t head = mem_read16(BDA + KBD_HEAD_OFF);
+    if (head == mem_read16(BDA + KBD_TAIL_OFF)) return 0;
+    *ascii = mem_read8(BDA + head);
+    *scan  = mem_read8(BDA + head + 1u);
+    return 1;
+}
+
+void dos32_kbd_pop(void)
+{
+    uint16_t head = mem_read16(BDA + KBD_HEAD_OFF);
+    if (head != mem_read16(BDA + KBD_TAIL_OFF)) mem_write16(BDA + KBD_HEAD_OFF, kbd_next(head));
+}
+
+/* How the machine reports vector n as a far pointer. */
+static void vector_far(uint8_t n, uint16_t *sel, uint32_t *off)
+{
+    if (g_ivt[n] == MACHINE_BIOS_TICK) { *sel = rm_alias(BIOS_TICK_SEG); *off = BIOS_TICK_OFF; }
+    else { *sel = 0; *off = g_ivt[n]; }
+}
 
 /* The length of an INT 21h 3Fh/40h transfer is DOS/4GW's, not DOS's: the extender's
  * protected-mode INT 21h handler takes the *full* 32-bit ECX (and loops internally), so
@@ -302,6 +431,20 @@ void dos32_set_root(const char *dir)
 void dos32_init(void)
 {
     for (int i = 0; i < 256; i++) g_ivt[i] = 0;
+    memset(g_rm_ivt, 0, sizeof g_rm_ivt);
+    /* Two bytes of ROM: the BIOS INT 15h the input module's keyboard hook chains to when a
+     * request is not its own.  STC (the function is not supported) then IRET - a far jump
+     * there runs in the interpreter like any other real-mode code, and the IRET gives the
+     * frame back. */
+    g_mem[0xFF84Du] = 0xF9;
+    g_mem[0xFF84Eu] = 0xCF;
+    /* The BIOS keyboard buffer starts empty (head == tail). */
+    mem_write16(0x400 + 0x1C, 0x1Eu);
+    mem_write16(0x400 + 0x1A, 0x1Eu);
+    /* The machine answers a vector it owns before the program does: vector 08h is the
+     * BIOS tick handler, which is what INT 31h 0204h must report to a client that
+     * chains its own handler (see MACHINE_BIOS_TICK in recomp32.h). */
+    g_ivt[0x08] = MACHINE_BIOS_TICK;
     memset(g_desc, 0, sizeof g_desc);
     memset(g_files, 0, sizeof g_files);
     memset(g_files_used, 0, sizeof g_files_used);
@@ -355,14 +498,21 @@ static int int21(void)
             set_cf(0);
             return 1;
         case 0x2500:                        /* set interrupt vector (AL = number) */
-            g_ivt[AX() & 0xff] = R32(0x008);   /* the handler as a flat 32-bit offset */
+            /* DOS/4GW's protected-mode 25h takes the handler as a *flat* 32-bit EDX (the
+             * SOS driver passes 0x289D7, which no 16-bit DX could hold); DS is not added,
+             * even when the caller loaded it with a selector that has a base of its own -
+             * the one caller that does is the driver's uninstall, restoring the BIOS tick. */
+            g_ivt[AX() & 0xff] = R32(0x008);
             set_cf(0);
             return 1;
-        case 0x3500:                        /* get interrupt vector -> ES:BX */
-            ES() = 0;
-            BX() = (uint16_t)(g_ivt[AX() & 0xff] & 0xffff);
+        case 0x3500: {                      /* get interrupt vector -> ES:BX */
+            uint16_t sel; uint32_t off;
+            vector_far((uint8_t)(AX() & 0xff), &sel, &off);
+            ES() = sel;
+            BX() = (uint16_t)off;
             set_cf(0);
             return 1;
+        }
         case 0x3300:                        /* control-break check: off */
             DX() = 0;
             AX() = (AX() & 0xff00) | 0;
@@ -620,19 +770,32 @@ static int int31(void)
         case 0x0101:                        /* free DOS memory: DX = selector */
             set_cf(0);
             return 1;
-        case 0x0200:                        /* get real-mode vector: BL = number */
-            CX() = 0; DX() = (uint16_t)(g_ivt[BX() & 0xff] & 0xffff);
+        case 0x0200: {                      /* get real-mode vector: BL = number */
+            /* the real-mode pair is a segment:offset - and the machine owns two of these
+             * handlers (the BIOS tick on 08h, and the BIOS INT 15h the keyboard hook
+             * chains to when a request is not its own) */
+            uint8_t n = (uint8_t)(BX() & 0xff);
+            if (g_rm_ivt[n]) {
+                CX() = (uint16_t)(g_rm_ivt[n] >> 16);
+                DX() = (uint16_t)g_rm_ivt[n];
+            } else if (n == 0x08) { CX() = BIOS_TICK_SEG; DX() = BIOS_TICK_OFF; }
+            else if (n == 0x15)   { CX() = BIOS_INT15_SEG; DX() = BIOS_INT15_OFF; }
+            else { CX() = 0; DX() = (uint16_t)(g_ivt[n] & 0xffff); }
             set_cf(0);
             return 1;
+        }
         case 0x0201:                        /* set real-mode vector */
-            g_ivt[BX() & 0xff] = ((uint32_t)CX() << 4) + DX();
+            dos32_set_rm_vector((uint8_t)(BX() & 0xff), CX(), DX());
             set_cf(0);
             return 1;
-        case 0x0204:                        /* get protected-mode vector: BL = number */
-            CX() = 0;                        /* every selector the loader built is base 0 */
-            R32(0x008) = g_ivt[BX() & 0xff];
+        case 0x0204: {                      /* get protected-mode vector: BL = number */
+            uint16_t sel; uint32_t off;
+            vector_far((uint8_t)(BX() & 0xff), &sel, &off);
+            CX() = sel;
+            R32(0x008) = off;
             set_cf(0);
             return 1;
+        }
         case 0x0205:                        /* set protected-mode vector: BL, CX:EDX */
             g_ivt[BX() & 0xff] = dos32_seg_base(CX()) + R32(0x008);
             set_cf(0);
@@ -709,16 +872,32 @@ static int int2f(void)
 
 static int int16(void)
 {
-    /* No key has been pressed yet; the input model arrives with the PIT/PIC work. */
+    /* The key source is the machine's (runtime32.c schedules presses, delivers them the
+     * way INT 9 does - through the program's INT 15h/AH=4F hook first - and leaves them
+     * in the BIOS buffer when the hook does not consume them).  Here we are the BIOS. */
+    uint8_t scan, ascii;
     switch (AX() & 0xff00) {
         case 0x0100: case 0x1100:           /* key available? */
-            AX() = 0;                       /* no */
-            set_zf(1);
+            if (dos32_kbd_peek(&scan, &ascii)) {
+                AX() = (uint16_t)((scan << 8) | ascii);
+                set_zf(0);
+            } else {
+                set_zf(1);
+            }
             return 1;
-        case 0x0000: case 0x1000:           /* wait for a key: nothing to give */
+        case 0x0000: case 0x1000:           /* read a key */
+            if (dos32_kbd_peek(&scan, &ascii)) {
+                AX() = (uint16_t)((scan << 8) | ascii);
+                dos32_kbd_pop();
+            } else {
+                AX() = 0;                   /* nothing buffered: the CPU would wait here */
+            }
+            return 1;
+        case 0x0200: case 0x1200:           /* shift state */
             AX() = 0;
             return 1;
-        case 0x0200:                        /* shift state */
+        case 0x0500:                        /* store a keystroke: CH = scan, CL = ascii */
+            dos32_kbd_push(CH(), CL());
             AX() = 0;
             return 1;
         default:
@@ -782,6 +961,109 @@ static int int10(void)
 }
 
 /* ---- entry point ----------------------------------------------------------------- */
+/* ---- INT 33h: the mouse driver -------------------------------------------------- */
+/* The machine this state is compared against has a mouse: the install ships a DOSBox
+ * configuration with one, and the program's input module asks for it (INT 33h 0000) and
+ * then polls it for motion (000Bh) instead of scanning its key table.  So the driver is
+ * present and reports two buttons; what it does not have is a hand on it, so the motion
+ * counters stay zero until the host (or a script) moves it.  The event handler is stored
+ * so that a scripted event can be delivered the way the driver delivers it. */
+static struct {
+    int      x, y, buttons, shown;
+    int      minx, maxx, miny, maxy;
+    int      dx, dy;                    /* motion not yet read by 000Bh */
+    uint16_t handler_off, handler_sel, handler_mask;
+} g_mouse;
+
+int dos32_mouse_present(void) { return 1; }
+
+/* The event handler the program installed (INT 33h 000Ch), as a linear address.
+ *
+ * The program registers it as `PUSH CS; POP ES; MOV EDX,0x1FED6; INT 33h 000Ch`, i.e. a
+ * 16-bit *offset* under its own code selector - a handler at linear 0x1FED6, 0xFED6 into
+ * the code object.  That is exactly the address DOS/4GW's INT 33h shim has to build for a
+ * protected-mode client whose mouse driver is a real-mode TSR: the extender keeps a
+ * real-mode window over each of the client's objects, so `CS:0xFED6` means "0xFED6 into
+ * the code object".  Our client's CS is flat (the program's own far pointers are
+ * `(CS, linear)`, see runtime32.c), so the window is applied here: the object base plus the
+ * 16-bit offset.  The result is the same linear address the original machine computes,
+ * which is what the state has to agree on. */
+uint32_t dos32_mouse_handler(uint16_t *mask)
+{
+    uint32_t lin;
+    if (!g_mouse.handler_off) return 0;
+    if (mask) *mask = g_mouse.handler_mask;
+    lin = dos32_seg_base(g_mouse.handler_sel) + g_mouse.handler_off;
+    if (g_mouse.handler_off <= 0xFFFFu && dos32_is_our_selector(g_mouse.handler_sel))
+        lin = DOS32_CODE_WINDOW + g_mouse.handler_off;
+    return lin;
+}
+
+void dos32_mouse_move(int dx, int dy)
+{
+    g_mouse.dx += dx; g_mouse.dy += dy;
+    g_mouse.x += dx;  g_mouse.y += dy;
+    if (g_mouse.x < g_mouse.minx) g_mouse.x = g_mouse.minx;
+    if (g_mouse.x > g_mouse.maxx) g_mouse.x = g_mouse.maxx;
+    if (g_mouse.y < g_mouse.miny) g_mouse.y = g_mouse.miny;
+    if (g_mouse.y > g_mouse.maxy) g_mouse.y = g_mouse.maxy;
+}
+
+void dos32_mouse_buttons(int b) { g_mouse.buttons = b & 3; }
+
+void dos32_mouse_state(int *bx, int *cx, int *dx)
+{
+    if (bx) *bx = g_mouse.buttons;
+    if (cx) *cx = g_mouse.x;
+    if (dx) *dx = g_mouse.y;
+}
+
+static int int33(void)
+{
+    /* The mouse driver a machine with a mouse has: the program asks once (INT 33h 0000h) and
+     * then installs its event handler as `ES:DX` with ES = CS and DX the 16-bit offset of a
+     * handler in the code object (0xFED6 for the handler at linear 0x1FED6, 0x1FD61).  The
+     * handler is reached through DOS/4GW's real-mode window over that object -
+     * dos32_mouse_handler() builds the linear address - so the driver has to say yes. */
+    switch (AX()) {
+        case 0x0000:                        /* reset: installed, two buttons, cursor centred */
+            g_mouse.buttons = 0; g_mouse.shown = 1;
+            g_mouse.minx = 0; g_mouse.maxx = 319; g_mouse.miny = 0; g_mouse.maxy = 199;
+            g_mouse.x = 160; g_mouse.y = 100;
+            g_mouse.handler_off = g_mouse.handler_sel = g_mouse.handler_mask = 0;
+            AX() = 0xFFFF;
+            BX() = 2;
+            return 1;
+        case 0x0001: g_mouse.shown = 1; return 1;          /* show cursor */
+        case 0x0002: g_mouse.shown = 0; return 1;          /* hide cursor */
+        case 0x0003:                        /* position and button state */
+            CX() = (uint16_t)g_mouse.x;
+            DX() = (uint16_t)g_mouse.y;
+            BX() = (uint16_t)g_mouse.buttons;
+            return 1;
+        case 0x0004:                        /* set position */
+            g_mouse.x = CX(); g_mouse.y = DX();
+            return 1;
+        case 0x0007: g_mouse.minx = CX(); g_mouse.maxx = DX(); return 1;
+        case 0x0008: g_mouse.miny = CX(); g_mouse.maxy = DX(); return 1;
+        case 0x000B:                        /* motion counters since the last call */
+            CX() = (uint16_t)g_mouse.dx;
+            DX() = (uint16_t)g_mouse.dy;
+            g_mouse.dx = g_mouse.dy = 0;
+            return 1;
+        case 0x000C:                        /* set the event handler: mask CX, ES:DX */
+            g_mouse.handler_mask = CX();
+            g_mouse.handler_off = DX();
+            g_mouse.handler_sel = ES();
+            return 1;
+        case 0x000F: AX() = 0; BX() = 0; CX() = 0; DX() = 0; return 1;
+        case 0x0010: CX() = 8; DX() = 16; return 1;        /* mickeys per 8 pixels */
+        case 0x0015: AX() = 0; BX() = 0; return 1;         /* save-state buffer size */
+        case 0x0016: case 0x0017: return 1;                /* save / restore state */
+        default: return 0;
+    }
+}
+
 int dos32_int(uint8_t vector)
 {
     switch (vector) {
@@ -793,6 +1075,7 @@ int dos32_int(uint8_t vector)
         case 0x21: return int21();
         case 0x2f: return int2f();
         case 0x31: return int31();
+        case 0x33: return int33();
         default:   return 0;
     }
 }

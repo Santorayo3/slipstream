@@ -20,6 +20,10 @@
  * out, or a fault) - the reason has then been reported on stderr. */
 int i386_call_far(uint32_t offset, uint16_t selector);
 
+/* The same for real-mode code: the input module the program copies into a DOS block is a
+ * 16-bit INT 15h keyboard hook, so operand and address size default to 2. */
+int i386_call_far16(uint32_t offset, uint16_t selector);
+
 /* Run the program's own code at a linear address with the interpreter, from a clean
  * register file (segments base 0, ESP = the stack top with a sentinel return address),
  * until the region returns to the sentinel.  SLIP_RUN_AT=<addr> selects it.  Returns 1

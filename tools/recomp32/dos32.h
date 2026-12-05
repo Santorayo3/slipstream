@@ -42,4 +42,36 @@ uint32_t dos32_seg_base(uint16_t selector);
 uint32_t dos32_vector(uint8_t n);
 void     dos32_set_vector(uint8_t n, uint32_t off);
 
+/* The *real-mode* vector table: INT 31h 0200h/0201h are a separate namespace from the
+ * protected-mode one above (DOS/4GW's INT 21h 25h/35h are extended to the protected-mode
+ * table, so they stay in it).  A real-mode vector is a segment:offset pair, which is how
+ * it has to be run - the input module the program installs on INT 15h is 16-bit code in
+ * a DOS block, and its `JMP FAR` chain goes through the segment. */
+uint32_t dos32_rm_vector(uint8_t n);      /* (segment << 16) | offset, 0 when none */
+void     dos32_set_rm_vector(uint8_t n, uint16_t seg, uint16_t off);
+
+/* A selector whose base is `seg * 16` (the DPMI "segment to descriptor" mapping), so the
+ * interpreter can run real-mode code with the segment base the machine gave it. */
+uint16_t dos32_rm_alias(uint16_t seg);
+uint16_t dos32_flat_selector(void);
+int dos32_is_our_selector(uint16_t sel);
+
+/* ---- the mouse (INT 33h) -------------------------------------------------------
+ * The machine has one, and the program's input module polls it for motion and takes its
+ * buttons through the event handler it installs with 000Ch.  These are the hooks a
+ * scripted event (or the windowed front end later) needs. */
+uint32_t dos32_mouse_handler(uint16_t *mask);   /* linear address of the handler, 0 if none */
+void     dos32_mouse_move(int dx, int dy);
+void     dos32_mouse_buttons(int b);
+void     dos32_mouse_state(int *bx, int *cx, int *dy);
+
+/* ---- the BIOS keyboard buffer (0040:001A..003D) --------------------------------
+ * What INT 16h reads and the machine's key delivery writes when the program's own
+ * INT 15h/AH=4F hook does not consume a scan code. */
+void dos32_kbd_flush(void);
+int  dos32_kbd_empty(void);
+int  dos32_kbd_push(uint8_t scan, uint8_t ascii);
+int  dos32_kbd_peek(uint8_t *scan, uint8_t *ascii);   /* without removing */
+void dos32_kbd_pop(void);
+
 #endif /* SLIPSTREAM_DOS32_H */

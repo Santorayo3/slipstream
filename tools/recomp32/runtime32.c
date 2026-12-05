@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <intrin.h>
 
 uint8_t  g_mem[GUEST_RAM_SIZE];
 uint8_t  g_regs[0x1400];
@@ -47,6 +48,7 @@ static unsigned long long g_io_in, g_io_out;
 static unsigned g_port_hits[0x10000];
 static int      g_in_isr;                       /* inside a delivered interrupt handler */
 static int      g_no_irq;                       /* SLIP_NO_IRQ=1: deliver nothing (for A/B) */
+static unsigned long long g_tick_chain;         /* ticks the BIOS handler completed for a chain */
 /* The last few places an interrupt interrupted the guest, so a fault that shows up after a
  * handler returned still names the body that was running (the entry ring cannot: the
  * handler's own entries overwrite it). */
@@ -114,20 +116,23 @@ static void watch_init(void)
     watch_value_init();
 }
 
-static void watch_hit(int write, uint32_t a, unsigned n, uint64_t v)
+/* The pc hint names the last function *entry*, which says nothing about which of a body's
+ * instructions stored here: the caller address does, and build32.ps1 writes slipstrm32.map
+ * so "caller=006xxxxx" can be named as fn_XXXXXXXX. */
+static void watch_hit(int write, uint32_t a, unsigned n, uint64_t v, const void *ret)
 {
-    fprintf(stderr, "watch: #%llu %s %08x (%u) %s %08llx at pc=%08x esp=%08x ds=%04x es=%04x"
-            " gs=%04x fs=%04x\n",
+    fprintf(stderr, "watch: #%llu %s %08x (%u) %s %08llx at pc=%08x esp=%08x caller=%p"
+            " es=%04x gs=%04x fs=%04x\n",
             g_watch_n++, write ? "write" : "read ", a, n, write ? "<-" : "->",
-            (unsigned long long)v, g_pc_hint, R32(0x010),
-            R16(0x106), R16(0x100), R16(0x10a), R16(0x108));
+            (unsigned long long)v, g_pc_hint, R32(0x010), ret,
+            R16(0x100), R16(0x10a), R16(0x108));
 }
 
-static inline void watch_mem(int write, uint32_t a, unsigned n, uint64_t v)
+static inline void watch_mem(int write, uint32_t a, unsigned n, uint64_t v, const void *ret)
 {
     if (write ? (g_watch_w && a >= g_watch_w_lo && a < g_watch_w_hi)
               : (g_watch_r && a >= g_watch_r_lo && a < g_watch_r_hi))
-        watch_hit(write, a, n, v);
+        watch_hit(write, a, n, v, ret);
 }
 
 
@@ -137,18 +142,18 @@ static inline void watch_mem(int write, uint32_t a, unsigned n, uint64_t v)
  * cannot find. */
 void guest_store(uint32_t a, unsigned n, uint64_t v)
 {
-    watch_mem(1, a, n, v);
+    watch_mem(1, a, n, v, _ReturnAddress());
     watch_value(a, v);
 }
 
 void guest_touch(uint32_t a, unsigned n)      /* a bulk write whose values are unknown */
 {
-    watch_mem(1, a, n, 0);
+    watch_mem(1, a, n, 0, _ReturnAddress());
 }
 
 void guest_load(uint32_t a, unsigned n, uint64_t v)
 {
-    watch_mem(0, a, n, v);
+    watch_mem(0, a, n, v, _ReturnAddress());
 }
 
 static uint64_t fnv(uint64_t h, const void *p, size_t n)
@@ -190,16 +195,29 @@ static void dump_now(const char *tag)
 /* The last few memory accesses, so a wild pointer shows the stride and where the walk
  * started, not just where it ended. */
 #define ACCESS_RING 64
-static struct { uint32_t a; uint8_t n; uint8_t write; } g_access[ACCESS_RING];
+/* ret is the return address inside the emitted body that made the access: the guest pc
+ * hint only names the last function *entry*, which is not enough to say which of a
+ * body's instructions walked off the end of RAM.  build32.ps1 writes slipstrm32.map so
+ * the address can be named as fn_XXXXXXXX. */
+static struct access_ent { uint32_t a; const void *ret; uint8_t n; uint8_t write; }
+    g_access[ACCESS_RING];
 static unsigned g_access_n;
 
 static void trace_print(void);
+static void report(void);
+/* the last few offsets the dispatcher entered: a fault names the body it happened in,
+ * and the entries before it are the chain that reached that body */
+#define ENTRY_RING 32
+static uint32_t g_prev_ring[ENTRY_RING];
+static unsigned g_prev_n;
+static uint32_t g_prev_entry;
 
 static void guest_bad_mem(uint32_t a, unsigned n)
 {
     fprintf(stderr, "guest: memory access out of range: 0x%08x + %u (ram is 0x%x)"
-            " polls=%llu entries=%llu in_isr=%d esp=%08x pc=%08x\n",
-            a, n, GUEST_RAM_SIZE, g_polls, g_entries, g_in_isr, R32(0x010), g_pc_hint);
+            " polls=%llu entries=%llu in_isr=%d esp=%08x pc=%08x prev_entry=%08x\n",
+            a, n, GUEST_RAM_SIZE, g_polls, g_entries, g_in_isr, R32(0x010), g_pc_hint,
+            g_prev_entry);
     fprintf(stderr, "guest: eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x ebp=%08x\n",
             R32(0x000), R32(0x00c), R32(0x004), R32(0x008), R32(0x018), R32(0x01c), R32(0x014));
     fprintf(stderr, "guest: last accesses:");
@@ -209,43 +227,57 @@ static void guest_bad_mem(uint32_t a, unsigned n)
         fprintf(stderr, " %s%x/%u", g_access[k].write ? "w" : "r", g_access[k].a, g_access[k].n);
     }
     fprintf(stderr, "\n");
+    fprintf(stderr, "guest: last accesses by caller:");
+    for (int i = ACCESS_RING - 16; i < ACCESS_RING; i++) {
+        unsigned k = (g_access_n + i) % ACCESS_RING;
+        if (!g_access[k].a) continue;
+        fprintf(stderr, " %s%x/%u@%p", g_access[k].write ? "w" : "r", g_access[k].a,
+                g_access[k].n, g_access[k].ret);
+    }
+    fprintf(stderr, "\n");
     fprintf(stderr, "guest: interrupted at:");
     for (int i = 0; i < 8; i++) fprintf(stderr, " %08x", g_irq_from[(g_irq_from_n + i) & 7]);
     fprintf(stderr, "\n");
+    fprintf(stderr, "guest: entered:");
+    for (int i = 0; i < ENTRY_RING; i++)
+        fprintf(stderr, " %08x", g_prev_ring[(g_prev_n + i) % ENTRY_RING]);
+    fprintf(stderr, "\n");
     trace_print();
+    /* --dump-mem is the way the state at a fault is kept: without it the run exits with
+     * the evidence still in g_mem and nothing to diff. */
+    dump_now("fault");
     exit(4);
 }
 
-static inline void mem_check(uint32_t a, unsigned n)
+static inline void mem_check(uint32_t a, unsigned n, unsigned write, const void *ret)
 {
-    g_access[g_access_n++ % ACCESS_RING].a = a;
-    g_access[(g_access_n - 1) % ACCESS_RING].n = (uint8_t)n;
-    g_access[(g_access_n - 1) % ACCESS_RING].write = 0;
+    struct access_ent *e = &g_access[g_access_n++ % ACCESS_RING];
+    e->a = a; e->n = (uint8_t)n; e->write = (uint8_t)(write != 0); e->ret = ret;
     if (a > GUEST_RAM_SIZE - n) guest_bad_mem(a, n);
 }
 
-uint8_t  mem_read8(uint32_t a)             { uint8_t v; mem_check(a, 1); v = g_mem[a]; watch_mem(0, a, 1, v); return v; }
-uint16_t mem_read16(uint32_t a)            { uint16_t v; mem_check(a, 2); memcpy(&v, g_mem + a, 2); watch_mem(0, a, 2, v); return v; }
-uint32_t mem_read32(uint32_t a)            { uint32_t v; mem_check(a, 4); memcpy(&v, g_mem + a, 4); watch_mem(0, a, 4, v); return v; }
-uint64_t mem_read64(uint32_t a)            { uint64_t v; mem_check(a, 8); memcpy(&v, g_mem + a, 8); watch_mem(0, a, 8, v); return v; }
-void mem_write8(uint32_t a, uint8_t v)     { mem_check(a, 1); watch_mem(1, a, 1, v); g_mem[a] = v; }
-void mem_write16(uint32_t a, uint16_t v)   { mem_check(a, 2); watch_mem(1, a, 2, v); memcpy(g_mem + a, &v, 2); }
-void mem_write32(uint32_t a, uint32_t v)   { mem_check(a, 4); watch_mem(1, a, 4, v); watch_value(a, v); memcpy(g_mem + a, &v, 4); }
-void mem_write64(uint32_t a, uint64_t v)   { mem_check(a, 8); watch_mem(1, a, 8, v); memcpy(g_mem + a, &v, 8); }
+uint8_t  mem_read8(uint32_t a)             { uint8_t v; mem_check(a, 1, 0, _ReturnAddress()); v = g_mem[a]; watch_mem(0, a, 1, v, _ReturnAddress()); return v; }
+uint16_t mem_read16(uint32_t a)            { uint16_t v; mem_check(a, 2, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 2); watch_mem(0, a, 2, v, _ReturnAddress()); return v; }
+uint32_t mem_read32(uint32_t a)            { uint32_t v; mem_check(a, 4, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 4); watch_mem(0, a, 4, v, _ReturnAddress()); return v; }
+uint64_t mem_read64(uint32_t a)            { uint64_t v; mem_check(a, 8, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 8); watch_mem(0, a, 8, v, _ReturnAddress()); return v; }
+void mem_write8(uint32_t a, uint8_t v)     { mem_check(a, 1, 1, _ReturnAddress()); watch_mem(1, a, 1, v, _ReturnAddress()); g_mem[a] = v; }
+void mem_write16(uint32_t a, uint16_t v)   { mem_check(a, 2, 1, _ReturnAddress()); watch_mem(1, a, 2, v, _ReturnAddress()); memcpy(g_mem + a, &v, 2); }
+void mem_write32(uint32_t a, uint32_t v)   { mem_check(a, 4, 1, _ReturnAddress()); watch_mem(1, a, 4, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 4); }
+void mem_write64(uint32_t a, uint64_t v)   { mem_check(a, 8, 1, _ReturnAddress()); watch_mem(1, a, 8, v, _ReturnAddress()); memcpy(g_mem + a, &v, 8); }
 
 uint64_t mem_read_n(uint32_t a, unsigned n)
 {
     uint64_t v = 0;
-    mem_check(a, n);
+    mem_check(a, n, 0, _ReturnAddress());
     for (unsigned i = 0; i < n && i < 8; i++) v |= (uint64_t)g_mem[a + i] << (8 * i);
-    watch_mem(0, a, n, v);
+    watch_mem(0, a, n, v, _ReturnAddress());
     return v;
 }
 
 void mem_write_n(uint32_t a, unsigned n, uint64_t v)
 {
-    mem_check(a, n);
-    watch_mem(1, a, n, v);
+    mem_check(a, n, 1, _ReturnAddress());
+    watch_mem(1, a, n, v, _ReturnAddress());
     for (unsigned i = 0; i < n && i < 8; i++) g_mem[a + i] = (uint8_t)(v >> (8 * i));
 }
 
@@ -334,6 +366,7 @@ static void set_guest_flags(uint32_t f)
 static void deliver_vector(uint8_t vec, int irq)
 {
     uint32_t handler = dos32_vector(vec);
+    uint32_t esp_in = R32(0x010);
     if (!handler) return;
     /* a 32-bit interrupt gate pushes EFLAGS, CS and EIP as *dwords* - IRETD pops twelve
      * bytes, so the CS slot must be a full dword or every interrupt leaks two bytes of the
@@ -346,15 +379,248 @@ static void deliver_vector(uint8_t vec, int irq)
     g_iflag = 0;                                    /* an interrupt gate clears IF */
     g_in_isr++;
     if (irq >= 0) intr_note_delivery(irq, handler);
+    /* The CPU saves no general registers: a handler that uses one and does not push it
+     * hands the interrupted code a different value.  Snapshotting the file names a
+     * handler (or a translated body) that breaks that contract at the delivery that
+     * broke it, instead of leaving a wild pointer to be found later. */
+    uint32_t regs_in[8];
+    for (int i = 0; i < 8; i++) regs_in[i] = R32((uint32_t)i * 4);
     call_near(handler);
     g_in_isr--;
+    if (vec == 8) {
+        static const char *nm[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
+        static int logged_regs;
+        for (int i = 0; i < 8 && logged_regs < 3; i++) {
+            if (i == 4) continue;                   /* esp is checked below */
+            uint32_t now = R32((uint32_t)i * 4);
+            if (now != regs_in[i]) {
+                fprintf(stderr, "intr: vector %02x left %s=%08x (was %08x) polls=%llu depth=%d esp=%08x/%08x"
+                        " prev_entry=%08x entries:", vec, nm[i], now, regs_in[i], g_polls, g_in_isr + 1, esp_in, R32(0x010),
+                        g_prev_entry);
+                for (int k = 0; k < ENTRY_RING; k++)
+                    fprintf(stderr, " %08x", g_prev_ring[(g_prev_n + k) % ENTRY_RING]);
+                fprintf(stderr, "\n");
+                logged_regs++;
+            }
+        }
+    }
     set_guest_flags(saved_flags);                   /* the IRETD's restore */
+    /* A handler's IRETD gives the stack back; if it does not, every frame the
+     * deliverer pushed stays on the guest stack and the interrupted code's own
+     * push/pop pairs start reading the leftovers.  Reporting the difference names
+     * the delivery bug immediately instead of a wild pointer a million polls later. */
+    if (R32(0x010) != esp_in)
+        fprintf(stderr, "intr: vector %02x returned with esp %08x, entered with %08x"
+                " (%d bytes leaked) polls=%llu pc=%08x\n",
+                vec, R32(0x010), esp_in, (int)(esp_in - R32(0x010)), g_polls, g_pc_hint);
     if (irq >= 0 && intr_in_service(irq)) {
         static int logged[16];
         if (!logged[irq & 15])
             fprintf(stderr, "intr: IRQ%d handler returned without an EOI\n", irq);
         logged[irq & 15] = 1;
         intr_eoi(irq);
+    }
+}
+
+/* The default timer handler a chaining client falls through to.
+ *
+ * The guest's 08h handler is a converted real-mode one: when its own count has not
+ * expired it sends no EOI and jumps to the vector it saved with INT 31h 0204h before
+ * installing itself - the default tick handler, which belongs to the machine, not to
+ * the program.  In the original that is the BIOS tick: count 18.2 Hz in the BIOS data
+ * area, call the user timer hook at INT 1Ch, send the EOI the client skipped, and
+ * IRET - the IRET being what gives the interrupt frame back.  Without it every tick
+ * left twelve bytes on the guest stack (measured: esp fell 12 bytes per delivery), so
+ * the interrupted code's push/pop pairs read the leftovers and the first 0x8000-byte
+ * table the video init builds walked off the end of its buffer.
+ *
+ * The address is not a translated body, so the dispatcher asks here before it looks
+ * for one. */
+static uint32_t g_prev_entry;
+static uint32_t g_jump_lo, g_jump_hi;
+static int g_jumps_shown;
+int guest_machine_handler(uint32_t offset)
+{
+    /* Every entry passes through here, so this is where a transfer can be named: the
+     * machine itself never jumps into the program, and a body is only ever entered from
+     * the body that preceded it.  SLIP_TRACE_JUMP=lo:hi prints the previous entry when a
+     * transfer lands in a range - the way a jump into a data region shows itself. */
+    if (g_jump_hi && offset >= g_jump_lo && offset <= g_jump_hi && g_jumps_shown < 8) {
+        uint32_t sp = R32(0x010);
+        g_jumps_shown++;
+        fprintf(stderr, "entry: %08x <- %08x (esp %08x, chain:", offset, g_prev_entry, sp);
+        for (int i = 0; i < 10; i++) {
+            uint32_t a = sp + (uint32_t)(i * 4), v = 0;
+            if (a <= GUEST_RAM_SIZE - 4) memcpy(&v, g_mem + a, 4);
+            fprintf(stderr, " %08x", v);
+        }
+        fprintf(stderr, ")\n");
+    }
+    g_prev_entry = offset;
+    g_prev_ring[g_prev_n++ % ENTRY_RING] = offset;
+    if (offset != MACHINE_BIOS_TICK) return 0;
+    g_tick_chain++;
+    MEMW32(0x46C, MEM32(0x46C) + 1);        /* 0040:006C, the BIOS tick counter */
+    deliver_vector(0x1C, -1);               /* INT 1Ch: the user hook (none installed here) */
+    if (intr_in_service(0)) intr_eoi(0);    /* the EOI the chaining handler delegated */
+    /* The IRET this stands in for: the frame the deliverer pushed is IP, CS, FLAGS, so the
+     * CS slot goes back into the register before the stack pointer does - otherwise the
+     * far jump's own `CS = alias` stays behind and every later `PUSH CS` in the program
+     * (INT 33h 000Ch takes its handler as CS:offset) hands out the machine's selector. */
+    R16(0x102) = (uint16_t)mem_read16(R32(0x010) + 4u);
+    R32(0x010) += 12;
+    return 1;
+}
+
+/* ---- the keyboard -------------------------------------------------------------- */
+/* A key reaches the machine the way IRQ1 does, and the machine hands it on the way the
+ * BIOS does: the program's own INT 15h/AH=4F hook first - the input module it copies into
+ * a DOS block is such a hook, and it *consumes* the scan code and sets a bit in its key
+ * table - and only a scan code the hook declines goes into the BIOS buffer INT 16h reads.
+ *
+ * SLIP_PRESS=<poll>:<scancode>[:<hold>][, ...] schedules presses, in hexadecimal, so a run
+ * can prove what the program does with a key.  The make code is delivered at that poll and
+ * the break code (scan code | 0x80) `hold` polls later, which is what the hook's "release
+ * clears bits 0 and 1" path needs. */
+#define MAX_PRESSES 16
+static struct { unsigned long long at, release_at; uint8_t scan; int down; } g_press[MAX_PRESSES];
+static int g_presses;
+static unsigned long long g_keys_served;
+
+static void press_init(void)
+{
+    const char *s = getenv("SLIP_PRESS");
+    while (s && *s && g_presses < MAX_PRESSES) {
+        unsigned long at = 0, scan = 0, hold = 8;
+        int n = 0;
+        if (sscanf(s, "%lx:%lx:%lx%n", &at, &scan, &hold, &n) < 2 || !n) break;
+        if (scan > 0x7f) break;
+        g_press[g_presses].at = at;
+        g_press[g_presses].release_at = at + (hold ? hold : 8);
+        g_press[g_presses].scan = (uint8_t)scan;
+        g_press[g_presses].down = 0;
+        g_presses++;
+        s += n;
+        while (*s == ',' || *s == ' ') s++;
+    }
+}
+
+static uint8_t ascii_of(uint8_t sc)
+{
+    if (sc >= 0x02 && sc <= 0x0b) return (uint8_t)('1' + (sc - 0x02));
+    if (sc == 0x0c) return '-';
+    if (sc == 0x0d) return '=';
+    if (sc >= 0x10 && sc <= 0x19) return (uint8_t)('q' + (sc - 0x10));
+    if (sc >= 0x1e && sc <= 0x26) return (uint8_t)('a' + (sc - 0x1e));
+    if (sc >= 0x2c && sc <= 0x32) return (uint8_t)('z' + (sc - 0x2c));
+    switch (sc) {
+    case 0x01: return 0x1b;     /* esc */
+    case 0x0e: return 0x08;     /* backspace */
+    case 0x0f: return 0x09;     /* tab */
+    case 0x1c: return 0x0d;     /* enter */
+    case 0x39: return ' ';      /* space */
+    default:   return 0;
+    }
+}
+
+/* What the BIOS does with one scan code: run the protected-mode side's INT 15h/AH=4F hook
+ * (real-mode code in a DOS block) and store the key only if the hook did not consume it. */
+static void machine_key(uint8_t scan)
+{
+    uint32_t rm = dos32_rm_vector(0x15);
+    int consumed = 0;
+    g_keys_served++;
+    if (getenv("SLIP_TRACE_KEY"))
+        fprintf(stderr, "key: scan %02x at poll %llu -> real-mode INT 15h %08x\n",
+                scan, g_polls, rm);
+    if (rm) {
+        uint16_t seg = (uint16_t)(rm >> 16), off = (uint16_t)rm;
+        uint16_t sel = dos32_rm_alias(seg);
+        if (sel) {
+            /* the frame an INT pushes in real mode: IP, CS, FLAGS as words (the hook
+             * edits the FLAGS slot to say whether it swallowed the key) */
+            uint32_t esp0 = R32(0x010), eax0 = R32(0x000), fl = guest_flags();
+            R32(0x010) -= 2; MEMW16(R32(0x010), (uint16_t)fl);
+            R32(0x010) -= 2; MEMW16(R32(0x010), 0);
+            R32(0x010) -= 2; MEMW16(R32(0x010), 0);
+            R32(0x000) = 0x4F00u | scan;
+            if (i386_call_far16(off, sel)) consumed = !R8(0x200);
+            if (getenv("SLIP_TRACE_KEY"))
+                fprintf(stderr, "key:   hook returned cf=%d (consumed=%d)\n",
+                        (int)R8(0x200), consumed);
+            R32(0x010) = esp0;
+            R32(0x000) = eax0;
+            set_guest_flags(fl);
+        }
+    }
+    if (!consumed) dos32_kbd_push(scan, ascii_of(scan));
+}
+
+static void press_tick(void)
+{
+    for (int i = 0; i < g_presses; i++) {
+        if (!g_press[i].down && g_press[i].at != ~0ull && g_polls >= g_press[i].at) {
+            machine_key(g_press[i].scan);
+            g_press[i].down = 1;
+        } else if (g_press[i].down && g_polls >= g_press[i].release_at) {
+            machine_key((uint8_t)(g_press[i].scan | 0x80));
+            g_press[i].down = 0;
+            g_press[i].at = ~0ull;              /* one shot: make, then break */
+        }
+    }
+}
+
+/* SLIP_MOUSE=<poll>:<event>:<dx>:<dy>[, ...]  - event 1 = movement, 2 = left button down,
+ * 4 = left button up (the driver's event-mask bits).  The driver moves the cursor, then
+ * calls the handler the program installed with INT 33h 000Ch with AX = the event, which is
+ * exactly how the program's own mouse handler learns about it. */
+#define MAX_EVENTS 8
+static struct { unsigned long long at; int event, dx, dy; } g_mouse_ev[MAX_EVENTS];
+static int g_mouse_ev_n;
+static unsigned long long g_mouse_served;
+
+static void mouse_init(void)
+{
+    const char *s = getenv("SLIP_MOUSE");
+    while (s && *s && g_mouse_ev_n < MAX_EVENTS) {
+        unsigned long at = 0, ev = 0, dx = 0, dy = 0;
+        int n = 0;
+        if (sscanf(s, "%lx:%lx:%ld:%ld%n", &at, &ev, &dx, &dy, &n) < 2 || !n) break;
+        g_mouse_ev[g_mouse_ev_n].at = at;
+        g_mouse_ev[g_mouse_ev_n].event = (int)ev;
+        g_mouse_ev[g_mouse_ev_n].dx = (int)(int32_t)(uint32_t)dx;
+        g_mouse_ev[g_mouse_ev_n].dy = (int)(int32_t)(uint32_t)dy;
+        g_mouse_ev_n++;
+        s += n;
+        while (*s == ',' || *s == ' ') s++;
+    }
+}
+
+static void machine_mouse(int event, int dx, int dy)
+{
+    uint16_t mask = 0;
+    uint32_t handler;
+    g_mouse_served++;
+    if (dx || dy) dos32_mouse_move(dx, dy);
+    if (event & 2) dos32_mouse_buttons(1);
+    if (event & 4) dos32_mouse_buttons(0);
+    handler = dos32_mouse_handler(&mask);
+    if (getenv("SLIP_TRACE_MOUSE"))
+        fprintf(stderr, "mouse: event %d at poll %llu -> handler %08x mask %04x"
+                " (buttons %d) %s\n", event, g_polls, handler, mask, 0,
+                (handler && (mask & event)) ? "delivering" : "no handler");
+    if (!handler || !(mask & event)) return;
+    R32(0x000) = (uint32_t)event;
+    dos32_mouse_state((int *)&R32(0x00c), (int *)&R32(0x004), (int *)&R32(0x008));
+    call_near(handler);
+}
+
+static void mouse_tick(void)
+{
+    for (int i = 0; i < g_mouse_ev_n; i++) {
+        if (g_mouse_ev[i].at == ~0ull || g_polls < g_mouse_ev[i].at) continue;
+        machine_mouse(g_mouse_ev[i].event, g_mouse_ev[i].dx, g_mouse_ev[i].dy);
+        g_mouse_ev[i].at = ~0ull;
     }
 }
 
@@ -412,6 +678,16 @@ void call_far(uint32_t pointer_address)
     else
         fprintf(stderr, "\n");
 
+    if (base == 0 && dos32_is_our_selector(sel)) {
+        /* The program's own far pointers are `(CS, linear)` - the client's code selector is
+         * flat (DOS/4GW's flat model), and 0x672BB, 0x10F08 are linear addresses in the
+         * image.  That is a call into the translated program, so it is a translated call:
+         * the emitted CALLF pushed CS + the return offset on the guest stack, and the
+         * callee's far RET pops them. */
+        call_near(lin);
+        return;
+    }
+
     if (base != 0) {
         /* A module answers with pointers in its own DS.  The callers that use them are in
          * the translator's book, because the caller's own instructions say so: both
@@ -443,7 +719,7 @@ void call_far(uint32_t pointer_address)
 }
 
 /* ---- control transfer -------------------------------------------------------- */
-#define TRACE_RING 16
+#define TRACE_RING 64
 static uint32_t g_trace[TRACE_RING];
 static unsigned g_trace_n;
 
@@ -460,12 +736,15 @@ static void trace_print(void)
 {
     uint32_t esp = R32(0x010);
     trace_ring_print();
-    /* the emitted CALL pushes its return address on the guest stack - but only read it
-     * when ESP is inside RAM, otherwise reporting the fault would fault again */
-    if (esp <= GUEST_RAM_SIZE - 24) {
+    /* The emitted CALL pushes its return address on the guest stack, so a fault report
+     * that prints a run of stack dwords also prints the call chain: every value in the
+     * code object is a return address, and the frame above it is the body that was
+     * running.  Only read it when ESP is inside RAM, otherwise reporting the fault would
+     * fault again. */
+    if (esp <= GUEST_RAM_SIZE - 4 * 32) {
         unsigned i;
         fprintf(stderr, "guest: guest stack at esp=%08x:", esp);
-        for (i = 0; i < 6; i++) fprintf(stderr, " %08x", mem_read32(esp + 4 * i));
+        for (i = 0; i < 32; i++) fprintf(stderr, " %08x", mem_read32(esp + 4 * i));
         fprintf(stderr, "\n");
     }
 }
@@ -524,6 +803,8 @@ void host_poll(void)
         if (ticked) deliver_vector(0x08, -1);
         else { int irq = intr_ack(); if (irq >= 0) deliver_vector((uint8_t)(0x08 + irq), irq); }
     }
+    press_tick();
+    mouse_tick();
     /* DOS termination never returns: the emitted code keeps running after the INT, which
      * on real DOS cannot happen.  Stop at the next poll so the run ends where the program
      * ends instead of executing whatever follows the INT. */
@@ -535,7 +816,8 @@ void host_poll(void)
     if (g_max_polls && g_polls >= g_max_polls) {
         fprintf(stderr, "guest: stopping after %llu polls (--polls) at 0x%08x\n",
                 g_polls, g_pc_hint);
-        exit(0);
+        trace_ring_print();
+        exit(0);                                /* atexit(report) prints the summary */
     }
 }
 
@@ -672,6 +954,13 @@ static void report(void)
 {
     fprintf(stderr, "run: %llu polls, %llu function entries, ports in/out %llu/%llu\n",
             g_polls, g_entries, g_io_in, g_io_out);
+    if (g_tick_chain)
+        fprintf(stderr, "     timer ticks completed by the BIOS handler (chained): %llu\n",
+                g_tick_chain);
+    if (g_keys_served)
+        fprintf(stderr, "     scan codes delivered to INT 15h/AH=4F: %llu\n", g_keys_served);
+    if (g_mouse_served)
+        fprintf(stderr, "     mouse events delivered to the 000Ch handler: %llu\n", g_mouse_served);
     for (int v = 0; v < 256; v++)
         if (g_int_calls[v])
             fprintf(stderr, "     INT %02xh: %llu\n", v, g_int_calls[v]);
@@ -704,6 +993,11 @@ static int parse_dump(const char *s)
     if (g_dumps_n >= MAX_DUMPS) return 0;
     if (sscanf(s, "%lx:%lx:%511s", &lo, &len, path) != 3 || !len) {
         fprintf(stderr, "--dump-mem wants start:len:path (hex), got \"%s\"\n", s);
+        return 0;
+    }
+    if (lo > GUEST_RAM_SIZE || len > GUEST_RAM_SIZE - lo) {
+        fprintf(stderr, "--dump-mem %08lx+%lx is outside ram (0..%x), got \"%s\"\n",
+                lo, len, GUEST_RAM_SIZE, s);
         return 0;
     }
     g_dumps[g_dumps_n].lo = (uint32_t)lo;
@@ -759,10 +1053,30 @@ int main(int argc, char **argv)
     { const char *t = getenv("SLIP_TRACE_PORT"); g_port_trace = t ? atol(t) : 0; }
     g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
     g_no_irq = getenv("SLIP_NO_IRQ") != 0;   /* A/B: the same build without interrupts */
+    press_init();                            /* SLIP_PRESS: scheduled key presses */
+    mouse_init();                            /* SLIP_MOUSE: scheduled mouse events */
+    {
+        const char *j = getenv("SLIP_TRACE_JUMP");
+        if (j) {
+            unsigned lo = 0, hi = 0;
+            if (sscanf(j, "%x:%x", &lo, &hi) == 2) { g_jump_lo = lo; g_jump_hi = hi; }
+        }
+    }
     sb16_init();
     intr_init();
     watch_init();
     dos32_init();
+
+    /* The program's own far pointers are `(CS, linear offset)` - `MOV EBX,0x10F08; MOV
+     * ECX,CS` at 0x10FE1 and `MOV EAX,0x672BB; MOV EDX,CS` at 0x61D29 both register a
+     * *linear* address under CS - so the client's code selector is flat, as DOS/4GW's flat
+     * model makes it: base 0, and every absolute address in the image is already linear.
+     * (It used to be a selector over real-mode segment 0x1000, base 0x10000, so that the
+     * mouse handler registration `CS:0xFED6` could resolve to 0x1FED6; that code path is
+     * only reached when a mouse driver answers, and with a flat CS the pair it stores is
+     * 0xFED6 - the program's own arithmetic, which the machine now reproduces instead of
+     * correcting.  INT 33h reports no driver unless SLIP_MOUSE asks for one.) */
+    R16(0x102) = dos32_flat_selector();
 
     atexit(report);
 

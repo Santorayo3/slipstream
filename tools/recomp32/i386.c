@@ -52,17 +52,44 @@ typedef struct {
     int      rep;                /* 0, 2 (REPNE) or 3 (REPE) */
     int      seg;                /* -1 or the segment-override prefix */
     int      depth;              /* far call frames still open */
+    int      real_mode;          /* 16-bit real-mode code: a segment is its base / 16 */
+    int      def_os, def_as;     /* default operand/address size of this code segment */
     uint16_t caller_cs;
 } cpu;
 
 static int          g_trace;     /* SLIP_TRACE_CPU=n: print n instructions */
 static int          g_trace_regs;/* SLIP_TRACE_REGS=1: ... with the register file */
+static uint32_t     g_trace_lo, g_trace_hi; /* SLIP_TRACE_CPU_AT=lo:hi: only this range */
+static int          g_trace_at;  /* 1 when the range filter is armed */
 static long         g_budget;    /* SLIP_CPU_STEPS=n */
 static unsigned long g_steps;
 
 #define CPU_RING 16
 static struct { uint16_t cs; uint32_t eip; uint8_t b[4]; } g_ring[CPU_RING];
 static unsigned g_ring_n;
+
+static void trace_env(void)
+{
+    const char *e = getenv("SLIP_TRACE_CPU");
+    const char *a = getenv("SLIP_TRACE_CPU_AT");
+
+    g_trace = e ? atoi(e) : 0;
+    g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
+    g_trace_at = 0;
+    if (a) {
+        unsigned lo = 0, hi = 0;
+        if (sscanf(a, "%x:%x", &lo, &hi) == 2) {
+            g_trace_lo = lo;
+            g_trace_hi = hi;
+            g_trace_at = 1;
+            if (g_trace <= 0) g_trace = 200;    /* the filter is the budget */
+        }
+    }
+    e = getenv("SLIP_CPU_STEPS");
+    g_budget = e ? atol(e) : 20000000L;
+    g_steps = 0;
+    g_ring_n = 0;
+}
 
 /* ---- diagnostics -------------------------------------------------------------- */
 static void cpu_stop(cpu *c, const char *why)
@@ -126,7 +153,13 @@ static void cpu_store(cpu *c)
 }
 
 /* ---- memory ------------------------------------------------------------------- */
-static uint32_t sbase(cpu *c, int seg) { return dos32_seg_base(c->s[seg]); }
+static uint32_t sbase(cpu *c, int seg)
+{
+    uint16_t sel = c->s[seg];
+    uint32_t b = dos32_seg_base(sel);   /* an LDT descriptor the machine handed out */
+    if (b || !c->real_mode || !sel) return b;
+    return (uint32_t)sel * 16;          /* real mode: a segment *is* its base / 16 */
+}
 
 static uint8_t *mp(cpu *c, int seg, uint32_t off, unsigned n)
 {
@@ -514,8 +547,8 @@ static int step(cpu *c)
         if (op == 0x65) { c->seg = S_GS; continue; }
         break;                          /* EIP now points past the opcode */
     }
-    c->os = os_pref ? 2 : 4;
-    c->as = as_pref ? 2 : 4;
+    c->os = os_pref ? (c->def_os == 2 ? 4 : 2) : c->def_os;
+    c->as = as_pref ? (c->def_as == 2 ? 4 : 2) : c->def_as;
 
     g_ring[g_ring_n % CPU_RING].cs = c->s[S_CS];
     g_ring[g_ring_n % CPU_RING].eip = start_eip;
@@ -525,9 +558,11 @@ static int step(cpu *c)
     }
     g_ring_n++;
     guest_pc(sbase(c, S_CS) + start_eip);
-    if (g_trace > 0) {
+    int traced = g_trace > 0;
+    if (g_trace_at && start_eip >= g_trace_lo && start_eip <= g_trace_hi) traced = 1;
+    if (traced) {
         unsigned k = (g_ring_n - 1) % CPU_RING;
-        g_trace--;
+        if (g_trace > 0) g_trace--;
         fprintf(stderr, "cpu: %04x:%08x  %02x %02x %02x %02x  os=%d as=%d\n", c->s[S_CS],
                 (unsigned)start_eip, g_ring[k].b[0], g_ring[k].b[1], g_ring[k].b[2],
                 g_ring[k].b[3], c->os, c->as);
@@ -551,8 +586,9 @@ static int step(cpu *c)
         case 0x38: case 0x39: case 0x3a: case 0x3b: {
             int kind = op >> 3;
             int size = (op & 1) ? c->os : 1;
-            int r = op & 7;
             modrm m = dec_modrm(c);
+            int r = m.reg;              /* the register is always the modrm reg field: the
+                                         * opcode's low bits say only the direction/size */
             if (op & 2) {                       /* r, r/m */
                 uint32_t res = alu(c, kind, get_reg(c, r, size), rm_get(c, m, size), size);
                 if (kind != 7) set_reg(c, r, size, res);
@@ -1207,14 +1243,8 @@ static int step(cpu *c)
 int i386_probe(uint32_t offset)
 {
     cpu c;
-    const char *e = getenv("SLIP_TRACE_CPU");
 
-    g_trace = e ? atoi(e) : 0;
-    g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
-    e = getenv("SLIP_CPU_STEPS");
-    g_budget = e ? atol(e) : 20000000L;
-    g_steps = 0;
-    g_ring_n = 0;
+    trace_env();
 
     /* the program's own selectors all have base 0, and nothing here needs its caller's
      * registers: the region sets up EAX/EBX/ECX itself.  ESP gets the real stack top with
@@ -1244,27 +1274,42 @@ int i386_probe(uint32_t offset)
 }
 
 /* ---- entry point -------------------------------------------------------------- */
-int i386_call_far(uint32_t offset, uint16_t selector)
+static int run_cpu(uint32_t offset, uint16_t selector, int opsize)
 {
     cpu c;
-    const char *e = getenv("SLIP_TRACE_CPU");
 
-    g_trace = e ? atoi(e) : 0;
-    g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
-    e = getenv("SLIP_CPU_STEPS");
-    g_budget = e ? atol(e) : 20000000L;
-    g_steps = 0;
-    g_ring_n = 0;
+    trace_env();
 
     cpu_load(&c, offset, selector);
+    c.def_os = c.def_as = opsize;
+    c.os = c.as = opsize;
+    c.real_mode = (opsize == 2);
+    /* The call is not allowed to change the caller's CS: on a real far call the CPU
+     * restores CS from the return frame, and the program relies on it (`PUSH CS; POP ES`
+     * hands the *program's* code selector to INT 33h 000Ch, not the last module's). */
+    uint16_t saved_cs = R16(0x102);
     fprintf(stderr, "cpu: enter %04x:%08x eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x"
-            " edi=%08x esp=%08x ds=%04x fs=%04x\n", selector, (unsigned)offset, c.r[EAX],
-            c.r[EBX], c.r[ECX], c.r[EDX], c.r[ESI], c.r[EDI], c.r[ESP], c.s[S_DS], c.s[S_FS]);
+            " edi=%08x esp=%08x ds=%04x fs=%04x%s\n", selector, (unsigned)offset, c.r[EAX],
+            c.r[EBX], c.r[ECX], c.r[EDX], c.r[ESI], c.r[EDI], c.r[ESP], c.s[S_DS], c.s[S_FS],
+            opsize == 2 ? " (16-bit)" : "");
     while (step(&c)) {
         if ((long)g_steps >= g_budget) cpu_stop(&c, "step budget exhausted");
     }
     fprintf(stderr, "cpu: return to caller eax=%08x edx=%08x ebx=%08x ecx=%08x esp=%08x"
             " (steps %lu)\n", c.r[EAX], c.r[EDX], c.r[EBX], c.r[ECX], c.r[ESP], g_steps);
     cpu_store(&c);
+    R16(0x102) = saved_cs;
     return 1;
+}
+
+int i386_call_far(uint32_t offset, uint16_t selector)
+{
+    return run_cpu(offset, selector, 4);
+}
+
+/* Real-mode code: a 16-bit code segment (the input module the program copies into a DOS
+ * block is a real-mode INT 15h hook, so its default operand and address size are 2). */
+int i386_call_far16(uint32_t offset, uint16_t selector)
+{
+    return run_cpu(offset, selector, 2);
 }
