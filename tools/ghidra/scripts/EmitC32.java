@@ -38,10 +38,15 @@
 //   arg3 = functions per output file (default 192)
 //
 //@category Slipstream
+import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.script.GhidraScript;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSpace;
+import ghidra.program.model.listing.CodeUnit;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Instruction;
+import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.pcode.PcodeOp;
 import ghidra.program.model.pcode.Varnode;
 import ghidra.program.model.scalar.Scalar;
@@ -95,11 +100,30 @@ public class EmitC32 extends GhidraScript {
     long functionEntry, functionEnd;
     String currentFunctionName;
 
+    /* One emitted function: a Ghidra Function, or a run of instructions that the listing
+     * decodes but no function body contains (see orphanBodies()). */
+    static final class Body {
+        final long entry; final String name; final long bytes; final List<Instruction> insns;
+        Body(long entry, String name, long bytes, List<Instruction> insns) {
+            this.entry = entry; this.name = name; this.bytes = bytes; this.insns = insns;
+        }
+    }
+
     // ---- statistics ------------------------------------------------------------
     int opCount, insnCount, fallThroughs, cutShort, cutShortDead, auxMissing, afEmitted, intSites,
-        indirectCalls, computedJumps, x87Insns, farCalls;
+        indirectCalls, computedJumps, x87Insns, farCalls, relBranchInsns, orphanInsns, filledInsns;
     int[] intVectors = new int[256];
     Map<String, Integer> unsupported = new TreeMap<>();
+
+    /* SLEIGH labels inside one instruction's own p-code.  Instructions the x86 spec writes
+     * with labels - BSR/BSF/... use <start>/<done> - reach us as a BRANCH/CBRANCH whose
+     * target varnode is in the *constant* space instead of ram: the value is the number of
+     * p-code operations from the branching op to the labelled one (BSR's three branches are
+     * at op 3/6/8 and name +6, +3 and -4, i.e. ops 9, 9 and 4).  These are intra-instruction
+     * jumps, so they become labels in the instruction's emitted body; sending them to
+     * jump_to(6) made the first BSR in FUN_00033668 jump to 0xfffffffc. */
+    Map<PcodeOp, Long> relBranch = new java.util.IdentityHashMap<>();
+    long relBranchInsn;
 
     static final int AUX_NONE = 0, AUX_ADD = 1, AUX_ADC = 2, AUX_SUB = 3, AUX_SBB = 4,
                      AUX_INC = 5, AUX_DEC = 6, AUX_NEG = 7;
@@ -114,6 +138,15 @@ public class EmitC32 extends GhidraScript {
         int partSize = a.length > 3 ? Integer.parseInt(a[3]) : 192;
         outDir.mkdirs();
 
+        // ---- decode the bytes the analysis left undefined --------------------
+        // The analysis leaves holes: FUN_0005bc2a's body covers 0x5BC81..0x5BC85, but
+        // those bytes are still "??", so the body can be shorter than its own address
+        // set, and a computed call into the hole (the guest calls 0x5BC81 through a
+        // 3-byte jump table) finds nothing to enter.  The LE loader marks the blocks
+        // executable, so a linear sweep over their undefined bytes recovers the
+        // boundaries; bytes the analysis defined (data, existing code) are left alone.
+        filledInsns = fillCodeHoles();
+
         // One C function per entry address: Ghidra can hold two Function objects at the
         // same address (a real function and a thunk recovered later), and emitting both
         // defines fn_XXXXXXXX twice.
@@ -127,46 +160,125 @@ public class EmitC32 extends GhidraScript {
         List<Function> functions = new ArrayList<>(byEntry.values());
         for (Function f : functions) functionEntries.add(f.getEntryPoint().getOffset());
 
+        // ---- one Body per emitted function, plus the code no body contains -----
+        ghidra.program.model.address.AddressSet covered = new ghidra.program.model.address.AddressSet();
+        List<Body> bodies = new ArrayList<>();
+        for (Function f : functions) {
+            covered.add(f.getBody());
+            bodies.add(new Body(f.getEntryPoint().getOffset(), f.getName(),
+                                f.getBody().getNumAddresses(), instructionsOf(f.getBody())));
+        }
+        bodies.addAll(orphanBodies(covered));
+
+        // ---- one emitted body per contiguous run ------------------------------
+        // A function's body can be non-contiguous, and its entry is not necessarily in the
+        // first range: FUN_0005BC74's body is [[0x5BC14,0x5BC18],[0x5BC74,0x5BC79]].  The
+        // instructions were emitted in address order, so *entering* the function ran the
+        // 0x5BC14 block - `JMP 0x5BB8F` - and the entry's own code, emitted after it, was
+        // unreachable: the guest never executed the `SAR EDX,1 / JNC` at 0x5BC74, EDX never
+        // counted down, and the dispatch loop never terminated.  Every run is its own body
+        // now, so a CALL always starts at the address the machine calls, and a range that
+        // begins before the entry is reachable through g_insns.
+        List<Body> split = new ArrayList<>();
+        for (Body b : bodies) split.addAll(splitRanges(b));
+        bodies = split;
+        for (Body b : bodies)
+            if (!b.insns.isEmpty() && b.insns.get(0).getAddress().getOffset() != b.entry)
+                println("EmitC32: body 0x" + Long.toHexString(b.entry) + " starts at 0x"
+                        + Long.toHexString(b.insns.get(0).getAddress().getOffset()));
+        bodies.sort((x, y) -> Long.compare(x.entry, y.entry));
+
         // ---- header ---------------------------------------------------------
         StringBuilder decls = new StringBuilder();
-        for (Function f : functions)
-            decls.append(String.format("void fn_%08x(void);\n", f.getEntryPoint().getOffset()));
+        for (Body b : bodies) decls.append(String.format("void fn_%08x(void);\n", b.entry));
+
+        // Instructions a call or a computed jump can land on.  A *range* per function is
+        // not enough: the analysis leaves non-contiguous and overlapping bodies (0x5BC14
+        // is a chunk of the 222-byte FUN_0005BB6E split into an object entered at 0x5BC74,
+        // and fn_0005BC1D's range spans 0x5BC24, which is its own function entry), so an
+        // address is resolved against the instruction each body actually emitted.
+        java.util.TreeSet<Long> fnEntries = new java.util.TreeSet<>();
+        for (Body b : bodies) fnEntries.add(b.entry);
+        java.util.TreeMap<Long, Long> insnFn = new java.util.TreeMap<>();
+        for (Body b : bodies)
+            for (Instruction i : b.insns) {
+                long ia = i.getAddress().getOffset();
+                if (ia == b.entry || fnEntries.contains(ia) || insnFn.containsKey(ia)) continue;
+                insnFn.put(ia, b.entry);
+            }
 
         StringBuilder dispatch = new StringBuilder();
+        dispatch.append("uint32_t g_tail;   /* tail-transfer target set by a body that ends in a jump */\n\n");
         dispatch.append("/* Address -> function table.  A call or a computed jump may land in the\n");
         dispatch.append(" * middle of a body (the original code calls shared tails and switch tables), so\n");
         dispatch.append(" * the offset is kept in g_entry and the function re-enters at the matching label. */\n");
         dispatch.append("struct fn_entry { uint32_t start, end; void (*fn)(void); };\n");
         dispatch.append("static const struct fn_entry g_fns[] = {\n");
-        for (Function f : functions) {
-            long s = f.getEntryPoint().getOffset();
-            // a function recovered from a pointer table can end up with an empty body
-            ghidra.program.model.address.Address max = f.getBody().getMaxAddress();
-            long e = max == null ? s : max.getOffset();
+        for (Body b : bodies) {
+            long s = b.entry;
+            long e = b.insns.isEmpty() ? s : b.insns.get(b.insns.size() - 1).getMaxAddress().getOffset();
             dispatch.append(String.format("  { 0x%08xu, 0x%08xu, fn_%08x },\n", s, e, s));
         }
         dispatch.append("};\n\n");
-        dispatch.append("static const struct fn_entry *find_fn(uint32_t off)\n{\n");
+        dispatch.append("/* exact function entry (the table is sorted by start address) */\n");
+        dispatch.append("static const struct fn_entry *find_entry(uint32_t off)\n{\n");
         dispatch.append("  int lo = 0, hi = (int)(sizeof g_fns / sizeof g_fns[0]) - 1;\n");
         dispatch.append("  while (lo <= hi) {\n");
         dispatch.append("    int mid = (lo + hi) / 2;\n");
         dispatch.append("    if (off < g_fns[mid].start) hi = mid - 1;\n");
-        dispatch.append("    else if (off > g_fns[mid].end) lo = mid + 1;\n");
+        dispatch.append("    else if (off > g_fns[mid].start) lo = mid + 1;\n");
         dispatch.append("    else return &g_fns[mid];\n");
         dispatch.append("  }\n");
         dispatch.append("  return 0;\n");
         dispatch.append("}\n\n");
-        dispatch.append("void call_near(uint32_t off)\n{\n");
-        dispatch.append("  const struct fn_entry *f = find_fn(off);\n");
+        dispatch.append("/* every other instruction that a call or a computed jump can enter, with the\n");
+        dispatch.append(" * function that emitted it: a range is not enough, because the analysis leaves\n");
+        dispatch.append(" * non-contiguous and overlapping bodies (see the comment in EmitC32.java) */\n");
+        dispatch.append("struct insn_entry { uint32_t off, fn; };\n");
+        dispatch.append("static const struct insn_entry g_insns[] = {\n");
+        for (java.util.Map.Entry<Long, Long> e : insnFn.entrySet())
+            dispatch.append(String.format("  { 0x%08xu, 0x%08xu },\n", e.getKey(), e.getValue()));
+        dispatch.append("};\n\n");
+        dispatch.append("static const struct fn_entry *find_insn(uint32_t off)\n{\n");
+        dispatch.append("  int lo = 0, hi = (int)(sizeof g_insns / sizeof g_insns[0]) - 1;\n");
+        dispatch.append("  while (lo <= hi) {\n");
+        dispatch.append("    int mid = (lo + hi) / 2;\n");
+        dispatch.append("    if (off < g_insns[mid].off) hi = mid - 1;\n");
+        dispatch.append("    else if (off > g_insns[mid].off) lo = mid + 1;\n");
+        dispatch.append("    else return find_entry(g_insns[mid].fn);\n");
+        dispatch.append("  }\n");
+        dispatch.append("  return 0;\n");
+        dispatch.append("}\n\n");
+        dispatch.append("/* One invocation of a translated body, at its entry or at a re-entry offset. */\n");
+        dispatch.append("static void enter(uint32_t off)\n{\n");
+        dispatch.append("  const struct fn_entry *f = find_entry(off);\n");
+        dispatch.append("  if (!f) f = find_insn(off);\n");
         dispatch.append("  if (!f) { bad_call(off); return; }\n");
-        dispatch.append("  if (off != f->start) g_entry = off;\n");
+        dispatch.append("  g_entry = (off != f->start) ? off : 0;\n");
+        dispatch.append("  g_tail = 0;\n");
         dispatch.append("  f->fn();\n");
         dispatch.append("  g_entry = 0;\n");
         dispatch.append("}\n\n");
-        dispatch.append("/* A computed jump is a tail transfer: the target's RET pops the return address\n");
-        dispatch.append(" * that the caller of this function pushed. */\n");
-        dispatch.append("void jump_to(uint32_t off)\n{\n");
-        dispatch.append("  call_near(off);\n");
+        dispatch.append("/* A jump is a tail transfer: the target must run in *this* frame, so that the\n");
+        dispatch.append(" * RET it eventually reaches pops the return address of whoever called us.  A\n");
+        dispatch.append(" * chain of jumps stays inside this loop - the program dispatches through tables\n");
+        dispatch.append(" * of 3-byte JMP entries (0x5BBD9 + 3*i ran 15 600 entries in one poll), which\n");
+        dispatch.append(" * would nest one C frame per transfer and overflow the host stack.  A body that\n");
+        dispatch.append(" * ends in a jump stores the target in g_tail and returns; every frame that can\n");
+        dispatch.append(" * observe g_tail resolves it before it continues. */\n");
+        dispatch.append("static void jump_to(uint32_t off)\n{\n");
+        dispatch.append("  for (;;) {\n");
+        dispatch.append("    enter(off);\n");
+        dispatch.append("    if (!g_tail) return;\n");
+        dispatch.append("    off = g_tail;\n");
+        dispatch.append("  }\n");
+        dispatch.append("}\n\n");
+        dispatch.append("/* A call: the callee's RET pops the return address this CALL pushed, so our\n");
+        dispatch.append(" * caller's next instruction is where the guest continues - which is where this\n");
+        dispatch.append(" * returns to once the chain the callee started has finished. */\n");
+        dispatch.append("void call_near(uint32_t off)\n{\n");
+        dispatch.append("  enter(off);\n");
+        dispatch.append("  if (g_tail) { uint32_t t = g_tail; g_tail = 0; jump_to(t); }\n");
         dispatch.append("}\n\n");
 
         // ---- one slice of functions per output file --------------------------
@@ -181,7 +293,7 @@ public class EmitC32 extends GhidraScript {
         int part = 0, inPart = 0;
         PrintWriter pf = null;
         try {
-            for (Function f : functions) {
+            for (Body b : bodies) {
                 if (pf == null) {
                     // Slice on a function boundary, not blindly every N functions: keep
                     // the output files in address order and each one self-contained.
@@ -192,7 +304,7 @@ public class EmitC32 extends GhidraScript {
                     pf.println();
                     inPart = 0;
                 }
-                pf.print(emitFunction(f));
+                pf.print(emitBody(b));
                 inPart++;
                 if (inPart >= partSize) {
                     pf.close();
@@ -213,8 +325,9 @@ public class EmitC32 extends GhidraScript {
             h.print(decls);
             h.println();
             h.printf("#define RECOMP_ENTRY fn_%08x\n", entry);
+            h.printf("#define RECOMP_ENTRY_ADDR 0x%08xu\n", entry);
             h.println("void call_near(uint32_t offset);");
-            h.println("void jump_to(uint32_t offset);");
+            h.println("extern uint32_t g_tail;   /* set by a body that ends in a jump */");
             h.println("#endif");
         }
 
@@ -228,7 +341,7 @@ public class EmitC32 extends GhidraScript {
         // ---- report ---------------------------------------------------------
         StringBuilder r = new StringBuilder();
         r.append("# EmitC32 ").append(currentProgram.getName()).append('\n');
-        r.append(String.format("functions        : %d in %d output file(s)%n", functions.size(),
+        r.append(String.format("functions        : %d in %d output file(s)%n", bodies.size(),
             new File(outDir, base + "_p000.c").exists() ? part + 1 : part));
         r.append(String.format("instructions     : %d%n", insnCount));
         r.append(String.format("p-code ops       : %d%n", opCount));
@@ -242,6 +355,10 @@ public class EmitC32 extends GhidraScript {
             if (intVectors[v] > 0) r.append(String.format("  int 0x%-2x        : %d%n", v, intVectors[v]));
         r.append(String.format("indirect calls   : %d%n", indirectCalls));
         r.append(String.format("computed jumps   : %d%n", computedJumps));
+        r.append(String.format("relative branches: %d instruction(s) with an intra-p-code label%n", relBranchInsns));
+        r.append(String.format("enterable insns  : %d besides the %d entries%n", insnFn.size(), bodies.size()));
+        r.append(String.format("orphan code      : %d instruction(s) in no function body%n", orphanInsns));
+        r.append(String.format("hole fill        : %d instruction(s) decoded in undefined bytes%n", filledInsns));
         r.append(String.format("far calls        : %d%n", farCalls));
         r.append(String.format("x87 instructions : %d%n", x87Insns));
         if (!unsupported.isEmpty()) {
@@ -259,10 +376,150 @@ public class EmitC32 extends GhidraScript {
     }
 
     // =========================================================================
+    // contiguous runs
+    /* Split a body into contiguous runs of instructions and put the run that holds the
+     * entry first, so a CALL always starts at the address the machine calls.
+     *
+     * Both shapes occur.  FUN_0005bc74's body is [[0x5BC14,0x5BC18],[0x5BC74,0x5BC79]]:
+     * the range *before* the entry used to be emitted first, so entering the function ran
+     * the 0x5BC14 block (`JMP 0x5BB8F`) and the entry's own `SAR EDX,1 / JNC` was
+     * unreachable - the dispatch loop then never counted down.  FUN_000639f0's body starts
+     * one byte *after* its entry (the entry instruction is inside a stretch the orphan
+     * sweep decoded as something else), and there the body keeps its declared entry as the
+     * key and simply starts emitting at the first instruction it has, as before. */
+    List<Body> splitRanges(Body b) {
+        List<List<Instruction>> runs = new ArrayList<>();
+        List<Instruction> cur = new ArrayList<>();
+        long next = 0;
+        for (Instruction i : b.insns) {
+            long a = i.getAddress().getOffset();
+            if (!cur.isEmpty() && a != next) { runs.add(cur); cur = new ArrayList<>(); }
+            cur.add(i);
+            next = i.getMaxAddress().getOffset() + 1;
+        }
+        if (!cur.isEmpty()) runs.add(cur);
+        if (runs.isEmpty()) return new ArrayList<>(java.util.Collections.singletonList(b));
+
+        long bytes = 0;
+        for (List<Instruction> r : runs)
+            for (Instruction i : r) bytes += i.getLength();
+
+        int pick = -1;
+        for (int k = 0; k < runs.size() && pick < 0; k++) {
+            long f = runFirst(runs.get(k)), e = runEnd(runs.get(k));
+            if (b.entry >= f && b.entry < e) pick = k;      /* the entry is in this run */
+            else if (f > b.entry) pick = k;                 /* the entry is just before it */
+        }
+        if (pick < 0) pick = 0;
+
+        List<Body> out = new ArrayList<>();
+        List<Instruction> r = runs.get(pick);
+        long f = runFirst(r);
+        if (b.entry > f && b.entry < runEnd(r)) {
+            int k = 0;
+            while (r.get(k).getAddress().getOffset() != b.entry) k++;
+            out.add(new Body(b.entry, b.name, bytes, new ArrayList<>(r.subList(k, r.size()))));
+            out.add(new Body(f, b.name + String.format(" (head at 0x%08x)", f), bytes,
+                             new ArrayList<>(r.subList(0, k))));
+        } else {
+            out.add(new Body(b.entry, b.name, bytes, r));
+        }
+        for (int k = 0; k < runs.size(); k++) {
+            if (k == pick) continue;
+            List<Instruction> rr = runs.get(k);
+            long rf = runFirst(rr);
+            out.add(new Body(rf, String.format("%s (part at 0x%08x)", b.name, rf), bytes, rr));
+        }
+        return out;
+    }
+
+    static long runFirst(List<Instruction> r) { return r.get(0).getAddress().getOffset(); }
+    static long runEnd(List<Instruction> r) {
+        return r.get(r.size() - 1).getMaxAddress().getOffset() + 1;
+    }
+
+    // =========================================================================
+    // hole fill
+    /* Decode every still-undefined byte in an executable, initialised block, one
+     * instruction at a time from the current frontier.  Linear at each step, so the
+     * instructions it makes never overlap each other or the ones the analysis decoded,
+     * and a byte that does not decode is stepped over.  Defined code units (instructions
+     * and data) are skipped: this only fills holes, it never re-interprets the analysis. */
+    int fillCodeHoles() {
+        int n = 0;
+        var listing = currentProgram.getListing();
+        for (MemoryBlock b : currentProgram.getMemory().getBlocks()) {
+            if (!b.isExecute() || !b.isInitialized()) continue;
+            Address a = b.getStart();
+            while (a != null && a.compareTo(b.getEnd()) <= 0) {
+                CodeUnit cu = listing.getCodeUnitAt(a);
+                if (cu != null && !listing.isUndefined(a, a)) {
+                    a = cu.getMaxAddress().add(1);
+                    continue;
+                }
+                boolean ok = new DisassembleCommand(a, new AddressSet(a, b.getEnd()), false)
+                                 .applyTo(currentProgram, monitor);
+                CodeUnit made = ok ? listing.getCodeUnitAt(a) : null;
+                if (made != null && made instanceof Instruction) {
+                    n++;
+                    a = made.getMaxAddress().add(1);
+                } else {
+                    a = a.add(1);
+                }
+            }
+        }
+        return n;
+    }
+
+    // =========================================================================
     // function body
+    /* Instructions that the listing decodes but no function body contains.  They are not
+     * decoration: the guest reaches some of them through *computed* calls, which no static
+     * sweep can see - the switch of FUN_0005BB6E is a table of 3-byte JMP entries at
+     * 0x5BBD9 + 3*i, and the entry at 0x5BBE2 is called directly while its neighbours were
+     * recovered as functions.  Emitting them keeps the translation total over the code
+     * units, so a call into any decoded instruction has something to enter.
+     *
+     * A run ends at an instruction that cannot fall through (RET/JMP/HLT), which also makes
+     * each jump-table entry its own small body. */
+    List<Body> orphanBodies(ghidra.program.model.address.AddressSetView covered) {
+        List<Body> out = new ArrayList<>();
+        List<Instruction> run = new ArrayList<>();
+        long bytes = 0;
+        for (Instruction i : currentProgram.getListing().getInstructions(true)) {
+            if (covered.contains(i.getAddress())) {
+                if (!run.isEmpty()) { out.add(newOrphan(run, bytes)); run = new ArrayList<>(); bytes = 0; }
+                continue;
+            }
+            run.add(i);
+            bytes += i.getLength();
+            orphanInsns++;
+            String m = i.getMnemonicString().toUpperCase();
+            if (m.startsWith("RET") || m.startsWith("IRET") || m.startsWith("JMPF")
+                || m.equals("JMP") || m.equals("HLT")) {
+                out.add(newOrphan(run, bytes));
+                run = new ArrayList<>();
+                bytes = 0;
+            }
+        }
+        if (!run.isEmpty()) out.add(newOrphan(run, bytes));
+        return out;
+    }
+
+    Body newOrphan(List<Instruction> run, long bytes) {
+        long e = run.get(0).getAddress().getOffset();
+        return new Body(e, String.format("ORPHAN at 0x%08x", e), bytes, new ArrayList<>(run));
+    }
+
     // =========================================================================
     String emitFunction(Function f) {
-        functionEntry = f.getEntryPoint().getOffset();
+        return emitBody(new Body(f.getEntryPoint().getOffset(), f.getName(),
+                                 f.getBody().getNumAddresses(), instructionsOf(f.getBody())));
+    }
+
+    // =========================================================================
+    String emitBody(Body body) {
+        functionEntry = body.entry;
         currentFunctionName = String.format("fn_%08x", functionEntry);
         uniqueVars.clear();
         branchTargets.clear();
@@ -270,12 +527,11 @@ public class EmitC32 extends GhidraScript {
         loopHeads.clear();
         funcAddrs.clear();
 
-        List<Instruction> insns = new ArrayList<>();
-        for (Instruction i : currentProgram.getListing().getInstructions(f.getBody(), true)) insns.add(i);
+        List<Instruction> insns = body.insns;
 
         StringBuilder sb = new StringBuilder();
         if (insns.isEmpty()) {
-            sb.append(String.format("// %s  (0x%08x, 0 bytes) - no instructions\n", f.getName(), functionEntry));
+            sb.append(String.format("// %s  (0x%08x, 0 bytes) - no instructions\n", body.name, functionEntry));
             sb.append(String.format("void fn_%08x(void)\n{\n  ENTRY(0x%08x);\n  bad_call(0x%08x);\n}\n\n",
                 functionEntry, functionEntry, functionEntry));
             return sb.toString();
@@ -305,12 +561,17 @@ public class EmitC32 extends GhidraScript {
                     if (t <= i.getAddress().getOffset() && funcAddrs.contains(t)) loopHeads.add(t);
                 }
 
-        sb.append(String.format("// %s  (0x%08x, %d bytes, %d instructions)\n", f.getName(), functionEntry,
-            f.getBody().getNumAddresses(), insns.size()));
+        sb.append(String.format("// %s  (0x%08x, %d bytes, %d instructions)\n", body.name, functionEntry,
+            body.bytes, insns.size()));
         sb.append("void ").append(currentFunctionName).append("(void)\n{\n");
         sb.append(String.format("  ENTRY(0x%08x);\n", functionEntry));
+        // Every temporary starts at 0.  A temp the p-code reads before writing it would
+        // otherwise be whatever was on the host stack, which is not a machine state: the
+        // only place this happens is an instruction decoded out of data (the orphan code
+        // contains an `ANDPS XMM4,[ECX+0x62]`, whose 16-byte LOAD is wider than
+        // mem_read_n provides), and 0 keeps that deterministic.
         for (var e : uniqueVars.entrySet())
-            sb.append("  ").append(ctype(e.getValue())).append(' ').append(e.getKey()).append(";\n");
+            sb.append("  ").append(ctype(e.getValue())).append(' ').append(e.getKey()).append(" = 0;\n");
 
         // A call or jump may enter anywhere in the body: keep a label and a g_entry
         // case for every instruction so call_near() can re-enter it.
@@ -322,7 +583,9 @@ public class EmitC32 extends GhidraScript {
         for (Instruction i : insns) {
             long ia = i.getAddress().getOffset();
             if (labels.contains(ia)) {
-                sb.append(String.format("L_%08x:\n", ia));
+                // the null statement keeps the label legal when the instruction it names
+                // emits no C at all (a NOP, or a byte the hole fill decoded as one)
+                sb.append(String.format("L_%08x: ;\n", ia));
                 if (loopHeads.contains(ia)) sb.append("  host_poll();\n");
             }
             insnCount++;
@@ -335,14 +598,14 @@ public class EmitC32 extends GhidraScript {
         // call the successor, which returns through the RET that pops our caller's frame.
         if (!lastTerminates) {
             if (functionEntries.contains(functionEnd)) {
-                sb.append(String.format("  fn_%08x();\n", functionEnd));
+                sb.append(String.format("  call_near(0x%08xu);\n", functionEnd));
                 fallThroughs++;
             }
             else if (currentProgram.getListing().getInstructionAt(toAddr(functionEnd)) != null) {
                 // the analysis cut this body short where the original kept going: transfer
                 // to the next instruction instead of returning silently
                 sb.append(String.format("  /* body cut short at 0x%08x - continue there */\n", functionEnd));
-                sb.append(String.format("  jump_to(0x%08xu);\n  return;\n", functionEnd));
+                sb.append(String.format("  g_tail = 0x%08xu;\n  return;\n", functionEnd));
                 cutShort++;
             }
             else {
@@ -369,11 +632,34 @@ public class EmitC32 extends GhidraScript {
 
     static String uniqueName(Varnode v) { return "u" + Long.toHexString(v.getOffset()); }
 
+    /* The instructions of a function body, walking *every* address range it has and
+     * stepping over bytes the listing left undefined.  getInstructions(body, true)
+     * iterates forward and stops at the first address that is not an instruction, so a
+     * body the analysis left with a hole was emitted only up to that hole: FUN_0005BB6E
+     * (222 bytes) came out as 4 instructions, its remaining fragments as separate
+     * functions with overlapping ranges, and a CALL into the hole (0x5BBE2) found no
+     * translated instruction at all. */
+    List<Instruction> instructionsOf(ghidra.program.model.address.AddressSetView body) {
+        List<Instruction> out = new ArrayList<>();
+        var listing = currentProgram.getListing();
+        for (ghidra.program.model.address.AddressRange r : body.getAddressRanges()) {
+            ghidra.program.model.address.Address a = r.getMinAddress();
+            while (a != null && a.compareTo(r.getMaxAddress()) <= 0) {
+                Instruction i = listing.getInstructionAt(a);
+                if (i == null) { a = a.add(1); continue; }   /* undefined byte: step over it */
+                out.add(i);
+                a = i.getMaxAddress().add(1);
+            }
+        }
+        return out;
+    }
+
     // =========================================================================
     // instructions
     // =========================================================================
     void emitInstruction(Instruction insn, StringBuilder sb) {
         String m = insn.getMnemonicString().toUpperCase();
+        relBranch.clear();
         if (m.length() > 1 && m.charAt(0) == 'F') x87Insns++;
 
         if (m.equals("CLI")) sb.append("  g_iflag = 0;\n");
@@ -404,10 +690,31 @@ public class EmitC32 extends GhidraScript {
             auxAt = auxCarryAnchor(ops, aux);
             if (auxAt == null) auxMissing++;
         }
-        for (PcodeOp op : ops) {
-            if (op == auxAt) emitAuxCarry(aux, op, sb);
-            emitOp(op, sb);
+        // Labels this instruction's own p-code branches to (see relBranch): collect them
+        // first, because a backward one has to be labelled before the ops are emitted.
+        relBranchInsn = insn.getAddress().getOffset();
+        Set<Integer> relLabels = new TreeSet<>();
+        for (int k = 0; k < ops.length; k++) {
+            int oc = ops[k].getOpcode();
+            if (oc != PcodeOp.BRANCH && oc != PcodeOp.CBRANCH) continue;
+            if (!ops[k].getInput(0).isConstant()) continue;
+            long t = k + (int) ops[k].getInput(0).getOffset();
+            if (t < 0 || t > ops.length) {
+                println(String.format("EmitC32: 0x%08x branches to p-code op %d of %d - not a"
+                    + " label inside the instruction", relBranchInsn, t, ops.length));
+                continue;
+            }
+            relBranch.put(ops[k], t);
+            relLabels.add((int) t);
         }
+        if (!relLabels.isEmpty()) relBranchInsns++;
+        for (int k = 0; k < ops.length; k++) {
+            if (relLabels.contains(k)) sb.append(String.format("L_%08x_%d:\n", relBranchInsn, k));
+            if (ops[k] == auxAt) emitAuxCarry(aux, ops[k], sb);
+            emitOp(ops[k], sb);
+        }
+        if (relLabels.contains(ops.length))
+            sb.append(String.format("L_%08x_%d: ;\n", relBranchInsn, ops.length));
     }
 
     void emitInt(Instruction insn, String m, StringBuilder sb) {
@@ -476,6 +783,15 @@ public class EmitC32 extends GhidraScript {
             }
             case PcodeOp.BRANCH:
             case PcodeOp.CBRANCH: {
+                Long rel = relBranch.get(op);
+                if (rel != null) {                  /* a SLEIGH label inside this instruction */
+                    if (oc == PcodeOp.CBRANCH)
+                        sb.append("  if (").append(condExpr(op.getInput(1)))
+                          .append(String.format(") goto L_%08x_%d;\n", relBranchInsn, rel));
+                    else
+                        sb.append(String.format("  goto L_%08x_%d;\n", relBranchInsn, rel));
+                    return;
+                }
                 long t = op.getInput(0).getOffset();
                 if (funcAddrs.contains(t)) {
                     if (oc == PcodeOp.CBRANCH)
@@ -486,17 +802,18 @@ public class EmitC32 extends GhidraScript {
                 else if (oc == PcodeOp.CBRANCH) {
                     // conditional tail transfer: on false the body continues normally
                     sb.append("  if (").append(condExpr(op.getInput(1)))
-                      .append(String.format(") { jump_to(0x%08xu); return; }\n", t));
+                      .append(String.format(") { g_tail = 0x%08xu; return; }\n", t));
                 }
                 else {
-                    sb.append(String.format("  jump_to(0x%08xu);\n  return;\n", t));
+                    sb.append(String.format("  g_tail = 0x%08xu;\n  return;\n", t));
                 }
                 return;
             }
             case PcodeOp.CALL: {
+                // always through call_near: the callee may tail-jump, and call_near()
+                // resolves that chain before we continue with the next instruction
                 long t = op.getInput(0).getOffset();
-                if (functionEntries.contains(t)) sb.append(String.format("  fn_%08x();\n", t));
-                else sb.append(String.format("  call_near(0x%08xu);\n", t));
+                sb.append(String.format("  call_near(0x%08xu);\n", t));
                 return;
             }
             case PcodeOp.CALLIND: {
@@ -508,7 +825,7 @@ public class EmitC32 extends GhidraScript {
             case PcodeOp.BRANCHIND: {
                 computedJumps++;
                 Varnode t = op.getInput(0);
-                sb.append("  jump_to((uint32_t)(").append(expr(t, t.getSize())).append("));\n  return;\n");
+                sb.append("  g_tail = (uint32_t)(").append(expr(t, t.getSize())).append(");\n  return;\n");
                 return;
             }
             case PcodeOp.RETURN:

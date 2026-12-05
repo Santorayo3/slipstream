@@ -15,10 +15,10 @@
  *   INT 21h  FF00 with BX='PHAR': the Phar Lap/DOS-4GW API entry - returns the PSP
  *            segment in ES and AL=0xFF (extender present).
  *   INT 2Fh  1600 (Windows multiplex): AL=0, "not running under Windows".
- *   INT 31h  0000/0001 descriptor allocation, 0006/0007/0008/0009 and the 0600h forms
- *            base/limit/rights, 0100/0101 DOS memory (a pool with a real size),
- *            0200/0201 real-mode vectors, 0300 simulate real-mode interrupt, and
- *            0500/0501/0502/0503 the memory-block allocator the Watcom runtime's heap
+ *   INT 31h  0000/0001 descriptor allocation, 0006/0007/0008/0009 base/limit/rights,
+ *            0600/0601 lock/unlock linear region, 0100/0101 DOS memory (a pool with a
+ *            real size), 0200/0201 real-mode vectors, 0300 simulate real-mode interrupt,
+ *            and 0500/0501/0502/0503 the memory-block allocator the Watcom runtime's heap
  *            and the SOS driver loader use.
  *
  * File names arrive as flat pointers, resolved against res/game (override with SLIP_RES).
@@ -76,8 +76,8 @@ static void set_zf(int on)  { R8(0x206) = on ? 1 : 0; }
 /* ---- descriptors -------------------------------------------------------------- */
 /* DOS/4GW runs the program on flat selectors (base 0, limit 4 GiB) and lets it build
  * its own for memory it allocates: the SOS driver loader does that with INT 31h 0000h
- * (allocate a descriptor), 0501h (allocate the block) and 0007h/0601h (point the
- * descriptor at the block).  The base is part of the machine state - the same 32-bit
+ * (allocate a descriptor), 0501h (allocate the block) and 0006h/0007h (report and point
+ * the descriptor at the block).  The base is part of the machine state - the same 32-bit
  * pointer means different bytes depending on it - so a selector whose base was set has
  * to be resolved, and a flat DOS pointer is `base(DS) + the full 32-bit register` (the
  * Watcom runtime passes a linear pointer in EDX and DOS/4GW resolves it at the INT).
@@ -125,6 +125,22 @@ static uint16_t alloc_desc(void)
  * resolves it against the DS selector at the INT. */
 static uint32_t dos_ptr32(void) { return seg_base(DS()) + R32(0x008); }
 static uint32_t dos_ptrsi(void) { return seg_base(DS()) + R32(0x018); }
+
+/* The length of an INT 21h 3Fh/40h transfer is DOS/4GW's, not DOS's: the extender's
+ * protected-mode INT 21h handler takes the *full* 32-bit ECX (and loops internally), so
+ * one call moves more than 64 KiB.  Both callers in this program rely on that contract:
+ *
+ *   - the game's own helpers FUN_0001EF2A (read) and FUN_0001EEB5 (write) take a 32-bit
+ *     size, load it into ECX, and then require "bytes transferred == ECX" with CF clear;
+ *   - the Watcom runtime's _read/_write (0x6C014 / 0x6C536: `MOV ECX,[ESP+4]`,
+ *     `MOV AH,3Fh/40h`, `INT 21h`) do the same, and 0x6C551 raises a runtime error when
+ *     EAX != the requested count.
+ *
+ * The first transfer above 64 KiB is the resource archive's entry directory: 2447
+ * entries x 0x1C bytes = 0x10BA4 bytes at SLIPSTRM.RES+0x37F38D0.  Masking that to CX
+ * read 0xBA4 bytes, the short-read test at 0x1EF4C set CF, FUN_0001F01A stored error 3
+ * ("read error") at 0x209D8 and the program called exit(1). */
+static uint32_t xfer_count(void) { return R32(0x004); }
 
 static char *guest_str(uint32_t addr, char *buf, size_t n)
 {
@@ -402,8 +418,9 @@ static int int21(void)
             R32(0x000) = 0;
             set_cf(0);
             return 1;
-        case 0x3f00: {                      /* read CX bytes into DS:DX */
+        case 0x3f00: {                      /* read ECX bytes into DS:EDX */
             uint32_t at = dos_ptr32();
+            uint32_t want = xfer_count();
             uint32_t n;
             if (h == 0) {                   /* the console never has input in this harness */
                 R32(0x000) = 0;
@@ -412,23 +429,32 @@ static int int21(void)
             }
             f = get_handle(h);
             if (!f) { R32(0x000) = 6; set_cf(1); return 1; }
-            n = (uint32_t)fread(g_mem + at, 1, CX(), f);
+            if (at >= GUEST_RAM_SIZE) { R32(0x000) = 0; set_cf(1); return 1; }
+            if (want > GUEST_RAM_SIZE - at) want = GUEST_RAM_SIZE - at;
+            n = (uint32_t)fread(g_mem + at, 1, want, f);
+            guest_touch(at, n);
+            if (getenv("SLIP_TRACE_DOS"))
+                fprintf(stderr, "guest: DOS read   h=%d %08x <- %u of %u bytes\n",
+                        h, at, n, want);
             R32(0x000) = n;
             set_cf(0);
             return 1;
         }
-        case 0x4000: {                      /* write CX bytes from DS:DX */
+        case 0x4000: {                      /* write ECX bytes from DS:EDX */
             uint32_t at = dos_ptr32();
+            uint32_t want = xfer_count();
             if (h == 2 || h == 1) {         /* the runtime prints its errors to "handle 2",
                                              * which is the DOS error code for "not found" */
-                fwrite(g_mem + at, 1, CX(), h == 1 ? stdout : stderr);
-                R32(0x000) = CX();
+                fwrite(g_mem + at, 1, want, h == 1 ? stdout : stderr);
+                R32(0x000) = want;
                 set_cf(0);
                 return 1;
             }
             f = get_handle(h);
             if (!f) { R32(0x000) = 6; set_cf(1); return 1; }
-            R32(0x000) = (uint32_t)fwrite(g_mem + at, 1, CX(), f);
+            if (at >= GUEST_RAM_SIZE) { R32(0x000) = 0; set_cf(1); return 1; }
+            if (want > GUEST_RAM_SIZE - at) want = GUEST_RAM_SIZE - at;
+            R32(0x000) = (uint32_t)fwrite(g_mem + at, 1, want, f);
             set_cf(0);
             return 1;
         }
@@ -446,6 +472,9 @@ static int int21(void)
                 AX() = 1; set_cf(1); return 1;
             }
             pos = ftell(f);
+            if (getenv("SLIP_TRACE_DOS"))
+                fprintf(stderr, "guest: DOS seek   h=%d %ld (%d) -> %ld\n", h, off,
+                        AX() & 0xff, (long)pos);
             DX() = (uint16_t)((uint32_t)pos >> 16);
             AX() = (uint16_t)pos;
             set_cf(0);
@@ -516,17 +545,28 @@ static int int31(void)
         case 0x0001:                        /* free descriptor: BX = selector */
             if (desc_index(BX()) >= 0) g_desc[desc_index(BX())].used = 0;
             set_cf(0);
-            return 1;        case 0x0006:                        /* get segment base: BX = selector -> CX:DX */
-        case 0x0600:                        /* DOS/4GW's own form of the same query */
+            return 1;
+        case 0x0006:                        /* get segment base: BX = selector -> CX:DX */
             base = seg_base(BX());
             CX() = (uint16_t)(base >> 16);
             DX() = (uint16_t)base;
             if (trace_dpmi())
-                fprintf(stderr, "dpmi: %04xh sel %04x base %08x\n", AX(), BX(), base);
+                fprintf(stderr, "dpmi: 0006h sel %04x base %08x\n", BX(), base);
+            set_cf(0);
+            return 1;
+        case 0x0600:                        /* lock linear region:  BX:CX = start, SI:DI = size */
+        case 0x0601:                        /* unlock linear region */
+            /* DOS/4GW pages its own address space; the SOS installer locks and unlocks the
+             * regions it installs into (FUN_0005E4B0 walks 17 of them) and only treats a
+             * failure as fatal, so "the host may page everything it owns" is the answer
+             * both services give here.  These are *not* the base/limit queries 0006h/0007h. */
+            if (trace_dpmi())
+                fprintf(stderr, "dpmi: %04xh %s %08x + %08x\n", AX(),
+                        (AX() & 1) ? "unlock" : "lock ",
+                        ((uint32_t)BX() << 16) | CX(), ((uint32_t)SI() << 16) | DI());
             set_cf(0);
             return 1;
         case 0x0007:                        /* set segment base: BX = selector, CX:DX = base */
-        case 0x0601:
             if (desc_index(BX()) >= 0) g_desc[desc_index(BX())].base = ((uint32_t)CX() << 16) | DX();
             if (trace_dpmi())
                 fprintf(stderr, "dpmi: %04xh sel %04x base := %08x%s\n", AX(), BX(),
@@ -535,13 +575,11 @@ static int int31(void)
             set_cf(0);
             return 1;
         case 0x0008:                        /* set segment limit */
-        case 0x0602:
             if (desc_index(BX()) >= 0)
                 g_desc[desc_index(BX())].limit = ((uint32_t)CX() << 16) | DX();
             set_cf(0);
             return 1;
         case 0x0009:                        /* set access rights: BX = selector, CX = rights */
-        case 0x0603:
             if (desc_index(BX()) >= 0) g_desc[desc_index(BX())].rights = CX();
             set_cf(0);
             return 1;

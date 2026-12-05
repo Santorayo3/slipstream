@@ -25,10 +25,24 @@ p-code to C.  That C compiles and links with the MSVC x86 toolchain
 the flat image and runs the Watcom startup through its DOS/DPMI initialisation, reads
 `CONFIG.INI`, loads the SOS sound drivers out of `HMIDRV.386`/`HMIMDRV.386` into DPMI blocks
 - and runs them, in a 386 interpreter with real segment bases, against a modelled Sound
-Blaster 16 (`tools/recomp32/i386.c`, `sb16.c`).  It then derives its resource path from the
-DOS environment block and opens `SLIPSTRM.RES`.
+Blaster 16 (`tools/recomp32/i386.c`, `sb16.c`) and the YM3812 at 0x388/0x389 (`opl.c`).  It
+then derives its resource path from the DOS environment block, opens `SLIPSTRM.RES` and
+`SLIPCD.RES` - the 0x10BA4-byte entry directory now reads completely, which is what the
+short-read test at `0x1EF4C` was exiting 1 over - parses their entry directories, loads the
+AdLib patch banks, and then enters its **frame loop**: it waits for the VGA's vertical retrace
+at port 0x3DA (`tools/recomp32/vga.c` answers that status register on a raster driven by the
+poll clock) and keeps working - 40 M polls and 29 855 function entries with the state changing
+every hash, where the same build used to fault in the Watcom heap allocator.
 
-What is left is the machine: the OPL2 and the DMA/PIC interrupt path the drivers use, then
+Getting there closed five divergences, all named by machine state and two of them found by
+running the same bytes twice - the translation in one run, the 386 interpreter in another
+(`SLIP_RUN_AT`) and aligning the two instruction traces address by address: the DOS transfer
+count, the p-code-internal branch targets of `BSR`, bodies shorter than their own address sets
+(`fillCodeHoles`), jump chains that nested one C frame per transfer (a tail transfer now), and
+bodies emitted in address order rather than from their entry (`splitRanges`).  Both
+configurations are reproducible byte for byte.
+
+What is left is the machine: the DMA/PIC interrupt path the drivers use, then
 VGA/VESA, PIT/PIC and `INT 16h`/`33h` input, and the Unity front end.  The state-parity
 harness (`--mem-hash`, `--dump-mem`, `GUEST_WATCH`) is in `tools/recomp32/runtime32.c`.
 

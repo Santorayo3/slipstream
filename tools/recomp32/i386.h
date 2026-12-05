@@ -20,4 +20,10 @@
  * out, or a fault) - the reason has then been reported on stderr. */
 int i386_call_far(uint32_t offset, uint16_t selector);
 
+/* Run the program's own code at a linear address with the interpreter, from a clean
+ * register file (segments base 0, ESP = the stack top with a sentinel return address),
+ * until the region returns to the sentinel.  SLIP_RUN_AT=<addr> selects it.  Returns 1
+ * when the region returned, 0 otherwise (the reason is reported on stderr). */
+int i386_probe(uint32_t offset);
+
 #endif /* SLIPSTREAM_I386_H */

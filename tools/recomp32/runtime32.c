@@ -17,6 +17,8 @@
 #include "recomp32.h"
 #include "dos32.h"
 #include "i386.h"
+#include "opl.h"
+#include "vga.h"
 #include "sb16.h"
 #include "slipstrm_recomp.h"
 
@@ -63,6 +65,28 @@ static int      g_watch_w, g_watch_r;
 static uint32_t g_watch_w_lo, g_watch_w_hi, g_watch_r_lo, g_watch_r_hi;
 static unsigned long long g_watch_n;
 
+/* SLIP_WATCH_VALUE=lo:hi (hex): report every store of a value in that range.  For a
+ * pointer that ends up wild, the write that produced it is what has to be named, and a
+ * watchpoint on the *address* cannot see it because the address is only known afterwards. */
+static uint32_t g_watch_v_lo, g_watch_v_hi;
+static int      g_watch_v;
+
+static void watch_value_init(void)
+{
+    const char *s = getenv("SLIP_WATCH_VALUE");
+    unsigned long lo = 0, hi = 0;
+    if (s && sscanf(s, "%lx:%lx", &lo, &hi) == 2 && hi >= lo) {
+        g_watch_v = 1; g_watch_v_lo = (uint32_t)lo; g_watch_v_hi = (uint32_t)hi;
+    }
+}
+
+static inline void watch_value(uint32_t a, uint64_t v)
+{
+    if (g_watch_v && (uint32_t)v >= g_watch_v_lo && (uint32_t)v <= g_watch_v_hi)
+        fprintf(stderr, "value: %08x <- %08x at pc=%08x esp=%08x\n", a, (unsigned)v,
+                g_pc_hint, R32(0x010));
+}
+
 static void watch_init(void)
 {
     const char *s;
@@ -73,6 +97,7 @@ static void watch_init(void)
     if ((s = getenv("GUEST_WATCH_READ")) && sscanf(s, "%lx:%lx", &a, &n) == 2 && n) {
         g_watch_r = 1; g_watch_r_lo = (uint32_t)a; g_watch_r_hi = (uint32_t)(a + n);
     }
+    watch_value_init();
 }
 
 static void watch_hit(int write, uint32_t a, unsigned n, uint64_t v)
@@ -89,6 +114,27 @@ static inline void watch_mem(int write, uint32_t a, unsigned n, uint64_t v)
     if (write ? (g_watch_w && a >= g_watch_w_lo && a < g_watch_w_hi)
               : (g_watch_r && a >= g_watch_r_lo && a < g_watch_r_hi))
         watch_hit(write, a, n, v);
+}
+
+
+/* The watchpoints have to see every store, not only the translated code's: the 386
+ * interpreter the sound drivers run in and the DOS read service both write g_mem
+ * directly, and a store that bypasses the watch is exactly the one a corruption hunt
+ * cannot find. */
+void guest_store(uint32_t a, unsigned n, uint64_t v)
+{
+    watch_mem(1, a, n, v);
+    watch_value(a, v);
+}
+
+void guest_touch(uint32_t a, unsigned n)      /* a bulk write whose values are unknown */
+{
+    watch_mem(1, a, n, 0);
+}
+
+void guest_load(uint32_t a, unsigned n, uint64_t v)
+{
+    watch_mem(0, a, n, v);
 }
 
 static uint64_t fnv(uint64_t h, const void *p, size_t n)
@@ -133,6 +179,8 @@ static void guest_bad_mem(uint32_t a, unsigned n)
 {
     fprintf(stderr, "guest: memory access out of range: 0x%08x + %u (ram is 0x%x)\n",
             a, n, GUEST_RAM_SIZE);
+    fprintf(stderr, "guest: eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x ebp=%08x\n",
+            R32(0x000), R32(0x00c), R32(0x004), R32(0x008), R32(0x018), R32(0x01c), R32(0x014));
     trace_print();
     exit(4);
 }
@@ -148,7 +196,7 @@ uint32_t mem_read32(uint32_t a)            { uint32_t v; mem_check(a, 4); memcpy
 uint64_t mem_read64(uint32_t a)            { uint64_t v; mem_check(a, 8); memcpy(&v, g_mem + a, 8); watch_mem(0, a, 8, v); return v; }
 void mem_write8(uint32_t a, uint8_t v)     { mem_check(a, 1); watch_mem(1, a, 1, v); g_mem[a] = v; }
 void mem_write16(uint32_t a, uint16_t v)   { mem_check(a, 2); watch_mem(1, a, 2, v); memcpy(g_mem + a, &v, 2); }
-void mem_write32(uint32_t a, uint32_t v)   { mem_check(a, 4); watch_mem(1, a, 4, v); memcpy(g_mem + a, &v, 4); }
+void mem_write32(uint32_t a, uint32_t v)   { mem_check(a, 4); watch_mem(1, a, 4, v); watch_value(a, v); memcpy(g_mem + a, &v, 4); }
 void mem_write64(uint32_t a, uint64_t v)   { mem_check(a, 8); watch_mem(1, a, 8, v); memcpy(g_mem + a, &v, 8); }
 
 uint64_t mem_read_n(uint32_t a, unsigned n)
@@ -187,7 +235,10 @@ uint8_t port_in(uint16_t port)
 {
     uint8_t v = 0xff;
     g_io_in++;
-    if (sb16_has_port(port)) v = sb16_in(port);
+    if (port == 0x388) v = opl_in(port);            /* the OPL2 status register */
+    else if (port == 0x389) v = opl_in(port);       /* write-only: open bus */
+    else if (sb16_has_port(port)) v = sb16_in(port);
+    else if (vga_has_port(port)) v = vga_in(port);  /* 0x3DA: the retrace bit */
     port_trace_hit(0, port, v);
     return v;
 }
@@ -195,7 +246,8 @@ uint8_t port_in(uint16_t port)
 void port_out(uint16_t port, uint8_t value)
 {
     g_io_out++;
-    if (sb16_has_port(port)) sb16_out(port, value);
+    if (port == 0x388 || port == 0x389) opl_out(port, value);
+    else if (sb16_has_port(port)) sb16_out(port, value);
     port_trace_hit(1, port, value);
 }
 
@@ -330,6 +382,8 @@ void bad_entry(uint32_t offset)
 void host_poll(void)
 {
     g_polls++;
+    opl_tick((uint32_t)g_polls);
+    vga_tick(g_polls);
     /* DOS termination never returns: the emitted code keeps running after the INT, which
      * on real DOS cannot happen.  Stop at the next poll so the run ends where the program
      * ends instead of executing whatever follows the INT. */
@@ -352,14 +406,26 @@ static int trace_entry(void)
     return n;
 }
 
+/* SLIP_TRACE_REGS=1: the entry trace and the interpreter's instruction trace also print
+ * the whole register file - the thread you pull when the two implementations disagree. */
+static int g_trace_regs;
+
 void guest_entry(uint32_t addr)
 {
     g_entries++;
     g_pc_hint = addr;
     g_trace[g_trace_n % TRACE_RING] = addr;
     g_trace_n++;
-    if (g_entries <= (unsigned long long)trace_entry())
-        fprintf(stderr, "guest: entry %08x esp=%08x eax=%08x\n", addr, R32(0x010), R32(0x000));
+    if (g_entries <= (unsigned long long)trace_entry()) {
+        fprintf(stderr, "guest: entry %08x esp=%08x eax=%08x", addr, R32(0x010), R32(0x000));
+        if (g_entry) fprintf(stderr, " re-enter=%08x", g_entry);
+        fprintf(stderr, "\n");
+        if (g_trace_regs)
+            fprintf(stderr, "     ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x ebp=%08x"
+                    " cf=%u zf=%u sf=%u of=%u\n", R32(0x00c), R32(0x004), R32(0x008),
+                    R32(0x018), R32(0x01c), R32(0x014), R8(0x200), R8(0x206), R8(0x207),
+                    R8(0x20b));
+    }
     if (g_dumps_n && g_dump_at && g_entries >= g_dump_at) {
         dump_now("entry");
         g_dump_at = 0;
@@ -533,12 +599,25 @@ int main(int argc, char **argv)
 
     { const char *r = getenv("SLIP_RES"); if (r && *r) dos32_set_root(r); }
     { const char *t = getenv("SLIP_TRACE_PORT"); g_port_trace = t ? atol(t) : 0; }
+    g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
     sb16_init();
     watch_init();
     dos32_init();
 
     atexit(report);
-    RECOMP_ENTRY();
+
+    /* SLIP_RUN_AT=<addr>: run that region of the guest's own bytes in the interpreter
+     * instead of the translated entry.  The second implementation of the ISA, on the same
+     * RAM - "does this region terminate, and what does it leave behind?" answered without
+     * the translation. */
+    { const char *p = getenv("SLIP_RUN_AT");
+      if (p && *p) {
+          int ok = i386_probe((uint32_t)strtoul(p, 0, 0));
+          fprintf(stderr, "probe: %s\n", ok ? "returned" : "did not return");
+          return ok ? 0 : 1;
+      } }
+
+    call_near(RECOMP_ENTRY_ADDR);
     fprintf(stderr, "guest: the entry function returned\n");
     return 0;
 }

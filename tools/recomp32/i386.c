@@ -56,6 +56,7 @@ typedef struct {
 } cpu;
 
 static int          g_trace;     /* SLIP_TRACE_CPU=n: print n instructions */
+static int          g_trace_regs;/* SLIP_TRACE_REGS=1: ... with the register file */
 static long         g_budget;    /* SLIP_CPU_STEPS=n */
 static unsigned long g_steps;
 
@@ -137,14 +138,18 @@ static uint8_t *mp(cpu *c, int seg, uint32_t off, unsigned n)
 static uint32_t rd(cpu *c, int seg, uint32_t off, int size)
 {
     uint8_t *p = mp(c, seg, off, (unsigned)size);
-    if (size == 1) return *p;
-    if (size == 2) { uint16_t v; memcpy(&v, p, 2); return v; }
-    { uint32_t v; memcpy(&v, p, 4); return v; }
+    uint32_t v;
+    if (size == 1) v = *p;
+    else if (size == 2) { uint16_t w; memcpy(&w, p, 2); v = w; }
+    else { memcpy(&v, p, 4); }
+    guest_load((uint32_t)(p - g_mem), (unsigned)size, v);
+    return v;
 }
 
 static void wr(cpu *c, int seg, uint32_t off, int size, uint32_t v)
 {
     uint8_t *p = mp(c, seg, off, (unsigned)size);
+    guest_store((uint32_t)(p - g_mem), (unsigned)size, v);
     if (size == 1) { *p = (uint8_t)v; return; }
     if (size == 2) { uint16_t w = (uint16_t)v; memcpy(p, &w, 2); return; }
     memcpy(p, &v, 4);
@@ -526,6 +531,12 @@ static int step(cpu *c)
         fprintf(stderr, "cpu: %04x:%08x  %02x %02x %02x %02x  os=%d as=%d\n", c->s[S_CS],
                 (unsigned)start_eip, g_ring[k].b[0], g_ring[k].b[1], g_ring[k].b[2],
                 g_ring[k].b[3], c->os, c->as);
+        if (g_trace_regs)
+            fprintf(stderr, "     eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x"
+                    " ebp=%08x esp=%08x cf=%d zf=%d sf=%d of=%d\n", c->r[EAX], c->r[EBX],
+                    c->r[ECX], c->r[EDX], c->r[ESI], c->r[EDI], c->r[EBP], c->r[ESP],
+                    (c->f & F_CF) ? 1 : 0, (c->f & F_ZF) ? 1 : 0, (c->f & F_SF) ? 1 : 0,
+                    (c->f & F_OF) ? 1 : 0);
     }
 
     switch (op) {
@@ -1183,6 +1194,55 @@ static int step(cpu *c)
     }
 }
 
+/* ---- single-region probe -------------------------------------------------------
+ * Run the guest's *own* bytes at a linear address with the interpreter, from a clean
+ * register file, and report the state it ends in.  This is the independent second
+ * implementation of the ISA: the program's code is executed by the translator in one run
+ * and by this core in another, from the same RAM, so "does this region terminate?" and
+ * "what does it compute?" have two answers that can be compared byte for byte.
+ * SLIP_RUN_AT=0x5bb6e selects it; the caller is simulated by a sentinel return address
+ * so that the function's RET ends the probe instead of jumping into nothing. */
+#define PROBE_SENTINEL 0xC0DE0000u
+
+int i386_probe(uint32_t offset)
+{
+    cpu c;
+    const char *e = getenv("SLIP_TRACE_CPU");
+
+    g_trace = e ? atoi(e) : 0;
+    g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
+    e = getenv("SLIP_CPU_STEPS");
+    g_budget = e ? atol(e) : 20000000L;
+    g_steps = 0;
+    g_ring_n = 0;
+
+    /* the program's own selectors all have base 0, and nothing here needs its caller's
+     * registers: the region sets up EAX/EBX/ECX itself.  ESP gets the real stack top with
+     * the sentinel as the return address. */
+    cpu_load(&c, offset, 0);
+    c.s[S_DS] = c.s[S_ES] = c.s[S_SS] = 0;
+    c.r[ESP] -= 4;
+    wr(&c, S_SS, c.r[ESP], 4, PROBE_SENTINEL);
+
+    fprintf(stderr, "probe: enter %08x eax=%08x ebx=%08x ecx=%08x edx=%08x esp=%08x\n",
+            (unsigned)offset, c.r[EAX], c.r[EBX], c.r[ECX], c.r[EDX], c.r[ESP]);
+    while (c.eip != PROBE_SENTINEL) {
+        if ((long)g_steps >= g_budget) { cpu_stop(&c, "probe step budget exhausted"); return 0; }
+        if (!step(&c)) return 0;
+        /* a RET into the sentinel is the only intended exit; anything else that leaves the
+         * program's own address range would be a far transfer the probe cannot follow */
+        if (c.eip < 0x10000u || c.eip > 0x7a69fu) {
+            cpu_stop(&c, "left the program's address range");
+            return 0;
+        }
+    }
+    fprintf(stderr, "probe: returned after %lu steps  eax=%08x ebx=%08x ecx=%08x"
+            " edx=%08x edi=%08x esp=%08x fl=%08x\n", g_steps, c.r[EAX], c.r[EBX], c.r[ECX],
+            c.r[EDX], c.r[EDI], c.r[ESP], c.f);
+    cpu_store(&c);
+    return 1;
+}
+
 /* ---- entry point -------------------------------------------------------------- */
 int i386_call_far(uint32_t offset, uint16_t selector)
 {
@@ -1190,6 +1250,7 @@ int i386_call_far(uint32_t offset, uint16_t selector)
     const char *e = getenv("SLIP_TRACE_CPU");
 
     g_trace = e ? atoi(e) : 0;
+    g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
     e = getenv("SLIP_CPU_STEPS");
     g_budget = e ? atol(e) : 20000000L;
     g_steps = 0;

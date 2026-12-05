@@ -96,7 +96,6 @@ void    call_far(uint32_t pointer_address);
 
 /* ---- control transfer -------------------------------------------------------- */
 void call_near(uint32_t offset);   /* call a translated function / re-enter a body */
-void jump_to(uint32_t offset);     /* tail transfer to another translated function */
 void bad_call(uint32_t offset);
 void bad_entry(uint32_t offset);
 /* Where the guest expects time to pass (loop heads).  Timer and keyboard interrupts
@@ -154,6 +153,13 @@ static inline double   bits_f64(uint64_t u) { double d;   memcpy(&d, &u, 8); ret
  * for the call trace (`--log-calls`) and for state fixtures.  A no-op hook is valid. */
 void guest_entry(uint32_t addr);
 #define ENTRY(a) guest_entry(a)
+
+/* A store made by anything other than the translated code (the driver interpreter, the
+ * DOS read service): visible to GUEST_WATCH / SLIP_WATCH_VALUE like any other store. */
+void guest_store(uint32_t a, unsigned n, uint64_t v);
+void guest_touch(uint32_t a, unsigned n);
+/* ... and a load the same way, so GUEST_WATCH_READ names the interpreter's reads. */
+void guest_load(uint32_t a, unsigned n, uint64_t v);
 
 /* The instruction the interpreter is about to execute, so traces made by services it
  * calls (port I/O, DOS) name the module's own address rather than the translated

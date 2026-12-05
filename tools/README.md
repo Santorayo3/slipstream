@@ -176,8 +176,10 @@ ground truth, an interpretation of it is not.
 | `recomp32/dos32.c` | DOS/DPMI/BIOS service models: file I/O, descriptors, memory blocks, the PSP and its environment |
 | `recomp32/i386.c` | a 386 interpreter with real segment bases, for the driver modules the program loads at run time |
 | `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model (the handshake the sound driver performs) |
+| `recomp32/vga.c` | the VGA status register at 0x3DA (vertical retrace / display enable) on a poll-driven raster, which is what the program's frame waits spin on |
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` into `build32\slipstrm32.exe` (MSVC x86) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
+| `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
 | `ghidra/run-ghidra-16bit.ps1` | the old 16-bit runner — the template for the new one |
 | `ghidra/entries/example-part2.txt` | example of the extra-entry-point list format |
 | `oracle/*.ps1` | differential-oracle harness (per-function replay, poll sites, build) |
@@ -214,8 +216,8 @@ Measured after the change: import+analysis **2.0 GB peak**, entries 1.1 GB, anal
 ## The 32-bit code emitter (`EmitC32.java`)
 
 The 16-bit `EmitC.java` is kept next to it as the reference; `EmitC32` translates the
-whole program (1 639 functions, 71 323 instructions in function bodies, 355 993 p-code
-ops) into C.  C rather than C# on purpose: the runtime that has to answer for these
+whole program (3 285 bodies, 120 097 instructions, 856 051 p-code ops) into C.  C rather
+than C# on purpose: the runtime that has to answer for these
 addresses is the *machine* (VGA/VESA, PIT/PIC, OPL2, DOS/DPMI), the 16-bit project's
 models for it are C, and the differential oracle has to be able to run the original bytes
 against the same objects.  The Unity side consumes this translation later - the same
@@ -231,9 +233,14 @@ What changes from the 16-bit emitter, and why:
 | calling convention | args on the stack | `__watcall`: arguments already in EAX/EDX/EBX/ECX in the p-code, so nothing is marshalled; what *is* emitted is the stack traffic - the `CALL` p-code pushes the return address, the callee's `RET n` pops it plus the register-spill arguments (`RET 0x8` -> `ESP += 12`), so both sides stay balanced |
 | `INT` | `dos_int(vector)` from the mnemonic | the same, but it has to drop the p-code: Ghidra lifts `INT n` to `CALLOTHER swi(n)` plus a `CALLIND` **through the real-mode IVT**, which is meaningless in the flat image |
 | `CALL FAR` | - | `call_far(pointer)` - DOS/4GW's real-mode callback path (45 sites) |
+| p-code-internal branches | - | an instruction the SLEIGH spec writes with labels (BSR/BSF/CMPXCHG use `<start>`/`<done>`) arrives as a `BRANCH`/`CBRANCH` whose target is in the **constant** space: the value is the position of the labelled p-code operation *relative to the branching op* (BSR's three branches are at ops 3/6/8 and name +6, +3 and -4, i.e. ops 9, 9 and 4). Those become labels in the instruction's emitted body (`L_<insn>_<op>`); treating them as addresses sent the first `BSR` in `FUN_00033668` to `0xfffffffc`. 9 instructions use them |
 | x87 | - | `ST0..ST7` are storage `g_st[]` (Ghidra expands the stack rotation into COPYs); the arithmetic goes through `fpu_*` helpers |
-| AF | computed from `a ^ b ^ result` | same rule (`R8(0x204)`), 10 735 sites |
-| output | one `recomp.c` | 14 parts of 192 functions plus a dispatch unit, so a 43 MB translation compiles and stays readable |
+| AF | computed from `a ^ b ^ result` | same rule (`R8(0x204)`), 37 596 carry helpers emitted |
+| code the analysis left undefined | - | a function body can be *shorter than its own address set*: `FUN_0005bc2a`'s body covers `0x5BC81..0x5BC85` and those bytes are still `??`.  Before collecting bodies the emitter linear-sweeps every undefined byte of an executable, initialised block (`fillCodeHoles()`), stepping over bytes that do not decode and leaving every defined code unit alone.  This only fills holes; it never re-interprets the analysis.  1 006 instructions came back in the `CODE` blocks (headless saves the program, so a second run reports 0 and emits the same code) |
+| calls and jumps | `CALL`/`JMP` to another function | **every** call goes through `call_near()`, because the callee may end in a jump: a jump is a tail transfer, so the body stores the target in `g_tail` and returns, and the frame that can observe `g_tail` resolves the chain (`jump_to()`, one C frame per chain instead of one per transfer).  The program dispatches through tables of 2-byte `JMP` stubs (`0x5BBD9 + 3*i`), 15 600 transfers in a single poll, which nested the host stack until it overflowed |
+| non-contiguous bodies | a body is one contiguous range | Ghidra's bodies are address *sets*, and the entry is not necessarily in the first range: `FUN_0005BC74` is `[[0x5BC14,0x5BC18],[0x5BC74,0x5BC79]]`.  Emitted in address order, *entering* the function ran the `0x5BC14` block (`JMP 0x5BB8F`) and the entry's own `SAR EDX,1 / JNC` came after it, unreachable - the dispatch loop's counter register was never shifted, so it never terminated.  `splitRanges()` emits one body per contiguous run with the run holding the entry first (cutting it at the entry if the entry is inside), so a CALL always starts at the address the machine calls: 4 171 bodies instead of 3 285 |
+| entry | `fn_XXXX()` | `call_near(RECOMP_ENTRY_ADDR)`: the entry at `0x63978` is itself a jump thunk to `0x639F0` |
+| output | one `recomp.c` | 18 parts of 192 bodies plus a dispatch unit, so a 40 MB translation compiles and stays readable |
 
 ### What the analysis says the emitter must handle
 
@@ -322,16 +329,46 @@ build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
     --dump-at 540                            # ... also dump when entry 540 is reached
 GUEST_WATCH=70b84:6                          # report writes into a range
 GUEST_WATCH_READ=71a64:8                     # ... and reads
+SLIP_WATCH_VALUE=a0a00000:a0afffff           # report stores *of* a value in a range
 SLIP_TRACE_DPMI=1                            # every descriptor/block the guest builds
+SLIP_TRACE_DOS=1                             # every DOS open, read and seek
+SLIP_CPU_STEPS=3000000                       # stop the driver interpreter after N steps
+SLIP_TRACE_ENTRY=20000                       # every function entry (address, esp, eax)
+SLIP_TRACE_REGS=1                            # ... and the whole register file, per entry
+SLIP_RUN_AT=0x5bb6e                          # run that region in the interpreter instead
 ```
+
+`SLIP_RUN_AT` is the second implementation of the ISA applied to the *program's own* code:
+`i386.c` executes the bytes at that linear address from a clean register file (segments base 0,
+the real stack top with a sentinel return address) and reports what it leaves behind, without
+the translation being involved.  Aligning its instruction trace against the entry trace of a
+translated run address by address is what named the non-contiguous-body bug: the interpreter's
+`SAR EDX,1` halved EDX six times and returned, the translation's EDX never changed.
 
 `hash N <why> ram=… all=… polls=… entries=… pc=…` hashes guest RAM on its own (`ram`) and
 together with the register file and the x87 stack (`all`), so a differing line says
 whether memory moved or the two builds are simply at different instructions.  A watch line
 `watch: #n write 00800000 (4) <- e9e20100 at pc=0006c0b6 …` names the address, the value
 and the function that produced it (`pc` is the last function entry, which is what the
-emitted code records).  The two runs must be identical: with the same image and the same
-`res/game`, `--mem-hash` prints the same line on every run.
+emitted code records; inside a sound driver it is the driver's own linear address, because
+the interpreter reports the instruction it is about to run).  The two runs must be
+identical: with the same image and the same `res/game`, `--mem-hash` prints the same line
+on every run.
+
+Two things the harness had to learn for the 32-bit program:
+
+* **A watchpoint has to see every store.**  `g_mem` is also written by the 386
+  interpreter (`i386.c`) and by the DOS read service, which both bypass `mem_write32`;
+  they now report through `guest_store()`/`guest_touch()`/`guest_load()`, so `GUEST_WATCH`
+  and `SLIP_WATCH_VALUE` cover them.  Without that, the store that corrupts a heap node is
+  exactly the one the watch cannot see.
+* **A store of a *value* is a different question from a store at an *address*.**  When a
+  pointer goes wild, the address is only known after the fact; `SLIP_WATCH_VALUE` names the
+  instruction that *wrote* the bad value (it is how the nine `0x48` stamps the FM driver
+  puts on the structures it converts were found, and so which buffers it actually walked).
+* `SLIP_CPU_STEPS` stops a driver mid-loop and prints the last 16 instructions, which turns
+  "the module needs 7 M steps" into "it is inside this loop of its own code".
+
 
 ### What the sound probe actually is (measured, 2026-12)
 
@@ -360,6 +397,12 @@ code carries absolute addresses because every selector it uses has base 0), and 
 by an interpreter instead: `tools/recomp32/i386.c`, a 386 core with real segment bases taken
 from the DPMI descriptor table, sharing `g_mem`, the stack, the port hooks and `--mem-hash`
 with the translation.  `call_far` enters it when the selector has a base of its own.
+
+The two module records are extracted and disassembled with the same pair the translation uses:
+`re\model\hmidrv-sb16.bin` (0x6F2 bytes, base 0x800000, `re\model\import32.args`) and
+`re\model\fmmidi.bin` (12776 bytes = 0x31EC, the OPL2 module at HMIMDRV.386 +0x5C, base
+0x807000, `re\model\import-opl2.args`); `DisasmBlob.java` decodes the block and `DumpListing`
+writes `hmidrv-sb16.asm` / `fmmidi.asm` next to it.
 
 Two things this needed from the rest of the machine, both verified against the guest:
 
@@ -408,35 +451,131 @@ With the SB16 selected - the configuration the GOG install ships - the guest now
    NUL), which needed a real environment (`COMSPEC` and `PATH`, then the count word and
    `C:\SLIP5000\SLIPSTRM.EXE` - the walk skips exactly to the empty entry, so the block must
    have the layout DOS produces), and opens `C:\SLIP5000\SLIPSTRM.RES`;
-7. seeks and reads that archive (0xBA4 bytes at 0x37F38D0), then exits 1 without a message.
+7. reads the archive trailer (lseek −4 from the end), seeks to the directory it names and
+   reads **0x10BA4 bytes** - 2447 entries × 0x1C - into a malloc'd block, XOR-decrypting the
+   first 16 bytes of each entry with `SOFTWAREFINERY` because the count word has bit 31 set;
+8. opens `SLIPCD.RES` (the installer's "full CD" archive, preferred over `SLIPSTRM.RES` for
+   the 68 544-byte directory), loads two 5404-byte AdLib patch banks (`ADLIB-` header, 128 →
+   126 records of 0x1E bytes at +0x61C) out of `SLIPSTRM.RES`, and calls the FM driver's
+   service 0x60C twice, which walks and repacks those tables in place (`FUN_00807D37` in the
+   module) and initialises the OPL2 (`out 388 <- 01`, `out 389 <- 20`, then 0xB0..0xB8 = 0,
+   0xBD = 0xC0);
+9. then enters its frame loop: it calls the vertical-retrace wait `FUN_0002CB82` (`IN AL,3DA`
+   until bit 3 rises), reads the mouse (`INT 33h ax=0000`), installs protected-mode vectors
+   (`INT 31h 0204h/0205h`, reported as unmodelled) and keeps working - 40 000 000 polls,
+   29 855 function entries, `pc` alternating between `0x25a23` and `0x2cb95`, the state
+   changing on every hash.  The Watcom heap fault that used to end this run at 630 413 polls
+   (`malloc` writing to `0xa0a06404` after the FM driver's record walk ran past the second
+   patch bank) no longer happens: it was a symptom of the non-contiguous-body bug below, not
+   of the driver - though whether the driver's own walk is correct is still unchecked.
 
-Between steps 5 and 7 the state hash is reproducible run to run
-(`ram=1a9125fd3fad8dfa all=6f5fff6e79eeb0f1 polls=8280 entries=969`), so the next divergence
-is a real one to chase with `--dump-mem`/`GUEST_WATCH`, not noise: something in the resource
-archive's header check fails silently after the read.
+Two divergences were closed on the way there, both with the state as the evidence:
+
+* **The archive read came back short.**  `INT 21h 3Fh` was modelled with DOS's 16-bit `CX`,
+  so the directory read returned 0xBA4 of the 0x10BA4 bytes it asked for; the short-read test
+  at `0x1EF4C` set CF, `FUN_0001F01A` stored error 3 at `0x209D8` and the program exited 1.
+  DOS/4GW's protected-mode handler uses the *full 32-bit ECX* for 3Fh/40h - the game's own
+  helper `FUN_0001EF2A` requires `EAX == ECX` with CF clear and the Watcom runtime's `_read`
+  (`0x6C014`) loads the 32-bit count into ECX before the INT - so the model now takes the
+  transfer length from ECX (`dos32.c`, `xfer_count()`).
+* **`BSR` jumped to `0xfffffffc`.**  Ghidra lifts `BSR`/`BSF`/`CMPXCHG` from labelled SLEIGH
+  templates, and the intra-instruction branches arrive in the p-code as constant-space
+  targets; `EmitC32` emitted them as addresses, so the first `BSR` in the integer-sqrt helper
+  `FUN_00033668` left the function.  They are p-code-op-relative offsets and are now emitted
+  as labels inside the instruction's body (see the emitter table above).
+
+Two more came out of running the same program with the sound cards *disabled*
+(`CONFIG.INI` `SoundCard=0`, `MusicCard=0`, a scratch copy of `res\game`):
+
+* **A body can be shorter than its own address set.**  The guest calls `0x5BC81` - an entry of
+  the 3-byte jump table at `0x5BBD9 + 3*i` - and `FUN_0005bc2a`'s *body* covers that address
+  while the listing left the bytes undefined, so nothing was emitted there and the run died on
+  "call to 0x0005bc81, which is not inside any translated function".  `fillCodeHoles()` now
+  decodes the undefined bytes of the two `CODE` blocks (1 006 instructions) before the bodies
+  are collected.  A label can now also name an instruction that emits no C, so it is followed
+  by a null statement.
+* **A jump chain nested one C frame per transfer.**  Past that point the guest dispatches
+  through the 2-byte `JMP` stubs in `0x5BB6E..0x5BC85` (15 600 entries in a single poll,
+  `pc=0005bc74`), and `jump_to()` recursed for each one: the run ended in a host stack
+  overflow (`0xC00000FD`).  A jump is a tail transfer - the body now stores its target in
+  `g_tail` and returns, `jump_to()` walks the chain in one frame, and every call goes through
+  `call_near()` so that a callee which tails away is resolved before its caller continues.
+* **A body emitted in address order, not from its entry.**  With the stack no longer
+  overflowing, the dispatch loop still never terminated - and the whole state *cycled*
+  (`polls=640000 entries=291756 pc=0005bc74`, the `ram` hash repeating).  The loop is a
+  bit-scan: `0x5BC74 SAR EDX,1 / JNC` walks down a power of two in EDX and exits when the
+  bit shifted out is 1.  EDX stayed `0x20` every pass, and the reason was in the emitter:
+  `FUN_0005BC74`'s body is two ranges, `[[0x5BC14,0x5BC18],[0x5BC74,0x5BC79]]`, and the
+  instructions were emitted by address - so *calling* the function ran the `0x5BC14` block
+  (`JMP 0x5BB8F`) and the entry's own `SAR` came after it, unreachable.  Found by running the
+  same bytes twice: `SLIP_RUN_AT=0x5bb6e` executes the region in `i386.c` from the image state,
+  and the two instruction traces were aligned address by address (the interpreter halved EDX
+  0x20,0x10,8,4,2,1 and returned after 6 passes; the translation never changed it).
+  `splitRanges()` now emits one body per contiguous run with the run holding the entry first,
+  so a CALL always starts at the address the machine calls (4 171 bodies, 18 of them keep a
+  declared entry one or two bytes *before* the first instruction the analysis has).
+
+Both paths are reproducible and no longer stop (2 runs identical, hashes differ every 500 k
+polls):
+
+| configuration | state after 2 M polls |
+|---|---|
+| SB16 + AdLib | `ram=621da6309c1d2a54 all=7c3520237a9889a4 entries=18130 pc=00025a23` |
+| sound disabled | `ram=47f8bdfd2b31f098 all=3791b1c778577941 entries=17432 pc=00025a23` |
+
+Past the dispatch region the guest starts its **frame loop**: it loads the resource, then calls
+`FUN_0002CB82`, the classic vertical-retrace wait
+
+```
+MOV DX,0x3DA / IN AL,DX / AND AL,8 / JNZ $-3     (wait until retrace ends)
+MOV DX,0x3DA / IN AL,DX / AND AL,8 / JZ  $-3     (wait until retrace starts)
+```
+
+and with port 0x3DA unmodelled (open bus) the RAM hash froze at `polls=800000 pc=0002cb82`
+with 1.49 M port reads and not one memory byte changing.  `tools/recomp32/vga.c` now answers
+that register: bit 3 = vertical retrace, bit 0 = display enable, on a poll-driven raster (32
+polls per frame, the last 3 in retrace - the PIT does not exist yet, so the poll clock is the
+only time base there is).  With it the run advances for as long as it is allowed to:
+40 000 000 polls, 29 855 entries, `pc` alternating with `0x2cb95` (the retrace wait) and
+`0x25a23`, ports in/out 201031/33859.  The guest is no longer waiting for a machine it does not
+have - it is *doing work*, and the next divergences will be in what it does with the results.
 
 ### What is deliberately not modelled yet
 
-* **Sound hardware beyond the handshake.**  `tools/recomp32/sb16.c` answers the DSP's
-  status/command ports, its reset and the version query, and stores the mixer registers; it
-  does not synthesise sound or run the DMA channels (the 8237 is written, not modelled), and
-  the OPL2 the AdLib module talks to at 0x388/0x389 is not there yet, so that module's
-  synthesiser accesses go to open bus.  `reference/tubular-recomp/src/recomp/opl.c` is the
-  porting starting point for it.
+* **Sound hardware.**  `tools/recomp32/sb16.c` answers the DSP's status/command ports, its
+  reset and the version query, and stores the mixer registers; it does not synthesise sound or
+  run the DMA channels (the 8237 is written, not modelled).  `tools/recomp32/opl.c` is the
+  YM3812 at 0x388/0x389: the address/data latch, the 256-byte register image and the status
+  register with the two timers (preset in registers 2/3, masks/IRQ-reset/start bits in 4).
+  The timers' time base is the poll counter, because the PIT does not exist yet, and no run so
+  far starts one - register 4 is never written - so that part is the chip's structure without
+  a measurement behind it; there is still no synthesiser, so the register stream is latched
+  and not rendered.
+* **Video.**  `tools/recomp32/vga.c` answers one register: Input Status Register 1 at 0x3DA
+  (bit 3 vertical retrace, bit 0 display enable) on a raster that advances with the poll
+  clock.  That is enough for the program's frame waits to terminate, and nothing more: there
+  is no framebuffer, no CRTC/sequencer/DAC register file, no palette and no mode set (`INT
+  10h ax=0013` is reported and ignored), so what the guest draws goes nowhere yet.
 * **Interrupts from hardware.**  No timer, keyboard or DMA interrupt is delivered yet
   (`host_poll` only counts), so a driver's ISR never fires; the modules' `IRET` paths are
-  implemented but nothing reaches them.
+  implemented but nothing reaches them.  `INT 31h 0204h/0205h` (get/set the protected-mode
+  vector - the program installing its own handlers) are reported as unmodelled.
 * `dos_int` reports the vector and its registers and returns: `INT 21h` (0x3000, 0x4400,
   file I/O, ...), `INT 31h` (DPMI 0500h/0501h/0502h, 0100h, 0300h) and `INT 16h/33h/4Bh/67h`
   need real service models before the guest gets any further.  Handles 0/1/2 are the
   console (a character device, so the runtime does not try to seek them), and the DOS
   memory pool that `INT 31h 0100h` hands out is 512 KiB from paragraph 0x100, because a
-  program can (and this one does) test for "no DOS memory left" by asking for 1 MiB.
+  program can (and this one does) test for "no DOS memory left" by asking for 1 MiB.  The
+  exchange size of a file transfer is DOS/4GW's (the full ECX, see above).
 * Descriptors are modelled as far as the program uses them: `INT 31h 0000h` hands out a
-  selector, `0006h/0600h` reports its base and `0007h/0601h` sets it, `0008h/0009h` take
-  the limit and the rights.  A loaded module resolves its own bases inside the interpreter;
-  the *translated* code resolves FS/GS through `seg_base()` and treats DS/ES/SS as base 0,
-  which is what the loader gives the program's own selectors.
+  selector, `0001h` frees it, `0006h/0007h` reports and sets the base, `0008h/0009h` take the
+  limit and the rights, and `0600h/0601h` are **lock/unlock linear region** (BX:CX = start,
+  SI:DI = size) - the SOS installer walks 17 regions with them and only a failure is fatal, so
+  both report success.  (Earlier they were aliased onto the 0006h/0007h base queries, which
+  let the installer write garbage bases into every selector it mentioned.)  A loaded module
+  resolves its own bases inside the interpreter; the *translated* code resolves FS/GS through
+  `seg_base()` and treats DS/ES/SS as base 0, which is what the loader gives the program's own
+  selectors.
 * `call_far` enters a module when the selector has a base of its own; a far pointer whose
   selector has no base is still reported as an unmodelled real-mode callback.
 * x87: `fpu_t` is `long double` where the compiler has one and `double` under MSVC
@@ -463,7 +602,7 @@ archive's header check fails silently after the read.
 | `recomp/make-pack.py`, `recomp/make-icon.py` | packaging helpers; Unity has its own packaging, but `make-icon.py` is useful for the window icon |
 | `recomp/patch-wide.py` | Tubular-specific (16:9/widescreen guest patches); not applicable |
 | `../reference/tubular-recomp/src/recomp/vga.c` | **port to C#/Unity** — register-level VGA: modes 12h/13h/mode X, write modes 0–3 and latches, CRTC start/line-compare, palette, retrace latch |
-| `../reference/tubular-recomp/src/recomp/opl.c` | **port** — OPL2 register model (9 channels, envelopes, waveforms, feedback) |
+| `../reference/tubular-recomp/src/recomp/opl.c` | **ported in part** — `tools/recomp32/opl.c` has the chip's machine side (latch, register file, status, timers); the synthesiser (9 channels, envelopes, waveforms, feedback) is not ported yet |
 | `../reference/tubular-recomp/src/recomp/machine.c` | **port/adapt** — memory map, PIT/PIC, port I/O, virtual clock, input queue, interrupt delivery |
 | `../reference/tubular-recomp/src/recomp/dos.c`, `bios.c` | **port/adapt** — INT 21h/10h/16h service table; add INT 31h (DPMI) and Watcom runtime behaviour |
 | `../reference/tubular-recomp/src/recomp/state.c` | **port/adapt** — machine-state fixture format and byte diff |
