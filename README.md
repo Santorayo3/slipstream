@@ -178,7 +178,7 @@ innermost leaks: `call 0458c8 ... -6660`, `call 05ad44 ... -72` and `call 047150
 byte (`0x47150 PUSHAD`) and the byte behind it (`0x47151 CMP [0x543F4],1`) were not instructions,
 so entering it pushed nothing and the *POPAD* was in another body; and `FUN_00023538`'s
 `PUSH ESI` was missing for the same reason - which is what put `0x5B4BE`, its caller's `EDI`,
-into the resource-handle lookup in the first place.  14 function entries had this shape; the
+into the resource-handle lookup in the first place.  15 function entries had this shape (the last decode from `0x5135E` only after the window fix); the
 emitter now decodes each head the way the entry list does (`fillBodyHeads`) and prepends it to
 the body.  With the guest stack whole, the Accept click reaches the front end's **Choose Track**
 screen - `GLOBE.MAT` and `CHICAGO.PAL`, the globe and the ten tracks (Arizona, Chicago, Amazon,
