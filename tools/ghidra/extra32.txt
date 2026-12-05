@@ -15,3 +15,58 @@
 # 0x1EB68: reached by a direct call once a vehicle is clicked on the SELECT YOUR VEHICLE
 # screen; 0x1EB68 is CMP dword [0x1EB3C],0, real code the analysis left as data.
 1eb68
+
+# 0x125F4: reached once a driver on the PLAYER ONE screen is accepted.  The analysis
+# decoded the bytes from 0x125F7 one instruction early (ADD dword [ESI+EBX*1+0x66],ESI)
+# and left 0x125F4 - CMP BX,1 - without one.
+125f4
+# 0x12618, 0x12701: the rest of the same routine - the early-return branch at 0x1261F
+# (JZ 0x12617) and the busy branch at 0x12627 (JNZ), both outside the run decoded from
+# 0x125F4 because the misaligned instruction was still there.
+12618
+12701
+# 0x12639: `PUSH dword [0x25C44]`, the instruction right after the CALL 0x1DBBE that ends
+# the 0x1261F part.  The analysis had no unit there and a misaligned one at 0x1263B
+# (INC ESP; POP ESP; ...), so that part fell off the end with nothing to continue in
+# (EmitC32: "fn_0001261f ends at 0x00012639 without control flow"): the two pushes it had
+# made for 0x1DBBE (ESI, EBP) and the walker's return address were never popped, the
+# callback came back 12 bytes low, and 0x273C8 was then called with ESI = 0x27463, the
+# return address of its own CALL.  That is the -12 in SLIP_TRACE_STACK and the fault.
+12639
+# 0x26DE6: `JMP 0x26E5F`, the code behind the "Click: ..." message string that FUN_00026D98
+# prints at 0x26DBE and the target of the JL at 0x26DBC (and of the JZ at 0x26DA0 to the
+# 0x26DE8 half).  The hole filler decoded the two bytes in front of it (0x2E 00) as a
+# `CS:`-prefixed instruction that swallowed the JMP, so the body the analysis had started
+# at 0x26DE4 and the program's branch to 0x26DE8 landed in the middle of a translated
+# body: `guest: call to 0x00026de8, which is not inside any translated function`.
+26de6
+
+# 0x26DE8: the code the JZ at 0x26DA0 and the JMP at 0x26DE6 lead to (MOV AX,0x102 ->
+# CALL 0x269A5 ...), reached from the sort-node walk.  It has an instruction in the saved
+# analysis but no unit at all once 0x26DE6 is decoded from, so it needs its own line.
+26de8
+
+# 0x136A7: the 12-byte thunk behind the "... Cube - not a collide COOLBUG" string in
+# FUN_000136... - `OR SI,SI / JZ RET / TEST AX,1 / JZ RET / CALL 0x136B8 / RET`.  Reached
+# from the sort-node/service-dispatch path (0x11638 -> 0x269A5 -> ...).  The string's
+# terminator is followed by 66 0B F6, and the analysis had decoded from 0x136A6 instead.
+136a7
+
+# 0x1FE04: the mouse-driver shutdown (`PUSHAD / CMP byte [0x1FBB4],0 / JZ ... / MOV EBX,
+# 0x1FE93 / CALL 0x289A5 / INT 33h AX=000Ch / INT 31h 0205h ...`), reached from the
+# resource-free path (0x25C09 -> 0x1FE04).  The analysis had the bytes before it as the
+# tail of a string ("...timer chain at 18Hz." + NUL).
+1fe04
+
+# 0x1FE21: `MOV EAX,0xC` - the instruction right after the `JZ` that ends the first half of
+# the 0x1FE04 shutdown routine.  A linear sweep from 0x1FE04 stops there and a
+# DisassembleCommand *at* it refuses (the same shape as 0x26DE8: the byte only decodes as an
+# entry of its own).
+1fe21
+
+# 0x249A6: `MOVZX ESI,SI`, the instruction right after FUN_000249A0's six pushes.  The
+# analysis left the byte undefined and decoded 0x249A7 one byte late (`MOV BH,0xF6`), so the
+# emitted body was six pushes and nothing else: every call to it returned with 24 bytes of
+# its own frame still on the stack (-28 in SLIP_TRACE_STACK), and the caller's pops read the
+# return addresses.  The front end's resource free walked that into the game's globals.
+249a6

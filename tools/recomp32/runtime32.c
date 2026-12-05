@@ -122,16 +122,19 @@ static void watch_init(void)
 static void watch_hit(int write, uint32_t a, unsigned n, uint64_t v, const void *ret)
 {
     fprintf(stderr, "watch: #%llu %s %08x (%u) %s %08llx at pc=%08x esp=%08x caller=%p"
-            " es=%04x gs=%04x fs=%04x\n",
+            " polls=%llu es=%04x gs=%04x fs=%04x\n",
             g_watch_n++, write ? "write" : "read ", a, n, write ? "<-" : "->",
-            (unsigned long long)v, g_pc_hint, R32(0x010), ret,
+            (unsigned long long)v, g_pc_hint, R32(0x010), ret, g_polls,
             R16(0x100), R16(0x10a), R16(0x108));
 }
 
 static inline void watch_mem(int write, uint32_t a, unsigned n, uint64_t v, const void *ret)
 {
-    if (write ? (g_watch_w && a >= g_watch_w_lo && a < g_watch_w_hi)
-              : (g_watch_r && a >= g_watch_r_lo && a < g_watch_r_hi))
+    /* A span *overlaps* the watched range - a bulk store or a DOS read that starts before
+     * the range and covers it is exactly the store a start-address test misses (the heap
+     * block at 0x86B020 was filled by a 64 KiB resource read that began at 0x861508). */
+    if (write ? (g_watch_w && a < g_watch_w_hi && a + n > g_watch_w_lo)
+              : (g_watch_r && a < g_watch_r_hi && a + n > g_watch_r_lo))
         watch_hit(write, a, n, v, ret);
 }
 
@@ -260,10 +263,10 @@ uint8_t  mem_read8(uint32_t a)             { uint8_t v; mem_check(a, 1, 0, _Retu
 uint16_t mem_read16(uint32_t a)            { uint16_t v; mem_check(a, 2, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 2); watch_mem(0, a, 2, v, _ReturnAddress()); return v; }
 uint32_t mem_read32(uint32_t a)            { uint32_t v; mem_check(a, 4, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 4); watch_mem(0, a, 4, v, _ReturnAddress()); return v; }
 uint64_t mem_read64(uint32_t a)            { uint64_t v; mem_check(a, 8, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 8); watch_mem(0, a, 8, v, _ReturnAddress()); return v; }
-void mem_write8(uint32_t a, uint8_t v)     { mem_check(a, 1, 1, _ReturnAddress()); watch_mem(1, a, 1, v, _ReturnAddress()); g_mem[a] = v; }
-void mem_write16(uint32_t a, uint16_t v)   { mem_check(a, 2, 1, _ReturnAddress()); watch_mem(1, a, 2, v, _ReturnAddress()); memcpy(g_mem + a, &v, 2); }
+void mem_write8(uint32_t a, uint8_t v)     { mem_check(a, 1, 1, _ReturnAddress()); watch_mem(1, a, 1, v, _ReturnAddress()); watch_value(a, v); g_mem[a] = v; }
+void mem_write16(uint32_t a, uint16_t v)   { mem_check(a, 2, 1, _ReturnAddress()); watch_mem(1, a, 2, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 2); }
 void mem_write32(uint32_t a, uint32_t v)   { mem_check(a, 4, 1, _ReturnAddress()); watch_mem(1, a, 4, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 4); }
-void mem_write64(uint32_t a, uint64_t v)   { mem_check(a, 8, 1, _ReturnAddress()); watch_mem(1, a, 8, v, _ReturnAddress()); memcpy(g_mem + a, &v, 8); }
+void mem_write64(uint32_t a, uint64_t v)   { mem_check(a, 8, 1, _ReturnAddress()); watch_mem(1, a, 8, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 8); }
 
 uint64_t mem_read_n(uint32_t a, unsigned n)
 {
@@ -367,6 +370,9 @@ static void deliver_vector(uint8_t vec, int irq)
 {
     uint32_t handler = dos32_vector(vec);
     uint32_t esp_in = R32(0x010);
+    if (getenv("SLIP_TRACE_VEC"))
+        fprintf(stderr, "vec: deliver %02x irq=%d handler=%08x (in_isr=%d pc=%08x)\n",
+                vec, irq, handler, g_in_isr, g_pc_hint);
     if (!handler) return;
     /* a 32-bit interrupt gate pushes EFLAGS, CS and EIP as *dwords* - IRETD pops twelve
      * bytes, so the CS slot must be a full dword or every interrupt leaks two bytes of the
@@ -612,7 +618,36 @@ static void machine_mouse(int event, int dx, int dy)
     if (!handler || !(mask & event)) return;
     R32(0x000) = (uint32_t)event;
     dos32_mouse_state((int *)&R32(0x00c), (int *)&R32(0x004), (int *)&R32(0x008));
+    /* The driver calls the client's handler with a far call, and the handler at 0x1FED6
+     * returns with RETF: a 32-bit far call pushes EIP and CS as two dwords, so the frame
+     * is eight bytes.  Without it the RETF ate eight bytes of the interrupted code's own
+     * frame - measured on the vehicle screen, where two button events moved ESP up by
+     * 16 and the row blit's POP EDI/ESI read its neighbours' saved values, so the blit
+     * freed a pointer it had computed from the wrong table entry. */
+    uint32_t esp_in = R32(0x010);
+    R32(0x010) -= 4; MEMW32(R32(0x010), (uint32_t)R16(0x102));   /* the caller's CS */
+    R32(0x010) -= 4; MEMW32(R32(0x010), 0u);                     /* the driver's EIP */
+    /* Like an interrupt: the CPU saves no general register, so a handler that uses one
+     * and does not push it hands the interrupted code a different value.  Snapshot the
+     * file and name the first one that comes back changed. */
+    uint32_t regs_in[8];
+    for (int i = 0; i < 8; i++) regs_in[i] = R32((uint32_t)i * 4);
     call_near(handler);
+    static const char *nm[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
+    static int logged;
+    for (int i = 0; i < 8 && logged < 3; i++) {
+        if (i == 4) continue;
+        if (R32((uint32_t)i * 4) != regs_in[i]) {
+            fprintf(stderr, "mouse: handler %08x left %s=%08x (was %08x) polls=%llu"
+                    " esp=%08x/%08x\n", handler, nm[i], R32((uint32_t)i * 4), regs_in[i],
+                    g_polls, esp_in, R32(0x010));
+            logged++;
+        }
+    }
+    if (R32(0x010) != esp_in)
+        fprintf(stderr, "mouse: handler %08x returned with esp %08x, entered with %08x"
+                " (%d bytes leaked) polls=%llu\n", handler, R32(0x010), esp_in,
+                (int)(esp_in - R32(0x010)), g_polls);
 }
 
 static void mouse_tick(void)
@@ -751,7 +786,11 @@ static void trace_print(void)
 
 void bad_call(uint32_t offset)
 {
-    fprintf(stderr, "guest: call to 0x%08x, which is not inside any translated function\n", offset);
+    uint32_t esp = R32(0x010);
+    uint32_t ret = (esp <= GUEST_RAM_SIZE - 4) ? mem_read32(esp) : 0;
+    fprintf(stderr, "guest: call to 0x%08x, which is not inside any translated function"
+            " (esp=%08x ret=%08x prev=%08x in_isr=%d, cs=%04x)\n",
+            offset, esp, ret, g_prev_entry, g_in_isr, R16(0x102));
     trace_print();
     exit(6);
 }
@@ -824,8 +863,100 @@ void host_poll(void)
 static int trace_entry(void)
 {
     static int n = -1;
-    if (n < 0) { const char *e = getenv("SLIP_TRACE_ENTRY"); n = e ? atoi(e) : 0; }
+    if (n < 0) {
+        const char *e = getenv("SLIP_TRACE_ENTRY");
+        n = (e && !strchr(e, ':')) ? atoi(e) : 0;
+    }
     return n;
+}
+
+/* ---- REP string instructions --------------------------------------------------- */
+/* `rep movsb` (and the other string forms) is ONE instruction on a real CPU: the element
+ * loop is inside it, so there is no backward branch for the poll model to charge and no
+ * interrupt can be taken until it finishes.  The callback-per-access model therefore
+ * charged it wrong in exactly one place - a poll per element - and that is what the guest
+ * noticed: the 64 KiB background blit of the vehicle screen cost 64 000 polls (64 ms of
+ * guest time, seven retraces), so the game measured its own frame at 100 ms and its
+ * 100 ms-granularity fade loop (0x4719c) never terminated.
+ *
+ * The rate: on a 486 `rep movsb` runs at about 3 cycles a byte, i.e. ~11 bytes per
+ * microsecond at 33 MHz, and a poll is one guest backward branch (~15-25 instructions,
+ * 20-40 cycles).  8 bytes per poll is that hardware rate inside the harness's own budget
+ * and it keeps the copy's cost visible to the models (the ticks, retrace and mouse still
+ * run, one per charged poll). */
+#define REP_BYTES_PER_POLL 8u
+
+void host_rep_charge(uint32_t elements, unsigned element_bytes)
+{
+    unsigned long long bytes = (unsigned long long)elements * element_bytes;
+    unsigned long long polls = (bytes + REP_BYTES_PER_POLL - 1) / REP_BYTES_PER_POLL;
+    while (polls--) host_poll();
+}
+
+/* A guest CALL has to come back with the stack pointer where it was: the emitted CALL site
+ * pushes the guest return address and the callee's RET pops it, so a callee that ends with
+ * the wrong number of pops (or a body whose RET the analysis cut short) leaves the
+ * difference behind and every later return address is read from the wrong slot.  It looks
+ * like a corrupt pointer, not like a stack problem - a mouse click on the vehicle screen
+ * put a code address into ESI that way.  SLIP_TRACE_STACK=lo:hi[,lo:hi...] reports the
+ * first unbalanced calls to the targets in those ranges (a bare value is a single target).
+ * A callee that cleans up
+ * its own arguments (`ret n`) shows a positive drift of the argument bytes and is correct;
+ * what matters is a drift no argument count explains. */
+void host_call_check(uint32_t target, uint32_t esp_in)
+{
+    static int reported, on = -1, nrange;
+    static uint32_t lo[8], hi[8];
+    if (on < 0) {
+        const char *e = getenv("SLIP_TRACE_STACK");
+        on = e != NULL;
+        while (e && *e && nrange < 8) {
+            char *end;
+            uint32_t a = (uint32_t)strtoul(e, &end, 16);
+            uint32_t b = a + 1;
+            if (*end == ':') b = (uint32_t)strtoul(end + 1, &end, 16);
+            lo[nrange] = a; hi[nrange] = b; nrange++;
+            e = (*end == ',') ? end + 1 : NULL;
+        }
+    }
+    if (!on) return;
+    {
+        int i, hit = 0;
+        for (i = 0; i < nrange; i++) if (target >= lo[i] && target < hi[i]) hit = 1;
+        if (!hit) return;
+    }
+    if (R32(0x010) == esp_in + 4) return;
+    {
+        int d = (int)(R32(0x010) - esp_in - 4);
+        /* +8 is the interrupt delivery's IRETD (twelve bytes for a four-byte call frame) and
+         * a positive drift is a `ret n` cleaning up arguments; a callee that comes back
+         * *below* where it started has lost the caller's frame, which nothing explains. */
+        if (d >= 0) return;
+    }
+    if (reported++ >= 400) return;
+    fprintf(stderr, "stack: call %06x from %06x returned with esp=%06x (entered %06x, %+d)"
+            " at entry %llu\n",
+            target, MEM32(esp_in), R32(0x010), esp_in, (int)(R32(0x010) - esp_in - 4),
+            (unsigned long long)g_entries);
+}
+
+/* A window into the entry stream: SLIP_TRACE_ENTRY=<count> prints the first <count>
+ * entries, SLIP_TRACE_ENTRY=<from>:<count> prints <count> entries starting at entry
+ * <from>.  A fault names the entry it happened at, so the entries that led to it are
+ * printed by asking for the window that ends there - the ring only keeps 32. */
+static int entry_in_window(unsigned long long index)
+{
+    static long long from = -1, count = 0;
+    if (from < 0) {
+        const char *e = getenv("SLIP_TRACE_ENTRY");
+        const char *c = e ? strchr(e, ':') : NULL;
+        if (c) { from = atoll(e); count = atoll(c + 1); }
+        else   { from = 0;         count = e ? atoll(e) : 0; }
+        if (from < 0 || count < 0) { from = 0; count = 0; }
+    }
+    if (count == 0) return 0;
+    return index >= (unsigned long long)from &&
+           index < (unsigned long long)from + (unsigned long long)count;
 }
 
 /* SLIP_TRACE_REGS=1: the entry trace and the interpreter's instruction trace also print
@@ -838,7 +969,7 @@ void guest_entry(uint32_t addr)
     g_pc_hint = addr;
     g_trace[g_trace_n % TRACE_RING] = addr;
     g_trace_n++;
-    if (g_entries <= (unsigned long long)trace_entry()) {
+    if (g_entries <= (unsigned long long)trace_entry() || entry_in_window(g_entries)) {
         fprintf(stderr, "guest: entry %08x esp=%08x eax=%08x", addr, R32(0x010), R32(0x000));
         if (g_entry) fprintf(stderr, " re-enter=%08x", g_entry);
         fprintf(stderr, "\n");

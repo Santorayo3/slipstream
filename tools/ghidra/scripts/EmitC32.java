@@ -113,7 +113,7 @@ public class EmitC32 extends GhidraScript {
     // ---- statistics ------------------------------------------------------------
     int opCount, insnCount, fallThroughs, cutShort, cutShortDead, auxMissing, afEmitted, intSites,
         indirectCalls, computedJumps, x87Insns, farCalls, farJumps, relBranchInsns, orphanInsns,
-        filledInsns, clearedBlockers, extraInsns;
+        filledInsns, clearedBlockers, extraInsns, repStringOps;
     int[] intVectors = new int[256];
     Map<String, Integer> unsupported = new TreeMap<>();
 
@@ -282,8 +282,10 @@ public class EmitC32 extends GhidraScript {
         dispatch.append(" * caller's next instruction is where the guest continues - which is where this\n");
         dispatch.append(" * returns to once the chain the callee started has finished. */\n");
         dispatch.append("void call_near(uint32_t off)\n{\n");
+        dispatch.append("  uint32_t esp_in = R32(0x010);\n");
         dispatch.append("  enter(off);\n");
         dispatch.append("  if (g_tail) { uint32_t t = g_tail; g_tail = 0; jump_to(t); }\n");
+        dispatch.append("  host_call_check(off, esp_in);\n");
         dispatch.append("}\n\n");
 
         // ---- one slice of functions per output file --------------------------
@@ -368,6 +370,7 @@ public class EmitC32 extends GhidraScript {
         r.append(String.format("extra entries    : %d address(es) from tools/ghidra/extra32.txt decoded%n", extraInsns));
         r.append(String.format("far calls        : %d%n", farCalls));
         r.append(String.format("far jumps        : %d%n", farJumps));
+        r.append(String.format("rep string ops   : %d (charged as one instruction, no poll per element)%n", repStringOps));
         r.append(String.format("x87 instructions : %d%n", x87Insns));
         if (!unsupported.isEmpty()) {
             r.append("unsupported ops  :\n");
@@ -480,10 +483,45 @@ public class EmitC32 extends GhidraScript {
                 println(String.format("extra32: 0x%x is not in an executable block", a));
                 continue;
             }
-            if (listing.getInstructionAt(t) != null) continue;
-            listing.clearCodeUnits(t, t.add(31), false);
-            new DisassembleCommand(t, new AddressSet(t, tb.getEnd()), false)
-                .applyTo(currentProgram, monitor);
+            /* The list is authoritative: an entry the program ran is a real instruction
+             * boundary even when the analysis already has *an* instruction there, because
+             * the one it has can start in the middle of the real instruction (0x26DE6 is
+             * `JMP 0x26E5F`, two bytes, and the hole filler had decoded the bytes before it
+             * as a `CS:`-prefixed instruction that swallowed it).  Clear the window and
+             * decode from the entry, so the boundary is the program's, not the filler's.
+             *
+             * One DisassembleCommand is not enough: a linear sweep stops *at* a control
+             * transfer, so decoding from 0x136A7 restored the 12-byte thunk and left the
+             * function it calls (0x136B8 `PUSHAD`) without instructions - which silently
+             * deleted its prologue and the `CALL 0x26F35` that fills EBX, and the run then
+             * unlinked a node at pool+1.  Keep going while the window still has undefined
+             * bytes. */
+            Address end = t.add(31);
+            listing.clearCodeUnits(t, end, false);
+            Address cur = t;
+            for (int rounds = 0; rounds < 64; rounds++) {
+                boolean ok = new DisassembleCommand(cur, new AddressSet(t, tb.getEnd()), false)
+                                 .applyTo(currentProgram, monitor);
+                Address hole = null;
+                for (Address p = t; p.compareTo(end) < 0; p = p.add(1)) {
+                    if (listing.isUndefined(p, p)) { hole = p; break; }
+                }
+                if (hole == null) break;
+                if (hole.equals(cur) && !ok) {
+                    /* The byte is undefined and still will not decode: a stale unit
+                     * contains it.  Drop that unit and ask again (bounded), the way the
+                     * hole filler does; if nothing contains it, the byte is really data and
+                     * the window is done. */
+                    CodeUnit cont = listing.getCodeUnitContaining(hole);
+                    if (cont != null) {
+                        listing.clearCodeUnits(cont.getMinAddress(), cont.getMaxAddress(), false);
+                        clearedBlockers++;
+                        continue;
+                    }
+                    break;
+                }
+                cur = hole;
+            }
             if (listing.getInstructionAt(t) != null) {
                 n++;
                 filledInsns++;
@@ -640,6 +678,11 @@ public class EmitC32 extends GhidraScript {
         // pass 1: unique temporaries, branch targets, loop heads
         for (Instruction i : insns)
             for (PcodeOp op : i.getPcode()) collectOp(op);
+        /* A REP instruction's charge needs the element count it actually consumed, so the
+         * count in ECX is kept in a temporary of its own (declared with the other temps,
+         * which is why this pass registers it before the declarations are written). */
+        for (Instruction i : insns)
+            if (repElementSize(i) > 0) uniqueVars.merge(repTemp(i), 4, Math::max);
         for (long a : funcAddrs) if (a != functionEntry) branchTargets.add(a);
         labels.addAll(branchTargets);
         // a backward branch to the function's own entry is a loop, so the entry needs a
@@ -656,7 +699,8 @@ public class EmitC32 extends GhidraScript {
                     long t = op.getInput(0).getOffset();
                     // a backward branch (or a branch to itself, the classic delay loop) is
                     // where guest time is allowed to pass
-                    if (t <= i.getAddress().getOffset() && funcAddrs.contains(t)) loopHeads.add(t);
+                    if (t <= i.getAddress().getOffset() && funcAddrs.contains(t)
+                        && !isRepString(i)) loopHeads.add(t);
                 }
 
         sb.append(String.format("// %s  (0x%08x, %d bytes, %d instructions)\n", body.name, functionEntry,
@@ -687,6 +731,33 @@ public class EmitC32 extends GhidraScript {
                 if (loopHeads.contains(ia)) sb.append("  host_poll();\n");
             }
             insnCount++;
+            int repSize = repElementSize(i);
+            if (repSize > 0) {
+                /* A REP string instruction is one instruction on the CPU: its element loop
+                 * is p-code, not guest branches, so no poll belongs inside it (a poll per
+                 * byte made a 64 KiB blit cost 64 ms of guest time - seven retraces - and
+                 * the guest's frame clock read 10 fps where its own logic assumes far less).
+                 * What it does cost is hardware time, charged at the rate in runtime32.c -
+                 * for the elements it actually consumed, because `repne scasb` with a count
+                 * of 0xffffffff is how the runtime measures a string and it must not be
+                 * charged for 4 G elements.  The charge has to run on the loop's *exit*
+                 * path, not after it: the exit is a goto to the next instruction's label,
+                 * so that goto is redirected to a local epilogue label first. */
+                repStringOps++;
+                long at = i.getAddress().getOffset();
+                String done = String.format("L_%08x_repdone", at);
+                sb.append(String.format("  %s = R32(0x4);\n", repTemp(i)));
+                int opsStart = sb.length();
+                emitInstruction(i, sb);
+                String ops = sb.substring(opsStart)
+                               .replace("goto L_" + String.format("%08x", at + i.getLength()) + ";",
+                                        "goto " + done + ";");
+                sb.setLength(opsStart);
+                sb.append(ops);
+                sb.append(done).append(": ;\n");
+                sb.append(String.format("  host_rep_charge(%s - R32(0x4), %d);\n", repTemp(i), repSize));
+                continue;
+            }
             emitInstruction(i, sb);
         }
         String lastM = insns.get(insns.size() - 1).getMnemonicString().toUpperCase();
@@ -838,6 +909,33 @@ public class EmitC32 extends GhidraScript {
             emitOp(op, sb);
         }
         sb.append(String.format("  dos_int(0x%02x);\n", vector));
+    }
+
+    /* The REP-prefixed string instructions.  Ghidra lifts each one as a loop *inside* a
+     * single instruction, so the element loop is p-code: the original has no guest branch
+     * there and takes no interrupt inside it.  The emitter therefore keeps the loop for
+     * exactness but charges its hardware time in one go (host_rep_charge), instead of a
+     * poll per element - a 64 KiB `rep movsb` blit cost 64 ms of guest time that way, the
+     * guest measured its own frame at seven retraces and its 100 ms fade loop never
+     * terminated (0x4719c on the vehicle screen).  The mnemonic Ghidra reports for these
+     * is `MOVSB.REP`, `STOSD.REP`, `CMPSW.REPE`, ... */
+    boolean isRepString(Instruction insn) {
+        return repElementSize(insn) > 0;
+    }
+
+    /* the element width of a REP string instruction, or 0 when the instruction is not one */
+    int repElementSize(Instruction insn) {
+        String m = insn.getMnemonicString().toUpperCase();
+        if (!m.contains(".REP")) return 0;
+        if (m.endsWith("SB.REP") || m.endsWith("SB.REPE") || m.endsWith("SB.REPNE")) return 1;
+        if (m.endsWith("SW.REP") || m.endsWith("SW.REPE") || m.endsWith("SW.REPNE")) return 2;
+        if (m.endsWith("SD.REP") || m.endsWith("SD.REPE") || m.endsWith("SD.REPNE")) return 4;
+        return 1;
+    }
+
+    /* the temporary that holds a REP instruction's starting element count */
+    static String repTemp(Instruction insn) {
+        return "urep" + Long.toHexString(insn.getAddress().getOffset());
     }
 
     void emitFarCall(Instruction insn, StringBuilder sb) {

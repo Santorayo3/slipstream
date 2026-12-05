@@ -69,12 +69,15 @@ try {
             '"' + (Join-Path $outDir ([IO.Path]::GetFileNameWithoutExtension($_) + '.obj')) + '"'
         })
         # /MAP: the access ring records the caller of every access, so a fault can be
-        # named as the emitted body (fn_XXXXXXXX) instead of a bare address.
+        # named as the emitted body (fn_XXXXXXXX) instead of a bare address.  That only
+        # works when the image loads where the map says: /DYNAMICBASE:NO pins it at the
+        # preferred base 0x400000 (with ASLR on, every run prints different host
+        # addresses for the same instruction and a map lookup names the wrong body).
         # /OPT:NOICF: the hole-filled bodies are byte-identical to each other, and folding
         # them would make the map name the wrong body; /OPT:NOREF keeps every body so a
         # target reached only through a computed jump still has a symbol.
         $mapFile = Join-Path $outDir 'slipstrm32.map'
-        $linkLine = 'link /nologo /OPT:NOICF /OPT:NOREF /MAP:"' + $mapFile + '" /out:"' + (Join-Path $outDir 'slipstrm32.exe') + '" ' + ($objs -join ' ')
+        $linkLine = 'link /nologo /OPT:NOICF /OPT:NOREF /DYNAMICBASE:NO /MAP:"' + $mapFile + '" /out:"' + (Join-Path $outDir 'slipstrm32.exe') + '" ' + ($objs -join ' ')
         $lines.Add($linkLine)
     }
     $lines.Add('exit /b %ERRORLEVEL%')

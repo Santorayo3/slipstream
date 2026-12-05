@@ -116,6 +116,12 @@ void bad_entry(uint32_t offset);
  * are delivered from here, never in the middle of a comparison. */
 void host_poll(void);
 
+/* A REP string instruction is one instruction: its element loop is p-code, so no poll
+ * belongs inside it, and no interrupt can be taken before it finishes.  What it does cost
+ * is hardware time, charged in one go once the loop has run, at the rate in runtime32.c. */
+void host_rep_charge(uint32_t elements, unsigned element_bytes);
+void host_call_check(uint32_t target, uint32_t esp_in);
+
 /* x86 raises #DE on a zero divisor; the harness reports it and returns 0 so the
  * surrounding expression stays defined. */
 uint64_t guest_div_zero(void);

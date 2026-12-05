@@ -264,6 +264,24 @@ static void vector_far(uint8_t n, uint16_t *sel, uint32_t *off)
     else { *sel = 0; *off = g_ivt[n]; }
 }
 
+/* SLIP_TRACE_VEC=1: every interrupt-vector write, with the base the model believed the
+ * caller's selector had.  A vector is a far pointer, so "the guest restored the BIOS tick"
+ * and "the guest installed a flat address" differ only in the base of the selector it
+ * passed - and if that base is wrong the handler lands at a different linear address. */
+static int trace_vec(void)
+{
+    static int on = -1;
+    if (on < 0) on = getenv("SLIP_TRACE_VEC") != NULL;
+    return on;
+}
+
+static void vec_note(const char *how, uint8_t n, uint32_t edx, uint16_t sel)
+{
+    if (!trace_vec()) return;
+    fprintf(stderr, "vec: %-14s %02x <- %04x:%08x (base %08x) -> %08x (was %08x)\n", how, n,
+            sel, edx, dos32_seg_base(sel), dos32_seg_base(sel) + edx, g_ivt[n]);
+}
+
 /* The length of an INT 21h 3Fh/40h transfer is DOS/4GW's, not DOS's: the extender's
  * protected-mode INT 21h handler takes the *full* 32-bit ECX (and loops internally), so
  * one call moves more than 64 KiB.  Both callers in this program rely on that contract:
@@ -498,11 +516,17 @@ static int int21(void)
             set_cf(0);
             return 1;
         case 0x2500:                        /* set interrupt vector (AL = number) */
-            /* DOS/4GW's protected-mode 25h takes the handler as a *flat* 32-bit EDX (the
-             * SOS driver passes 0x289D7, which no 16-bit DX could hold); DS is not added,
-             * even when the caller loaded it with a selector that has a base of its own -
-             * the one caller that does is the driver's uninstall, restoring the BIOS tick. */
-            g_ivt[AX() & 0xff] = R32(0x008);
+            /* DOS/4GW's protected-mode 25h takes the handler as DS:EDX and resolves DS the
+             * way DOS resolves a segment - through its descriptor.  Both kinds of caller in
+             * this program depend on that: the SOS driver installs its own handler with the
+             * extender's *flat* selector (DS = 0x407, base 0), so DS:0x289D7 is the linear
+             * 0x289D7 - and its uninstall restores the BIOS tick with the selector 0204h
+             * gave it back (DS = 0x457, base 0xF0000, EDX = 0xFEA5), which is 0xFFEA5, the
+             * machine's tick.  Storing the bare EDX put 0xFEA5 into vector 08h and the next
+             * delivery jumped into the middle of nowhere: `call to 0x0000fea5, which is not
+             * inside any translated function`, 23.4 M polls into the accept path. */
+            vec_note("INT 21h 25h", (uint8_t)(AX() & 0xff), R32(0x008), DS());
+            g_ivt[AX() & 0xff] = dos32_seg_base(DS()) + R32(0x008);
             set_cf(0);
             return 1;
         case 0x3500: {                      /* get interrupt vector -> ES:BX */
@@ -797,6 +821,7 @@ static int int31(void)
             return 1;
         }
         case 0x0205:                        /* set protected-mode vector: BL, CX:EDX */
+            vec_note("INT 31h 0205h", (uint8_t)(BX() & 0xff), R32(0x008), CX());
             g_ivt[BX() & 0xff] = dos32_seg_base(CX()) + R32(0x008);
             set_cf(0);
             return 1;

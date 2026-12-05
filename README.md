@@ -88,13 +88,91 @@ selectors is translated as a call into the program.
 The menus are then mouse-driven, so `INT 33h` is modelled with a driver that answers: the
 program registers its handler as `ES:DX` = `CS:0xFED6` for a handler at linear 0x1FED6, which
 is DOS/4GW's real-mode window over the code object, and the model builds that same linear
-address (`dos32_mouse_handler`).  The game polls the driver 443 times a run, draws its own
-cursor, and `SLIP_MOUSE`-scripted clicks reach its handler: clicking "Two Players" opens the
-"Split Screen / Serial / Modem / Network" submenu, clicking "One Player" the race-type one,
-i.e. the program's hit test runs on the position the model reports.  Selecting a *vehicle* is
-where the next divergence is: the click is handled, and the program then executes a dash line
-as code (`ADD reg,0x2D2D2D2D`, the pattern `SLIP_WATCH_VALUE` catches being drawn into the
-framebuffer) before faulting in the allocator - a transfer into data on that path.
+address (`dos32_mouse_handler`).  The game polls the driver a few hundred times a run, draws its own
+cursor, and `SLIP_MOUSE`-scripted clicks reach its handler: clicking "Two Players" on the main
+menu opens the "Split Screen / Serial / Modem / Network" submenu, clicking "One Player" the
+race-type one, i.e. the program's hit test runs on the position the model reports.
+
+Driving the menus with the mouse walked into two more divergences, both named by machine state.
+The handler at `0x1FED6` ends in `RETF`, and a 32-bit far return pops **eight** bytes - but
+`machine_mouse()` called it with no frame, so every button event ate eight bytes of the
+interrupted code's stack.  Two clicks on a panel pushed the row blit's saved `ESI`/`EDI`/`ECX`
+into each other's slots and the allocator then walked a pointer it had computed from the wrong
+table entry (the fault the previous run ended on; its "dash line executed as code" reading was a
+red herring - the dash line was the panel's own text).  `GUEST_WATCH` had missed the write that
+put that data in place because it compared only a store's start address, and a 64 KiB resource
+read beginning 0x9B18 bytes earlier had covered the node.  The mouse delivery now pushes the
+frame the driver pushes and reports the same two invariants the interrupt delivery has: the
+handler must return with the stack pointer it was entered with, and it must not leave a general
+register changed.
+
+The second was the emitter's cost model for `REP` string instructions.  Ghidra lifts
+`MOVSB.REP` as a loop inside one instruction, the poll rule put a `host_poll()` at its internal
+backward branch, and the vehicle screen's 64 KiB background blit therefore cost 64 000 polls -
+64 ms of guest time, seven retraces at the 70 Hz clock the guest derives from its own retrace
+counter.  The game measured its own frame at 100 ms and hung in a fade loop whose 100 ms
+granularity makes `delta == 100` a fixed point.  A `rep movsb` has no backward branch at all on
+the real CPU (~3 cycles/byte); the emitter now charges its hardware time once, at 8 bytes per
+poll, for the elements the loop actually consumed - `repne scasb` with a count of 0xFFFFFFFF is
+the runtime's `strlen`.  The same 18.9 M-poll run's guest retrace polling went from 690 762 to
+7 077 722 accesses of port 0x3DA and its frame delta from 100 ms to 29 ms: it is vsync-bound
+again, as the original was.
+
+With both, the click path walks the program's own flow - One Player, Enter, **SELECT YOUR
+VEHICLE**, Enter, **PLAYER ONE**, the blue vehicle, the driver profile ("Cobra") and Accept.
+Getting there needed two more recovered entries in `tools/ghidra/extra32.txt` (`0x125F4`, and
+`0x12618` with its branch target `0x12701`), because the analysis had decoded that routine one
+instruction early.
+
+The next divergence was a stack problem wearing a pointer's clothes: the accept path's
+resource-dictionary walker `0x273C8` was called with a *code* address as its node (`esi=0x27463`,
+the return address of its own `CALL 0x273C8`), and read the instruction bytes as a node.  A
+`SLIP_TRACE_STACK` measurement on the callback and the walker named it in one line - `call 0125f4
+from 027474 returned with esp=07bd50 (entered 07bd58, -12)` - and the twelve bytes were the two
+pushes the callback had made plus the walker's return address, never popped because the analysis
+had no instruction at `0x12639` (`PUSH dword [0x25C44]`) and a misaligned one at `0x1263B`, so the
+emitted body *fell off the end* there instead of running on to its pops.  A missing boundary is
+not a local defect: the caller's next `POP ESI` then read its own return address.
+
+Recovering boundaries became the work of the next two screens, and it changed the entry-list
+mechanism itself.  The list is now authoritative (an entry the program ran re-decodes even where
+the analysis has an instruction, because the hole filler's boundary is not the program's), a
+window is decoded until nothing in it is undefined (one `DisassembleCommand` stops at the first
+control transfer, and the code behind it - `0x136B8`'s `PUSHAD` prologue and the `CALL 0x26F35`
+that fills EBX - was being silently deleted), and a byte that refuses to decode from a sweep gets
+its own line (`0x26DE8`, `0x136A7`, `0x1FE04`, `0x1FE21`, `0x249A6`).  With those, the cancel path
+out of SELECT YOUR VEHICLE runs the program's **shutdown** to completion - PIC masked, vector 08h
+handed back to the BIOS tick, `INT 33h 000Ch`, `INT 21h 4Ch` - the first run that starts in the
+game's menus and ends back in DOS.
+
+The restore of that vector was itself a divergence.  The driver's uninstall puts the previous
+handler back with `INT 21h 25h` and passes it the selector:offset pair `0204h` handed it -
+`DS = 0x457` (the alias of real-mode `F000`, base `0xF0000`) `EDX = 0xFEA5`, i.e. the machine's
+tick at `0xFFEA5`.  The model stored the bare `EDX` (the extender's *flat* convention, which the
+same program also uses for its own handler at `0x289D7` with `DS` base 0), so vector 08h became
+`0xFEA5` and the next tick was delivered to the middle of nothing:
+`call to 0x0000fea5, which is not inside any translated function`.  DOS resolves a segment, so
+`25h` now adds `dos32_seg_base(DS())` - both callers then land where they mean to, and a new
+`SLIP_TRACE_VEC` prints every vector write with the base the model believed the selector had.
+
+**A body can also be cut short at a byte the analysis left undefined.**  `SLIP_TRACE_STACK`
+reported the next one from 128 bytes away - `call 05ad44 from 055a6f returned with esp=07be20
+(entered 07be9c, -128)` - and the innermost offender was `FUN_000249A0`: six `PUSH`es, and the
+instruction behind them (`0x249A6 MOVZX ESI,SI`) had no unit of its own while `0x249A7` had been
+decoded one byte late (`MOV BH,0xF6`), so the emitted body was six pushes and nothing else.  Every
+call to it returned with 24 bytes of its own frame still on the stack (-28 per call, compounding
+to -128 in the caller), the caller's pops read return addresses, and the front end's resource free
+then wrote a heap flag word over its own race/track global at `0x543FC` - which the next screen
+read as a track index of 2546 and used to index a table of 30 palette names.  With `0x249A6` in
+`extra32.txt` that whole chain is gone.
+
+Where the accept click stands now: 23 573 058 polls, `memory access out of range: 0x464c5372 + 2`
+inside the allocator, with `esi=008bfc00` and the block header there holding framebuffer data
+(`AZ_WQNOQVSLFI...`) instead of a header.  The lookup was called with `SI = 0x4B4E` - the low half
+of the `0x5B4BE` the front end had in ESI, which is a *data* address - from `0x25D80`
+(`PUSH ESI; CALL 0x248A5`), and `0x5B4BE` is what the drawing routine `0x5B597` restores from the
+stack at `0x5B670` before calling it.  So the next question is what `0x5B4D2`/`0x573B7` are
+supposed to leave in ESI on the way in.
 
 [tools/README.md](tools/README.md) has the verified facts about the executables
 (DOS/4GW LE, Watcom C/C++32, x87, DPMI, VESA), the reuse matrix for every copied piece,
