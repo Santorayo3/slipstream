@@ -26,6 +26,7 @@
  * is the state reference to check it against when the music path reaches a timer start.
  */
 #include "opl.h"
+#include "state32.h"
 
 uint8_t opl_reg[256];
 
@@ -97,4 +98,37 @@ void opl_out(uint16_t port, uint8_t value)
         opl_reg[opl_index] = value;
         if (opl_index == 0x04) opl_start(value, old);
     }
+}
+
+/* ---- state fixture ------------------------------------------------------------- */
+struct opl_state {
+    uint8_t  reg[256];
+    uint8_t  index, flags, t1_mask, t2_mask, t1_run, t2_run;
+    uint32_t t1_period, t2_period, t1_epoch, t2_epoch, now;
+};
+
+size_t opl_state_size(void) { return sizeof(struct opl_state); }
+
+void opl_state_save(void *p)
+{
+    struct opl_state *s = (struct opl_state *)p;
+    memcpy(s->reg, opl_reg, sizeof s->reg);
+    s->index = opl_index; s->flags = opl_flags;
+    s->t1_mask = opl_t1_mask; s->t2_mask = opl_t2_mask;
+    s->t1_run = opl_t1_run; s->t2_run = opl_t2_run;
+    s->t1_period = opl_t1_period; s->t2_period = opl_t2_period;
+    s->t1_epoch = opl_t1_epoch; s->t2_epoch = opl_t2_epoch;
+    s->now = opl_now;
+}
+
+void opl_state_load(const void *p)
+{
+    const struct opl_state *s = (const struct opl_state *)p;
+    memcpy(opl_reg, s->reg, sizeof opl_reg);
+    opl_index = s->index; opl_flags = s->flags;
+    opl_t1_mask = s->t1_mask; opl_t2_mask = s->t2_mask;
+    opl_t1_run = s->t1_run; opl_t2_run = s->t2_run;
+    opl_t1_period = s->t1_period; opl_t2_period = s->t2_period;
+    opl_t1_epoch = s->t1_epoch; opl_t2_epoch = s->t2_epoch;
+    opl_now = s->now;
 }

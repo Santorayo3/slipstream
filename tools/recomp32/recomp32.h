@@ -112,6 +112,12 @@ int  guest_machine_handler(uint32_t offset);   /* 1 when it owned the address */
 void call_near(uint32_t offset);   /* call a translated function / re-enter a body */
 void bad_call(uint32_t offset);
 void bad_entry(uint32_t offset);
+/* EFLAGS as the machine sees it (the 0x280 dword) and back into the condition-code bytes
+ * the emitted code reads.  POPFD and IRETD are the two instructions that put a whole dword
+ * back, and Ghidra models EFLAGS as one register - so the emitter calls this after its own
+ * write, and the delivery path calls it to restore the interrupted code's flags. */
+uint32_t guest_flags(void);
+void set_guest_flags(uint32_t f);
 /* Where the guest expects time to pass (loop heads).  Timer and keyboard interrupts
  * are delivered from here, never in the middle of a comparison. */
 void host_poll(void);

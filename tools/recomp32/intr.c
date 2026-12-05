@@ -23,6 +23,9 @@
 #include "dos32.h"
 
 #include <stdio.h>
+#include <string.h>
+
+#include "state32.h"
 
 static uint8_t g_imr[2] = { 0xff, 0xff };   /* all inputs masked after reset */
 static uint8_t g_irr[2];                    /* requested, not yet acknowledged */
@@ -126,4 +129,25 @@ void intr_report(void)
         uint32_t h = dos32_vector((uint8_t)v);
         if (h) fprintf(stderr, "intr: vector %02xh -> 0x%08x\n", v, h);
     }
+}
+
+/* ---- state fixture ------------------------------------------------------------- */
+struct intr_state { uint8_t imr[2], irr[2], isr[2]; };
+
+size_t intr_state_size(void) { return sizeof(struct intr_state); }
+
+void intr_state_save(void *p)
+{
+    struct intr_state *s = (struct intr_state *)p;
+    memcpy(s->imr, g_imr, sizeof s->imr);
+    memcpy(s->irr, g_irr, sizeof s->irr);
+    memcpy(s->isr, g_isr, sizeof s->isr);
+}
+
+void intr_state_load(const void *p)
+{
+    const struct intr_state *s = (const struct intr_state *)p;
+    memcpy(g_imr, s->imr, sizeof g_imr);
+    memcpy(g_irr, s->irr, sizeof g_irr);
+    memcpy(g_isr, s->isr, sizeof g_isr);
 }

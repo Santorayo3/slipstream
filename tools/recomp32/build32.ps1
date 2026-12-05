@@ -50,6 +50,13 @@ try {
     # the hand-written runtime side of the contract (machine, services)
     $sources += @(Get-ChildItem $incDir -Filter '*.c' | Sort-Object Name | ForEach-Object { $_.FullName })
 
+    # The oracle's two tables (poll sites and body ranges) are derived from the emitted C
+    # this build is about to compile - see gen-oracle-tables.ps1.  Deriving them here keeps
+    # them from ever describing a different translation than the one in build32\.
+    & (Join-Path $incDir 'gen-oracle-tables.ps1') -Src $Src -Out (Join-Path $Out 'oracle_tables.c')
+    if (-not $?) { throw "gen-oracle-tables.ps1 failed" }
+    $sources += (Join-Path $root (Join-Path $Out 'oracle_tables.c'))
+
     # Build each command line in a scalar first.  A `+` concatenation written inside an
     # @( ) literal is parsed as several array elements by PowerShell 5.1, which splits the
     # line at every quote and makes cmd.exe execute the quoted paths one by one (a .c

@@ -190,11 +190,18 @@ selection faults at 27 328 707 polls in the timer/music chain that interrupts th
 
 The work now goes into the tooling rather than into the next screen, because the remaining
 divergences are of a kind that only a state diff against the original can settle cheaply: the
-port gets its own **differential oracle** - `tools/recomp32/i386.c` promoted from "runs the sound
+port has its own **differential oracle** - `tools/recomp32/i386.c` promoted from "runs the sound
 modules and one region" to "runs the whole program on the same machine", with per-function state
 record/replay and a port of `function-diff.ps1`, so a diff is a translation bug by construction
-and never a DOSBox model difference.  The four steps, their acceptance tests, the measured opcode
-gap and the two traps that would make the oracle lie (poll placement, x87 precision) are in
+and never a DOSBox model difference.  **It reaches parity**: after 2 097 152 polls the
+interpreter (`--oracle`) and the generated C are byte-identical in all 64 MiB of guest RAM, in
+the whole register file and in the x87 stack, with the same 21 755 function entries and the same
+658 152/35 659 port accesses, and the per-function harness replays every recorded fixture in both
+builds.  It has already found and closed seven translation defects (the REP charge capture, the
+upper half of `PUSH <segment>` and of a far call's `CS` slot, `MOV r32, Sreg`, `IDIV r/m16`'s
+AX/DX, the BIOS-tick stand-in's stack, the interrupt frame's pushed IP, and `POPFD`/`IRETD` not
+reaching the condition-code bytes) - each one named by a byte of guest memory, not by a picture.
+The steps, the measured evidence and the handful of documented model deviations are in
 [tools/README.md](tools/README.md#the-differential-oracle-for-this-port-i386c-as-the-ground-truth).
 
 [tools/README.md](tools/README.md) has the verified facts about the executables

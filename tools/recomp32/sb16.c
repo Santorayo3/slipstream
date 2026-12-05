@@ -27,6 +27,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "state32.h"
+
 #define SB_MAX_BASE 0x2f8
 
 static uint16_t g_base = 0x220;
@@ -276,4 +278,41 @@ void sb16_init(void)
     g_cmd_left = 0;
     g_param_n = 0;
     fprintf(stderr, "sb16: Sound Blaster 16 model at %03x (IRQ %d)\n", g_base, g_irq);
+}
+
+/* ---- state fixture ------------------------------------------------------------- */
+struct sb16_state {
+    uint16_t base;
+    int      irq, reset_seen, fifo_n, cmd_left, param_n, irq_pending, dma_running;
+    uint32_t rate, xfer_left, mixer_index;
+    uint8_t  fifo[SB_FIFO], cmd_byte, param[4], mixer[256], fm_addr;
+};
+
+size_t sb16_state_size(void) { return sizeof(struct sb16_state); }
+
+void sb16_state_save(void *p)
+{
+    struct sb16_state *s = (struct sb16_state *)p;
+    memset(s, 0, sizeof *s);
+    s->base = g_base; s->irq = g_irq; s->reset_seen = g_reset_seen;
+    s->fifo_n = g_fifo_n; memcpy(s->fifo, g_fifo, sizeof s->fifo);
+    s->cmd_byte = g_cmd; s->cmd_left = g_cmd_left; s->param_n = g_param_n;
+    memcpy(s->param, g_param, sizeof s->param);
+    s->irq_pending = g_irq_pending; s->dma_running = g_dma_running;
+    s->rate = g_rate; s->xfer_left = g_xfer_left;
+    memcpy(s->mixer, g_mixer, sizeof s->mixer);
+    s->mixer_index = g_mixer_index; s->fm_addr = g_fm_addr;
+}
+
+void sb16_state_load(const void *p)
+{
+    const struct sb16_state *s = (const struct sb16_state *)p;
+    g_base = s->base; g_irq = s->irq; g_reset_seen = s->reset_seen;
+    g_fifo_n = s->fifo_n; memcpy(g_fifo, s->fifo, sizeof g_fifo);
+    g_cmd = s->cmd_byte; g_cmd_left = s->cmd_left; g_param_n = s->param_n;
+    memcpy(g_param, s->param, sizeof g_param);
+    g_irq_pending = s->irq_pending; g_dma_running = s->dma_running;
+    g_rate = s->rate; g_xfer_left = s->xfer_left;
+    memcpy(g_mixer, s->mixer, sizeof g_mixer);
+    g_mixer_index = (uint8_t)s->mixer_index; g_fm_addr = s->fm_addr;
 }

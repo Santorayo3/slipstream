@@ -19,6 +19,7 @@
  * Not modelled: the gate inputs, the actual IRQ0 line into the PIC, and BCD counting.
  */
 #include "recomp32.h"
+#include "state32.h"
 #include "pit.h"
 
 static uint8_t  pit_low, pit_high, pit_write_phase;
@@ -102,3 +103,28 @@ int pit_has_port(uint16_t port)
 }
 
 uint32_t pit_divisor_value(void) { return pit_divisor; }
+
+/* ---- state fixture ------------------------------------------------------------- */
+struct pit_state {
+    uint8_t  low, high, phase;
+    uint32_t divisor, latch, latch_phase;
+    unsigned long long now, wraps, epoch_ticks;
+};
+
+size_t pit_state_size(void) { return sizeof(struct pit_state); }
+
+void pit_state_save(void *p)
+{
+    struct pit_state *s = (struct pit_state *)p;
+    s->low = pit_low; s->high = pit_high; s->phase = pit_write_phase;
+    s->divisor = pit_divisor; s->latch = pit_latch; s->latch_phase = (uint32_t)pit_latch_phase;
+    s->now = pit_now; s->wraps = pit_wraps; s->epoch_ticks = pit_epoch_ticks;
+}
+
+void pit_state_load(const void *p)
+{
+    const struct pit_state *s = (const struct pit_state *)p;
+    pit_low = s->low; pit_high = s->high; pit_write_phase = s->phase;
+    pit_divisor = s->divisor; pit_latch = s->latch; pit_latch_phase = (int)s->latch_phase;
+    pit_now = s->now; pit_wraps = s->wraps; pit_epoch_ticks = s->epoch_ticks;
+}

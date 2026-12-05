@@ -28,6 +28,7 @@
  * output functions.
  */
 #include "recomp32.h"
+#include "state32.h"
 #include "vga.h"
 
 #include <stdio.h>
@@ -160,4 +161,37 @@ int vga_dump_framebuffer(const char *path)
     fprintf(stderr, "vga: mode 13h framebuffer -> %s (%ux%u through the DAC)\n",
             path, VGA_FB_WIDTH, VGA_FB_HEIGHT);
     return 1;
+}
+
+/* ---- state fixture ------------------------------------------------------------- */
+struct vga_state {
+    unsigned long long us;
+    uint8_t  mode;
+    uint8_t  dac[256 * 3];
+    uint8_t  write_index, read_index;
+    uint32_t phase;
+};
+
+size_t vga_state_size(void) { return sizeof(struct vga_state); }
+
+void vga_state_save(void *p)
+{
+    struct vga_state *s = (struct vga_state *)p;
+    s->us = g_vga_us;
+    s->mode = g_vga_mode;
+    memcpy(s->dac, g_dac, sizeof s->dac);
+    s->write_index = g_dac_write_index;
+    s->read_index = g_dac_read_index;
+    s->phase = g_dac_phase;
+}
+
+void vga_state_load(const void *p)
+{
+    const struct vga_state *s = (const struct vga_state *)p;
+    g_vga_us = s->us;
+    g_vga_mode = s->mode;
+    memcpy(g_dac, s->dac, sizeof g_dac);
+    g_dac_write_index = s->write_index;
+    g_dac_read_index = s->read_index;
+    g_dac_phase = s->phase;
 }

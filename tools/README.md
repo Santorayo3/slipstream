@@ -176,17 +176,20 @@ ground truth, an interpretation of it is not.
 | `recomp32/recomp32.h` | the machine contract the generated C is written against |
 | `recomp32/runtime32.c` | headless runtime: flat ram, registers, ports, DOS/DPMI entry points, x87 helpers, the state-parity harness |
 | `recomp32/dos32.c` | DOS/DPMI/BIOS service models: file I/O, descriptors, memory blocks, the PSP and its environment |
-| `recomp32/i386.c` | a 386 interpreter with real segment bases, for the driver modules the program loads at run time |
+| `recomp32/i386.c` | the 386 interpreter: it runs the driver modules the program loads at run time *and*, with `--oracle`, the whole program - the differential oracle (see below) |
 | `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model (the handshake the sound driver performs) |
 | `recomp32/vga.c` | the VGA: the status register at 0x3DA (vertical retrace) on a poll-driven raster, the mode state (INT 10h 00h/0Fh/13h), the DAC at 0x3C7..0x3C9, and the mode 13h framebuffer - the guest's own bytes in guest RAM, dumpable through the DAC it programmed |
 | `recomp32/pit.c` | the 8253's channel 0 (0x40/0x43), the counter the guest's delay loops latch and read - ported from the 16-bit project's timer, on the poll clock |
 | `recomp32/intr.c` | the 8259A pair (mask/request/in-service, EOI, 0x20/0x21/0xA0/0xA1) and the vector table the guest installs, so the timer tick reaches its handler |
-| `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` into `build32\slipstrm32.exe` (MSVC x86) |
+| `recomp32/oracle32.c` | the oracle's plumbing: the poll-site/body tables (gen-oracle-tables.ps1 regenerates uild32\oracle_tables.c from the emitted C on every build), --state*/--diff-state option parsing, fixture recording |
+| `recomp32/state32.c` | the fixture container and the state diff: registers, x87 stack, RLE-packed 64 MiB RAM, every device model, the clock |
+| `recomp32/gen-oracle-tables.ps1` | derives the 3 824 body ranges and the poll sites from the emitted C (the interpreter's clock, exactly) |
+| `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` + the generated tables into `build32\slipstrm32.exe` (MSVC x86) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
 | `ghidra/run-ghidra-16bit.ps1` | the old 16-bit runner — the template for the new one |
 | `ghidra/entries/example-part2.txt` | example of the extra-entry-point list format |
-| `oracle/*.ps1` | differential-oracle harness (per-function replay, poll sites, build) |
+| `oracle/*.ps1` | differential-oracle harness: `function-diff.ps1` (16-bit) and `function-diff32.ps1` (this port - per-function replay, synthetic entries, state diff) |
 | `recomp/*.ps1`, `recomp/*.py` | code-emission/build/package helpers |
 
 ## Memory: what went wrong, and what guards it now
@@ -335,12 +338,23 @@ hash is taken every N polls and at exit.
 ```
 build32\slipstrm32.exe --mem-hash            # hash at exit only
 build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
+    --oracle                                 # run the program in the interpreter, not the
+                                             #   generated C (the other half of every diff)
+    --state-dir DIR                          # --oracle + record a fixture per body entry
+    --state FILE [--oracle] --state-out FILE # replay one fixture and write what it produced
+    --call ADDR                              # ... entering at ADDR instead of the recorded EIP
+    --diff-state A --diff-state B            # diff two states, byte by byte (exit 1 if they differ)
     --hash-range 0:800000                    # narrow the RAM the hash covers (hex lo:hi)
     --dump-mem 800000:6f2:block.bin          # dump start:len:path (hex, repeatable)
     --dump-at 540                            # ... also dump when entry 540 is reached
+    --dump-regs regs.bin                     # the register file + x87 stack at exit
 GUEST_WATCH=70b84:6                          # report writes into a range
 GUEST_WATCH_READ=71a64:8                     # ... and reads
 SLIP_WATCH_VALUE=a0a00000:a0afffff           # report stores *of* a value in a range
+SLIP_TRACE_POLL=125090:125110                # the poll-site address of every poll in a range
+SLIP_TRACE_REP=1                             # every REP charge (elements, bytes, polls, hint)
+SLIP_TRACE_FAR=1                             # every far transfer the interpreter takes
+SLIP_TRACE_ENTER=1                           # where each interpreter handler entry ended
 SLIP_TRACE_DPMI=1                            # every descriptor/block the guest builds
 SLIP_TRACE_DOS=1                             # every DOS open, read and seek
 SLIP_TRACE_JUMP=lo:hi                        # the previous entry when a transfer lands in a range
@@ -463,45 +477,135 @@ the original bytes running on the same machine model**, not DOSBox.  A custom or
 `g_mem`, the port hooks, the virtual clock and every video/PIT/SB16/OPL model with the generated
 C, so *any* difference between the two is a translation or analysis bug.  A DOSBox comparison
 shares nothing, so every difference is first a *model* difference - the one thing
-`reference/tubular-recomp/docs/status.md` forbids debugging from - and its debugger cannot be
-driven frame by frame anyway (`verify-image.ps1` uses it exactly once, to validate the LE image).
+`reference/tubular-recomp/docs/status.md` forbids debugging from.
 
-What exists for the 32-bit program: [`i386.c`](recomp32/i386.c) is already a 386 interpreter with
-real segment bases that runs on `g_mem`, the hooks and the models (it runs the SOS driver modules
-and, via `SLIP_RUN_AT`, any single region of the program's own bytes); `tools/oracle/*` is the
-16-bit oracle and its `function-diff.ps1` flow, kept as the template.  What is missing is that the
-interpreter cannot yet run the *whole program* and cannot yet record/replay state.
+**It is built and it reaches parity.**  [`i386.c`](recomp32/i386.c) now runs the *whole program*
+from the same bytes on the same machine (`--oracle`), and after 2 097 152 polls the two builds
+are byte-identical in all 64 MiB of guest RAM, in the whole register file and in the x87 stack:
 
-Four steps, each with a check that closes it:
+```
+tr : run: 2097152 polls, 21755 function entries, ports in/out 658152/36559
+     hash 0 exit ram=93cd51d3ec870225 all=9e17ca82fb387124 polls=2097152 entries=21755 pc=0002cb8d
+ora: run: 2097152 polls, 21755 function entries, ports in/out 658152/36559
+     hash 0 exit ram=93cd51d3ec870225 all=9e17ca82fb387124 polls=2097152 entries=21755 pc=0002cb8d
+```
 
-| step | shape | acceptance |
+(`ram` is guest RAM alone, `all` adds `g_regs` and the x87 stack.  `--mem-hash 1 --hash-range
+0:1000` compares poll for poll; `--dump-mem 0:0x4000000:f.bin` on both builds and a byte diff of
+the two files is the ground-level check - both were used to get here.  A longer run holds up too:
+at 6 553 600 polls both builds print `ram=8c61017cb0f3e98f all=d3a6cfa5281ce96a`, 32 000 entries,
+`pc=0x2CBB3`.)
+
+The four steps, as they closed:
+
+| step | what it took | how it showed the gap was closed |
 |---|---|---|
-| 1. runner | boot the same machine (`dos32_init`, image, ESP `0x7A6A0`, flat CS, `EIP = 0x63978`) and `i386_step` in a loop, calling `host_poll()` on the same rule the emitter uses (a backward branch); an unhandled opcode prints `unsupported opcode 0xNN at 0xADDR` instead of misbehaving | the interpreted run reaches the frame loop, and the unhandled list is *data* |
-| 2. instruction completeness | the families the program actually uses: x87 (17 opcodes, through the existing `fpu_*` helpers), `0F 8x` Jcc rel32, `MOVZX/MOVSX`, `SHRD/SHLD`, `IMUL r,r/m`, `BSR`, `BT/BTS/0F BA`, `SETZ/SETNZ`, `LGS/LFS/LSS`, `PUSH/POP FS/GS` | a full run prints **zero** unsupported opcodes |
-| 3. frame parity | hash RAM + registers + x87 once per frame on both builds (`--mem-hash` is already the translation's side); the first differing line names the first differing frame, `--dump-mem` keeps that frame's evidence | both builds produce the **same function-entry sequence** for a short window *before* any RAM byte is compared, then the same RAM hash |
-| 4. per-function differential | `--state-dir` records the whole machine state at every function entry of an interpreted run; `--state FILE` replays one state in either build; `--diff-state` diffs the result byte for byte - `function-diff.ps1`'s flow, ported | 3 827 functions replayed and compared; a differing function names its first differing byte |
+| 1. runner | `run_begin`/`run_loop`/`body_enter`: boot the same machine (`dos32_init`, image, ESP `0x7A6A0`, flat CS, `EIP = 0x63978`), poll at exactly the addresses the emitted `host_poll()` sites name (`gen-oracle-tables.ps1` derives the address set *and* the 3 824 body ranges from the emitted C into `build32\oracle_tables.c` on every build), and reproduce the four facts the translation has: `ENTRY(body start)`, a call is an entry, a jump out of the body is an entry, a RET returns | the entry trace agreed line for line, then the RAM hash agreed poll for poll |
+| 2. instruction completeness | the families the program uses (x87 D8-DF through the `fpu_*` helpers, `0F 8x`, `MOVZX/MOVSX`, `SHRD/SHLD`, `IMUL`, `BSR/BSF`, `BT*`, `SETcc`, `LGS/LFS/LSS`, `PUSH/POP FS/GS`, BCD, `ARPL`, `BOUND`, `LAR/LSL/LTR/SLDT/STR`, `CPU` flag composition, `PUSHFD/POPFD`, REP strings with `host_rep_charge`) | a full run prints **zero** `unsupported opcode` lines, and the remaining text is data |
+| 3. frame parity | `--mem-hash`, `--dump-mem`, `GUEST_WATCH[_READ]`, `SLIP_TRACE_REP`/`_POLL`/`_FAR`/`_ENTER`/`_VEC`, `--dump-regs`; the first differing *poll* names the window, the first differing *byte* names the variable, a watch names the instruction | RAM identical to the end of the run (see above) |
+| 4. per-function differential | `--state-dir` records the whole machine state (registers, x87, RLE-packed 64 MiB RAM, every device model, the clock) the first time the run enters each body; `--state F` replays one in either build, `--state-out` writes the result, `--diff-state A B` diffs two states byte by byte ([`state32.c`](recomp32/state32.c)); [`tools/oracle/function-diff32.ps1`](oracle/function-diff32.ps1) is the 16-bit harness's flow, ported | `function-diff32.ps1 -ReplayOnly` replays every fixture in both builds and names the functions that differ |
 
-Measured gap for step 2 (static, from the 111 561 instructions of the listing; prefixes such as
-`66`/`65`/`3e`/`f3` are *not* gaps - the interpreter handles those in its prefix loop):
+What the oracle found, in the order it named them (each line is the evidence, not the symptom):
 
-| family | uses | why it matters |
-|---|---|---|
-| `0F 8x` Jcc rel32 | ~1 470 | without it the interpreter cannot take a single conditional branch |
-| `MOVZX`/`MOVSX` `0FB6/B7/BE/BF` | ~2 000 | the front end's whole 16-bit arithmetic goes through them |
-| `SHRD` `0FAC` | 337 | the fixed-point maths |
-| `LGS`/`LFS`/`LSS` | 361 | far pointers |
-| `PUSH/POP FS/GS` | 97 | the program's FS-based structures |
-| `IMUL 0FAF`, `BSR 0FBD`, `BT*`, `SETZ/SETNZ` | 31 | |
-| x87 `D8-DF` | 29 | the integer-square-root helper and the float compares |
+* **The REP charge was captured inside the p-code loop.**  Ghidra's rep-string loop branches back
+  to the instruction's own label, so the "elements consumed" capture re-ran every iteration and
+  the charge only covered the last one - a 4-byte `rep movsb` charged nothing at all, and a 64 KiB
+  blit cost 64 ms of guest time in the interpreter and one iteration in the translation.  The
+  emitter now captures before a `_reploop` label and charges on the `_repdone` exit path.
+* **`PUSH <segment>` left the upper half of the 4-byte slot alone.**  The CPU zero-extends the
+  selector, the p-code stores two bytes; the difference was two bytes of guest stack
+  (`ram 0007a562 00 != 07`) that changed the state hash from that poll on.  Same fix for the
+  `CS` slot of a far call (`CALLF`), which is the frame a driver's `RETF` pops.
+* **`MOV r32, Sreg` must clear the upper half.**  Writing only the low half left the old bits
+  16..23 in the register: `MOV EBX,DS` at `0x5F887` produced `0x00070000` instead of `0`, that
+  value went into a driver call record and onto the stack, and every later `PUSH ECX` of the
+  wrapper carried it.  (A *memory* destination is different - `MOV [0x209D6],ES` at `0x20ABF`
+  stays 16 bits, or it would zero the program's own word at `0x209D8`.)
+* **`DIV`/`IDIV r/m16` had AX and DX swapped.**  `IDIV CX` at `0x336E9` is the integer
+  square-root/slope helper: the remainder went where the quotient belongs, so every direction
+  table came out ~5 % off (`±11006` where the exact value is `16384*cos 45 = 11585`).
+* **The BIOS-tick stand-in updated the machine, not the CPU.**  `guest_machine_handler()` writes
+  `g_regs` (that is what the translation's registers *are*), and the interpreter's own copy
+  overwrote the ESP it had just popped - every chained tick leaked the 12-byte interrupt frame
+  and the run died a thousand polls later in a driver.  `cpu_store()` before the stand-in,
+  `cpu_reload()` after.
+* **An interrupt's pushed IP came from a stale hint.**  The translation only knew the last poll
+  site (or the last module instruction); the oracle knows the exact instruction.  The emitter now
+  emits `guest_pc(<site>)` at every poll site and `guest_pc(<rep>)` before a REP charge, and
+  `host_rep_charge()` restores the hint around its polls, so a delivery inside a long REP names
+  the string instruction in both builds.
+* **`i386_enter()` has to ask `guest_machine_handler()` first**, exactly as the generated
+  `enter()` does: the first timer tick otherwise stopped with "call to 0x000ffea5, which is not
+  inside any translated function".
+* **`POPFD`/`IRETD` never reached the condition codes.**  Ghidra models `EFLAGS` as one dword
+  register, so a handler's `IRETD` wrote `R32(0x280)` and left the bytes the emitted code
+  actually tests (`R8(0x200..0x20b)`) alone - invisible in the whole run, because
+  `deliver_vector()` restores the interrupted flags from its own snapshot, but a replayed handler
+  showed it at once (`fn_000289D7`: `pf 01 != 00`, `af 00 != 01`, `zf 01 != 00`).  The emitter
+  now emits `set_guest_flags(R32(0x280))` after every write to the EFLAGS dword (57 of them,
+  `RET`/`IRET` included - that path had its own op loop), and `set_guest_flags()` covers TF and
+  the `R8(0x209)` IF byte as well.
 
-Two traps that would make the oracle lie, so both get an explicit test before any RAM comparison:
+### What the two builds are allowed to differ in (and why)
 
-* **Poll placement.**  A poll is a backward branch in the translation.  If the interpreter calls
-  `host_poll()` somewhere else, the tick stream differs and *every* hash differs for a model
-  reason.  Hence step 3's first acceptance test compares entry sequences, not bytes.
-* **x87 precision.**  The translation uses `fpu_t` (`long double` where available, `double` under
-  MSVC).  The interpreter must call the same helpers with the same type, or the 29 x87
-  instructions differ in the last bits and present as 29 bugs.
+A handful of places where the *translation* has to do something the original machine does not,
+and the oracle therefore does not.  They are not bugs; they show up in a per-function diff as
+these fields, and nowhere else (RAM stays identical):
+
+* **The driver record pointer.**  `call_far()` converts a module's DS-relative record pointer to a
+  linear address (`R32(0x008) += base`, resume addresses `0x64E32` and `0x699C4`) because the
+  emitted code addresses memory absolutely and Ghidra folded the `LDS`/`LES`/`LFS` base to 0.  The
+  interpreter resolves DS through the descriptor itself, so the same pointer is already an offset:
+  the per-function diff of `fn_00064E1A`/`fn_000699AC` reports `edx 00000076 != 00800076` and
+  nothing else, and the record copy reads the same bytes in both builds.
+* **The cached segment bases.**  The emitted code keeps `seg_base()` results in `regs[0x110]`,
+  `regs[0x114]`, ... for the FS/GS overrides it cannot fold; the interpreter keeps the base in its
+  own `cpu`.
+* **The shadow `EFLAGS`/`EIP` words** (`R32(0x280)`, `R32(0x284)`) are only written by
+  `PUSHFD/POPFD/IRET/RET` in the translation, so they are only written there in the interpreter
+  too - the interpreter's live copies live in its `cpu` struct.
+* **`LAR`/`LSL`/`LTR`** are mirrored rather than read from descriptors (`LAR` = `rm & 0xffff00`,
+  `LSL` = `0xffffffff`, `LTR` = no-op), because the guest's own descriptors live in a table the
+  model does not build; and the PSP is kept at linear 0 with `ENV_SEG 0x2f` at `0x2F0`.
+
+### Running the per-function harness
+
+```powershell
+# record one fixture per body from an interpreted run, then replay all of them
+powershell -ExecutionPolicy Bypass -File tools\oracle\function-diff32.ps1
+powershell -ExecutionPolicy Bypass -File tools\oracle\function-diff32.ps1 -ReplayOnly -SyntheticBases 0
+powershell -ExecutionPolicy Bypass -File tools\oracle\function-diff32.ps1 -Only 00064e1a -ReplayOnly
+Remove-Item -Recurse build32\fixtures       # start the recording over
+```
+
+Verdicts: `ok`, `differs` (the state after the replay differs - the report names the first
+differing byte or register), `budget` (the function waits on the clock, so the two replays stopped
+at different depths and the comparison cannot say anything - raise `-Budget`), `data` (the entry
+has no instructions), `interp` (the interpreter refused the bytes) and `wildjump` (a synthetic
+entry handed a function garbage).
+
+Measured result for the 2 097 152-poll recording (284 fixtures, one per body the run enters):
+
+```
+slipstrm: 280 of 3824 functions validated (7,3 % of the 3824 that are code); 284 fixtures replayed
+      3540 not reached yet, 2 diverging, 2 waits on the clock, 0 data entry points
+      diverging: fn_00064e1a fn_000699ac
+      waits on the clock (raise -Budget): fn_00025939 fn_0005bbcb
+```
+
+The two that still differ are the documented module-record-pointer deviation and nothing else
+(`state diff: edx 00000076 != 00800076`, and `00000073 != 00807073` for the AdLib one); the two
+that wait need a budget larger than 200 000 polls.  The 3 540 "not reached" are what the
+synthetic-entry sweep is for: it enters a function from *another* function's recorded state, which
+answers "does this body compute the same thing in both builds" without the program ever running
+it.
+
+Cost, measured: a fixture is ~790 KB (64 MiB of RAM, RLE-packed); a replay with the default
+200 000-poll budget costs 0.16 s in the translation and 0.34 s in the interpreter when the
+function burns the budget, ~60 ms when it returns; and the synthetic-entry sweep is
+`missing functions x -SyntheticBases x 2` replays, so its budget is a separate, much smaller
+`-SynthBudget` (20 000).  With `-SyntheticBases 4` and a 200 000-poll budget the sweep alone is
+several hours - that was the first default, which is why it is now 1 base / 20 000 polls.
 
 The oracle is also the referee for what comes after the front end: 8237 DMA + IRQ5, CRTC/planar
 modes and VESA are *machine models*, and a model that is merely plausible produces a picture that

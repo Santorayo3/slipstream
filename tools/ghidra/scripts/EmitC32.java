@@ -43,6 +43,7 @@ import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSpace;
+import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.CodeUnit;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Instruction;
@@ -115,7 +116,7 @@ public class EmitC32 extends GhidraScript {
     // ---- statistics ------------------------------------------------------------
     int opCount, insnCount, fallThroughs, cutShort, cutShortDead, auxMissing, afEmitted, intSites,
         indirectCalls, computedJumps, x87Insns, farCalls, farJumps, relBranchInsns, orphanInsns,
-        filledInsns, clearedBlockers, extraInsns, repStringOps, headInsns;
+        filledInsns, clearedBlockers, extraInsns, repStringOps, headInsns, pushSegFills, eflagsFills;
     int[] intVectors = new int[256];
     Map<String, Integer> unsupported = new TreeMap<>();
 
@@ -392,6 +393,8 @@ public class EmitC32 extends GhidraScript {
         r.append(String.format("far calls        : %d%n", farCalls));
         r.append(String.format("far jumps        : %d%n", farJumps));
         r.append(String.format("rep string ops   : %d (charged as one instruction, no poll per element)%n", repStringOps));
+        r.append(String.format("push sreg fills  : %d (the upper half of a pushed segment slot zeroed)%n", pushSegFills));
+        r.append(String.format("eflags fills     : %d (POPFD/IRETD also set the condition-code bytes)%n", eflagsFills));
         r.append(String.format("x87 instructions : %d%n", x87Insns));
         if (!unsupported.isEmpty()) {
             r.append("unsupported ops  :\n");
@@ -817,7 +820,14 @@ public class EmitC32 extends GhidraScript {
                 // the null statement keeps the label legal when the instruction it names
                 // emits no C at all (a NOP, or a byte the hole fill decoded as one)
                 sb.append(String.format("L_%08x: ;\n", ia));
-                if (loopHeads.contains(ia)) sb.append("  host_poll();\n");
+                // The machine delivers an interrupt at this point, and the interrupt frame
+                // it pushes carries the address the machine was at: without this the pushed
+                // IP was whatever an earlier module run in the interpreter had left in the
+                // pc hint (measured: a 12-byte frame on the guest stack held 0x25a23 where
+                // the same frame held 0x2c5a2 in the oracle - both are poll sites, and the
+                // oracle pushes the address it is standing on).
+                if (loopHeads.contains(ia))
+                    sb.append(String.format("  guest_pc(0x%08xu); host_poll();\n", ia));
             }
             insnCount++;
             int repSize = repElementSize(i);
@@ -831,19 +841,31 @@ public class EmitC32 extends GhidraScript {
                  * of 0xffffffff is how the runtime measures a string and it must not be
                  * charged for 4 G elements.  The charge has to run on the loop's *exit*
                  * path, not after it: the exit is a goto to the next instruction's label,
-                 * so that goto is redirected to a local epilogue label first. */
+                 * so that goto is redirected to a local epilogue label first.
+                 *
+                 * The element count is captured once, *before* the loop: Ghidra's loop
+                 * branches back to the instruction's own label, so a capture at that label
+                 * would be re-executed every iteration and the charge would only cover the
+                 * last one (a 4-byte `rep movsb` then charged nothing at all - the oracle's
+                 * REP trace showed `0 element(s)` for every copy that ran to completion).
+                 * The loop therefore branches to `_reploop`, after the capture. */
                 repStringOps++;
                 long at = i.getAddress().getOffset();
                 String done = String.format("L_%08x_repdone", at);
+                String loop = String.format("L_%08x_reploop", at);
                 sb.append(String.format("  %s = R32(0x4);\n", repTemp(i)));
+                sb.append(loop).append(": ;\n");
                 int opsStart = sb.length();
                 emitInstruction(i, sb);
                 String ops = sb.substring(opsStart)
+                               .replace("goto L_" + String.format("%08x", at) + ";",
+                                        "goto " + loop + ";")
                                .replace("goto L_" + String.format("%08x", at + i.getLength()) + ";",
                                         "goto " + done + ";");
                 sb.setLength(opsStart);
                 sb.append(ops);
                 sb.append(done).append(": ;\n");
+                sb.append(String.format("  guest_pc(0x%08xu);\n", at));
                 sb.append(String.format("  host_rep_charge(%s - R32(0x4), %d);\n", repTemp(i), repSize));
                 continue;
             }
@@ -930,8 +952,16 @@ public class EmitC32 extends GhidraScript {
         if (m.startsWith("RET") || m.startsWith("IRET")) {
             // The RET p-code pops the return address (LOAD EIP, ESP += 4) and the Watcom
             // callee-pop of stack arguments (ESP += n); only the address is discarded.
-            for (PcodeOp op : insn.getPcode())
-                if (op.getOpcode() != PcodeOp.RETURN) emitOp(op, sb);
+            // An IRETD also pops EFLAGS, and the condition codes have to follow it.
+            for (PcodeOp op : insn.getPcode()) {
+                if (op.getOpcode() == PcodeOp.RETURN) continue;
+                int before = sb.length();
+                emitOp(op, sb);
+                if (sb.substring(before).contains("R32(0x280) =")) {
+                    sb.append("  set_guest_flags(R32(0x280));\n");
+                    eflagsFills++;
+                }
+            }
             sb.append("  return;\n");
             return;
         }
@@ -970,10 +1000,53 @@ public class EmitC32 extends GhidraScript {
         for (int k = 0; k < ops.length; k++) {
             if (relLabels.contains(k)) sb.append(String.format("L_%08x_%d:\n", relBranchInsn, k));
             if (ops[k] == auxAt) emitAuxCarry(aux, ops[k], sb);
+            int before = sb.length();
             emitOp(ops[k], sb);
+            /* A write to the EFLAGS *dword* - POPFD and IRETD are the two in this program -
+             * must also reach the condition-code bytes the emitted code reads
+             * (R8(0x200..0x20b)); Ghidra models EFLAGS as one register and never
+             * decomposes it.  The machine's delivery path restored them from its own
+             * snapshot, so the whole run agreed anyway, but a replayed handler showed the
+             * difference (fn_000289D7: pf/zf/af of the handler's last arithmetic instead
+             * of the frame's).  The test is on the emitted text because Ghidra writes the
+             * register from a temporary in several different p-code shapes. */
+            String added = sb.substring(before);
+            if (added.contains("R32(0x280) =") && !added.contains("set_guest_flags")) {
+                sb.append("  set_guest_flags(R32(0x280));\n");
+                eflagsFills++;
+            }
         }
         if (relLabels.contains(ops.length))
             sb.append(String.format("L_%08x_%d: ;\n", relBranchInsn, ops.length));
+
+        /* `PUSH <segment>` is a four-byte store on the stack, but Ghidra's p-code stores
+         * only the two bytes of the selector - the upper half of the slot then keeps
+         * whatever the stack held there.  The CPU zero-extends the selector into the
+         * 32-bit slot, and the difference is machine state: it shows up in the stack the
+         * state hash covers (the oracle found it as a `PUSH FS`/`PUSH ES` pair that left
+         * 0x06 and 0x2c where the original machine has 0).  The push width is the amount
+         * the p-code subtracts from ESP, so the operand-size prefix decides it. */
+        if (m.equals("PUSH")) {
+            Object[] objs = insn.getOpObjects(0);
+            boolean seg = false;
+            if (objs.length == 1 && objs[0] instanceof Register) {
+                String rn = ((Register) objs[0]).getName().toUpperCase();
+                seg = rn.equals("ES") || rn.equals("CS") || rn.equals("SS")
+                   || rn.equals("DS") || rn.equals("FS") || rn.equals("GS");
+            }
+            if (seg) {
+                int width = 0;
+                for (PcodeOp op : ops)
+                    if (op.getOpcode() == PcodeOp.INT_SUB && op.getOutput() != null
+                        && op.getOutput().isRegister() && op.getOutput().getOffset() == 0x10
+                        && op.getInput(1).isConstant())
+                        width = (int) op.getInput(1).getOffset();
+                if (width == 4) {
+                    sb.append("  MEMW16((uint32_t)(R32(0x10) + 0x2u), 0u);\n");
+                    pushSegFills++;
+                }
+            }
+        }
     }
 
     void emitInt(Instruction insn, String m, StringBuilder sb) {
@@ -1027,6 +1100,24 @@ public class EmitC32 extends GhidraScript {
         return "urep" + Long.toHexString(insn.getAddress().getOffset());
     }
 
+    /* A far call pushes CS and then the return offset, and the callee's RETF pops both.
+     * Ghidra stores only the two bytes of the selector, so the upper half of that slot
+     * keeps whatever the stack held there while the CPU zero-extends it - the same
+     * difference `PUSH <segment>` had (see the fill in emitInstruction).  Measured: the
+     * frame of `CALLF [EBP+0x8]` at 0x65036 left 0x06 where the oracle has 0, and the
+     * per-function diff named it (ram 0007a576 00 != 06) in four driver wrappers. */
+    static boolean isSegmentPushStore(PcodeOp op) {
+        if (op.getOpcode() != PcodeOp.STORE) return false;
+        Varnode val = op.getInput(2);
+        if (val == null || !val.isRegister() || val.getSize() != 2) return false;
+        long off = val.getOffset();
+        boolean seg = off == 0x100 || off == 0x102 || off == 0x104 || off == 0x106
+                   || off == 0x108 || off == 0x10a;
+        if (!seg) return false;
+        Varnode addr = op.getInput(1);
+        return addr != null && addr.isRegister() && addr.getOffset() == 0x10;
+    }
+
     void emitFarCall(Instruction insn, StringBuilder sb) {
         farCalls++;
         Varnode target = null;
@@ -1035,7 +1126,12 @@ public class EmitC32 extends GhidraScript {
             if (oc == PcodeOp.CALLIND) { target = op.getInput(0); continue; }
             if (oc == PcodeOp.CALL || oc == PcodeOp.BRANCH || oc == PcodeOp.CBRANCH
                 || oc == PcodeOp.RETURN) continue;
+            boolean segPush = isSegmentPushStore(op);
             emitOp(op, sb);
+            if (segPush) {
+                sb.append("  MEMW16((uint32_t)(R32(0x10) + 0x2u), 0u);\n");
+                pushSegFills++;
+            }
         }
         // DOS/4GW far call: the 48-bit pointer sits at the address the CALLIND names; the
         // CS:retaddr push above is what the callee's RETF pops.

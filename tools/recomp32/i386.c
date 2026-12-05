@@ -22,6 +22,7 @@
 #include "recomp32.h"
 #include "dos32.h"
 #include "i386.h"
+#include "oracle32.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +41,19 @@ enum { S_ES, S_CS, S_SS, S_DS, S_FS, S_GS };
 #define F_IF 0x0200u
 #define F_DF 0x0400u
 #define F_OF 0x0800u
+/* the bits Ghidra's eflags register carries beyond the ones the program uses: they are
+ * part of g_regs (and therefore of the hash), so the interpreter keeps them too */
+#define F_NT  0x004000u
+#define F_0X211 0x040000u
+#define F_0X212 0x080000u
+#define F_0X213 0x100000u
+#define F_0X214 0x200000u
 #define F_USER (F_CF | F_PF | F_AF | F_ZF | F_SF | F_TF | F_IF | F_DF | F_OF | 0x2u)
+#define F_ALL  (F_USER | F_NT | F_0X211 | F_0X212 | F_0X213 | F_0X214)
+
+/* The transfer the last step made, so the runner can tell a call from a jump from a
+ * return - the translation's body entry, tail transfer and return are exactly those. */
+enum { TR_NONE, TR_CALL, TR_JUMP, TR_RET };
 
 typedef struct {
     uint32_t r[8];
@@ -55,6 +68,8 @@ typedef struct {
     int      real_mode;          /* 16-bit real-mode code: a segment is its base / 16 */
     int      def_os, def_as;     /* default operand/address size of this code segment */
     uint16_t caller_cs;
+    int      program;            /* whole-program mode: RET/IRET report, they do not stop */
+    int      tr;                 /* the transfer the last instruction made */
 } cpu;
 
 static int          g_trace;     /* SLIP_TRACE_CPU=n: print n instructions */
@@ -67,6 +82,17 @@ static unsigned long g_steps;
 #define CPU_RING 16
 static struct { uint16_t cs; uint32_t eip; uint8_t b[4]; } g_ring[CPU_RING];
 static unsigned g_ring_n;
+
+static void budget_init(void)
+{
+    static int done;
+    const char *e;
+    if (done) return;
+    done = 1;
+    e = getenv("SLIP_CPU_STEPS");
+    g_budget = e ? atol(e) : 20000000L;
+    g_steps = 0;
+}
 
 static void trace_env(void)
 {
@@ -82,11 +108,12 @@ static void trace_env(void)
             g_trace_lo = lo;
             g_trace_hi = hi;
             g_trace_at = 1;
-            if (g_trace <= 0) g_trace = 200;    /* the filter is the budget */
+            /* the range is the filter; without SLIP_TRACE_CPU the budget bounds how
+             * many *in-range* instructions are printed */
+            if (!e) g_trace = 200;
         }
     }
-    e = getenv("SLIP_CPU_STEPS");
-    g_budget = e ? atol(e) : 20000000L;
+    budget_init();
     g_steps = 0;
     g_ring_n = 0;
 }
@@ -123,13 +150,37 @@ static void cpu_load(cpu *c, uint32_t offset, uint16_t selector)
     c->s[S_DS] = R16(0x106); c->s[S_FS] = R16(0x108); c->s[S_GS] = R16(0x10a);
     c->f = (R8(0x200) ? F_CF : 0) | (R8(0x202) ? F_PF : 0) | (R8(0x204) ? F_AF : 0)
          | (R8(0x206) ? F_ZF : 0) | (R8(0x207) ? F_SF : 0) | (R8(0x208) ? F_TF : 0)
-         | (R8(0x209) ? F_IF : 0) | (R8(0x20a) ? F_DF : 0) | (R8(0x20b) ? F_OF : 0) | 0x2u;
+         | (R8(0x209) ? F_IF : 0) | (R8(0x20a) ? F_DF : 0) | (R8(0x20b) ? F_OF : 0)
+         | (R8(0x20d) ? F_NT : 0) | (R8(0x211) ? F_0X211 : 0) | (R8(0x212) ? F_0X212 : 0)
+         | (R8(0x213) ? F_0X213 : 0) | (R8(0x214) ? F_0X214 : 0) | 0x2u;
     c->eip = offset;
     c->os = 4;
     c->as = 4;
     c->seg = -1;
     c->depth = 1;
     c->caller_cs = R16(0x102);
+}
+
+/* The condition-code *bytes* are what the translation maintains instruction by
+ * instruction, so a sync writes exactly those and leaves the two shadow registers
+ * (R32(0x280) EFLAGS and R32(0x284) EIP) alone: the translation only touches those at
+ * PUSHFD/POPFD/IRET/RET, and they are part of the hashed register file. */
+static void cpu_store_flags(const cpu *c)
+{
+    R8(0x200) = (c->f & F_CF) ? 1 : 0;
+    R8(0x202) = (c->f & F_PF) ? 1 : 0;
+    R8(0x204) = (c->f & F_AF) ? 1 : 0;
+    R8(0x206) = (c->f & F_ZF) ? 1 : 0;
+    R8(0x207) = (c->f & F_SF) ? 1 : 0;
+    R8(0x208) = (c->f & F_TF) ? 1 : 0;
+    R8(0x209) = (c->f & F_IF) ? 1 : 0;
+    R8(0x20a) = (c->f & F_DF) ? 1 : 0;
+    R8(0x20b) = (c->f & F_OF) ? 1 : 0;
+    R8(0x20d) = (c->f & F_NT) ? 1 : 0;
+    R8(0x211) = (c->f & F_0X211) ? 1 : 0;
+    R8(0x212) = (c->f & F_0X212) ? 1 : 0;
+    R8(0x213) = (c->f & F_0X213) ? 1 : 0;
+    R8(0x214) = (c->f & F_0X214) ? 1 : 0;
 }
 
 static void cpu_store(cpu *c)
@@ -140,16 +191,25 @@ static void cpu_store(cpu *c)
     R32(0x018) = c->r[ESI]; R32(0x01c) = c->r[EDI];
     R16(0x100) = c->s[S_ES]; R16(0x102) = c->s[S_CS]; R16(0x104) = c->s[S_SS];
     R16(0x106) = c->s[S_DS]; R16(0x108) = c->s[S_FS]; R16(0x10a) = c->s[S_GS];
-    R8(0x200) = (c->f & F_CF) ? 1 : 0;
-    R8(0x202) = (c->f & F_PF) ? 1 : 0;
-    R8(0x204) = (c->f & F_AF) ? 1 : 0;
-    R8(0x206) = (c->f & F_ZF) ? 1 : 0;
-    R8(0x207) = (c->f & F_SF) ? 1 : 0;
-    R8(0x208) = (c->f & F_TF) ? 1 : 0;
-    R8(0x209) = (c->f & F_IF) ? 1 : 0;
-    R8(0x20a) = (c->f & F_DF) ? 1 : 0;
-    R8(0x20b) = (c->f & F_OF) ? 1 : 0;
-    R32(0x280) = c->f;
+    cpu_store_flags(c);
+}
+
+/* The other direction: the machine's own services and delivery paths have run in
+ * between and may have changed the register file (an interrupt handler returns with the
+ * stack and the flags it found; DOS calls return values in EAX/ECX/...). */
+static void cpu_reload(cpu *c)
+{
+    c->r[EAX] = R32(0x000); c->r[ECX] = R32(0x004);
+    c->r[EDX] = R32(0x008); c->r[EBX] = R32(0x00c);
+    c->r[ESP] = R32(0x010); c->r[EBP] = R32(0x014);
+    c->r[ESI] = R32(0x018); c->r[EDI] = R32(0x01c);
+    c->s[S_ES] = R16(0x100); c->s[S_CS] = R16(0x102); c->s[S_SS] = R16(0x104);
+    c->s[S_DS] = R16(0x106); c->s[S_FS] = R16(0x108); c->s[S_GS] = R16(0x10a);
+    c->f = (R8(0x200) ? F_CF : 0) | (R8(0x202) ? F_PF : 0) | (R8(0x204) ? F_AF : 0)
+         | (R8(0x206) ? F_ZF : 0) | (R8(0x207) ? F_SF : 0) | (R8(0x208) ? F_TF : 0)
+         | (R8(0x209) ? F_IF : 0) | (R8(0x20a) ? F_DF : 0) | (R8(0x20b) ? F_OF : 0)
+         | (R8(0x20d) ? F_NT : 0) | (R8(0x211) ? F_0X211 : 0) | (R8(0x212) ? F_0X212 : 0)
+         | (R8(0x213) ? F_0X213 : 0) | (R8(0x214) ? F_0X214 : 0) | 0x2u;
 }
 
 /* ---- memory ------------------------------------------------------------------- */
@@ -253,9 +313,13 @@ static uint32_t alu(cpu *c, int op, uint32_t a, uint32_t b, int size)
     a &= m; b &= m;
 
     switch (op) {
-        case 1: r = a | b; c->f &= ~(F_CF | F_OF | F_AF); break;
-        case 4: r = a & b; c->f &= ~(F_CF | F_OF | F_AF); break;
-        case 6: r = a ^ b; c->f &= ~(F_CF | F_OF | F_AF); break;
+        /* The logical ops clear CF and OF and leave AF alone - AF is architecturally
+         * undefined for them and the translation leaves the byte untouched, so touching
+         * it here would be a difference of its own (the per-function diff named it:
+         * `af 01 != 00` after `AND AH,0xf8`). */
+        case 1: r = a | b; c->f &= ~(F_CF | F_OF); break;
+        case 4: r = a & b; c->f &= ~(F_CF | F_OF); break;
+        case 6: r = a ^ b; c->f &= ~(F_CF | F_OF); break;
         case 0: case 2: {
             uint32_t b2 = (b + (op == 2 ? cin : 0u)) & m;
             uint64_t full = (uint64_t)a + (uint64_t)b2;
@@ -456,8 +520,10 @@ static void do_string(cpu *c, uint8_t op, int src_seg)
     int size = (op & 1) ? c->os : 1;
     int32_t delta = (c->f & F_DF) ? -size : size;
     unsigned cnt = (c->as == 2) ? (c->r[ECX] & 0xffffu) : c->r[ECX];
+    unsigned start_cnt;
 
     if (!c->rep) cnt = 1;
+    start_cnt = cnt;
     while (cnt) {
         switch (op) {
             case 0xa4: case 0xa5: {
@@ -490,7 +556,7 @@ static void do_string(cpu *c, uint8_t op, int src_seg)
         }
         if (c->as == 2) { c->r[ESI] &= 0xffffu; c->r[EDI] &= 0xffffu; }
         cnt--;
-        if (c->rep && (op == 0xa6 || op == 0xa7)) {
+        if (c->rep && (op == 0xa6 || op == 0xa7 || op == 0xae || op == 0xaf)) {
             int zf = (c->f & F_ZF) != 0;
             if (c->rep == 3 && !zf) break;
             if (c->rep == 2 && zf) break;
@@ -500,29 +566,404 @@ static void do_string(cpu *c, uint8_t op, int src_seg)
     if (c->rep) {
         if (c->as == 2) c->r[ECX] = (c->r[ECX] & 0xffff0000u) | (cnt & 0xffffu);
         else c->r[ECX] = cnt;
+        /* One instruction on the CPU, so the translation charges its hardware time once,
+         * after the loop, for the elements it actually consumed (host_rep_charge).  The
+         * interpreter has to spend the same guest time - but only in the program's own
+         * code: a loaded driver module has no poll sites in the translation's world, and
+         * charging there would advance the clock (and deliver interrupts) inside a nested
+         * run whose registers are not the machine's. */
+        if (c->program && start_cnt > cnt) {
+            /* the charge delivers interrupts: the machine has to see this CPU */
+            if (getenv("SLIP_TRACE_REP"))
+                fprintf(stderr, "repc: op=%02x start=%u remaining=%u edi=%08x es=%04x al=%02x"
+                        " esi=%08x ds=%04x (ds base %08x)\n",
+                        op, start_cnt, cnt, c->r[EDI], c->s[S_ES], c->r[EAX] & 0xffu,
+                        c->r[ESI], c->s[S_DS], sbase(c, S_DS));
+            cpu_store(c);
+            host_rep_charge(start_cnt - cnt, (unsigned)size);
+            cpu_reload(c);
+        }
     }
 }
 
 /* A DOS/BIOS service runs on the register file the translation uses: sync, call the
- * service, take the results back.  The module's CS/SS/DS do not move. */
+ * service (the runtime's dos_int, so the INT counts and termination behave exactly as
+ * in the translation), take the results back.  The module's CS/SS/DS do not move. */
 static void do_int(cpu *c, uint8_t vector)
 {
     uint16_t cs = c->s[S_CS], ss = c->s[S_SS], ds = c->s[S_DS];
     cpu_store(c);
     R16(0x102) = cs; R16(0x104) = ss; R16(0x106) = ds;
     dos_int(vector);
-    c->r[EAX] = R32(0x000); c->r[ECX] = R32(0x004);
-    c->r[EDX] = R32(0x008); c->r[EBX] = R32(0x00c);
-    c->r[ESP] = R32(0x010); c->r[EBP] = R32(0x014);
-    c->r[ESI] = R32(0x018); c->r[EDI] = R32(0x01c);
-    c->f = (R32(0x280) & F_USER) | 0x2u;
+    cpu_reload(c);
     c->s[S_CS] = cs; c->s[S_SS] = ss; c->s[S_DS] = ds;
+}
+
+/* ---- helpers the additions need ------------------------------------------------ */
+static uint32_t compose_flags(const cpu *c)
+{
+    uint32_t v = 0;
+    if (c->f & F_CF) v |= 0x0001u;
+    if (c->f & F_PF) v |= 0x0004u;
+    if (c->f & F_AF) v |= 0x0010u;
+    if (c->f & F_ZF) v |= 0x0040u;
+    if (c->f & F_SF) v |= 0x0080u;
+    if (c->f & F_TF) v |= 0x0100u;
+    if (c->f & F_IF) v |= 0x0200u;
+    if (c->f & F_DF) v |= 0x0400u;
+    if (c->f & F_OF) v |= 0x0800u;
+    if (c->f & F_NT) v |= 0x4000u;
+    if (c->f & F_0X211) v |= 0x40000u;
+    if (c->f & F_0X212) v |= 0x80000u;
+    if (c->f & F_0X213) v |= 0x100000u;
+    if (c->f & F_0X214) v |= 0x200000u;
+    return v;
+}
+
+/* SHLD/SHRD: a double-width shift through the carry, flags exactly as the CPU sets them
+ * (ZF/SF/PF from the result, CF the last bit out, OF defined for a count of 1 only). */
+static uint32_t double_shift(cpu *c, int left, uint32_t dst, uint32_t src, uint32_t count, int size)
+{
+    int bits = size * 8;
+    uint32_t m = rmask(size), res;
+    dst &= m; src &= m;
+    count &= (uint32_t)(bits - 1);
+    if (!count) return dst;
+    if (left) {
+        res = (uint32_t)(((uint64_t)dst << count) | ((uint64_t)src >> (bits - count))) & m;
+        c->f &= ~(F_CF | F_OF);
+        if (dst & (1u << (bits - count))) c->f |= F_CF;
+        if (count == 1 && ((res >> (bits - 1)) & 1u) != (c->f & F_CF ? 1u : 0u)) c->f |= F_OF;
+    } else {
+        res = (uint32_t)(((uint64_t)src << (bits - count)) | ((uint64_t)dst >> count)) & m;
+        c->f &= ~(F_CF | F_OF);
+        if ((dst >> (count - 1)) & 1u) c->f |= F_CF;
+        if (count == 1 && ((res >> (bits - 1)) & 1u) != ((res >> (bits - 2)) & 1u)) c->f |= F_OF;
+    }
+    set_szp(c, res, size);
+    return res;
+}
+
+/* ---- x87 --------------------------------------------------------------------- *
+ * ST0..ST7 live in g_st[] with ST0 at g_st[0]: Ghidra expands the stack rotation into
+ * copies, so a push shifts the array and a pop shifts it back, and the arithmetic goes
+ * through the same fpu_* helpers and the same fpu_t the translation uses.  A different
+ * width here would show up as a difference in the last bits of the square root and read
+ * as a translation bug, which is why the two implementations share these helpers.
+ *
+ * The status word's condition codes are the four bytes R8(0x1090..0x1093) = C0..C3,
+ * which are part of the hashed register file. */
+static void fpu_push(fpu_t v)
+{
+    for (int i = 7; i > 0; i--) g_st[i] = g_st[i - 1];
+    g_st[0] = v;
+}
+
+static fpu_t fpu_pop(void)
+{
+    fpu_t v = g_st[0];
+    for (int i = 0; i < 7; i++) g_st[i] = g_st[i + 1];
+    return v;
+}
+
+static void fpu_set_cc(int c3, int c2, int c1, int c0)
+{
+    R8(0x1090) = c0 ? 1 : 0;
+    R8(0x1091) = c1 ? 1 : 0;
+    R8(0x1092) = c2 ? 1 : 0;
+    R8(0x1093) = c3 ? 1 : 0;
+}
+
+/* FCOM/FCOMP: ZF/PF/CF into C3/C2/C0, C1 = 0; unordered sets all three */
+static void fpu_compare(fpu_t a, fpu_t b)
+{
+    if (fpu_isnan(a) || fpu_isnan(b)) fpu_set_cc(1, 1, 0, 1);
+    else if (a > b) fpu_set_cc(0, 0, 0, 0);
+    else if (a < b) fpu_set_cc(0, 0, 0, 1);
+    else fpu_set_cc(1, 0, 0, 0);
+}
+
+/* The x87 instruction at a linear address.  Returns 1, or 0 after reporting an opcode
+ * this interpreter does not implement (never a silent misbehaviour). */
+static int x87(cpu *c, uint8_t op, uint32_t linear)
+{
+    modrm m;
+    int reg;
+
+    R32(0x10ac) = linear;               /* Ghidra's x87 instruction pointer */
+    m = dec_modrm(c);
+    reg = m.reg;
+
+    switch (op) {
+        case 0xd8:                      /* fadd/fmul/fcom/fcomp/fsub/fsubr/fdiv/fdivr m32fp */
+            if (m.mem) {
+                fpu_t b = fpu_from_f32(rd(c, m.seg, m.off, 4));
+                switch (reg) {
+                    case 0: g_st[0] = (fpu_t)(g_st[0] + b); break;
+                    case 1: g_st[0] = (fpu_t)(g_st[0] * b); break;
+                    case 2: fpu_compare(g_st[0], b); break;
+                    case 3: fpu_compare(g_st[0], b); (void)fpu_pop(); break;
+                    case 4: g_st[0] = (fpu_t)(g_st[0] - b); break;
+                    case 5: g_st[0] = (fpu_t)(b - g_st[0]); break;
+                    case 6: g_st[0] = (fpu_t)(g_st[0] / b); break;
+                    default: g_st[0] = (fpu_t)(b / g_st[0]); break;
+                }
+                return 1;
+            }
+            {   fpu_t b = g_st[m.rm];
+                switch (reg) {
+                    case 0: g_st[0] = (fpu_t)(g_st[0] + b); break;
+                    case 1: g_st[0] = (fpu_t)(g_st[0] * b); break;
+                    case 2: fpu_compare(g_st[0], b); break;
+                    case 3: fpu_compare(g_st[0], b); (void)fpu_pop(); break;
+                    case 4: g_st[0] = (fpu_t)(g_st[0] - b); break;
+                    case 5: g_st[0] = (fpu_t)(b - g_st[0]); break;
+                    case 6: g_st[0] = (fpu_t)(g_st[0] / b); break;
+                    default: g_st[0] = (fpu_t)(b / g_st[0]); break;
+                }
+            }
+            return 1;
+        case 0xd9:
+            if (!m.mem) {
+                unsigned b = 0xc0u | ((unsigned)reg << 3) | (unsigned)m.rm;
+                if (b >= 0xd8u && b <= 0xdfu) {        /* fstp st(i) */
+                    g_st[m.rm] = g_st[0];
+                    (void)fpu_pop();
+                    return 1;
+                }
+                if (b >= 0xd0u && b <= 0xd7u) return 1;            /* fnop */
+                if (b >= 0xc8u && b <= 0xcfu) {                    /* fxch st(i) */
+                    fpu_t t = g_st[0];
+                    g_st[0] = g_st[m.rm];
+                    g_st[m.rm] = t;
+                    return 1;
+                }
+                if (b >= 0xc0u && b <= 0xc7u) { fpu_push(g_st[m.rm]); return 1; }  /* fld st(i) */
+                switch (b) {
+                    case 0xe0: g_st[0] = (fpu_t)(-g_st[0]); return 1;      /* fchs */
+                    case 0xe1: g_st[0] = fpu_abs(g_st[0]); return 1;       /* fabs */
+                    case 0xe3:                                             /* fninit */
+                        R16(0x10a0) = 0x037fu;
+                        R16(0x10a2) = 0;
+                        R16(0x10a4) = 0xffffu;
+                        R16(0x10a6) = 0;
+                        R32(0x10a8) = 0;
+                        R32(0x10ac) = 0;
+                        fpu_set_cc(0, 0, 0, 0);
+                        return 1;
+                    case 0xe4: fpu_compare(g_st[0], (fpu_t)0.0); return 1; /* ftst */
+                    case 0xe8: fpu_push((fpu_t)1.0); return 1;             /* fld1 */
+                    case 0xe9: fpu_push((fpu_t)3.32192809488736234787); return 1; /* fldl2t */
+                    case 0xea: fpu_push((fpu_t)1.44269504088896340736); return 1; /* fldl2e */
+                    case 0xeb: fpu_push((fpu_t)3.14159265358979323846); return 1; /* fldpi */
+                    case 0xec: fpu_push((fpu_t)0.30102999566398119521); return 1; /* fldlg2 */
+                    case 0xed: fpu_push((fpu_t)0.69314718055994530942); return 1; /* fldln2 */
+                    case 0xee: fpu_push((fpu_t)0.0); return 1;             /* fldz */
+                    case 0xf6: (void)fpu_pop(); return 1;                  /* fdecstp */
+                    case 0xf7: fpu_push(g_st[0]); (void)fpu_pop(); return 1; /* fincstp */
+                    case 0xfa: g_st[0] = fpu_sqrt(g_st[0]); return 1;      /* fsqrt */
+                    case 0xfc: g_st[0] = fpu_round(g_st[0]); return 1;     /* frndint */
+                    case 0xfd: g_st[0] = fpu_scale(g_st[0], g_st[1]); return 1; /* fscale */
+                    default: break;
+                }
+                cpu_stop(c, "x87 d9 register form"); return 0;
+            }
+            switch (reg) {
+                case 0: fpu_push(fpu_from_f32(rd(c, m.seg, m.off, 4))); return 1;   /* fld m32fp */
+                case 2: { fpu_t v = g_st[0]; wr(c, m.seg, m.off, 4, f32_bits((float)v)); return 1; }
+                case 3: { fpu_t v = fpu_pop(); wr(c, m.seg, m.off, 4, f32_bits((float)v)); return 1; }
+                case 5: R16(0x10a0) = MEM16(sbase(c, m.seg) + m.off); return 1;   /* fldcw */
+                case 7: MEMW16(sbase(c, m.seg) + m.off, R16(0x10a0)); return 1;   /* fstcw */
+                default: break;
+            }
+            cpu_stop(c, "x87 d9 memory form"); return 0;
+        case 0xda:                      /* fiadd/fimul/ficom/ficomp/fisub/fisubr/fidiv/fidivr m32int */
+            if (!m.mem) {               /* fcmovb..fcmovnbe, fucompp: unused */
+                cpu_stop(c, "x87 da register form"); return 0;
+            }
+            {
+                fpu_t b = fpu_from_i32((int32_t)rd(c, m.seg, m.off, 4));
+                switch (reg) {
+                    case 0: g_st[0] = (fpu_t)(g_st[0] + b); break;
+                    case 1: g_st[0] = (fpu_t)(g_st[0] * b); break;
+                    case 2: fpu_compare(g_st[0], b); break;
+                    case 3: fpu_compare(g_st[0], b); (void)fpu_pop(); break;
+                    case 4: g_st[0] = (fpu_t)(g_st[0] - b); break;
+                    case 5: g_st[0] = (fpu_t)(b - g_st[0]); break;
+                    case 6: g_st[0] = (fpu_t)(g_st[0] / b); break;
+                    default: g_st[0] = (fpu_t)(b / g_st[0]); break;
+                }
+            }
+            return 1;
+        case 0xdb:
+            if (m.mem) {
+                switch (reg) {
+                    case 0: fpu_push(fpu_from_i32((int32_t)rd(c, m.seg, m.off, 4))); return 1;  /* fild m32int */
+                    case 2: { fpu_t v = g_st[0]; wr(c, m.seg, m.off, 4, (uint32_t)fpu_to_i32(fpu_round(v))); return 1; }
+                    case 3: { fpu_t v = fpu_pop(); wr(c, m.seg, m.off, 4, (uint32_t)fpu_to_i32(fpu_round(v))); return 1; }
+                    case 5: fpu_push(fpu_load80(sbase(c, m.seg) + m.off)); return 1;   /* fld m80fp */
+                    case 7: { fpu_t v = fpu_pop(); fpu_store80(v, sbase(c, m.seg) + m.off); return 1; }
+                    default: break;
+                }
+            }
+            if (reg == 4 && m.rm == 3) {           /* fnclex: clears the exception bits */
+                R16(0x10a2) = (uint16_t)(R16(0x10a2) & 0x7f00u);
+                return 1;
+            }
+            cpu_stop(c, "x87 db form"); return 0;
+        case 0xdc:                      /* fadd..fdivr m64fp */
+            if (!m.mem) {
+                /* fadd/fmul/fcom/fcomp/fsub/fsubr/fdiv/fdivr st(i),st0 - the pop forms */
+                cpu_stop(c, "x87 dc register form"); return 0;
+            }
+            {
+                fpu_t b = fpu_from_f64(rd(c, m.seg, m.off, 4) | ((uint64_t)rd(c, m.seg, m.off + 4, 4) << 32));
+                switch (reg) {
+                    case 0: g_st[0] = (fpu_t)(g_st[0] + b); break;
+                    case 1: g_st[0] = (fpu_t)(g_st[0] * b); break;
+                    case 2: fpu_compare(g_st[0], b); break;
+                    case 3: fpu_compare(g_st[0], b); (void)fpu_pop(); break;
+                    case 4: g_st[0] = (fpu_t)(g_st[0] - b); break;
+                    case 5: g_st[0] = (fpu_t)(b - g_st[0]); break;
+                    case 6: g_st[0] = (fpu_t)(g_st[0] / b); break;
+                    default: g_st[0] = (fpu_t)(b / g_st[0]); break;
+                }
+            }
+            return 1;
+        case 0xdd:
+            if (m.mem) {
+                switch (reg) {
+                    case 0: {                                        /* fld m64fp */
+                        uint64_t bits = rd(c, m.seg, m.off, 4) | ((uint64_t)rd(c, m.seg, m.off + 4, 4) << 32);
+                        fpu_push(fpu_from_f64(bits));
+                        return 1;
+                    }
+                    case 2: {                                        /* fst m64fp */
+                        fpu_t v = g_st[0];
+                        uint64_t bits = f64_bits((double)v);
+                        wr(c, m.seg, m.off, 4, (uint32_t)bits);
+                        wr(c, m.seg, m.off + 4, 4, (uint32_t)(bits >> 32));
+                        return 1;
+                    }
+                    case 3: {                                        /* fstp m64fp */
+                        fpu_t v = fpu_pop();
+                        uint64_t bits = f64_bits((double)v);
+                        wr(c, m.seg, m.off, 4, (uint32_t)bits);
+                        wr(c, m.seg, m.off + 4, 4, (uint32_t)(bits >> 32));
+                        return 1;
+                    }
+                    case 6: {                                        /* fnsave m */
+                        uint32_t base = sbase(c, m.seg) + m.off;
+                        MEMW16(base + 0, R16(0x10a0));
+                        MEMW16(base + 4, R16(0x10a4));
+                        for (int i = 0; i < 8; i++) fpu_store80(g_st[i], base + 28 + (uint32_t)i * 10);
+                        R16(0x10a2) = 0;
+                        R16(0x10a4) = 0xffff;
+                        return 1;
+                    }
+                    default: break;
+                }
+            } else {
+                if (reg == 0) { fpu_push(g_st[m.rm]); return 1; }    /* fld st(i) */
+                if (reg == 2) { g_st[m.rm] = g_st[0]; return 1; }    /* fst st(i) */
+                if (reg == 3) { g_st[m.rm] = fpu_pop(); return 1; }  /* fstp st(i) */
+                if (reg == 4) {                                      /* fucom st(i) */
+                    fpu_compare(g_st[0], g_st[m.rm]); return 1;
+                }
+                if (reg == 5) {                                      /* fucomp st(i) */
+                    fpu_compare(g_st[0], g_st[m.rm]); (void)fpu_pop(); return 1;
+                }
+            }
+            cpu_stop(c, "x87 dd form"); return 0;
+        case 0xde:
+            if (m.mem) {                    /* fiadd..fidivr m16int */
+                fpu_t b = fpu_from_i32((int32_t)(int16_t)rd(c, m.seg, m.off, 2));
+                switch (reg) {
+                    case 0: g_st[0] = (fpu_t)(g_st[0] + b); break;
+                    case 1: g_st[0] = (fpu_t)(g_st[0] * b); break;
+                    case 2: fpu_compare(g_st[0], b); break;
+                    case 3: fpu_compare(g_st[0], b); (void)fpu_pop(); break;
+                    case 4: g_st[0] = (fpu_t)(g_st[0] - b); break;
+                    case 5: g_st[0] = (fpu_t)(b - g_st[0]); break;
+                    case 6: g_st[0] = (fpu_t)(g_st[0] / b); break;
+                    default: g_st[0] = (fpu_t)(b / g_st[0]); break;
+                }
+                return 1;
+            }
+            if (reg == 3 && m.rm == 1) { fpu_compare(g_st[0], g_st[1]); (void)fpu_pop(); (void)fpu_pop(); return 1; } /* fcompp */
+            if (reg == 0 && m.rm != 0) { g_st[m.rm] = (fpu_t)(g_st[m.rm] + g_st[0]); (void)fpu_pop(); return 1; } /* faddp */
+            if (reg == 4 && m.rm != 0) { g_st[m.rm] = (fpu_t)(g_st[m.rm] - g_st[0]); (void)fpu_pop(); return 1; } /* fsubp */
+            if (reg == 6 && m.rm != 0) { g_st[m.rm] = (fpu_t)(g_st[m.rm] / g_st[0]); (void)fpu_pop(); return 1; } /* fdivp */
+            cpu_stop(c, "x87 de form"); return 0;
+        case 0xdf:
+            if (m.mem) {
+                switch (reg) {
+                    case 0: fpu_push(fpu_from_i32((int32_t)(int16_t)rd(c, m.seg, m.off, 2))); return 1;  /* fild m16int */
+                    case 3: {                                        /* fistp m16int */
+                        fpu_t v = fpu_pop();
+                        wr(c, m.seg, m.off, 2, (uint32_t)fpu_to_i32(fpu_round(v)));
+                        return 1;
+                    }
+                    case 5: {                                        /* fild m64int */
+                        uint64_t bits = rd(c, m.seg, m.off, 4) | ((uint64_t)rd(c, m.seg, m.off + 4, 4) << 32);
+                        fpu_push(fpu_from_i64((int64_t)bits));
+                        return 1;
+                    }
+                    case 7: {                                        /* fistp m64int */
+                        fpu_t v = fpu_pop();
+                        uint64_t bits = (uint64_t)fpu_to_i64(fpu_round(v));
+                        wr(c, m.seg, m.off, 4, (uint32_t)bits);
+                        wr(c, m.seg, m.off + 4, 4, (uint32_t)(bits >> 32));
+                        return 1;
+                    }
+                    case 6: MEMW16(sbase(c, m.seg) + m.off, R16(0x10a2)); return 1;  /* fnstsw m16 */
+                    default: break;
+                }
+            } else if (reg == 4 && m.rm == 0) {                            /* fnstsw ax */
+                R16(0x000) = R16(0x10a2);
+                return 1;
+            }
+            cpu_stop(c, "x87 df form"); return 0;
+        default:
+            break;
+    }
+    cpu_stop(c, "x87 opcode");
+    return 0;
+}
+
+/* A far call into a loaded module: a driver body the program read out of HMIDRV.386 has
+ * a descriptor with a base of its own, so it is not translated code - it runs in this
+ * interpreter from its own selector, exactly as the emitted CALLF path runs it through
+ * call_far().  The caller's frame is already on the guest stack and the module's RETF
+ * pops it; this returns with `c` at the instruction after the CALLF.
+ *
+ * No DS-relative pointer conversion here: call_far() adds the module's base to the
+ * record pointer the module returns because the *translation* addresses memory
+ * absolutely (seg_base() is only consulted for FS/GS there).  This interpreter resolves
+ * DS through the descriptor itself, so the same pointer is already a segment offset -
+ * adding the base here too would double it (measured: the record copy at 0x64e42 read
+ * 0x10000E0 instead of 0x8000E0). */
+static void module_call(cpu *c, uint32_t off, uint16_t sel, uint32_t resume, uint32_t base)
+{
+    uint32_t ret_eip = c->eip;
+    uint16_t ret_cs = c->s[S_CS];
+    (void)resume;
+    (void)base;
+    cpu_store(c);
+    if (!i386_call_far(off, sel)) {
+        fprintf(stderr, "guest: the loaded module stopped without returning\n");
+        exit(10);
+    }
+    cpu_reload(c);
+    c->eip = ret_eip;
+    c->s[S_CS] = ret_cs;
 }
 
 /* ---- one instruction ---------------------------------------------------------- */
 static int step(cpu *c)
 {
     uint32_t start_eip = c->eip;
+    uint32_t start_lin = sbase(c, S_CS) + start_eip;
     int os_pref = 0, as_pref = 0;
     uint8_t op;
 
@@ -531,6 +972,7 @@ static int step(cpu *c)
     c->as = 4;
     c->rep = 0;
     c->seg = -1;
+    c->tr = TR_NONE;
 
     for (;;) {
         op = fetch8(c);
@@ -558,8 +1000,8 @@ static int step(cpu *c)
     }
     g_ring_n++;
     guest_pc(sbase(c, S_CS) + start_eip);
-    int traced = g_trace > 0;
-    if (g_trace_at && start_eip >= g_trace_lo && start_eip <= g_trace_hi) traced = 1;
+    int traced = g_trace_at ? (start_eip >= g_trace_lo && start_eip <= g_trace_hi)
+                            : (g_trace > 0);
     if (traced) {
         unsigned k = (g_ring_n - 1) % CPU_RING;
         if (g_trace > 0) g_trace--;
@@ -575,6 +1017,86 @@ static int step(cpu *c)
     }
 
     switch (op) {
+        /* ---- x87 ----------------------------------------------------------------- */
+        case 0xd8: case 0xd9: case 0xda: case 0xdb:
+        case 0xdc: case 0xdd: case 0xde: case 0xdf:
+            return x87(c, op, start_lin);
+        /* ---- bound / arpl / bcd / salc -------------------------------------------- */
+        case 0x62: {            /* bound r32, r/m32 pair (the pair is (lower, upper)) */
+            int size = c->os;
+            modrm m = dec_modrm(c);
+            uint32_t v = get_reg(c, m.reg, size);
+            uint32_t lo = rd(c, m.seg, m.off, size);
+            uint32_t hi = rd(c, m.seg, m.off + (uint32_t)size, size);
+            int bad = (size == 2)
+                ? ((int32_t)(int16_t)v < (int32_t)(int16_t)lo
+                   || (int32_t)(int16_t)v > (int32_t)(int16_t)hi)
+                : ((int32_t)v < (int32_t)lo || (int32_t)v > (int32_t)hi);
+            if (bad) do_int(c, 5);              /* #BR: INT 5, as the CPU raises it */
+            return 1;
+        }
+        case 0x63: {            /* arpl r/m16, r16 */
+            modrm m = dec_modrm(c);
+            uint32_t dst = rm_get(c, m, 2);
+            uint32_t src = get_reg(c, m.reg, 2);
+            if ((dst & 3u) < (src & 3u)) {
+                rm_set(c, m, 2, (dst & ~3u) | (src & 3u));
+                c->f |= F_ZF;
+            } else {
+                c->f &= ~F_ZF;
+            }
+            return 1;
+        }
+        case 0x27: {            /* daa */
+            uint32_t al = c->r[EAX] & 0xffu, old = al;
+            uint32_t oldcf = (c->f & F_CF) ? 1u : 0u;
+            uint32_t t, c2;
+            c->f &= ~F_CF;
+            t = ((al & 0x0fu) > 9u || (c->f & F_AF)) ? 1u : 0u;
+            al = (al + 6u * t) & 0xffu;
+            if (t) c->f |= F_AF; else c->f &= ~F_AF;
+            c2 = (old > 0x99u || oldcf) ? 1u : 0u;
+            al = (al + 0x60u * c2) & 0xffu;
+            if (c2) c->f |= F_CF;
+            set_reg(c, EAX, 1, al);
+            set_szp(c, al, 1);
+            return 1;
+        }
+        case 0x2f: {            /* das */
+            uint32_t al = c->r[EAX] & 0xffu, old = al;
+            uint32_t oldcf = (c->f & F_CF) ? 1u : 0u;
+            uint32_t t, c2;
+            c->f &= ~F_CF;
+            t = ((al & 0x0fu) > 9u || (c->f & F_AF)) ? 1u : 0u;
+            if (oldcf || al < 6u) c->f |= F_CF;
+            al = (al - 6u * t) & 0xffu;
+            if (t) c->f |= F_AF; else c->f &= ~F_AF;
+            c2 = (old > 0x99u || oldcf) ? 1u : 0u;
+            al = (al - 0x60u * c2) & 0xffu;
+            if (c2) c->f |= F_CF; else c->f &= ~F_CF;
+            set_reg(c, EAX, 1, al);
+            set_szp(c, al, 1);
+            return 1;
+        }
+        case 0x37: {            /* aaa */
+            uint32_t al = c->r[EAX] & 0xffu;
+            uint32_t t = ((al & 0x0fu) > 9u || (c->f & F_AF)) ? 1u : 0u;
+            set_reg(c, EAX, 1, ((al & 0x0fu) + 6u * t) & 0x0fu);
+            set_r8(c, 4, (((c->r[EAX] >> 8) & 0xffu) + t) & 0xffu);
+            c->f = (c->f & ~(F_CF | F_AF)) | (t ? (F_CF | F_AF) : 0);
+            return 1;
+        }
+        case 0x3f: {            /* aas */
+            uint32_t al = c->r[EAX] & 0xffu;
+            uint32_t t = ((al & 0x0fu) > 9u || (c->f & F_AF)) ? 1u : 0u;
+            set_reg(c, EAX, 1, ((al & 0x0fu) - 6u * t) & 0x0fu);
+            set_r8(c, 4, (((c->r[EAX] >> 8) & 0xffu) - t) & 0xffu);
+            c->f = (c->f & ~(F_CF | F_AF)) | (t ? (F_CF | F_AF) : 0);
+            return 1;
+        }
+        case 0xd6:              /* salc: AL = CF ? 0xff : 0 */
+            set_reg(c, EAX, 1, (c->f & F_CF) ? 0xffu : 0x00u);
+            return 1;
         /* ---- ALU, both directions ------------------------------------------- */
         case 0x00: case 0x01: case 0x02: case 0x03:
         case 0x08: case 0x09: case 0x0a: case 0x0b:
@@ -615,9 +1137,6 @@ static int step(cpu *c)
         case 0x07: c->s[S_ES] = (uint16_t)pop(c, c->os); return 1;
         case 0x17: c->s[S_SS] = (uint16_t)pop(c, c->os); return 1;
         case 0x1f: c->s[S_DS] = (uint16_t)pop(c, c->os); return 1;
-        case 0x27: case 0x2f: case 0x37: case 0x3f:
-            cpu_stop(c, "BCD adjust instruction");
-            return 0;
         /* ---- inc/dec register ----------------------------------------------- */
         case 0x40: case 0x41: case 0x42: case 0x43:
         case 0x44: case 0x45: case 0x46: case 0x47:
@@ -683,6 +1202,7 @@ static int step(cpu *c)
             if (cond(c, op & 0xf)) {
                 c->eip = (uint32_t)((int32_t)c->eip + rel);
                 if (c->os == 2) c->eip &= 0xffffu;
+                c->tr = TR_JUMP;
             }
             return 1;
         }
@@ -719,10 +1239,19 @@ static int step(cpu *c)
             return 1;
         }
         case 0x8c: {            /* mov r/m16, Sreg */
+            /* With a 32-bit operand size a *register* destination gets the selector
+             * zero-extended into all 32 bits: on a machine the upper half is written as
+             * zero and the emitted code says exactly that (`MOV EBX,DS` at 0x5F887 is
+             * `R32(0xc) = 0`).  Writing only the low half left the old bits 16..23 behind -
+             * measured: EBX came out as 0x00070000 instead of 0 and was pushed on the
+             * stack, the single differing byte at poll 1715 (ram 0007a562 00 != 07).
+             * A *memory* destination stays 16 bits whatever the operand size: the store at
+             * 0x20ABF is `MOV [0x209D6],ES` and 0x209D8 is a word of program data it must
+             * not touch (measured: a 4-byte store zeroed it, ram 000209d8 01 != 00). */
             modrm m = dec_modrm(c);
             uint32_t sel = c->s[m.reg & 7];
             if (m.mem) wr(c, m.seg, m.off, 2, sel);
-            else set_reg(c, m.rm, 2, sel);
+            else set_reg(c, m.rm, c->os == 2 ? 2 : 4, sel);
             return 1;
         }
         case 0x8e: {            /* mov Sreg, r/m16 */
@@ -760,8 +1289,20 @@ static int step(cpu *c)
             if (c->os == 2) set_reg(c, EDX, 2, (c->r[EAX] & 0x8000u) ? 0xffffu : 0);
             else c->r[EDX] = ((int32_t)c->r[EAX] < 0) ? 0xffffffffu : 0;
             return 1;
-        case 0x9c: push(c, c->os, c->f | 0x2u); return 1;
-        case 0x9d: c->f = (pop(c, c->os) & F_USER) | 0x2u; return 1;
+        case 0x9c: {            /* pushf/pushfd: the dword the translation composes */
+            uint32_t v = compose_flags(c);
+            R32(0x280) = v;
+            push(c, c->os, (c->os == 2) ? (v & 0xffffu) : v);
+            return 1;
+        }
+        case 0x9d: {            /* popf/popfd */
+            uint32_t v = pop(c, c->os);
+            if (c->os == 2) v = (v & 0xffffu) | (R32(0x280) & 0xffff0000u);
+            R32(0x280) = v;
+            c->f = (v & F_ALL) | 0x2u;
+            g_iflag = (v & F_IF) ? 1 : 0;
+            return 1;
+        }
         case 0x9e: {
             uint32_t ah = get_r8(c, 4);
             c->f &= ~(F_CF | F_PF | F_AF | F_ZF | F_SF);
@@ -821,8 +1362,11 @@ static int step(cpu *c)
         /* ---- ret / far loads / mov imm / enter / leave ---------------------- */
         case 0xc2: case 0xc3: {
             uint32_t extra = (op == 0xc2) ? fetch_n(c, 2) : 0;
-            c->eip = (c->os == 2) ? (pop(c, 2) & 0xffffu) : pop(c, 4);
+            uint32_t nip = (c->os == 2) ? (pop(c, 2) & 0xffffu) : pop(c, 4);
+            R32(0x284) = nip;               /* the translation's RET leaves it there */
+            c->eip = nip;
             c->r[ESP] += extra;
+            c->tr = TR_RET;
             return 1;
         }
         case 0xc4: case 0xc5: {
@@ -864,22 +1408,30 @@ static int step(cpu *c)
             uint32_t nip = (c->os == 2) ? pop(c, 2) : pop(c, 4);
             uint16_t ncs = (uint16_t)pop(c, c->os);
             c->r[ESP] += extra;
+            if (c->os == 2) nip &= 0xffffu;
+            R32(0x284) = nip;
             c->s[S_CS] = ncs;
-            c->eip = (c->os == 2) ? (nip & 0xffffu) : nip;
-            if (ncs == c->caller_cs || --c->depth <= 0) return 0;
+            c->eip = nip;
+            c->tr = TR_RET;
+            if (!c->program && (ncs == c->caller_cs || --c->depth <= 0)) return 0;
             return 1;
         }
         case 0xcc: do_int(c, 3); return 1;
         case 0xcd: do_int(c, (uint8_t)fetch8(c)); return 1;
         case 0xce: if (c->f & F_OF) do_int(c, 4); return 1;
-        case 0xcf: {            /* iret */
+        case 0xcf: {            /* iret/iretd */
             uint32_t nip = (c->os == 2) ? pop(c, 2) : pop(c, 4);
             uint16_t ncs = (uint16_t)pop(c, c->os);
             uint32_t nf = (c->os == 2) ? pop(c, 2) : pop(c, 4);
+            if (c->os == 2) nip &= 0xffffu;
+            R32(0x284) = nip;               /* the translation pops into these */
+            R32(0x280) = nf;
             c->eip = nip;
-            c->f = (nf & F_USER) | 0x2u;
+            c->f = (nf & F_ALL) | 0x2u;
+            g_iflag = (nf & F_IF) ? 1 : 0;
             c->s[S_CS] = ncs;
-            if (ncs == c->caller_cs || --c->depth <= 0) return 0;
+            c->tr = TR_RET;
+            if (!c->program && (ncs == c->caller_cs || --c->depth <= 0)) return 0;
             return 1;
         }
         case 0xd7:              /* xlat */
@@ -905,6 +1457,11 @@ static int step(cpu *c)
                 }
             }
             if (c->rep) c->r[ECX] = 0;
+            if (c->program && c->rep && cnt) {
+                cpu_store(c);
+                host_rep_charge(cnt, (unsigned)size);
+                cpu_reload(c);
+            }
             return 1;
         }
         /* ---- loop / jcxz ---------------------------------------------------- */
@@ -922,7 +1479,10 @@ static int step(cpu *c)
                 if (op == 0xe0 && (c->f & F_ZF)) take = 0;
                 if (op == 0xe1 && !(c->f & F_ZF)) take = 0;
             }
-            if (take) c->eip = (uint32_t)((int32_t)c->eip + rel);
+            if (take) {
+                c->eip = (uint32_t)((int32_t)c->eip + rel);
+                c->tr = TR_JUMP;
+            }
             return 1;
         }
         /* ---- in / out -------------------------------------------------------- */
@@ -959,6 +1519,7 @@ static int step(cpu *c)
             push(c, c->os, c->eip);
             c->eip = (uint32_t)((int32_t)c->eip + rel);
             if (c->os == 2) c->eip &= 0xffffu;
+            c->tr = TR_CALL;
             return 1;
         }
         case 0xe9: {
@@ -969,12 +1530,14 @@ static int step(cpu *c)
                                  (unsigned)(c->eip + (uint32_t)rel));
             c->eip = (uint32_t)((int32_t)c->eip + rel);
             if (c->os == 2) c->eip &= 0xffffu;
+            c->tr = TR_JUMP;
             return 1;
         }
         case 0xeb: {
             int8_t rel = (int8_t)fetch8(c);
             c->eip = (uint32_t)((int32_t)c->eip + rel);
             if (c->os == 2) c->eip &= 0xffffu;
+            c->tr = TR_JUMP;
             return 1;
         }
         case 0x9a: {
@@ -982,24 +1545,34 @@ static int step(cpu *c)
             uint16_t sel = (uint16_t)fetch_n(c, 2);
             push(c, c->os, c->s[S_CS]);
             push(c, c->os, c->eip);
+            if (c->program && dos32_seg_base(sel) != 0) {
+                module_call(c, off, sel, c->eip, dos32_seg_base(sel));
+                return 1;
+            }
             c->s[S_CS] = sel;
             c->eip = (c->os == 2) ? (off & 0xffffu) : off;
             c->depth++;
+            c->tr = TR_CALL;
             return 1;
         }
         case 0xea: {
             uint32_t off = fetch_n(c, c->os);
             uint16_t sel = (uint16_t)fetch_n(c, 2);
+            if (getenv("SLIP_TRACE_FAR"))
+                fprintf(stderr, "far: jmp %04x:%08x -> linear %08x (esp=%08x)\n",
+                        sel, (unsigned)off, (unsigned)(dos32_seg_base(sel) + off),
+                        (unsigned)c->r[ESP]);
             c->s[S_CS] = sel;
             c->eip = (c->os == 2) ? (off & 0xffffu) : off;
+            c->tr = TR_JUMP;
             return 1;
         }
         /* ---- flags ----------------------------------------------------------- */
         case 0xf5: c->f ^= F_CF; return 1;
         case 0xf8: c->f &= ~F_CF; return 1;
         case 0xf9: c->f |= F_CF; return 1;
-        case 0xfa: c->f &= ~F_IF; return 1;
-        case 0xfb: c->f |= F_IF; return 1;
+        case 0xfa: c->f &= ~F_IF; g_iflag = 0; return 1;
+        case 0xfb: c->f |= F_IF; g_iflag = 1; return 1;
         case 0xfc: c->f &= ~F_DF; return 1;
         case 0xfd: c->f |= F_DF; return 1;
         case 0xf4: cpu_stop(c, "HLT"); return 0;
@@ -1066,10 +1639,16 @@ static int step(cpu *c)
                         uint32_t n = c->r[EAX] & 0xffffu, d = v & 0xffu;
                         c->r[EAX] = (c->r[EAX] & 0xffff0000u) | ((n % d) << 8) | (n / d);
                     } else if (size == 2) {
+                        /* AX gets the quotient and DX the remainder - the 32-bit form below
+                         * always did, the 16-bit form had them swapped, and a fixed-point
+                         * slope routine caught it: `IDIV CX` at 0x336E9 left the remainder
+                         * (11006) where the quotient (11585, the correct value of
+                         * 16384*cos 45) belongs, so every direction table the game builds
+                         * was ~5 % off in the oracle only. */
                         uint32_t n = ((c->r[EDX] & 0xffffu) << 16) | (c->r[EAX] & 0xffffu);
                         uint32_t d = v & 0xffffu;
-                        set_reg(c, EAX, 2, n % d);
-                        set_reg(c, EDX, 2, n / d);
+                        set_reg(c, EAX, 2, n / d);
+                        set_reg(c, EDX, 2, n % d);
                     } else {
                         uint64_t n = ((uint64_t)c->r[EDX] << 32) | c->r[EAX];
                         c->r[EAX] = (uint32_t)(n / v);
@@ -1087,8 +1666,8 @@ static int step(cpu *c)
                     } else if (size == 2) {
                         int32_t n = (int32_t)(((c->r[EDX] & 0xffffu) << 16) | (c->r[EAX] & 0xffffu));
                         int32_t d = (int16_t)(v & 0xffffu);
-                        set_reg(c, EAX, 2, (uint32_t)(n % d));
-                        set_reg(c, EDX, 2, (uint32_t)(n / d));
+                        set_reg(c, EAX, 2, (uint32_t)(n / d));
+                        set_reg(c, EDX, 2, (uint32_t)(n % d));
                     } else {
                         int64_t n = (int64_t)(((uint64_t)c->r[EDX] << 32) | c->r[EAX]);
                         int64_t d = (int32_t)v;
@@ -1124,6 +1703,7 @@ static int step(cpu *c)
                     uint32_t t = rm_get(c, m, c->os);
                     push(c, c->os, c->eip);
                     c->eip = (c->os == 2) ? (t & 0xffffu) : t;
+                    c->tr = TR_CALL;
                     return 1;
                 }
                 case 3: {
@@ -1131,14 +1711,20 @@ static int step(cpu *c)
                     uint16_t sel = (uint16_t)rd(c, m.seg, m.off + (uint32_t)c->os, 2);
                     push(c, c->os, c->s[S_CS]);
                     push(c, c->os, c->eip);
+                    if (c->program && dos32_seg_base(sel) != 0) {
+                        module_call(c, off, sel, c->eip, dos32_seg_base(sel));
+                        return 1;
+                    }
                     c->s[S_CS] = sel;
                     c->eip = (c->os == 2) ? (off & 0xffffu) : off;
                     c->depth++;
+                    c->tr = TR_CALL;
                     return 1;
                 }
                 case 4: {
                     uint32_t t = rm_get(c, m, c->os);
                     c->eip = (c->os == 2) ? (t & 0xffffu) : t;
+                    c->tr = TR_JUMP;
                     return 1;
                 }
                 case 5: {
@@ -1146,6 +1732,7 @@ static int step(cpu *c)
                     uint16_t sel = (uint16_t)rd(c, m.seg, m.off + (uint32_t)c->os, 2);
                     c->s[S_CS] = sel;
                     c->eip = (c->os == 2) ? (off & 0xffffu) : off;
+                    c->tr = TR_JUMP;
                     return 1;
                 }
                 default:
@@ -1162,6 +1749,7 @@ static int step(cpu *c)
                 if (cond(c, op2 & 0xf)) {
                     c->eip = (uint32_t)((int32_t)c->eip + rel);
                     if (c->os == 2) c->eip &= 0xffffu;
+                    c->tr = TR_JUMP;
                 }
                 return 1;
             }
@@ -1171,6 +1759,95 @@ static int step(cpu *c)
                 return 1;
             }
             switch (op2) {
+                case 0x00: {    /* sldt/str/lldt/ltr */
+                    modrm m = dec_modrm(c);
+                    switch (m.reg) {
+                        case 0: rm_set(c, m, 2, 0); return 1;        /* sldt: no LDT */
+                        case 1: rm_set(c, m, 2, 0); return 1;        /* str: no task */
+                        case 2: return 1;                            /* lldt: no-op */
+                        default: return 1;                           /* ltr: no-op */
+                    }
+                }
+                case 0x02: case 0x03: {     /* lar / lsl */
+                    /* The descriptor "table" of the flat model is the model itself: Ghidra
+                     * lifts LAR as `rm & 0xffff00` with ZF=1 and LSL through SegmentLimit
+                     * (0xffffffff), and the translation reproduces that.  Nothing in this
+                     * program depends on either value (nine sites in the Watcom runtime, a
+                     * selector-validity probe), so the interpreter mirrors the translation
+                     * instead of inventing a descriptor read the model does not have. */
+                    modrm m = dec_modrm(c);
+                    uint32_t v = rm_get(c, m, 2);
+                    if (op2 == 0x02) set_reg(c, m.reg, c->os, v & 0xffff00u);
+                    else set_reg(c, m.reg, c->os, 0xffffffffu);
+                    c->f |= F_ZF;
+                    return 1;
+                }
+                case 0x1f: {    /* multi-byte nop */
+                    (void)dec_modrm(c);
+                    return 1;
+                }
+                case 0xa3: case 0xab: case 0xb3: case 0xbb: {   /* bt/bts/btr/btc r/m, r */
+                    int size = c->os;
+                    modrm m = dec_modrm(c);
+                    uint32_t bit = get_reg(c, m.reg, size);
+                    uint32_t v = rm_get(c, m, size);
+                    int idx = (int)(bit & (uint32_t)(size * 8 - 1));
+                    c->f &= ~F_CF;
+                    if ((v >> idx) & 1u) c->f |= F_CF;
+                    if (op2 == 0xab) rm_set(c, m, size, v | (1u << idx));        /* bts */
+                    else if (op2 == 0xb3) rm_set(c, m, size, v & ~(1u << idx));  /* btr */
+                    else if (op2 == 0xbb) rm_set(c, m, size, v ^ (1u << idx));   /* btc */
+                    return 1;
+                }
+                case 0xa4: case 0xa5: {     /* shld r/m, r, imm8/cl */
+                    int size = c->os;
+                    modrm m = dec_modrm(c);
+                    uint32_t count = (op2 == 0xa4) ? fetch8(c) : (c->r[ECX] & 0xffu);
+                    uint32_t v = rm_get(c, m, size);
+                    rm_set(c, m, size, double_shift(c, 1, v, get_reg(c, m.reg, size), count, size));
+                    return 1;
+                }
+                case 0xac: case 0xad: {     /* shrd r/m, r, imm8/cl */
+                    int size = c->os;
+                    modrm m = dec_modrm(c);
+                    uint32_t count = (op2 == 0xac) ? fetch8(c) : (c->r[ECX] & 0xffu);
+                    uint32_t v = rm_get(c, m, size);
+                    rm_set(c, m, size, double_shift(c, 0, v, get_reg(c, m.reg, size), count, size));
+                    return 1;
+                }
+                case 0xba: {    /* bt/bts/btr/btc r/m, imm8 */
+                    int size = c->os;
+                    modrm m = dec_modrm(c);
+                    uint32_t raw = fetch8(c);
+                    int idx = (int)(raw & (uint32_t)(size * 8 - 1));
+                    uint32_t v = rm_get(c, m, size);
+                    c->f &= ~F_CF;
+                    if ((v >> idx) & 1u) c->f |= F_CF;
+                    if (m.reg == 5) rm_set(c, m, size, v | (1u << idx));        /* bts */
+                    else if (m.reg == 6) rm_set(c, m, size, v & ~(1u << idx));  /* btr */
+                    else if (m.reg == 7) rm_set(c, m, size, v ^ (1u << idx));   /* btc */
+                    return 1;
+                }
+                case 0xbc: case 0xbd: {     /* bsf / bsr */
+                    int size = c->os;
+                    modrm m = dec_modrm(c);
+                    uint32_t v = rm_get(c, m, size);
+                    uint32_t r = 0;
+                    if (!v) {
+                        c->f |= F_ZF;
+                    } else {
+                        int bits = size * 8;
+                        if (op2 == 0xbc) {
+                            while (r < (uint32_t)bits && !((v >> r) & 1u)) r++;
+                        } else {
+                            r = (uint32_t)bits - 1;
+                            while (!((v >> r) & 1u)) r--;
+                        }
+                        c->f &= ~F_ZF;
+                    }
+                    if (v) set_reg(c, m.reg, size, r);
+                    return 1;
+                }
                 case 0xaf: {    /* imul r, r/m */
                     modrm m = dec_modrm(c);
                     int32_t a = (int32_t)rm_get(c, m, c->os);
@@ -1183,13 +1860,12 @@ static int step(cpu *c)
                     c->f = (c->f & ~(F_CF | F_OF)) | (((int64_t)trunc != p) ? (F_CF | F_OF) : 0);
                     return 1;
                 }
-                case 0xb2: case 0xb3: case 0xb4: case 0xb5: {   /* lss/lds/lfs/lgs */
+                case 0xb2: case 0xb4: case 0xb5: {   /* lss/lds/lfs/lgs (0fb3 is btr) */
                     modrm m = dec_modrm(c);
                     uint32_t off = rd(c, m.seg, m.off, c->os);
                     uint16_t sel = (uint16_t)rd(c, m.seg, m.off + (uint32_t)c->os, 2);
                     set_reg(c, m.reg, c->os, off);
-                    c->s[(op2 == 0xb2) ? S_SS : (op2 == 0xb3) ? S_DS
-                         : (op2 == 0xb4) ? S_FS : S_GS] = sel;
+                    c->s[(op2 == 0xb2) ? S_SS : (op2 == 0xb4) ? S_FS : S_GS] = sel;
                     return 1;
                 }
                 case 0xb6: case 0xb7: {     /* movzx */
@@ -1214,17 +1890,15 @@ static int step(cpu *c)
                     else c->s[S_GS] = (uint16_t)pop(c, c->os);
                     return 1;
                 default: {
-                    char buf[48];
-                    snprintf(buf, sizeof buf, "opcode 0f %02x", op2);
-                    cpu_stop(c, buf);
+                    fprintf(stderr, "unsupported opcode 0x0f 0x%02x at 0x%08x\n", op2, start_lin);
+                    cpu_stop(c, "unsupported opcode");
                     return 0;
                 }
             }
         }
         default: {
-            char buf[48];
-            snprintf(buf, sizeof buf, "opcode %02x", op);
-            cpu_stop(c, buf);
+            fprintf(stderr, "unsupported opcode 0x%02x at 0x%08x\n", op, start_lin);
+            cpu_stop(c, "unsupported opcode");
             return 0;
         }
     }
@@ -1313,3 +1987,189 @@ int i386_call_far16(uint32_t offset, uint16_t selector)
 {
     return run_cpu(offset, selector, 2);
 }
+
+/* ---- the whole-program run -------------------------------------------------------
+ * The translation is a set of C bodies: entering one logs ENTRY(body start), a call is
+ * call_near(), a transfer out of the body is a tail transfer (g_tail) and a RET returns
+ * from the C function.  This runs the same program from the same bytes, so it has to
+ * reproduce those four facts - which body is executing, when a transfer enters another
+ * one, and when the top-level body returns - because that is what the entry trace and
+ * the per-function harness compare.
+ *
+ * Guest time passes at the emitter's poll sites (a host_poll() at a loop-head label),
+ * no more and no less: a poll anywhere else moves the tick stream and every hash would
+ * then differ for a model reason instead of a translation bug.
+ */
+#define BODY_STACK 256
+
+typedef struct {
+    int      replay;                 /* stop at the first return at depth 0 */
+    int      depth;
+    uint32_t start[BODY_STACK], end[BODY_STACK];
+} runctx;
+
+static cpu *g_active_cpu;           /* the run in progress, for oracle_flush_state() */
+static uint8_t *g_body_seen;        /* --state-dir: a fixture per body, at its first entry */
+
+void oracle_flush_state(void)
+{
+    if (g_active_cpu) cpu_store(g_active_cpu);
+}
+
+/* Enter the body that contains `target`: log the entry the way ENTRY() does (the body's
+ * start, with g_entry naming a mid-body target) and record a fixture for it if asked. */
+static void body_enter(cpu *c, runctx *r, uint32_t target, int is_call)
+{
+    const oracle_body *b = oracle_body_for(target);
+    if (is_call) {
+        if (r->depth + 1 >= BODY_STACK) {
+            fprintf(stderr, "oracle: body nesting deeper than %d at %08x\n", BODY_STACK, target);
+            exit(9);
+        }
+        r->depth++;
+    }
+    if (!b) {
+        /* the translation reports exactly this (bad_call) and stops: an address no
+         * emitted body covers is a divergence, not something to run on */
+        unsigned k;
+        fprintf(stderr, "oracle: entry %08x is not a body (call=%d tr=%d cs=%04x eip=%08x"
+                " target-cs=%04x)\n", target, is_call, (int)c->tr,
+                (unsigned)c->s[S_CS], (unsigned)c->eip, (unsigned)c->s[S_CS]);
+        for (k = 0; k < 6 && k < g_ring_n; k++) {
+            unsigned j = (g_ring_n - 1 - k) % CPU_RING;
+            fprintf(stderr, "oracle:   %04x:%08x  %02x %02x %02x %02x\n", g_ring[j].cs,
+                    (unsigned)g_ring[j].eip, g_ring[j].b[0], g_ring[j].b[1],
+                    g_ring[j].b[2], g_ring[j].b[3]);
+        }
+        bad_call(target);
+        return;
+    }
+    r->start[r->depth] = b->start;
+    r->end[r->depth] = b->end;
+    cpu_store(c);                   /* the entry trace and any fixture see the CPU */
+    g_entry = (target != b->start) ? target : 0;
+    guest_entry(b->start);
+    g_entry = 0;
+    if (!g_body_seen) {
+        g_body_seen = (uint8_t *)calloc(g_oracle_body_count ? g_oracle_body_count : 1, 1);
+    }
+    {
+        ptrdiff_t i = b - g_oracle_bodies;
+        if (g_body_seen && i >= 0 && (size_t)i < g_oracle_body_count && !g_body_seen[i]) {
+            g_body_seen[i] = 1;
+            oracle_record_entry(b->start);
+        }
+    }
+}
+
+/* The loop.  Returns when the top-level body returns (1) or the interpreter stopped (0). */
+static int run_loop(cpu *c, runctx *r)
+{
+    for (;;) {
+        uint32_t lin = sbase(c, S_CS) + c->eip;
+
+        /* The one address the machine owns: the BIOS tick vector 08h chains into.  The
+         * stand-in advances the tick, delivers INT 1Ch, sends the EOI and performs the
+         * IRET the BIOS would - i.e. it writes the *machine* registers, so the interpreter
+         * has to take them back before it returns: measured, an IRET emulated that way was
+         * undone by the cpu_store() at the end of the run and every chained tick handed the
+         * interrupted code a stack pointer twelve bytes short. */
+        if (lin == MACHINE_BIOS_TICK) {
+            cpu_store(c);                   /* the stand-in reads the machine's registers */
+            guest_machine_handler(lin);
+            cpu_reload(c);
+            return 1;
+        }
+        if (oracle_is_poll_site(lin)) {
+            guest_pc(lin);              /* what a delivered interrupt pushes as its EIP */
+            cpu_store(c);               /* the models read and write g_regs */
+            host_poll();
+            cpu_reload(c);
+        }
+        if (!step(c)) return 0;
+
+        switch (c->tr) {
+            case TR_CALL:
+                body_enter(c, r, sbase(c, S_CS) + c->eip, 1);
+                break;
+            case TR_JUMP: {
+                uint32_t t = sbase(c, S_CS) + c->eip;
+                if (r->start[r->depth] <= t && t <= r->end[r->depth]) break;  /* a goto */
+                if (t == MACHINE_BIOS_TICK) break;                            /* handled above */
+                body_enter(c, r, t, 0);
+                break;
+            }
+            case TR_RET:
+                if (r->depth <= 0) return 1;
+                r->depth--;
+                break;
+            default:
+                break;
+        }
+        if ((long)g_steps >= g_budget) {
+            cpu_stop(c, "step budget exhausted");
+            return 0;
+        }
+    }
+}
+
+static void run_begin(cpu *c, uint32_t target, uint16_t selector, runctx *r)
+{
+    memset(r, 0, sizeof *r);
+    r->replay = 1;
+    budget_init();
+    g_steps = 0;
+    cpu_load(c, target, selector);
+    c->program = 1;
+    c->def_os = c->def_as = 4;
+    g_active_cpu = c;
+    body_enter(c, r, target, 0);
+}
+
+/* The whole program, booted the way the translation boots it (flat CS, ESP from the LE
+ * header, the entry thunk at 0x63978).  Never returns: the program ends through
+ * INT 21h 4Ch like any DOS process. */
+int i386_run_program(uint32_t entry)
+{
+    cpu c;
+    runctx r;
+
+    trace_env();
+    run_begin(&c, entry, R16(0x102), &r);
+    r.replay = 0;
+    fprintf(stderr, "oracle: entry %08x esp=%08x cs=%04x (the interpreted program)\n",
+            entry, c.r[ESP], (unsigned)c.s[S_CS]);
+    run_loop(&c, &r);
+    cpu_store(&c);
+    g_active_cpu = 0;
+    fprintf(stderr, "oracle: the entry body returned at %08x:%08x\n",
+            (unsigned)c.s[S_CS], (unsigned)c.eip);
+    return 1;
+}
+
+/* One function (or one interrupt handler) from the current machine state: run until the
+ * body it was entered at returns - the translation's call_near() returning.  Returns 1
+ * when it returned, 0 when the interpreter stopped first.
+ *
+ * The generated enter() asks guest_machine_handler() before it looks for a body, so an
+ * interrupt the machine owns (vector 08h's chained BIOS tick, 0xFFEA5) is answered by the
+ * stand-in instead of being run: measured, the oracle used to stop here with "call to
+ * 0x000ffea5, which is not inside any translated function" as soon as the first timer
+ * tick was delivered. */
+int i386_enter(uint32_t entry)
+{
+    cpu c;
+    runctx r;
+    int ok;
+
+    if (guest_machine_handler(entry)) return 1;
+    run_begin(&c, entry, R16(0x102), &r);
+    ok = run_loop(&c, &r);
+    cpu_store(&c);
+    g_active_cpu = 0;
+    if (getenv("SLIP_TRACE_ENTER"))
+        fprintf(stderr, "enter: %08x ended at %04x:%08x esp=%08x (ok=%d depth=%d)\n",
+                entry, (unsigned)c.s[S_CS], (unsigned)c.eip, (unsigned)c.r[ESP], ok, r.depth);
+    return ok;
+}
+

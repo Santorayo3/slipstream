@@ -30,6 +30,8 @@
 #include <string.h>
 #include <ctype.h>
 
+#include "state32.h"
+
 /* ---- guest memory layout ------------------------------------------------------ */
 /* The PSP sits at linear 0: Ghidra folds an ES: override to base 0 in the p-code (there
  * is exactly one `segment` userop in the whole program, on FS), so the fields _cstart
@@ -314,11 +316,17 @@ static char *guest_str(uint32_t addr, char *buf, size_t n)
 #define MAX_FILES 32
 static FILE *g_files[MAX_FILES];
 static int   g_files_used[MAX_FILES];
+static char  g_files_name[MAX_FILES][128];      /* the DOS name, so a state replay reopens it */
 
-static int alloc_handle(FILE *f)
+static int alloc_handle(FILE *f, const char *dos_name)
 {
     for (int i = 5; i < MAX_FILES; i++)          /* 0..4 are DOS's standard handles */
-        if (!g_files[i]) { g_files[i] = f; g_files_used[i] = 1; return i; }
+        if (!g_files[i]) {
+            g_files[i] = f;
+            g_files_used[i] = 1;
+            snprintf(g_files_name[i], sizeof g_files_name[i], "%s", dos_name ? dos_name : "");
+            return i;
+        }
     fclose(f);
     return -1;
 }
@@ -589,7 +597,7 @@ static int int21(void)
                         create ? "create" : "open  ", (unsigned)R32(0x008), name, path,
                         f ? "" : "  (not found)");
             if (!f) { R32(0x000) = 2; set_cf(1); return 1; }     /* file not found */
-            h = alloc_handle(f);
+            h = alloc_handle(f, name);
             if (h < 0) { R32(0x000) = 4; set_cf(1); return 1; }  /* too many open files */
             /* DOS/4GW returns a full EAX; the runtime copies it into ECX without masking,
              * so every 16-bit result is zero-extended */
@@ -1102,5 +1110,88 @@ int dos32_int(uint8_t vector)
         case 0x31: return int31();
         case 0x33: return int33();
         default:   return 0;
+    }
+}
+
+/* ---- state fixture ------------------------------------------------------------- */
+/* Everything the DOS/DPMI model keeps outside guest RAM: the selector table, the two
+ * vector tables, the memory blocks and the mouse driver.  File handles are stored by DOS
+ * name and position, so a replayed function that reads is handed the same bytes.
+ */
+struct dos32_state {
+    uint32_t psp_selector, exited, dos_next, dos_end, dpmi_next, file_count;
+    uint32_t ivt[256], rm_ivt[256];
+    struct { uint16_t sel; uint32_t base, limit, rights; int used; } desc[MAX_DESC];
+    struct { uint32_t base, size; } blocks[MAX_BLOCKS];
+    struct {
+        int x, y, buttons, shown, minx, maxx, miny, maxy, dx, dy;
+        uint16_t handler_off, handler_sel, handler_mask;
+    } mouse;
+    struct { char name[128]; uint32_t used; long pos; } files[MAX_FILES];
+};
+
+size_t dos32_state_size(void) { return sizeof(struct dos32_state); }
+
+void dos32_state_save(void *p)
+{
+    struct dos32_state *s = (struct dos32_state *)p;
+    memset(s, 0, sizeof *s);
+    s->psp_selector = g_psp_selector;
+    s->exited = (uint32_t)(g_exited ? 1 : 0);
+    s->dos_next = g_dos_next; s->dos_end = g_dos_end; s->dpmi_next = dpmi_next;
+    memcpy(s->ivt, g_ivt, sizeof s->ivt);
+    memcpy(s->rm_ivt, g_rm_ivt, sizeof s->rm_ivt);
+    memcpy(s->desc, g_desc, sizeof s->desc);
+    memcpy(s->blocks, g_blocks, sizeof s->blocks);
+    s->mouse.x = g_mouse.x; s->mouse.y = g_mouse.y;
+    s->mouse.buttons = g_mouse.buttons; s->mouse.shown = g_mouse.shown;
+    s->mouse.minx = g_mouse.minx; s->mouse.maxx = g_mouse.maxx;
+    s->mouse.miny = g_mouse.miny; s->mouse.maxy = g_mouse.maxy;
+    s->mouse.dx = g_mouse.dx; s->mouse.dy = g_mouse.dy;
+    s->mouse.handler_off = g_mouse.handler_off;
+    s->mouse.handler_sel = g_mouse.handler_sel;
+    s->mouse.handler_mask = g_mouse.handler_mask;
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (!g_files[i]) continue;
+        s->files[s->file_count].used = 1;
+        snprintf(s->files[s->file_count].name, sizeof s->files[s->file_count].name, "%s",
+                 g_files_name[i]);
+        s->files[s->file_count].pos = ftell(g_files[i]);
+        s->file_count++;
+    }
+}
+
+void dos32_state_load(const void *p)
+{
+    const struct dos32_state *s = (const struct dos32_state *)p;
+    char path[512];
+    g_psp_selector = s->psp_selector;
+    g_exited = (int)s->exited;
+    g_dos_next = s->dos_next; g_dos_end = s->dos_end; dpmi_next = s->dpmi_next;
+    memcpy(g_ivt, s->ivt, sizeof g_ivt);
+    memcpy(g_rm_ivt, s->rm_ivt, sizeof g_rm_ivt);
+    memcpy(g_desc, s->desc, sizeof g_desc);
+    memcpy(g_blocks, s->blocks, sizeof g_blocks);
+    g_mouse.x = s->mouse.x; g_mouse.y = s->mouse.y;
+    g_mouse.buttons = s->mouse.buttons; g_mouse.shown = s->mouse.shown;
+    g_mouse.minx = s->mouse.minx; g_mouse.maxx = s->mouse.maxx;
+    g_mouse.miny = s->mouse.miny; g_mouse.maxy = s->mouse.maxy;
+    g_mouse.dx = s->mouse.dx; g_mouse.dy = s->mouse.dy;
+    g_mouse.handler_off = s->mouse.handler_off;
+    g_mouse.handler_sel = s->mouse.handler_sel;
+    g_mouse.handler_mask = s->mouse.handler_mask;
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (g_files[i]) { fclose(g_files[i]); g_files[i] = NULL; g_files_name[i][0] = 0; }
+    }
+    for (uint32_t k = 0; k < s->file_count && k < MAX_FILES; k++) {
+        host_path(s->files[k].name, path, sizeof path);
+        g_files[k] = fopen(path, "rb");
+        if (!g_files[k]) {
+            fprintf(stderr, "state: cannot reopen \"%s\" (%s) for a replay\n",
+                    s->files[k].name, path);
+            continue;
+        }
+        fseek(g_files[k], s->files[k].pos, SEEK_SET);
+        snprintf(g_files_name[k], sizeof g_files_name[k], "%s", s->files[k].name);
     }
 }

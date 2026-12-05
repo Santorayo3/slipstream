@@ -30,4 +30,17 @@ int i386_call_far16(uint32_t offset, uint16_t selector);
  * when the region returned, 0 otherwise (the reason is reported on stderr). */
 int i386_probe(uint32_t offset);
 
+/* ---- the differential oracle ---------------------------------------------------
+ * The same interpreter, promoted from "runs the driver modules" to "runs the whole
+ * program": the machine boots it exactly as it boots the translation (flat CS, ESP from
+ * the LE header, the entry thunk), it polls where the emitter polls and logs the body
+ * entries the emitter's ENTRY() logs, so the two builds can be compared byte for byte.
+ * --oracle selects it. */
+int  i386_run_program(uint32_t entry);   /* the whole program; returns only on a fault */
+
+/* One function or one interrupt handler, from the machine state as it stands: runs until
+ * the body it was entered at returns (the emitted body's RET/IRET).  Deliveries use it
+ * instead of call_near().  Returns 1 when it returned. */
+int  i386_enter(uint32_t entry);
+
 #endif /* SLIPSTREAM_I386_H */

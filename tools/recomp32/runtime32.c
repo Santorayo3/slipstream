@@ -17,6 +17,7 @@
 #include "recomp32.h"
 #include "dos32.h"
 #include "i386.h"
+#include "oracle32.h"
 #include "opl.h"
 #include "vga.h"
 #include "pit.h"
@@ -56,6 +57,16 @@ static uint32_t g_irq_from[8];
 static int      g_irq_from_n;
 static uint32_t g_pc_hint;
 
+/* The program's execution engine: the generated C by default, the interpreter (i386.c)
+ * under --oracle.  Every delivery path goes through this, so the guest is entered in
+ * whichever implementation is the program - that is what makes the two builds the same
+ * machine with two CPUs. */
+static void machine_enter(uint32_t handler)
+{
+    if (oracle_active()) i386_enter(handler);
+    else call_near(handler);
+}
+
 /* ---- state parity harness ------------------------------------------------------ */
 /* The oracle compares state, never pictures.  A run is characterised by an FNV-1a hash
  * of guest RAM plus the register file, taken at the same point in both builds; the
@@ -66,6 +77,7 @@ static uint32_t g_pc_hint;
 static int              g_hash_on;               /* --mem-hash given */
 static int              g_port_report;           /* --port-report given */
 static const char      *g_dump_fb;               /* --dump-fb path */
+static const char      *g_dump_regs;             /* --dump-regs path */
 static unsigned long long g_hash_every;          /* polls between hashes; 0 = at exit only */
 static unsigned long long g_hash_n;
 static uint32_t         g_hash_lo, g_hash_hi = GUEST_RAM_SIZE;
@@ -86,6 +98,10 @@ static unsigned long long g_watch_n;
  * watchpoint on the *address* cannot see it because the address is only known afterwards. */
 static uint32_t g_watch_v_lo, g_watch_v_hi;
 static int      g_watch_v;
+
+/* SLIP_TRACE_POLL=lo:hi: the poll-site address of every poll in that range, so the two
+ * builds' visit orders can be compared line by line. */
+static unsigned long long g_trace_poll_lo, g_trace_poll_hi;
 
 static void watch_value_init(void)
 {
@@ -338,7 +354,7 @@ void port_out(uint16_t port, uint8_t value)
  * body continues where it was.  The pushed EIP is therefore visible to a handler that
  * inspects its caller but never used to resume - which is why it is the body address and
  * not the exact instruction. */
-static uint32_t guest_flags(void)
+uint32_t guest_flags(void)
 {
     return 0x2u
          | (R8(0x200) ? 0x0001u : 0)     /* CF */
@@ -346,6 +362,7 @@ static uint32_t guest_flags(void)
          | (R8(0x204) ? 0x0010u : 0)     /* AF */
          | (R8(0x206) ? 0x0040u : 0)     /* ZF */
          | (R8(0x207) ? 0x0080u : 0)     /* SF */
+         | (R8(0x208) ? 0x0100u : 0)     /* TF */
          | (g_iflag   ? 0x0200u : 0)     /* IF */
          | (R8(0x20a) ? 0x0400u : 0)     /* DF */
          | (R8(0x20b) ? 0x0800u : 0);    /* OF */
@@ -353,14 +370,18 @@ static uint32_t guest_flags(void)
 
 /* The IRETD at the end of a handler pops EFLAGS into the flag *register*; the translated
  * code keeps its condition codes in R8(0x200..0x20b), which the handler's own instructions
- * will have overwritten - so the interrupted flags come back from the frame we pushed. */
-static void set_guest_flags(uint32_t f)
+ * will have overwritten - so the interrupted flags come back from the frame we pushed.
+ * The emitter calls this after its own POPFD/IRETD too (Ghidra writes EFLAGS as one dword
+ * and never decomposes it), so the two builds put the same bytes back. */
+void set_guest_flags(uint32_t f)
 {
     R8(0x200) = (f & 0x0001u) ? 1 : 0;
     R8(0x202) = (f & 0x0004u) ? 1 : 0;
     R8(0x204) = (f & 0x0010u) ? 1 : 0;
     R8(0x206) = (f & 0x0040u) ? 1 : 0;
     R8(0x207) = (f & 0x0080u) ? 1 : 0;
+    R8(0x208) = (f & 0x0100u) ? 1 : 0;
+    R8(0x209) = (f & 0x0200u) ? 1 : 0;
     R8(0x20a) = (f & 0x0400u) ? 1 : 0;
     R8(0x20b) = (f & 0x0800u) ? 1 : 0;
     g_iflag   = (f & 0x0200u) ? 1 : 0;
@@ -391,7 +412,7 @@ static void deliver_vector(uint8_t vec, int irq)
      * broke it, instead of leaving a wild pointer to be found later. */
     uint32_t regs_in[8];
     for (int i = 0; i < 8; i++) regs_in[i] = R32((uint32_t)i * 4);
-    call_near(handler);
+    machine_enter(handler);
     g_in_isr--;
     if (vec == 8) {
         static const char *nm[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
@@ -474,7 +495,14 @@ int guest_machine_handler(uint32_t offset)
      * far jump's own `CS = alias` stays behind and every later `PUSH CS` in the program
      * (INT 33h 000Ch takes its handler as CS:offset) hands out the machine's selector. */
     R16(0x102) = (uint16_t)mem_read16(R32(0x010) + 4u);
+    /* ...and so are the flags: an IRET is what gives them back, and the frame the
+     * deliverer pushed carries the interrupted code's own.  Measured: a replayed handler
+     * (fn_000289D7) came back with pf/zf/af of the handler's last arithmetic instead of
+     * the frame's, while the interpreter's IRETD restored them - the only remaining
+     * per-function difference that was not a documented model deviation. */
+    uint32_t frame_flags = mem_read32(R32(0x010) + 8u);
     R32(0x010) += 12;
+    set_guest_flags(frame_flags);
     return 1;
 }
 
@@ -634,7 +662,7 @@ static void machine_mouse(int event, int dx, int dy)
      * file and name the first one that comes back changed. */
     uint32_t regs_in[8];
     for (int i = 0; i < 8; i++) regs_in[i] = R32((uint32_t)i * 4);
-    call_near(handler);
+    machine_enter(handler);
     static const char *nm[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
     static int logged;
     for (int i = 0; i < 8 && logged < 3; i++) {
@@ -689,6 +717,7 @@ void dos_int(uint8_t vector)
      * at the end of the exit path). */
     if (dos32_exited()) {
         fprintf(stderr, "guest: the program terminated (INT 21h 4Ch)\n");
+        oracle_replay_end("exit");
         exit(0);
     }
 }
@@ -823,9 +852,27 @@ void bad_entry(uint32_t offset)
 #define VIRTUAL_US_PER_POLL 1ull
 static unsigned long long g_vt_us;
 
+unsigned long long host_polls(void) { return g_polls; }
+unsigned long long host_virtual_us(void) { return g_vt_us; }
+
+/* A fixture restores the clock with the rest of the machine: every model derives its
+ * rate from these two numbers, so a replay that started them at zero would run the
+ * devices at a different phase than the run it was recorded from. */
+void host_set_clock(unsigned long long polls, unsigned long long vt_us)
+{
+    g_polls = polls;
+    g_vt_us = vt_us;
+}
+
 void host_poll(void)
 {
     g_polls++;
+    /* SLIP_TRACE_POLL=lo:hi prints the poll-site address of every poll in that range: the
+     * two builds must visit the same sites in the same order, and a delivery that lands on
+     * a different site at the same poll number is how a drift shows itself. */
+    if (g_trace_poll_hi && g_polls >= g_trace_poll_lo && g_polls <= g_trace_poll_hi)
+        fprintf(stderr, "poll %llu at %08x (isr=%d from %p)\n", g_polls, g_pc_hint, g_in_isr,
+                _ReturnAddress());
     g_vt_us += VIRTUAL_US_PER_POLL;
     opl_tick((uint32_t)g_polls);
     vga_tick(g_vt_us);
@@ -858,6 +905,7 @@ void host_poll(void)
         fprintf(stderr, "guest: stopping after %llu polls (--polls) at 0x%08x\n",
                 g_polls, g_pc_hint);
         trace_ring_print();
+        oracle_replay_end("budget");
         exit(0);                                /* atexit(report) prints the summary */
     }
 }
@@ -892,7 +940,20 @@ void host_rep_charge(uint32_t elements, unsigned element_bytes)
 {
     unsigned long long bytes = (unsigned long long)elements * element_bytes;
     unsigned long long polls = (bytes + REP_BYTES_PER_POLL - 1) / REP_BYTES_PER_POLL;
-    while (polls--) host_poll();
+    /* A charge takes many polls, and every poll can deliver an interrupt, whose handler
+     * runs elsewhere and leaves its own address in the pc hint.  The guest is still inside
+     * the string instruction all that time, so the hint is put back: measured, the frame the
+     * next timer tick pushed carried the handler's last instruction in one build and a
+     * stale address in the other, and the two builds' stacks differed from then on
+     * (ram 0007a648). */
+    uint32_t hint = g_pc_hint;
+    if (getenv("SLIP_TRACE_REP"))
+        fprintf(stderr, "rep: %u element(s) x %u = %llu bytes -> %llu poll(s) at %08x polls=%llu"
+                " ecx=%08x edi=%08x es=%04x\n",
+                elements, element_bytes, bytes, polls, g_pc_hint, g_polls,
+                R32(0x004), R32(0x01c), R16(0x100));
+    while (polls--) { g_pc_hint = hint; host_poll(); }
+    g_pc_hint = hint;
 }
 
 /* A guest CALL has to come back with the stack pointer where it was: the emitted CALL site
@@ -1085,6 +1146,9 @@ static int load_image(const char *path)
 
 static void report(void)
 {
+    /* the interpreter keeps EIP and the condition codes in its own variables between
+     * instructions: put them back before anything hashes or writes the state */
+    oracle_flush_state();
     fprintf(stderr, "run: %llu polls, %llu function entries, ports in/out %llu/%llu\n",
             g_polls, g_entries, g_io_in, g_io_out);
     if (g_tick_chain)
@@ -1113,6 +1177,11 @@ static void report(void)
         fprintf(stderr, "     pit divisor %u\n", pit_divisor_value());
     }
     if (g_dump_fb) vga_dump_framebuffer(g_dump_fb);
+    if (g_dump_regs) {
+        FILE *f = fopen(g_dump_regs, "wb");
+        if (f) { fwrite(g_regs, 1, 0x1200, f); fwrite(g_st, 1, sizeof g_st, f); fclose(f); }
+        else fprintf(stderr, "dump: cannot write %s\n", g_dump_regs);
+    }
     if (g_hash_on) hash_report("exit");
     if (g_dumps_n) dump_now("exit");
 }
@@ -1156,9 +1225,14 @@ static void parse_hash_range(const char *s)
 int main(int argc, char **argv)
 {
     const char *image = "re/import/slipstrm.img";
+    int oracle = 0;
+
+    oracle_option(argc, argv);      /* --state-dir/--state/--state-out/--call/--diff-state */
+    if (getenv("SLIP_ORACLE") && *getenv("SLIP_ORACLE")) oracle = 1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--polls") && i + 1 < argc) g_max_polls = strtoull(argv[++i], 0, 0);
         else if (!strcmp(argv[i], "--max-entries") && i + 1 < argc) g_max_entries = strtoull(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--oracle")) oracle = 1;
         else if (!strcmp(argv[i], "--mem-hash")) {
             g_hash_on = 1;
             /* a bare --mem-hash hashes at exit only */
@@ -1169,8 +1243,13 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) g_dump_at = strtoull(argv[++i], 0, 0);
         else if (!strcmp(argv[i], "--port-report")) g_port_report = 1;
         else if (!strcmp(argv[i], "--dump-fb") && i + 1 < argc) g_dump_fb = argv[++i];
+        else if (!strcmp(argv[i], "--dump-regs") && i + 1 < argc) g_dump_regs = argv[++i];
+        else if (!strcmp(argv[i], "--state-dir") || !strcmp(argv[i], "--state")
+              || !strcmp(argv[i], "--state-out") || !strcmp(argv[i], "--call")
+              || !strcmp(argv[i], "--diff-state")) i++;   /* parsed by oracle_option() */
         else image = argv[i];
     }
+    if (oracle_diff_requested()) return oracle_diff_and_exit();
     if (!load_image(image)) return 2;
 
     /* DOS/4GW hands the program a flat address space and a stack; ESP comes from the
@@ -1193,6 +1272,11 @@ int main(int argc, char **argv)
         if (j) {
             unsigned lo = 0, hi = 0;
             if (sscanf(j, "%x:%x", &lo, &hi) == 2) { g_jump_lo = lo; g_jump_hi = hi; }
+        }
+        j = getenv("SLIP_TRACE_POLL");
+        if (j) {
+            unsigned long long lo = 0, hi = 0;
+            if (sscanf(j, "%llu:%llu", &lo, &hi) == 2) { g_trace_poll_lo = lo; g_trace_poll_hi = hi; }
         }
     }
     sb16_init();
@@ -1224,6 +1308,25 @@ int main(int argc, char **argv)
           return ok ? 0 : 1;
       } }
 
+    /* --state FILE: a replay starts from the recorded machine state, not from the boot */
+    if (oracle_want_replay()) {
+        uint32_t target = (uint32_t)oracle_replay_begin();
+        if (oracle) {
+            oracle_set_active(1);
+            i386_enter(target);
+        } else {
+            call_near(target);
+        }
+        oracle_replay_end("ret");
+        return 0;
+    }
+
+    oracle_set_active(oracle);
+    if (oracle) {
+        /* the whole program, executed from its own bytes on the same machine */
+        i386_run_program(RECOMP_ENTRY_ADDR);
+        return 0;
+    }
     call_near(RECOMP_ENTRY_ADDR);
     fprintf(stderr, "guest: the entry function returned\n");
     return 0;
