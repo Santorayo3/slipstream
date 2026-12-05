@@ -41,6 +41,12 @@
 #define ENV_SEG      0x2f                 /* environment block (empty) */
 #define DOS_TOP      0x00600000u          /* the heap ceiling the PSP reports */
 #define DPMI_HEAP    0x00800000u          /* DPMI blocks are handed out from here */
+/* What the machine keeps back from the largest free block it reports: the guest sizes its
+ * resource buffer from INT 31h 0500h ("all free memory, minus a page") and then a walker
+ * writes 0x1014 bytes past the end of it, so a machine that reports *every* byte of RAM
+ * leaves it nothing to overrun into (the run then ended at exactly RAM+0x14).  A real
+ * extender holds memory back for its own use, so this is what the guest would have seen. */
+#define DPMI_RESERVE 0x00010000u
 #define DOS_MEM_BASE 0x0100u              /* first paragraph the DOS pool hands out */
 #define DOS_MEM_END  0x8100u              /* ... and its end: 512 KiB, as DOS leaves it */
 
@@ -205,7 +211,7 @@ static uint32_t dpmi_alloc(uint32_t size)
     uint32_t base;
     size = (size + 0xfffu) & ~0xfffu;
     if (!size) size = 0x1000;
-    if (dpmi_next + size > GUEST_RAM_SIZE) return 0;
+    if (dpmi_next + size > GUEST_RAM_SIZE - DPMI_RESERVE) return 0;
     base = dpmi_next;
     dpmi_next += size;
     for (int i = 0; i < MAX_BLOCKS; i++)
@@ -223,9 +229,12 @@ static void dpmi_fill_free_info(void)
 {
     /* ES:EDI - EDI is the full 32-bit offset (the guest passes 0x254b4, not 0x54b4) */
     uint32_t at = R32(0x01c);
-    uint32_t free_bytes = GUEST_RAM_SIZE - dpmi_next;
+    uint32_t free_bytes = GUEST_RAM_SIZE - dpmi_next - DPMI_RESERVE;
     mem_write32(at + 0, free_bytes);
     mem_write32(at + 4, free_bytes / 4096u);
+    if (trace_dpmi())
+        fprintf(stderr, "dpmi: 0500h free info at %08x: %u bytes, %u pages\n",
+                at, free_bytes, free_bytes / 4096u);
 }
 
 /* ---- the PSP ------------------------------------------------------------------- */

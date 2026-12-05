@@ -620,6 +620,22 @@ point is not the cause.  What is left to check is the *handler's own* work: whet
 division it performs every tick is what the original performs every tick, which needs the tick
 counter and the driver's counters side by side (DOSBox-X for the rate).
 
+### Memory: what the guest asks for, and what it does with it
+
+The guest sizes its buffers from **INT 31h 0500h** ("largest free memory block"), not from a
+constant: it reports the free block, the guest allocates *all of it* (`0x7F4000` on a 16 MiB
+machine, `0x37F4000` on a 64 MiB one, at base `0x0080B000`), and a walker then runs past the
+end of that allocation by a fixed ~`0x1014` bytes.  With `GUEST_RAM_SIZE` = 16 MiB the overrun
+landed at exactly `0x01000014` - the top of RAM - and ended the run; `dos32.c` now reserves
+`DPMI_RESERVE` (64 KiB) from the reported block, as an extender does, which moved the end of
+the run from 3.32 M to 4.01 M polls but did not remove the overrun, and the fault report says
+so plainly: `memory access out of range: 0x04000014`, `polls=4010715`, and
+`guest: interrupted at: 00033757` repeated - every one of the last eight ticks landed inside
+`FUN_00033757`, the Watcom 64-bit division normaliser the music tick uses.
+
+`GUEST_RAM_SIZE` is 64 MiB so that the guest's 56 MiB allocation has room after it; the cost is
+that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
+
 ### What is deliberately not modelled yet
 
 * **Sound hardware.**  `tools/recomp32/sb16.c` answers the DSP's status/command ports, its

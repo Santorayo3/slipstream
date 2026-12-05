@@ -46,7 +46,12 @@ static unsigned long long g_io_in, g_io_out;
  * port that is polled but never modelled shows up here before it shows up as a hang. */
 static unsigned g_port_hits[0x10000];
 static int      g_in_isr;                       /* inside a delivered interrupt handler */
-static int g_no_irq;                       /* SLIP_NO_IRQ=1: deliver nothing (for A/B) */
+static int      g_no_irq;                       /* SLIP_NO_IRQ=1: deliver nothing (for A/B) */
+/* The last few places an interrupt interrupted the guest, so a fault that shows up after a
+ * handler returned still names the body that was running (the entry ring cannot: the
+ * handler's own entries overwrite it). */
+static uint32_t g_irq_from[8];
+static int      g_irq_from_n;
 static uint32_t g_pc_hint;
 
 /* ---- state parity harness ------------------------------------------------------ */
@@ -191,6 +196,9 @@ static void guest_bad_mem(uint32_t a, unsigned n)
             a, n, GUEST_RAM_SIZE, g_polls, g_entries, g_in_isr, R32(0x010), g_pc_hint);
     fprintf(stderr, "guest: eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x ebp=%08x\n",
             R32(0x000), R32(0x00c), R32(0x004), R32(0x008), R32(0x018), R32(0x01c), R32(0x014));
+    fprintf(stderr, "guest: interrupted at:");
+    for (int i = 0; i < 8; i++) fprintf(stderr, " %08x", g_irq_from[(g_irq_from_n + i) & 7]);
+    fprintf(stderr, "\n");
     trace_print();
     exit(4);
 }
@@ -317,6 +325,7 @@ static void deliver_vector(uint8_t vec, int irq)
     R32(0x010) -= 4; MEMW32(R32(0x010), guest_flags());
     R32(0x010) -= 4; MEMW32(R32(0x010), R16(0x102));
     R32(0x010) -= 4; MEMW32(R32(0x010), g_pc_hint);
+    g_irq_from[g_irq_from_n++ & 7] = g_pc_hint;
     uint32_t saved_flags = guest_flags();
     g_iflag = 0;                                    /* an interrupt gate clears IF */
     g_in_isr++;

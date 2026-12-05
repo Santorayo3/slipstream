@@ -36,8 +36,11 @@
 
 /* The image is 0x7A69F bytes (obj1 0x10000..0x6D4C3, obj2 0x6F000..0x6F485,
  * obj3 0x70000..0x7A69F).  The rest is the DPMI heap the game asks for through
- * INT 31h 0501h; 16 MiB covers everything DOS/4GW hands out. */
-#define GUEST_RAM_SIZE (16u << 20)
+ * INT 31h 0501h: it allocates an 8 MiB block (0x7F4000 bytes at 0x0080B000) for its
+ * resources and one of its walkers writes a little past the end of it, so a 16 MiB
+ * machine put that write just beyond the top of RAM (0x01000014) and ended the run.
+ * 64 MiB leaves the same layout the game computes and room after the block. */
+#define GUEST_RAM_SIZE (64u << 20)
 
 #if defined(_MSC_VER)
 typedef double fpu_t;
