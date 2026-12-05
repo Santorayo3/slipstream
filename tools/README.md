@@ -636,6 +636,21 @@ so plainly: `memory access out of range: 0x04000014`, `polls=4010715`, and
 `GUEST_RAM_SIZE` is 64 MiB so that the guest's 56 MiB allocation has room after it; the cost is
 that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
 
+**The interrupted code is the scaler, not the music driver.**  `0x333xx` calls
+`FUN_00033507` eight times (one per pixel format); `0x33507` is a 64-step loop that computes a
+stepping increment with `MUL [0x33630]` / `SHRD` / `DIV` and calls `0x33668` and `0x337BF`
+(which calls `0x33757`), so the tick lands in the middle of a scaling routine that walks a
+destination pointer upward.  The harness now keeps the last 64 memory accesses and prints them
+at a fault, which shows the walk:
+
+```
+... r7a30c/4  r3fffff4/2  r3fffff6/2  r3ffffdc/2  r3ffffde/2  r4000014/2(fault)
+```
+
+word reads stepping through the *top of RAM* - the pointer is a buffer end, and the next step
+is to name the instruction that computes it (a per-access `GUEST_WATCH_READ` on
+`0x3ffffc0:0x60`, or an address marker in the emitted code).
+
 ### What is deliberately not modelled yet
 
 * **Sound hardware.**  `tools/recomp32/sb16.c` answers the DSP's status/command ports, its

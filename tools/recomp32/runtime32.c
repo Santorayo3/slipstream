@@ -187,6 +187,12 @@ static void dump_now(const char *tag)
 }
 
 /* ---- memory ------------------------------------------------------------------ */
+/* The last few memory accesses, so a wild pointer shows the stride and where the walk
+ * started, not just where it ended. */
+#define ACCESS_RING 64
+static struct { uint32_t a; uint8_t n; uint8_t write; } g_access[ACCESS_RING];
+static unsigned g_access_n;
+
 static void trace_print(void);
 
 static void guest_bad_mem(uint32_t a, unsigned n)
@@ -196,6 +202,13 @@ static void guest_bad_mem(uint32_t a, unsigned n)
             a, n, GUEST_RAM_SIZE, g_polls, g_entries, g_in_isr, R32(0x010), g_pc_hint);
     fprintf(stderr, "guest: eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x edi=%08x ebp=%08x\n",
             R32(0x000), R32(0x00c), R32(0x004), R32(0x008), R32(0x018), R32(0x01c), R32(0x014));
+    fprintf(stderr, "guest: last accesses:");
+    for (int i = 0; i < ACCESS_RING; i++) {
+        unsigned k = (g_access_n + i) % ACCESS_RING;
+        if (!g_access[k].a) continue;
+        fprintf(stderr, " %s%x/%u", g_access[k].write ? "w" : "r", g_access[k].a, g_access[k].n);
+    }
+    fprintf(stderr, "\n");
     fprintf(stderr, "guest: interrupted at:");
     for (int i = 0; i < 8; i++) fprintf(stderr, " %08x", g_irq_from[(g_irq_from_n + i) & 7]);
     fprintf(stderr, "\n");
@@ -205,6 +218,9 @@ static void guest_bad_mem(uint32_t a, unsigned n)
 
 static inline void mem_check(uint32_t a, unsigned n)
 {
+    g_access[g_access_n++ % ACCESS_RING].a = a;
+    g_access[(g_access_n - 1) % ACCESS_RING].n = (uint8_t)n;
+    g_access[(g_access_n - 1) % ACCESS_RING].write = 0;
     if (a > GUEST_RAM_SIZE - n) guest_bad_mem(a, n);
 }
 
@@ -479,10 +495,12 @@ void bad_entry(uint32_t offset)
  * calibrates its own tick rate by measuring a blanking pulse against the counter, so the
  * ratio has to be real for that measurement to mean anything.
  *
- * 10 us per poll puts a 70 Hz frame at ~1400 polls, a retrace at ~120 and a horizontal
- * line at ~6, and the PIT at ~12 counts per poll - fine enough for the calibration loop
- * at 0x28908 (it latches the counter and reads it in pairs) to see a real number. */
-#define VIRTUAL_US_PER_POLL 10ull
+ * 1 us per poll keeps the machine at a period-plausible 10-100 MHz: the poll sites are
+ * backward branches and a translated body between two of them is a handful of guest
+ * instructions.  This matters because an interrupt handler's *duty cycle* depends on it -
+ * at 10 us per poll a 1 kHz tick fired every ~100 polls while the handler's own loops
+ * polled about as often, so the guest never got back to its frame loop. */
+#define VIRTUAL_US_PER_POLL 1ull
 static unsigned long long g_vt_us;
 
 void host_poll(void)
