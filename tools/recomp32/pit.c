@@ -1,0 +1,87 @@
+/*
+ * pit.c - the 8253/8254 programmable interval timer, channel 0 as the guest uses it.
+ *
+ * Why it is needed now: after the mode set the guest's port traffic is dominated by
+ * 0x40/0x43 (65 536 counter reads and 32 767 mode-register writes in a 20 M-poll run) -
+ * the Watcom delay loop latches the counter and reads it until enough counts have gone
+ * by.  With 0x40 unmodelled (open bus, 0xFF) that loop either spins or exits at once.
+ *
+ * Ported from reference/tubular-recomp/src/recomp/machine.c (the 16-bit project's timer),
+ * with one difference: its clock is the host's, ours is the harness's poll counter,
+ * because there is no real-time source in this machine yet - the same time base the OPL2
+ * timers and the VGA raster use.  One poll is one 8253 input tick (1.193182 MHz on real
+ * hardware); a bare divide-by-65536 channel therefore takes 65 536 polls to wrap, which is
+ * deterministic and monotonic, and is what a delay loop written against the counter needs.
+ *
+ * Modelled: channels 0..2 register writes (low/high byte phases), the command register's
+ * latch command (SC=00 with RW=00, which is what a "read the counter" sequence issues
+ * before reading the low and high byte), and the counter's live value in modes 2/3.
+ * Not modelled: the gate inputs, the actual IRQ0 line into the PIC, and BCD counting.
+ */
+#include "recomp32.h"
+#include "pit.h"
+
+static uint8_t  pit_low, pit_high, pit_write_phase;
+static uint32_t pit_divisor = 0x10000u;
+static unsigned long long pit_epoch;        /* the poll count when the divisor was written */
+static uint32_t pit_latch;
+static int      pit_latch_phase;            /* 0 = not latched, 1 = low byte read */
+static unsigned long long pit_now;
+
+void pit_tick(unsigned long long polls)
+{
+    pit_now = polls;
+}
+
+static uint32_t pit_live_count(void)
+{
+    unsigned long long ticks = pit_now - pit_epoch;
+    return (uint32_t)((pit_divisor - (ticks % pit_divisor)) & 0xffffu);
+}
+
+uint8_t pit_in(uint16_t port)
+{
+    if (port != 0x40) return 0xff;          /* channels 1/2 and the command register */
+    if (pit_latch_phase) {                  /* a latched read returns one instant */
+        uint8_t v = (pit_latch_phase == 1) ? (uint8_t)pit_latch : (uint8_t)(pit_latch >> 8);
+        pit_latch_phase = (pit_latch_phase == 1) ? 2 : 0;
+        return v;
+    }
+    return (uint8_t)pit_live_count();       /* the low byte, as the divisor's low half */
+}
+
+void pit_out(uint16_t port, uint8_t value)
+{
+    switch (port) {
+        case 0x40:
+            if (!pit_write_phase) { pit_low = value; pit_write_phase = 1; }
+            else {
+                pit_high = value;
+                pit_write_phase = 0;
+                uint32_t d = (uint32_t)pit_low | ((uint32_t)pit_high << 8);
+                pit_divisor = d ? d : 0x10000u;
+                pit_epoch = pit_now;        /* the counter restarts at the divisor */
+            }
+            break;
+        case 0x43:
+            pit_write_phase = 0;
+            pit_latch_phase = 0;
+            /* SC=00 (channel 0) and RW=00 is the latch command, which a read-the-counter
+             * sequence issues before reading the low and the high byte; anything else
+             * (0x36/0x30/0x34/0x2x) programs a mode and clears the latch instead. */
+            if ((value & 0xf0) == 0x00) {
+                pit_latch = pit_live_count();
+                pit_latch_phase = 1;
+            }
+            break;
+        default:                            /* channels 1 and 2: nothing reads them */
+            break;
+    }
+}
+
+int pit_has_port(uint16_t port)
+{
+    return port >= 0x40 && port <= 0x43;
+}
+
+uint32_t pit_divisor_value(void) { return pit_divisor; }

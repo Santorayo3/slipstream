@@ -24,7 +24,7 @@
  * File names arrive as flat pointers, resolved against res/game (override with SLIP_RES).
  */
 #include "dos32.h"
-
+#include "vga.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,6 +69,9 @@ static int trace_dpmi(void)
 #define ES() R16(0x100)
 #define DS() R16(0x106)
 #define DL() R8(0x008)
+#define DH() R8(0x009)
+#define CH() R8(0x005)
+#define CL() R8(0x004)
 
 static void set_cf(int on)  { R8(0x200) = on ? 1 : 0; }
 static void set_zf(int on)  { R8(0x206) = on ? 1 : 0; }
@@ -705,12 +708,50 @@ static int int16(void)
 static int int10(void)
 {
     switch (AX() & 0xff00) {
+        case 0x0000:                        /* set video mode: AL = mode */
+            vga_set_mode((uint8_t)(AX() & 0xff));
+            AX() = 0;
+            return 1;
         case 0x1a00:                        /* get display combination code: VGA present */
             AX() = 0x1a1a; BX() = 0x0008;
             return 1;
-        case 0x0f00:                        /* get video mode: 03h, 80x25 colour */
-            AX() = (AX() & 0xff00) | 0x03; BX() = 0x0000;
+        case 0x0f00:                        /* get video mode: AL = mode, AH = columns */
+            AX() = (uint16_t)(0x5000u | vga_mode());
+            BX() = 0x0000;                  /* active page 0 */
             return 1;
+        case 0x1000:                        /* palette: subfunction in AL */
+            switch (AX() & 0xff) {
+                case 0x10: {                /* set one DAC register: BX index, DH/CH/CL */
+                    vga_dac_set((uint8_t)BX(), (uint8_t)DH(), (uint8_t)CH(), (uint8_t)CL());
+                    return 1;
+                }
+                case 0x12: {                /* set a block: BX = first, CX = count, ES:DX */
+                    uint32_t p = ((uint32_t)ES() << 4) + DX();
+                    for (unsigned i = 0; i < (unsigned)CX(); i++) {
+                        vga_dac_set((uint8_t)(BX() + i), g_mem[p], g_mem[p + 1], g_mem[p + 2]);
+                        p += 3;
+                    }
+                    return 1;
+                }
+                case 0x15: {                /* read a block: BX = first, CX = count, ES:DX */
+                    uint32_t p = ((uint32_t)ES() << 4) + DX();
+                    for (unsigned i = 0; i < (unsigned)CX(); i++) {
+                        uint8_t r, g, b;
+                        vga_dac_get((uint8_t)(BX() + i), &r, &g, &b);
+                        g_mem[p] = r; g_mem[p + 1] = g; g_mem[p + 2] = b;
+                        p += 3;
+                    }
+                    return 1;
+                }
+                case 0x17: {                /* read one: BX = index */
+                    uint8_t r, g, b;
+                    vga_dac_get((uint8_t)BX(), &r, &g, &b);
+                    DH() = r; CH() = g; CL() = b;
+                    return 1;
+                }
+                default:
+                    return 0;
+            }
         case 0x1200:                        /* EGA/VGA: return "not EGA BIOS" */
             BX() = 0xff10;
             return 1;

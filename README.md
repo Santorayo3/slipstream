@@ -31,8 +31,11 @@ then derives its resource path from the DOS environment block, opens `SLIPSTRM.R
 short-read test at `0x1EF4C` was exiting 1 over - parses their entry directories, loads the
 AdLib patch banks, and then enters its **frame loop**: it waits for the VGA's vertical retrace
 at port 0x3DA (`tools/recomp32/vga.c` answers that status register on a raster driven by the
-poll clock) and keeps working - 40 M polls and 29 855 function entries with the state changing
-every hash, where the same build used to fault in the Watcom heap allocator.
+poll clock), sets **mode 13h**, programs the DAC, delays against the 8253 counter
+(`tools/recomp32/pit.c`, 65 536 reads a run) and draws into the framebuffer - 40 M polls and
+29 855 function entries with the state changing every hash, where the same build used to fault
+in the Watcom heap allocator.  The bytes it leaves at 0xA0000..0xA7CFF decode through the DAC
+it wrote into the publisher's logo (orientation only; the state is the evidence).
 
 Getting there closed five divergences, all named by machine state and two of them found by
 running the same bytes twice - the translation in one run, the 386 interpreter in another

@@ -176,7 +176,8 @@ ground truth, an interpretation of it is not.
 | `recomp32/dos32.c` | DOS/DPMI/BIOS service models: file I/O, descriptors, memory blocks, the PSP and its environment |
 | `recomp32/i386.c` | a 386 interpreter with real segment bases, for the driver modules the program loads at run time |
 | `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model (the handshake the sound driver performs) |
-| `recomp32/vga.c` | the VGA status register at 0x3DA (vertical retrace / display enable) on a poll-driven raster, which is what the program's frame waits spin on |
+| `recomp32/vga.c` | the VGA: the status register at 0x3DA (vertical retrace) on a poll-driven raster, the mode state (INT 10h 00h/0Fh/13h), the DAC at 0x3C7..0x3C9, and the mode 13h framebuffer - the guest's own bytes in guest RAM, dumpable through the DAC it programmed |
+| `recomp32/pit.c` | the 8253's channel 0 (0x40/0x43), the counter the guest's delay loops latch and read - ported from the 16-bit project's timer, on the poll clock |
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` into `build32\slipstrm32.exe` (MSVC x86) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
@@ -336,6 +337,8 @@ SLIP_CPU_STEPS=3000000                       # stop the driver interpreter after
 SLIP_TRACE_ENTRY=20000                       # every function entry (address, esp, eax)
 SLIP_TRACE_REGS=1                            # ... and the whole register file, per entry
 SLIP_RUN_AT=0x5bb6e                          # run that region in the interpreter instead
+--port-report                                # the twelve busiest ports at exit
+--dump-fb fb.ppm                             # the mode 13h framebuffer through the DAC
 ```
 
 `SLIP_RUN_AT` is the second implementation of the ISA applied to the *program's own* code:
@@ -461,13 +464,16 @@ With the SB16 selected - the configuration the GOG install ships - the guest now
    module) and initialises the OPL2 (`out 388 <- 01`, `out 389 <- 20`, then 0xB0..0xB8 = 0,
    0xBD = 0xC0);
 9. then enters its frame loop: it calls the vertical-retrace wait `FUN_0002CB82` (`IN AL,3DA`
-   until bit 3 rises), reads the mouse (`INT 33h ax=0000`), installs protected-mode vectors
-   (`INT 31h 0204h/0205h`, reported as unmodelled) and keeps working - 40 000 000 polls,
+   until bit 3 rises), sets **mode 13h** (`INT 10h 0013h`), programs the DAC through
+   0x3C8/0x3C9, reads the mouse (`INT 33h ax=0000`), installs protected-mode vectors
+   (`INT 31h 0204h/0205h`, reported as unmodelled) and draws into 0xA0000 - 40 000 000 polls,
    29 855 function entries, `pc` alternating between `0x25a23` and `0x2cb95`, the state
-   changing on every hash.  The Watcom heap fault that used to end this run at 630 413 polls
-   (`malloc` writing to `0xa0a06404` after the FM driver's record walk ran past the second
-   patch bank) no longer happens: it was a symptom of the non-contiguous-body bug below, not
-   of the driver - though whether the driver's own walk is correct is still unchecked.
+   changing on every hash.  `--dump-fb` shows the publisher logo in the framebuffer, decoded
+   through the DAC the guest wrote (orientation only - the state is the evidence).  The Watcom
+   heap fault that used to end this run at 630 413 polls (`malloc` writing to `0xa0a06404` after
+   the FM driver's record walk ran past the second patch bank) no longer happens: it was a
+   symptom of the non-contiguous-body bug below, not of the driver - though whether the
+   driver's own walk is correct is still unchecked.
 
 Two divergences were closed on the way there, both with the state as the evidence:
 
@@ -540,6 +546,31 @@ only time base there is).  With it the run advances for as long as it is allowed
 `0x25a23`, ports in/out 201031/33859.  The guest is no longer waiting for a machine it does not
 have - it is *doing work*, and the next divergences will be in what it does with the results.
 
+The guest is now **drawing**.  `INT 10h 0013h` sets mode 13h, the DAC is programmed through
+0x3C8/0x3C9 (256 index writes, 1 536 data writes), and the frame loop writes
+0xA0000..0xA7CFF - `--dump-fb` decodes those bytes through the DAC the guest itself wrote and
+the result is the publisher's logo (`Gremlin Interactive`, 320x200, correct colours with the
+centred crest and the red wordmark).  That is *orientation*, exactly what a picture is good
+for: it says the mode, the palette and the framebuffer geometry are coherent, and that the
+frame loop is running; it proves no state.
+
+The port report then names the next machine model from the guest's own traffic:
+
+| port | accesses in 20 M polls | what it is |
+|---|---|---|
+| 0x040 | 65 536 | 8253 channel 0 - the Watcom delay loop latches and reads the counter |
+| 0x043 | 32 767 | its command register (latch / mode set) |
+| 0x3C9 | 1 536 | DAC data (the palette) |
+| 0x3DA | 1 481 | the retrace bit |
+| 0x388/0x389 | 609 / 147 | YM3812 |
+| 0x22C/0x22E | 14 / 2 | SB16 DSP status |
+
+`tools/recomp32/pit.c` is that timer, ported from the 16-bit project's `machine.c` with the
+poll counter as its clock (there is no real-time source yet): channels 0..2 register writes
+with their low/high byte phases, the latch command a read-the-counter sequence issues, and the
+live count.  With it the delay loops terminate by counting polls instead of spinning on open
+bus, and the 0x201 reads the guest used to do 131 070 times collapse to 14.
+
 ### What is deliberately not modelled yet
 
 * **Sound hardware.**  `tools/recomp32/sb16.c` answers the DSP's status/command ports, its
@@ -551,15 +582,21 @@ have - it is *doing work*, and the next divergences will be in what it does with
   far starts one - register 4 is never written - so that part is the chip's structure without
   a measurement behind it; there is still no synthesiser, so the register stream is latched
   and not rendered.
-* **Video.**  `tools/recomp32/vga.c` answers one register: Input Status Register 1 at 0x3DA
-  (bit 3 vertical retrace, bit 0 display enable) on a raster that advances with the poll
-  clock.  That is enough for the program's frame waits to terminate, and nothing more: there
-  is no framebuffer, no CRTC/sequencer/DAC register file, no palette and no mode set (`INT
-  10h ax=0013` is reported and ignored), so what the guest draws goes nowhere yet.
-* **Interrupts from hardware.**  No timer, keyboard or DMA interrupt is delivered yet
-  (`host_poll` only counts), so a driver's ISR never fires; the modules' `IRET` paths are
-  implemented but nothing reaches them.  `INT 31h 0204h/0205h` (get/set the protected-mode
-  vector - the program installing its own handlers) are reported as unmodelled.
+* **Video.**  `tools/recomp32/vga.c` has the status register at 0x3DA (bit 3 vertical
+  retrace, bit 0 display enable) on a raster that advances with the poll clock, the mode state
+  (INT 10h 00h/0Fh/13h, DAC block writes through 10h/1012h), the DAC itself (0x3C7..0x3C9),
+  and mode 13h's linear framebuffer at 0xA0000 - the guest's own bytes, so `--mem-hash` and
+  `GUEST_WATCH` cover them.  What is *not* there: the CRTC, sequencer and graphics-controller
+  register files, planar modes (only mode 13h has a meaning), text output, INT 10h output
+  functions (scroll, write character, read/write pixel) and the unchain/linear framebuffer
+  modes a VESA driver would set up.
+* **PIT and interrupts.**  `tools/recomp32/pit.c` is the 8253 channel 0 counter with the poll
+  clock as its time base (gate inputs, BCD counting and channels 1/2 are not modelled), and
+  the counter does not raise IRQ0: no timer, keyboard or DMA interrupt is delivered yet
+  (`host_poll` only counts), so a driver's ISR never fires and the modules' `IRET` paths are
+  implemented but unreachable.  `INT 31h 0204h/0205h` (get/set the protected-mode vector - the
+  program installing its own handlers) are reported as unmodelled, and the gameport answers as
+  "no joystick" (0xF0) rather than being read.
 * `dos_int` reports the vector and its registers and returns: `INT 21h` (0x3000, 0x4400,
   file I/O, ...), `INT 31h` (DPMI 0500h/0501h/0502h, 0100h, 0300h) and `INT 16h/33h/4Bh/67h`
   need real service models before the guest gets any further.  Handles 0/1/2 are the

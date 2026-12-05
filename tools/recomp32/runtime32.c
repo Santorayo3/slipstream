@@ -19,6 +19,7 @@
 #include "i386.h"
 #include "opl.h"
 #include "vga.h"
+#include "pit.h"
 #include "sb16.h"
 #include "slipstrm_recomp.h"
 
@@ -40,6 +41,9 @@ static unsigned long long g_entries;
 static unsigned long long g_max_entries;
 static unsigned long long g_int_calls[256];
 static unsigned long long g_io_in, g_io_out;
+/* Which ports the guest actually touches: the machine work is driven by this table, and a
+ * port that is polled but never modelled shows up here before it shows up as a hang. */
+static unsigned g_port_hits[0x10000];
 static uint32_t g_pc_hint;
 
 /* ---- state parity harness ------------------------------------------------------ */
@@ -50,6 +54,8 @@ static uint32_t g_pc_hint;
  * available is the poll counter, so a hash is taken every --mem-hash N polls and at
  * exit.  Everything is printed to stderr, like the rest of the trace. */
 static int              g_hash_on;               /* --mem-hash given */
+static int              g_port_report;           /* --port-report given */
+static const char      *g_dump_fb;               /* --dump-fb path */
 static unsigned long long g_hash_every;          /* polls between hashes; 0 = at exit only */
 static unsigned long long g_hash_n;
 static uint32_t         g_hash_lo, g_hash_hi = GUEST_RAM_SIZE;
@@ -235,10 +241,13 @@ uint8_t port_in(uint16_t port)
 {
     uint8_t v = 0xff;
     g_io_in++;
+    g_port_hits[port & 0xffff]++;
     if (port == 0x388) v = opl_in(port);            /* the OPL2 status register */
     else if (port == 0x389) v = opl_in(port);       /* write-only: open bus */
     else if (sb16_has_port(port)) v = sb16_in(port);
-    else if (vga_has_port(port)) v = vga_in(port);  /* 0x3DA: the retrace bit */
+    else if (vga_has_port(port)) v = vga_in(port);  /* 0x3DA retrace, 0x3C7..0x3C9 DAC */
+    else if (pit_has_port(port)) v = pit_in(port);  /* 0x40: the delay counter */
+    else if (port == 0x201) v = 0xf0;               /* gameport: axes timed out, no buttons */
     port_trace_hit(0, port, v);
     return v;
 }
@@ -246,8 +255,11 @@ uint8_t port_in(uint16_t port)
 void port_out(uint16_t port, uint8_t value)
 {
     g_io_out++;
+    g_port_hits[port & 0xffff]++;
     if (port == 0x388 || port == 0x389) opl_out(port, value);
     else if (sb16_has_port(port)) sb16_out(port, value);
+    else if (vga_has_port(port)) vga_out(port, value);
+    else if (pit_has_port(port)) pit_out(port, value);
     port_trace_hit(1, port, value);
 }
 
@@ -384,6 +396,7 @@ void host_poll(void)
     g_polls++;
     opl_tick((uint32_t)g_polls);
     vga_tick(g_polls);
+    pit_tick(g_polls);
     /* DOS termination never returns: the emitted code keeps running after the INT, which
      * on real DOS cannot happen.  Stop at the next poll so the run ends where the program
      * ends instead of executing whatever follows the INT. */
@@ -535,6 +548,22 @@ static void report(void)
     for (int v = 0; v < 256; v++)
         if (g_int_calls[v])
             fprintf(stderr, "     INT %02xh: %llu\n", v, g_int_calls[v]);
+    if (g_port_report) {
+        /* the twelve busiest ports, so the next machine model is chosen from the guest's
+         * own traffic instead of from a guess */
+        unsigned best[12] = { 0 }, port[12] = { 0 }, lowest;
+        for (unsigned p = 0; p < 0x10000; p++) {
+            unsigned c = g_port_hits[p];
+            if (!c) continue;
+            lowest = 0;
+            for (unsigned k = 1; k < 12; k++) if (best[k] < best[lowest]) lowest = k;
+            if (c > best[lowest]) { best[lowest] = c; port[lowest] = p; }
+        }
+        for (unsigned k = 0; k < 12; k++)
+            if (best[k])
+                fprintf(stderr, "     port %03xh: %u access(es)\n", port[k], best[k]);
+    }
+    if (g_dump_fb) vga_dump_framebuffer(g_dump_fb);
     if (g_hash_on) hash_report("exit");
     if (g_dumps_n) dump_now("exit");
 }
@@ -584,6 +613,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--hash-range") && i + 1 < argc) parse_hash_range(argv[++i]);
         else if (!strcmp(argv[i], "--dump-mem") && i + 1 < argc) parse_dump(argv[++i]);
         else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) g_dump_at = strtoull(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--port-report")) g_port_report = 1;
+        else if (!strcmp(argv[i], "--dump-fb") && i + 1 < argc) g_dump_fb = argv[++i];
         else image = argv[i];
     }
     if (!load_image(image)) return 2;

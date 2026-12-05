@@ -1,6 +1,6 @@
 /*
- * vga.h - the VGA status registers (port 0x3DA), for the program's retrace waits.
- * See vga.c for what is modelled and why.
+ * vga.h - the VGA: status register (0x3DA), mode state, DAC (0x3C7..0x3C9) and the
+ * mode 13h framebuffer.  See vga.c for what is modelled and why.
  */
 #ifndef SLIPSTREAM_VGA_H
 #define SLIPSTREAM_VGA_H
@@ -13,7 +13,19 @@ void    vga_tick(unsigned long long polls);
 /* Input Status Register 1: bit 3 = vertical retrace, bit 0 = display enable. */
 uint8_t vga_status(void);
 
+/* INT 10h 00h/13h and 0Fh. */
+void    vga_set_mode(uint8_t mode);
+uint8_t vga_mode(void);
+
+/* The DAC: INT 10h 10h/1012h and the ports 0x3C8/0x3C9. */
+void    vga_dac_set(uint8_t index, uint8_t r, uint8_t g, uint8_t b);
+void    vga_dac_get(uint8_t index, uint8_t *r, uint8_t *g, uint8_t *b);
+
 int     vga_has_port(uint16_t port);
 uint8_t vga_in(uint16_t port);
+void    vga_out(uint16_t port, uint8_t value);
+
+/* Write the mode 13h framebuffer through the DAC as a binary PPM (orientation only). */
+int     vga_dump_framebuffer(const char *path);
 
 #endif /* SLIPSTREAM_VGA_H */
