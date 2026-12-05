@@ -344,7 +344,7 @@ build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
     --state FILE [--oracle] --state-out FILE # replay one fixture and write what it produced
     --call ADDR                              # ... entering at ADDR instead of the recorded EIP
     --diff-state A --diff-state B            # diff two states, byte by byte (exit 1 if they differ)
-    --bodies-report                          # how many of the 3 824 bodies the run entered
+    --bodies-report                          # (--oracle) how many of the 3 824 bodies were entered
     --hash-range 0:800000                    # narrow the RAM the hash covers (hex lo:hi)
     --dump-mem 800000:6f2:block.bin          # dump start:len:path (hex, repeatable)
     --dump-at 540                            # ... also dump when entry 540 is reached
