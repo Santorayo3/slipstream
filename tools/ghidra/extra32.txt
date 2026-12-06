@@ -64,6 +64,37 @@
 # entry of its own).
 1fe21
 
+# 0x3BA74: `MOV BX,word ptr [EDI+0xe]` (66 8B 5F 0E), the instruction behind the body end
+# at 0x3BA74.  The analysis decoded from 0x3BA75 instead - `8B 5F 0E`, the same instruction
+# with the operand-size prefix dropped - so 0x3BA74 was left with no unit, the run ended
+# there, and the emitted body returned where the machine goes on to
+# `MOV CX,[EDI+0x10] / CALL 0x22407 / SAR EAX,0xe ...`.  Named by a state diff: at poll
+# 0x1EA08FA the oracle is in the transform at 0x3BA4D/0x22407 while the translation has
+# already returned, and the front end's track loader then reads a stale 0x3BACC.
+3ba74
+
+# 0x42BD5: the entry of the accessor thunk behind the one at 0x42BCB (`PUSH EDI / CALL
+# 0x26F95 / MOV EAX,[EDI] / POP EDI / RET`): `CMP AX,0x106 / JZ 0x42C0B / CMP AX,0x104 /
+# JZ 0x42BE8 / MOV EAX,1 / RET`, whose tail the analysis did decode (0x42BE1 onwards) but
+# whose first twelve bytes it left undefined because they follow that RET.  The oracle
+# enters it by a call and stops there ("entry 00042bd5 is not a body"), so a run that goes
+# past 36.4 M polls cannot be walked in either build.
+42bd5
+
+# 0x3B478, 0x4A098, 0x4B848, 0x4BAEE: four more of the same family - a dword pointer table the
+# analysis decoded as instructions, with the code it points at starting 1..4 bytes later.  Each
+# is a direct CALL target in the listing (`refs=...<LAB_xxxx+1>`), so the call lands inside a
+# translated body's bytes and the run stops with
+#     guest: call to 0x0003b478, which is not inside any translated function
+# 0x3B478 is `PUSHAD / PUSH EDI / CALL 0x3BEA2` behind the table words 0x0003B458 / 0x0003B464,
+# 0x4A098 and 0x4BAEE are `PUSHAD` bodies behind a table dword, and 0x4B848 is
+# `CMP byte [0x4AEB9],0` behind `BC B0 04 00` (`MOV ESP,0x4B0`) decoded as an instruction.
+3b478
+4a098
+4b848
+4baee
+
+
 # 0x249A6: `MOVZX ESI,SI`, the instruction right after FUN_000249A0's six pushes.  The
 # analysis left the byte undefined and decoded 0x249A7 one byte late (`MOV BH,0xF6`), so the
 # emitted body was six pushes and nothing else: every call to it returned with 24 bytes of

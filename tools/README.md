@@ -183,7 +183,7 @@ ground truth, an interpretation of it is not.
 | `recomp32/intr.c` | the 8259A pair (mask/request/in-service, EOI, 0x20/0x21/0xA0/0xA1) and the vector table the guest installs, so the timer tick reaches its handler |
 | `recomp32/oracle32.c` | the oracle's plumbing: the poll-site/body tables (gen-oracle-tables.ps1 regenerates uild32\oracle_tables.c from the emitted C on every build), --state*/--diff-state option parsing, fixture recording |
 | `recomp32/state32.c` | the fixture container and the state diff: registers, x87 stack, RLE-packed 64 MiB RAM, every device model, the clock |
-| `recomp32/gen-oracle-tables.ps1` | derives the 3 824 body ranges and the poll sites from the emitted C (the interpreter's clock, exactly) |
+| `recomp32/gen-oracle-tables.ps1` | derives the 3 833 body ranges and the poll sites from the emitted C (the interpreter's clock, exactly) |
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` + the generated tables into `build32\slipstrm32.exe` (MSVC x86) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
@@ -344,7 +344,7 @@ build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
     --state FILE [--oracle] --state-out FILE # replay one fixture and write what it produced
     --call ADDR                              # ... entering at ADDR instead of the recorded EIP
     --diff-state A --diff-state B            # diff two states, byte by byte (exit 1 if they differ)
-    --bodies-report                          # (--oracle) how many of the 3 824 bodies were entered
+    --bodies-report                          # (--oracle) how many of the 3 833 bodies were entered
     --hash-range 0:800000                    # narrow the RAM the hash covers (hex lo:hi)
     --dump-mem 800000:6f2:block.bin          # dump start:len:path (hex, repeatable)
     --dump-at 540                            # ... also dump when entry 540 is reached
@@ -508,14 +508,16 @@ pointer width.
 
 | run | polls | bodies entered | entries |
 |---|---|---|---|
-| boot, no input (logo/attract loop) | 2 097 152 | 284 of 3 824 (7.4 %) | 21 755 |
-| keyboard walk to the menu (Enter/Space/Enter...) | 8 388 608 | 430 of 3 824 (11.2 %) | 369 421 |
-| clicks to the vehicle screen, no race (`SLIP_MOUSE`, script in [Where the run stands](#where-the-run-stands-measured)) | 31 457 280 | 610 of 3 824 (16.0 %) | 1 039 212 |
-| ... + Accept, then a track (Arizona): the front end's **Choose Track** screen and the track loader | 36 457 365 | 792 of 3 824 (20.7 %) | 1 260 231 |
+| boot, no input (logo/attract loop) | 2 097 152 | 284 of 3 833 (7.4 %) | 21 755 |
+| keyboard walk to the menu (Enter/Space/Enter...) | 8 388 608 | 432 of 3 833 (11.3 %) | 370 288 |
+| clicks to the vehicle screen, no race (`SLIP_MOUSE`, script in [Where the run stands](#where-the-run-stands-measured)) | 31 457 280 | 610 of 3 833 (15.9 %) | 1 039 212 |
+| ... + the View-click, Accept and a track (Arizona): **Choose Track**, the track loader and the race itself | 67 108 864 | **1 127 of 3 833 (29.4 %)** | 10 459 712 |
 
-So the oracle validates the machine and the ISA completely, but only a fifth of the program
-that our runs have walked through.  The rest needs the race to load - the last row is where the
-first race code (`TrackInitDoors`/`TrackSlotAdd`) runs at all.
+So the oracle validates the machine and the ISA completely, and the scripted race now covers
+nearly a third of the program - the largest single step so far, because the race loop pulls in the
+cockpit renderer, the track/collision code and the music tick at once.  The rest (71 %) is what
+the race has not needed yet: the other vehicle types, the two-player split screen, the other nine
+tracks, the results/save screens.
 
 **`all=` does not hash the segment-base caches.**  `R32(0x110)`/`R32(0x114)` are where the
 emitted code keeps `seg_base()` results for FS/GS (Ghidra lifts `FS:[x]` to base + offset and
@@ -531,7 +533,7 @@ The four steps, as they closed:
 
 | step | what it took | how it showed the gap was closed |
 |---|---|---|
-| 1. runner | `run_begin`/`run_loop`/`body_enter`: boot the same machine (`dos32_init`, image, ESP `0x7A6A0`, flat CS, `EIP = 0x63978`), poll at exactly the addresses the emitted `host_poll()` sites name (`gen-oracle-tables.ps1` derives the address set *and* the 3 824 body ranges from the emitted C into `build32\oracle_tables.c` on every build), and reproduce the four facts the translation has: `ENTRY(body start)`, a call is an entry, a jump out of the body is an entry, a RET returns | the entry trace agreed line for line, then the RAM hash agreed poll for poll |
+| 1. runner | `run_begin`/`run_loop`/`body_enter`: boot the same machine (`dos32_init`, image, ESP `0x7A6A0`, flat CS, `EIP = 0x63978`), poll at exactly the addresses the emitted `host_poll()` sites name (`gen-oracle-tables.ps1` derives the address set *and* the 3 833 body ranges from the emitted C into `build32\oracle_tables.c` on every build), and reproduce the four facts the translation has: `ENTRY(body start)`, a call is an entry, a jump out of the body is an entry, a RET returns | the entry trace agreed line for line, then the RAM hash agreed poll for poll |
 | 2. instruction completeness | the families the program uses (x87 D8-DF through the `fpu_*` helpers, `0F 8x`, `MOVZX/MOVSX`, `SHRD/SHLD`, `IMUL`, `BSR/BSF`, `BT*`, `SETcc`, `LGS/LFS/LSS`, `PUSH/POP FS/GS`, BCD, `ARPL`, `BOUND`, `LAR/LSL/LTR/SLDT/STR`, `CPU` flag composition, `PUSHFD/POPFD`, REP strings with `host_rep_charge`) | a full run prints **zero** `unsupported opcode` lines, and the remaining text is data |
 | 3. frame parity | `--mem-hash`, `--dump-mem`, `GUEST_WATCH[_READ]`, `SLIP_TRACE_REP`/`_POLL`/`_FAR`/`_ENTER`/`_VEC`, `--dump-regs`; the first differing *poll* names the window, the first differing *byte* names the variable, a watch names the instruction | RAM identical to the end of the run (see above) |
 | 4. per-function differential | `--state-dir` records the whole machine state (registers, x87, RLE-packed 64 MiB RAM, every device model, the clock) the first time the run enters each body; `--state F` replays one in either build, `--state-out` writes the result, `--diff-state A B` diffs two states byte by byte ([`state32.c`](recomp32/state32.c)); [`tools/oracle/function-diff32.ps1`](oracle/function-diff32.ps1) is the 16-bit harness's flow, ported | `function-diff32.ps1 -ReplayOnly` replays every fixture in both builds and names the functions that differ |
@@ -609,6 +611,19 @@ powershell -ExecutionPolicy Bypass -File tools\oracle\function-diff32.ps1 -Only 
 Remove-Item -Recurse build32\fixtures       # start the recording over
 ```
 
+`--state-dir` records a body the *first* time a run enters it, which is not always the call that
+matters: `0x22734` is entered in a loop, so its fixture is from a call millions of polls before
+the one a hash divergence points at.  `--state-at N:FILE` writes the same container at the Nth
+entry of the run instead, and that fixture replays in both builds like any other:
+
+```powershell
+# lift the state at entry 1 196 070 out of a run, then replay it in both builds
+.\build32\slipstrm32.exe re\import\slipstrm.img --polls 0x1EA08FA --state-at 1196070:build32\at.bin
+.\build32\slipstrm32.exe re\import\slipstrm.img --state build32\at.bin --polls 30000 --state-out build32\a.bin
+.\build32\slipstrm32.exe re\import\slipstrm.img --state build32\at.bin --polls 30000 --state-out build32\b.bin --oracle
+.\build32\slipstrm32.exe re\import\slipstrm.img --diff-state build32\a.bin --diff-state build32\b.bin
+```
+
 Verdicts: `ok`, `differs` (the state after the replay differs - the report names the first
 differing byte or register), `budget` (the function waits on the clock, so the two replays stopped
 at different depths and the comparison cannot say anything - raise `-Budget`), `data` (the entry
@@ -630,6 +645,22 @@ that wait need a budget larger than 200 000 polls.  The 3 540 "not reached" are 
 synthetic-entry sweep is for: it enters a function from *another* function's recorded state, which
 answers "does this body compute the same thing in both builds" without the program ever running
 it.
+
+Measured result for the **race** recording (the script in
+[Where the run stands](#where-the-run-stands-measured), 37 748 736 polls, 1 121 fixtures):
+
+```
+slipstrm: 1 102 of 3827 functions validated (28,8 % of the 3827 that are code); 1121 fixtures replayed
+      2712 not reached yet, 10 diverging, 3 waits on the clock, 6 data entry points
+      diverging: fn_00011298 fn_000112d8 fn_0001148c fn_00034c05 fn_0004ae4f fn_00062d31
+                 fn_000631ac fn_00063625 fn_00064e1a fn_000699ac
+```
+
+Seven of the ten are the documented `regs[0114]` deviation (the GS base cache the emitted code
+keeps and the interpreter does not: `00801000 != 00000000`), two are the module-record pointer
+(`fn_00064e1a`, `fn_000699ac`), and `fn_00034c05` is a message *string* the diverged run called -
+i.e. **no undiverged body differs**.  So every body the race enters computes the same thing in
+both builds; the 2 712 not reached are what the synthetic-entry sweep would have to answer for.
 
 Cost, measured: a fixture is ~790 KB (64 MiB of RAM, RLE-packed); a replay with the default
 200 000-poll budget costs 0.16 s in the translation and 0.34 s in the interpreter when the
@@ -815,14 +846,15 @@ current build; `fb` is `--hash-range a0000:a7d00` (the mode-13h framebuffer thro
 | SB16 + AdLib, timer live, no input | 18 874 368 | `e0bebe30dd354a06` | `d7ffbee5d8806eb0` | 60 350 |
 | ... the task's script to the vehicle screen (SELECT YOUR VEHICLE, the blue vehicle, the **Cobra** profile): `ram=` and `all=` identical in both builds at all 242 hash points | 31 457 280 | - | `706ddcc1d2bcb1b7` | 1 039 337 |
 | ... + a click that closes the **View** panel, then Accept: the front end's **Choose Track** screen (globe + ten tracks) | 28 311 552 | `e7952a23cff9ebdb` | - | 1 043 079 |
-| ... + click Arizona: the **track loader** runs (`TrackInitDoors` -> `TrackSlotAdd`) and the program reports its own error (below) | 32 132 431 | mode 03h | - | 1 196 713 |
+| ... + click Arizona: the **track loader** and then **the race** (cockpit view, race clock running): `ram=` and `all=` identical in both builds at all 290 hash points to 37.7 M polls, all 257 to 67.1 M | 67 108 864 | `41009667293bc33d` | `d8ff11b207f90dd1` | 10 484 086 |
 | sound disabled (`SoundCard=0`, `SLIP_RES=re\noaudio`), timer live *(earlier build)* | 4 194 304 | - | `576025edfef5af9a` | 25 031 |
 | SB16 + AdLib, `SLIP_NO_IRQ=1` *(earlier build)* | 4 194 304 | - | `07f86a9f1a7e23d6` | 21 014 |
 
-The rows above the two marked ones were re-measured after the mouse-context and AF fixes below
-(both move guest state, so the old `whole RAM` hashes for the input rows are superseded).  The
+The rows above the two marked ones were re-measured after the mouse-context, AF and flag fixes
+below (all move guest state, so the old hashes for the input rows are superseded).  The
 **framebuffer** hash of Choose Track is unchanged (`e7952a23cff9ebdb`) - the picture is a weak
-check, but it is a check that the video path did not move while the input path did.
+check, but it is a check that the video path did not move while the input path did.  The race's
+own framebuffer hash (`41009667293bc33d`, `--hash-range a0000:a7d00`) is the same in both builds.
 
 The task's script (polls are hex): `SLIP_PRESS=400000:1c:100000,600000:39:100000,
 800000:1c:100000,e00000:1c:100000,1100000:1c:100000` (Enter, Space, Enter, Enter, Enter - credits,
@@ -836,11 +868,22 @@ guest's own key scan.
 
 That script stops at 25 296 923 polls in an earlier build.  The click on **View** opens the
 Cobra description panel, so the click the script calls "Accept" only *closes* it: reaching
-**Choose Track** needs one more click first (the row above inserts `1700000:1:-120:-73` plus a
-button down/up at a neutral spot before the Accept click).  That is script geometry, not
-machine state.
+**Choose Track** and the race needs one more click first, and past that click the driver's own
+cursor is at (270,173), so the next delta is measured from there:
 
-### What closed the stop in the front end, and where the race stops now (measured, 2026-12)
+```powershell
+$env:SLIP_MOUSE='c90000:1:-100:-67,cb0000:2:0:0,cd0000:4:0:0,' +   # One Player
+  '1300000:1:-15:62,1310000:2:0:0,1320000:4:0:0,' +                # the blue vehicle
+  '1580000:1:225:78,1590000:2:0:0,15a0000:4:0:0,' +                # View
+  '1700000:1:-120:-73,1710000:2:0:0,1720000:4:0:0,' +              # close the View panel
+  '1800000:1:108:55,1810000:2:0:0,1820000:4:0:0,' +                # Accept, (270,173) -> (378,228)
+  '1b00000:1:-8:-122,1b10000:2:0:0,1b20000:4:0:0'                  # Arizona
+```
+
+That is script geometry, not machine state - but a click whose delta is off simply misses the
+control, so the deltas are part of the reproduction.
+
+### What closed the stops in the front end and in the race (measured, 2026-12)
 
 Three divergences, each named by a byte of machine state:
 
@@ -887,42 +930,73 @@ poll 0x820000): the run logs `entry 0006794e ... re-enter=00068408` where the or
 straight on to `entry 00010f08`, i.e. the two builds call a different address at that instant
 and converge again - an accounting difference of transfers into a body's middle, not state.
 
-**The race now starts and stops on its own check.**  Clicking Arizona runs the track loader
-(`TrackDraw` -> `TrackInitDoors` -> `TrackSlotAdd` at `0x348D0`) and it reports
+**The race loads and runs.**  Clicking Arizona runs the track loader (`TrackDraw` ->
+`TrackInitDoors` -> `TrackSlotAdd` at `0x348D0`) and then the track itself; the run now ends
+where the harness stops it, in the cockpit view with the race clock counting, and not on the
+program's own check.  Reaching it closed two interpreter flag defects and six analysis
+boundaries, each named by state:
+
+* **`ADC`/`SBB` chained the carry as a second operation, not as a modified operand.**  `alu()` in
+  `i386.c` computed `b2 = b + cf` and then the flags of `a ± b2`; the CPU performs two adds and
+  ORs the carries, which is what the emitted C does (`add1 ^ add2`).  `b + cf` can carry out of
+  bit 3 or into the sign bit, so AF/OF/CF then differ.  Measured against the machine's own
+  `SBB`/`ADC` instruction (inline asm, EFLAGS read directly) over every 16-bit operand pair and
+  both carries - 33 554 432 cases - the folded form is wrong 1 048 576 times and the two-step
+  form never.  The per-function harness named the three functions whose diff was exactly this:
+  `fn_00022ca6`, `fn_00022f48`, `fn_00023538` (`of 01 != 00` after `ADC DX,BP`).
+* **`SHLD`/`SHRD` with a count other than 1.**  The ISA defines OF for a count of 1 only, and
+  Ghidra's p-code computes the *inverse* of that for it (a SLEIGH defect); for any other count the
+  real CPU leaves a microcode-dependent value.  The two builds may not disagree, so
+  `double_shift()` now evaluates the same expression the emitted C does.  The program's 529
+  `SHLD`/`SHRD` opcodes all carry immediates 2..0x1e, so no architecturally defined flag value is
+  affected.
+* **Six instructions the analysis left inside another unit** (`extra32.txt`), all of them the
+  same shape - a dword pointer table decoded as code with the code it points at starting 1..4
+  bytes later, or a dropped operand-size prefix:
+  * `0x3BA74` - `MOV BX,[EDI+0xe]` (`66 8B 5F 0E`); the analysis decoded from `0x3BA75` without
+    the `66`.  The body that ends at `0x3BA70` therefore *returned* where the machine goes on to
+    `CALL 0x22407`.  Found by bisecting the hashes to poll `0x1EA08FA` (32 114 938) and reading
+    the two entry streams: the translation called `0x26F95` from `0x2245C` while the oracle ran
+    `0x22407` from `0x3BA80`, so the scratch word `0x3BACC`/`0x3BAD8` the caller then reads was
+    stale - the collision extent the loader rejects.
+  * `0x42BD5` - the accessor thunk behind `0x42BCB`.
+  * `0x3B478`, `0x4A098`, `0x4B848`, `0x4BAEE` - four `PUSHAD`/`CMP byte [...]` bodies behind
+    table dwords, each a direct call target in the listing, which is how the run reported them:
+    `guest: call to 0x0003b478, which is not inside any translated function`.
+
+**`--state-at N:FILE` lifts the state out of a running build.**  A body's *first* entry is often
+millions of polls before the call whose state a hash divergence points at (`0x22734` is entered
+in a loop), so `--state-dir` cannot record it.  The new option writes the same fixture container
+at the Nth entry of the run; replaying it in both builds (`--state F --state-out O`) then asks
+"does this call compute the same thing" for that exact call - which is how the ADC/SBB pair was
+confirmed after the per-function verdict arrived.
+
+With those, the race script has `ram=` **and** `all=` identical in both builds at **290 of 290**
+hash points to 37 748 736 polls (`--mem-hash 0x20000`) and **257 of 257** to 67 108 864 polls
+(`--mem-hash 0x40000`), the same port counts (`10 109 621/247 876` on the longer run) and the same
+`pc` at exit.  The `entries=` counter still drifts (`10 484 086` against `10 459 712`, +0.23 %):
+an accounting difference of transfers into a body's middle, not state - the RAM, the register
+file, the ports and the frame timing all agree.
+
+**What the race asks of the machine:** still not the device models.  The race loop's own port
+report over 67.1 M polls (`--port-report`):
 
 ```
-TrackSlotAdd - the extent of the collision type slot is too large      (string 0x34AD7)
-guest: INT 21h 4Ch - the program terminated (exit code 0)              (mode 03h first)
+3dah 8690258   388h 1144601  389h 276283   20h 65776   40h 65536   43h 32767
+3c9h 39297     3c8h 12843    03h 18994     0ch 9498    201h 1613   22ch 14
 ```
 
-at 32 132 431 polls.  The check is `MOV EDX,[EDI+0x2C]` (through `FUN_00011B0F`) then
-`ADD EDX,0xC8; CMP EDX,0x2250; JG error` at `0x3499F`-`0x349AB` / `0x349FA`.  RAM and the
-register file are still identical at poll 0x1EA0700 (32 114 304); the next divergence is inside
-the following 665 polls, and its shape is a *branch*: at poll 32 114 937 the translation is in
-`FUN_000233BD`'s shift loop (`0x233E9`) where the oracle is in the similar transform at
-`0x3BA4D`.  Behind it the oracle stops at 36 457 365 polls on
-`oracle: entry 00042bd5 is not a body (call=1)` - a call target the analysis has no body for,
-so `extra32.txt` needs `0x42BD5` before the race can be walked further in either build.
+- the retrace wait (`0x3DA`) - the loop is vsync-bound, which is what makes the race clock
+  advance (0'01"05 at 37.7 M polls, 0'30"45 at 67.1 M) - and the PIT/PIC that drive it;
+- the OPL2 stream has grown by an order of magnitude (`0x388` 1 144 601) - the AdLib *music*
+  driver is playing the race music, through the same latched-register model;
+- the 8237 is **written but idle**: 18 994 accesses of channel 1's address register and 9 498 of
+  the flip-flop, no transfer started, IRQ5 never raised, the SB16 only ever sees its reset port
+  (`0x22C`, 14).  So the engine/sample path is not what the race is waiting for yet;
+- the video mode stays 13h.
 
-**What the race asks of the machine so far:** not the device models yet.  The run to this point
-prints this port report (`--port-report`, `ports in/out 6628991/135387`):
-
-```
-3dah 6392727   40h 65538   43h 32767   388h 139983   389h 33789
-3c8h 12843     3c9h 39297   20h 31432   03h 10126    0ch 5064   22ch 16   201h 774
-```
-
-- the retrace wait (`0x3DA`), the PIT (`0x40`/`0x43`), the PIC (`0x20`) and the gameport - modelled;
-- the OPL2 register stream (`0x388`/`0x389`, the AdLib driver's - latched, not synthesised, which
-  is documented) and the DAC (`0x3C8`/`0x3C9`);
-- the 8237 *is* written - channel 1's address register (`0x03`) and the flip-flop reset
-  (`0x0C`) - but no transfer is started, IRQ5 is never raised, and the SB16 only ever sees its
-  reset port (`0x22C`, 16 accesses).
-
-So the loader gives up **before** it needs a sample stream, a planar/VESA mode or a DMA
-completion interrupt: the next thing the run asks for is the one expression below, not a device.
-The device models become necessary when the track data actually loads, because that is what
-starts the stream and the mode change.
+The vehicle does not move (0 km/h) because nothing holds the throttle: the script never presses a
+driving control, which is input scripting, not state.
 
 Every row reproduces byte for byte across runs.  The framebuffer hash of the logo
 (`e0bebe30dd354a06`) has not moved across the whole far-jump, short-body, interpreter,

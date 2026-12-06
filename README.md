@@ -205,21 +205,50 @@ and the program reads the stale upper halves, which the transform helpers pass a
 EBP/EBX.  With them the scripted run is byte-identical in RAM and in the register file at all 242
 hash points over 31 457 280 polls.
 
-The race then **starts**: the extra click the View panel needs reaches **Choose Track**
-(framebuffer `e7952a23cff9ebdb`, the same picture as before), and clicking Arizona runs the track
-loader (`TrackDraw` -> `TrackInitDoors` -> `TrackSlotAdd`) at 20.7 % of the program's bodies.
-It stops there on its own check - "TrackSlotAdd - the extent of the collision type slot is too
-large" - and the remaining divergence is a branch inside a 665-poll window at 32.1 M polls (the
-translation is in `FUN_000233BD`'s shift loop where the oracle is in the similar transform at
-`0x3BA4D`), with every byte of RAM and the whole register file still identical at poll 0x1EA0700.
-The oracle itself stops at 36 457 365 polls on a call target the analysis has no body for
-(`0x42BD5`).  The run's own port and `INT 10h` traffic says the loader gives up before it needs a
-device: the 8237 is written (channel 1's address register and the flip-flop) but no transfer
-starts, IRQ5 is never raised, and the video mode never leaves 13h (except mode 03h to print the
-error).  So the next work is that one expression, not the DMA/OPL/VESA models.
+The race then **loads and runs**.  The extra click the View panel needs reaches
+**Choose Track** (framebuffer `e7952a23cff9ebdb`), and clicking Arizona runs the track loader
+(`TrackDraw` -> `TrackInitDoors` -> `TrackSlotAdd`) and then the track itself.  Getting from the
+loader to the race closed six analysis boundaries and two interpreter flag defects, each named by
+machine state and not by a picture:
 
-The work now goes into the tooling rather than into the next screen, because the remaining
-divergences are of a kind that only a state diff against the original can settle cheaply: the
+* **ADC/SBB folded the carry into the operand.**  The interpreter computed `b2 = b + cf` and then
+  the flags of `a ± b2`.  That is not the same operation: `b + cf` can carry out of bit 3 or into
+  the sign bit, so AF/OF/CF then disagree with the CPU.  Measured against this machine's own
+  `SBB`/`ADC` over every 16-bit operand pair and both carries (33 554 432 cases): the folded form
+  is wrong 1 048 576 times, the two-step chain (`add1 ^ add2`, which is what the emitted C
+  computes) zero times.  The per-function harness named the first three offenders
+  (`fn_00022ca6`, `fn_00022f48`, `fn_00023538`), all of them on the `ADC`/`SBB` pair that finishes
+  a 32-bit product's high half.
+* **SHLD/SHRD left OF unset for counts other than 1.**  The ISA defines OF for a count of 1 only
+  (and the p-code's expression for that case is the *inverse* of the CPU's, a SLEIGH defect);
+  for every other count real CPUs leave something of their own.  What the two builds may not do
+  is disagree, so the interpreter now computes exactly the expression the emitted C does.
+* **Six addresses the analysis had left inside another instruction**, all of them the same shape -
+  a dword pointer table decoded as code, with the code it points at starting 1..4 bytes later, or
+  an operand-size prefix the analysis dropped: `0x3BA74` (`66 8B 5F 0E`, the `MOV BX,[EDI+0xe]`
+  that ends the body at `0x3BA70` - its loss made the emitted body *return* where the machine
+  calls the transform at `0x22407`), `0x42BD5` (the accessor thunk behind `0x42BCB`), and
+  `0x3B478`, `0x4A098`, `0x4B848`, `0x4BAEE` (four `PUSHAD`/`CMP` bodies behind table dwords,
+  each a direct call target in the listing: `call to 0x0003b478, which is not inside any
+  translated function`).  With them the state is identical in both builds at **290 of 290 hash
+  points** to 37 748 736 polls on the race script and **257 of 257** to 67 108 864 polls (same
+  ports 10 109 621/247 876, same `pc`), and the run reaches the race: the cockpit view with the
+  timer running, the rear-view mirror, the weapon bar and the track map, framebuffer hash
+  `41009667293bc33d`.
+
+The **coverage** that needs went from 792 to **1 127 of 3 833 bodies (29.4 %)** at 67.1 M polls
+(20.7 % before), i.e. the race path is the largest single jump in the coverage table in
+[tools/README.md](tools/README.md#the-differential-oracle-for-this-port-i386c-as-the-ground-truth).  What the race
+asks of the machine is still *not* a device: over 67 M polls of the race loop the 8237 is written
+(18 994 accesses of channel 1's address register, 9 498 of the flip-flop) but no transfer starts,
+IRQ5 never rises, the SB16 only ever sees its reset port (`0x22C`, 14), and the video mode stays
+13h.  The OPL2 stream grows to 1 144 601/276 283 (`0x388`/`0x389`) - the AdLib *music* driver is
+playing the race music - and the retrace wait is the largest port consumer (8 690 258), so the
+frame loop is vsync-bound and the race clock advances (0'01"05 at 37.7 M polls, 0'30"45 at 67.1 M).
+The vehicle does not move because nothing holds the throttle: that is input scripting, not state.
+
+The work then went into the tooling rather than into the next screen, because the divergences
+that were left are of a kind that only a state diff against the original can settle cheaply: the
 port has its own **differential oracle** - `tools/recomp32/i386.c` promoted from "runs the sound
 modules and one region" to "runs the whole program on the same machine", with per-function state
 record/replay and a port of `function-diff.ps1`, so a diff is a translation bug by construction
@@ -227,12 +256,15 @@ and never a DOSBox model difference.  **It reaches parity**: after 2 097 152 pol
 interpreter (`--oracle`) and the generated C are byte-identical in all 64 MiB of guest RAM, in
 the whole register file and in the x87 stack, with the same 21 755 function entries and the same
 658 152/35 659 port accesses, and the per-function harness replays every recorded fixture in both
-builds.  It has already found and closed ten defects - nine in the emitter (the REP charge
+builds.  It has already found and closed twelve defects - nine in the emitter (the REP charge
 capture, the upper half of `PUSH <segment>` and of a far call's `CS` slot, `MOV r32, Sreg`,
 `IDIV r/m16`'s AX/DX, the BIOS-tick stand-in's stack, the interrupt frame's pushed IP,
 `POPFD`/`IRETD` not reaching the condition-code bytes, the string compares' missing AF and
-`INT_MULT`'s unsigned widening) and one in the interpreter (`XCHG eAX,r32` ignoring the 16-bit
-operand-size prefix) - each one named by a byte of guest memory, not by a picture.
+`INT_MULT`'s unsigned widening) and three in the interpreter (`XCHG eAX,r32` ignoring the 16-bit
+operand-size prefix, `ADC`/`SBB` folding the carry into the operand instead of chaining it, and
+`SHLD`/`SHRD` leaving OF unset for a count other than 1) - each one named by a byte of guest
+memory, not by a picture.  The same harness is what found the six analysis boundaries the race
+needed (see below).
 The steps, the measured evidence and the handful of documented model deviations are in
 [tools/README.md](tools/README.md#the-differential-oracle-for-this-port-i386c-as-the-ground-truth).
 

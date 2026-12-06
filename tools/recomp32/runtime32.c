@@ -1062,6 +1062,7 @@ void guest_entry(uint32_t addr)
 {
     g_entries++;
     g_pc_hint = addr;
+    oracle_state_at(addr, g_entries);
     g_trace[g_trace_n % TRACE_RING] = addr;
     g_trace_n++;
     if (g_entries <= (unsigned long long)trace_entry() || entry_in_window(g_entries)) {
@@ -1278,7 +1279,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--dump-fb") && i + 1 < argc) g_dump_fb = argv[++i];
         else if (!strcmp(argv[i], "--dump-regs") && i + 1 < argc) g_dump_regs = argv[++i];
         else if (!strcmp(argv[i], "--state-dir") || !strcmp(argv[i], "--state")
-              || !strcmp(argv[i], "--state-out") || !strcmp(argv[i], "--call")
+              || !strcmp(argv[i], "--state-out") || !strcmp(argv[i], "--state-at")
+              || !strcmp(argv[i], "--call")
               || !strcmp(argv[i], "--diff-state")) i++;   /* parsed by oracle_option() */
         else if (!strcmp(argv[i], "--bodies-report")) ;      /* parsed by oracle_option() */
         else image = argv[i];

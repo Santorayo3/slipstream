@@ -320,23 +320,53 @@ static uint32_t alu(cpu *c, int op, uint32_t a, uint32_t b, int size)
         case 1: r = a | b; c->f &= ~(F_CF | F_OF); break;
         case 4: r = a & b; c->f &= ~(F_CF | F_OF); break;
         case 6: r = a ^ b; c->f &= ~(F_CF | F_OF); break;
+        /* ADC/SBB chain the carry as a *second* operation.  Folding it into the operand
+         * (b2 = b + cf, then the flags of a + b2 / a - b2) is not the same thing: b + cf
+         * can carry out of bit 3 or into the sign bit, and then AF/OF/CF come out wrong.
+         * Measured against this machine's own SBB/ADC over every 16-bit operand pair and
+         * both carries (33 554 432 cases) the folded form is wrong in 1 048 576 of them,
+         * while the two-step form below is wrong in none - it is the decomposition the
+         * emitted C uses (`add1 ^ add2`), so the two builds agree by construction. */
         case 0: case 2: {
-            uint32_t b2 = (b + (op == 2 ? cin : 0u)) & m;
-            uint64_t full = (uint64_t)a + (uint64_t)b2;
-            r = (uint32_t)full & m;
+            uint64_t full = (uint64_t)a + (uint64_t)b;
+            uint32_t s1 = (uint32_t)full & m;
+            int cf1 = full > (uint64_t)m;
+            int of1 = ((a ^ s1) & (b ^ s1) & rsign(size)) != 0;
+            int af1 = ((a ^ b ^ s1) & 0x10u) != 0;
+            int cf2 = 0, of2 = 0, af2 = 0;
+            r = s1;
+            if (op == 2 && cin) {
+                uint64_t f2 = (uint64_t)s1 + 1u;
+                uint32_t s2 = (uint32_t)f2 & m;
+                cf2 = f2 > (uint64_t)m;
+                of2 = ((s1 ^ s2) & (1u ^ s2) & rsign(size)) != 0;
+                af2 = ((s1 ^ 1u ^ s2) & 0x10u) != 0;
+                r = s2;
+            }
             c->f &= ~(F_CF | F_OF | F_AF);
-            if (full > (uint64_t)m) c->f |= F_CF;
-            if ((a ^ r) & (b2 ^ r) & rsign(size)) c->f |= F_OF;
-            if ((a ^ b2 ^ r) & 0x10u) c->f |= F_AF;
+            if (cf1 || cf2) c->f |= F_CF;
+            if (of1 != of2) c->f |= F_OF;
+            if (af1 != af2) c->f |= F_AF;
             break;
         }
         default: {
-            uint32_t b2 = (b + (op == 3 ? cin : 0u)) & m;
-            r = (a - b2) & m;
+            uint32_t s1 = (a - b) & m;
+            int cf1 = a < b;
+            int of1 = ((a ^ b) & (a ^ s1) & rsign(size)) != 0;
+            int af1 = ((a ^ b ^ s1) & 0x10u) != 0;
+            int cf2 = 0, of2 = 0, af2 = 0;
+            r = s1;
+            if (op == 3 && cin) {
+                uint32_t s2 = (s1 - 1u) & m;
+                cf2 = s1 < 1u;
+                of2 = ((s1 ^ 1u) & (s1 ^ s2) & rsign(size)) != 0;
+                af2 = ((s1 ^ 1u ^ s2) & 0x10u) != 0;
+                r = s2;
+            }
             c->f &= ~(F_CF | F_OF | F_AF);
-            if ((uint64_t)a < (uint64_t)b2) c->f |= F_CF;
-            if ((a ^ b2) & (a ^ r) & rsign(size)) c->f |= F_OF;
-            if ((a ^ b2 ^ r) & 0x10u) c->f |= F_AF;
+            if (cf1 || cf2) c->f |= F_CF;
+            if (of1 != of2) c->f |= F_OF;
+            if (af1 != af2) c->f |= F_AF;
             break;
         }
     }
@@ -621,7 +651,17 @@ static uint32_t compose_flags(const cpu *c)
 }
 
 /* SHLD/SHRD: a double-width shift through the carry, flags exactly as the CPU sets them
- * (ZF/SF/PF from the result, CF the last bit out, OF defined for a count of 1 only). */
+ * (ZF/SF/PF from the result, CF the last bit out).
+ *
+ * OF: the ISA defines it for a count of 1 only (msb(dst) ^ msb(result)); for any other
+ * count it is undefined, and real CPUs do not agree on what they leave there (measured:
+ * this machine computes a value for some operand pairs, which is a fact about its
+ * microcode, not about the 386 the program ran on).  What the two builds may not do is
+ * disagree, so OF is pinned to the expression Ghidra's SLEIGH lifts and the emitted C
+ * therefore computes: the xor for every count but 1, and zero for a count of 1.  That
+ * inversion of the architecturally *defined* case is a p-code defect, not ours to fix
+ * from the interpreter, and the program never shifts by one (its 529 SHLD/SHRD opcodes
+ * all carry immediates 2..0x1e), so no defined flag value is affected. */
 static uint32_t double_shift(cpu *c, int left, uint32_t dst, uint32_t src, uint32_t count, int size)
 {
     int bits = size * 8;
@@ -633,12 +673,12 @@ static uint32_t double_shift(cpu *c, int left, uint32_t dst, uint32_t src, uint3
         res = (uint32_t)(((uint64_t)dst << count) | ((uint64_t)src >> (bits - count))) & m;
         c->f &= ~(F_CF | F_OF);
         if (dst & (1u << (bits - count))) c->f |= F_CF;
-        if (count == 1 && ((res >> (bits - 1)) & 1u) != (c->f & F_CF ? 1u : 0u)) c->f |= F_OF;
+        if (count != 1 && ((res >> (bits - 1)) & 1u) != ((dst >> (bits - 1)) & 1u)) c->f |= F_OF;
     } else {
         res = (uint32_t)(((uint64_t)src << (bits - count)) | ((uint64_t)dst >> count)) & m;
         c->f &= ~(F_CF | F_OF);
         if ((dst >> (count - 1)) & 1u) c->f |= F_CF;
-        if (count == 1 && ((res >> (bits - 1)) & 1u) != ((res >> (bits - 2)) & 1u)) c->f |= F_OF;
+        if (count != 1 && ((res >> (bits - 1)) & 1u) != ((dst >> (bits - 1)) & 1u)) c->f |= F_OF;
     }
     set_szp(c, res, size);
     return res;

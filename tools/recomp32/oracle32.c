@@ -79,6 +79,8 @@ void oracle_set_active(int on) { g_oracle_active = on; }
 static const char *g_state_dir;
 static const char *g_state_in;
 static const char *g_state_out;
+static long long    g_state_at = -1;      /* --state-at N:FILE: capture at entry N */
+static const char  *g_state_at_path;
 static const char *g_diff_a, *g_diff_b;
 static uint32_t    g_call_addr;
 static uint32_t    g_replay_entry, g_replay_target;
@@ -92,6 +94,11 @@ void oracle_option(int argc, char **argv)
         if (!strcmp(argv[i], "--state-dir") && i + 1 < argc) g_state_dir = argv[++i];
         else if (!strcmp(argv[i], "--state") && i + 1 < argc) g_state_in = argv[++i];
         else if (!strcmp(argv[i], "--state-out") && i + 1 < argc) g_state_out = argv[++i];
+        else if (!strcmp(argv[i], "--state-at") && i + 1 < argc) {
+            const char *v = argv[++i];
+            const char *c = strchr(v, ':');
+            if (c) { g_state_at = atoll(v); g_state_at_path = c + 1; }
+        }
         else if (!strcmp(argv[i], "--bodies-report")) g_body_report = 1;
         else if (!strcmp(argv[i], "--call") && i + 1 < argc)
             g_call_addr = (uint32_t)strtoul(argv[++i], 0, 16);
@@ -181,4 +188,19 @@ void oracle_record_entry(uint32_t entry)
     oracle_flush_state();
     if (state_save_file(path, entry, entry))
         fprintf(stderr, "state: recorded %s\n", path);
+}
+
+/* --state-at N:FILE: the same container, but taken at the Nth entry of the run - the
+ * state the body at that entry was handed, whatever its entry number.  A body's *first*
+ * entry is often long before the state that matters (a helper called in a loop), and a
+ * divergence found by hashing polls is a specific call: this is how its state is lifted
+ * out and replayed in both builds. */
+void oracle_state_at(uint32_t entry, unsigned long long n)
+{
+    if (g_state_at < 0 || !g_state_at_path) return;
+    if (n < (unsigned long long)g_state_at) return;
+    oracle_flush_state();
+    if (state_save_file(g_state_at_path, entry, entry))
+        fprintf(stderr, "state: wrote %s at entry %llu (%08x)\n", g_state_at_path, n, entry);
+    g_state_at = -1;                             /* once */
 }

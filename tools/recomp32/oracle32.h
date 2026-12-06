@@ -47,6 +47,10 @@ void oracle_set_active(int on);
  * interpreted run enters (fn_XXXXXXXX.bin, never overwritten). */
 void oracle_record_entry(uint32_t entry);
 
+/* --state-at N:FILE: the same fixture, taken at the Nth entry of the run - a helper's
+ * first entry is often far from the call whose state a poll divergence points at. */
+void oracle_state_at(uint32_t entry, unsigned long long n);
+
 /* --state FILE: restore that fixture and call --call ADDR (or the recorded entry)
  * instead of booting; --state-out FILE writes the state the replay produced. */
 int  oracle_want_replay(void);          /* --state was given */
