@@ -245,7 +245,76 @@ IRQ5 never rises, the SB16 only ever sees its reset port (`0x22C`, 14), and the 
 13h.  The OPL2 stream grows to 1 144 601/276 283 (`0x388`/`0x389`) - the AdLib *music* driver is
 playing the race music - and the retrace wait is the largest port consumer (8 690 258), so the
 frame loop is vsync-bound and the race clock advances (0'01"05 at 37.7 M polls, 0'30"45 at 67.1 M).
-The vehicle does not move because nothing holds the throttle: that is input scripting, not state.
+
+**The car drives.**  Holding **space** (the manual's *accelerate*; the cursor keys are the ship's
+pitch/steer, so the previous run's up-arrow press moved the stick and nothing else) from just after
+the track loads turns the parked cockpit into a moving car: 353 km/h at 40.4 M polls, **602 km/h
+at 46.1 M**, the race clock running (`0x54454`/`0x54458`, milliseconds: 4 257 -> 9 500),
+`LAP 1`, the rear-view mirror and track map following the car, and 3 741 708 function entries
+against 716 846 for 44.0 M polls parked.  Both builds are identical while it moves: **157 of
+157** hash points over 40 894 464 polls (`--mem-hash 0x40000`) have the same `ram=` **and**
+`all=`, the same port counts (7 388 216/154 629) and the same `pc` at exit; only
+`entries=` drifts (2 441 483 against 2 437 528, +0.16 %, the documented transfer accounting).
+Coverage rises with it: **1 204 of 3 832 bodies (31.4 %)** at 40.9 M polls, against 1 127 at
+67.1 M parked.  Holding space *and* using the weapons (Ctrl selects, Alt fires - the manual's
+mapping) adds the weapon path: the HUD switches `BLASTER` -> `TURBO`, the 8237 is programmed more
+often, and coverage reaches **1 219 of 3 832 (31.8 %)** at 46.1 M polls with **177 of 177** hash
+points identical.
+
+Getting there closed four analysis boundaries, one flag byte and two tooling defects, every one
+named by machine state, and the run now needs no device: the 8237 is still only written, IRQ5 never
+rises and the video stays 13h while the car drives and fires.
+
+**The shot is in the state.**  Alt *alone* (no Ctrl, so the HUD keeps `BLASTER`) fires, and firing
+does more than run code: `0x5C407` loads the handler (`MOV EDI,0x5C481` … `CALL 0x26CC5`), the
+allocator appends **two** entities to the race's entity list - one per barrel - whose handler field
+`+0x38` is `fn_0005c481`, and `fn_0003d4e9` updates them every frame.  The entry trace of one shot
+names them in order: `fn_00026cc5` twice (create), `fn_0005c481` four times (the `0x101` message and
+one dispatch per frame), `fn_0003d4e9` twice.  The list reads as the game's world - base `0x8C32F0`
+(`[0x26628]`), stride `0xAE`, `+4`/`+8` next/previous - with the car at slot 1 (handler `0x5047C`),
+the **fourteen AI opponents** at slots 2-15 (handler `0x42BD5`) and one more entity at slot 16
+(handler `0x4A3B2`);
+with the trigger held slots 17 and 18 carry handler `0x5C481` and a position, where a no-fire run at
+the same poll (38 928 384) has slot 16's `+4` = 0 and the renderer's scratch span table in their
+place.  131 072 polls (1.9 frames) later both positions have moved by exactly the same delta
+(`z +0x1092E`, `x -0x1CEC`, 16.16 fixed point): the shot travels.  That cost two entries in
+`tools/ghidra/extra32.txt` - `0x5C481` (named by the run as `call to 0x0005c481, which is not
+inside any translated function`) and `0x3D4E9` (named by `host_fell_off`, "falls off the end at
+0x3D4E9") - and the fire script is **149 of 149** hash points identical to 38.9 M polls and
+**1 257 of 3 833 bodies (32.8 %)** at 46.1 M, 38 bodies more than the Ctrl+Alt run at the same
+length.  `0x5C741` (`MOV EDI,0x5C741` at `0x5C6C7`) is the same shape and stays out of the list:
+no run reaches it yet, and an entry nothing executes is a guess.
+
+* **The accelerating path was four bodies short**, all the same shape: a unit decoded one or two
+  bytes into the real instruction, so a store or a `CALL` had no instruction of its own and the
+  body returned early - `0x42B99` (`PUSHAD`, the callback `0x42AB1` registers with `MOV EDX,0x42B99`
+  and the race then calls through `0x37E6C`), `0x42BB6` (`CMP dword [0x53FE8],0` behind `0x42B99`'s
+  `POP ESI`), `0x3BDAB` (`CALL 0x2329D` between `MOV AX,DX` and `MOV [0x3BE9A],AX`) and `0x3BDE9`
+  (`MOV [0x3BE9C],AX`, with `0x9C` decoded as `PUSHFD`).  The first two were reported by the run
+  (`call to 0x00042b99, which is not inside any translated function`), the last two by the new
+  `host_fell_off()` line, and the first differing byte of the accelerating run was exactly the
+  store the third one skipped (`0x3BE9A`: `3FFB` in the interpreter, `0` in the translation).
+  A fifth address, `0x42BD5`, was already in the list from an earlier run but had no body at all -
+  see the next point.
+* **`extra32.txt` had to be processed in address order.**  An entry clears and re-decodes its own
+  31-byte window, so an entry 6 bytes above another one wiped the instruction the earlier entry had
+  just decoded: `0x42BD5` printed "decoded" and still had no body, which is why the run then stopped
+  on `call to 0x00042bd5, which is not inside any translated function`.  The list is now sorted, so
+  the order of the file cannot matter.
+* **A body that falls off its end now says so.**  `EmitC32` emits `host_fell_off(0x…)` where it
+  used to only write a comment; the runtime prints one line per address the program actually walks
+  into (`guest: body fell off the end at 0x0003bdab (polls=40382488 …)`).  That turned four
+  build-and-run cycles into two: one run lists every hole the new path reaches.
+* **The flag byte Ghidra keeps beyond OF was not saved with the rest.**  Ghidra models `EFLAGS` as
+  one dword, so the emitter decomposes a whole-EFLAGS write into `R8(0x200…0x20b)` *and*
+  `R8(0x20D)` (NT) plus `R8(0x211…0x214)`; the machine's own save/restore (`guest_flags()` /
+  `set_guest_flags()` in `runtime32.c`) stopped at OF, so those five bytes were never restored by a
+  delivery or a key hook.  The first shot fired made it visible: at poll 38 798 336 the register
+  files differed in **exactly one byte** (`0x20D`: 1 against 0) while both shadows said
+  `EFLAGS=0x203`, and the two words that byte fed (`0x29960`, `0x29AD4`) then differed by
+  `0x4000` until they were rewritten - which is why the run's hashes diverged at 41.2 M polls and
+  met again at exit.  Both functions now carry the five bytes, as the CPU's PUSHFD/IRETD do.
+
 
 The work then went into the tooling rather than into the next screen, because the divergences
 that were left are of a kind that only a state diff against the original can settle cheaply: the

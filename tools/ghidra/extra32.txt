@@ -101,3 +101,64 @@
 # its own frame still on the stack (-28 in SLIP_TRACE_STACK), and the caller's pops read the
 # return addresses.  The front end's resource free walked that into the game's globals.
 249a6
+
+# 0x42B99: the callback the race's moving-car path registers and then calls through the object
+# at 0x37E6C.  0x42AB1 is `MOV EDI,0x42BD5 / MOV EDX,0x42B99 / MOV ESI,0x42B83 / CALL ...` -
+# a three-entry method record (a render callback at 0x42BD5, this one at 0x42B99, and the
+# 0x4000/0/0x4000 descriptor at 0x42B83) - so the address is loaded by the program, not by a
+# table the analysis could see.  The analysis decoded 0x42B98 as `ADD byte ptr [EAX-0x18],AH`
+# (00 60 E8), one byte early, so the `PUSHAD` at 0x42B99 had no unit.  Found the moment the
+# car first moved: `guest: call to 0x00042b99, which is not inside any translated function
+# (esp=0007a550 ret=00037e53 prev=00042b99 ...)` at 36 840 329 polls.
+42b99
+
+# 0x42BB6: the instruction behind 0x42B99's `POP ESI` - `CMP dword ptr [0x53FE8],0`
+# (83 3D E8 3F 05 00 00).  The emitter dropped it as a blocked decode (the analysis had
+# decoded 0x42BBC, the last displacement byte, as the start of an overlapping unit), so the
+# body at 0x42B9F fell off the end there and returned to its caller with the callback's
+# eight PUSHAD dwords still on the guest stack: the tree walk then read a garbage node link
+# (`memory access out of range: 0x0e0f0f1e + 4`, ebx=0e0f0f0e, at 36 840 335 polls - six
+# polls after the car first moved, which is what first calls this callback).
+42bb6
+
+# 0x3BDAB: `CALL 0x2329D` (E8 ED 74 FE FF) - the instruction between the `MOV AX,DX` at
+# 0x3BDA8 and the `MOV [0x3BE9A],AX` at 0x3BDB0.  The analysis had a unit at 0x3BDAC that
+# starts one byte into it (`EC`), so the call had no instruction of its own and the body at
+# 0x3BDA8 returned there - skipping the call, the store and everything after it.  Found by
+# the run itself: the emitted `host_fell_off()` line printed
+#     guest: body fell off the end at 0x0003bdab (polls=40382488 ...)
+# the first frame the car was actually driving, and the skipped `MOV [0x3BE9A],AX` is the
+# word 0x3BE45 then reads (0x3FFB in the interpreter, 0 in the translation - the first
+# differing byte of the whole accelerating run).
+3bdab
+
+# 0x3BDE9: `MOV [0x3BE9C],AX` (66 A3 9C BE 03 00), the store right after the `JZ 0x3BE65`
+# at 0x3BDE3.  The analysis had decoded 0x3BDEB (the 0x9C of the store's displacement) as
+# `PUSHFD`, so the store had no instruction and the body at 0x3BDE0 fell off there - the
+# next `host_fell_off()` line the driving run printed
+#     (polls=40382503 ... pc=000233e9), 15 polls after the 0x3BDAB hole.
+3bde9
+
+# 0x5C481: the object-init handler the *fire* path registers.  0x5C407 is
+# `MOV EDI,0x5C481 / XOR EDX,EDX / XOR EBP,EBP / CALL 0x26CC5`, and 0x26CC5 stores EDI in
+# the new object's +0x38 and immediately sends it message 0x101 - which 0x269F2 dispatches
+# with `CALL dword [ESI+0x38]`.  The byte at 0x5C481 is 0x66: `CMP AX,0x101 / JZ +0x1A`
+# (the four zeros at 0x5C47D are the pad after the previous handler's RET, so the entry is
+# exactly where the program says).  The analysis had the whole block after 0x5C47C as
+# defined *data*, which the hole filler deliberately leaves alone, so the run stopped with
+#     guest: call to 0x0005c481, which is not inside any translated function (ret=00026d27)
+# the first time a shot was fired with BLASTER selected.  The same shape sits at 0x5C741
+# (`MOV EDI,0x5C741` at 0x5C6C7) - add it when a run asks for it.
+5c481
+
+# 0x3D4E9: `MOV [ESI+4],EBX` (89 5E 04) - the second field of the object record the
+# projectile spawner builds.  0x3D4E7 is `MOV [ESI],EAX` (89 06), and the analysis decoded
+# the *next* unit from 0x3D4EA (`5E` = POP ESI), one byte late, so the store at 0x3D4E9 had
+# no instruction and the body returned there.  Named by the new diagnostic at the first shot:
+#     guest: body fell off the end at 0x0003d4e9 (polls=38915553 ...)
+# The record ESI points at is built field by field here and the body is only entered when a
+# shot is fired with BLASTER selected.  The 0x1C-stride pool at 0x3CF04 (count [0x3CF00],
+# max 0x30) is *not* it: that count is 0 in the frames around the shot, while the shot's two
+# entities are two more records in the race's own list at [0x26628] = 0x8C32F0 (stride 0xAE,
+# handler +0x38 = 0x5C481) - so what 0x3D4E9 fills is still open, and nothing needs it yet.
+3d4e9

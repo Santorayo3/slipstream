@@ -128,6 +128,12 @@ void host_poll(void);
 void host_rep_charge(uint32_t elements, unsigned element_bytes);
 void host_call_check(uint32_t target, uint32_t esp_in);
 
+/* A body that has no instruction at its end and no body to continue in returns to its
+ * caller; when the program actually walks into such an address the hole is a real defect
+ * (a translation boundary, not data), so the emitted C reports it.  One line per address;
+ * nothing in the machine state changes. */
+void host_fell_off(uint32_t addr);
+
 /* x86 raises #DE on a zero divisor; the harness reports it and returns 0 so the
  * surrounding expression stays defined. */
 uint64_t guest_div_zero(void);

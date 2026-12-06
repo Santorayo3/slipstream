@@ -495,12 +495,20 @@ public class EmitC32 extends GhidraScript {
             println("extra32: cannot read " + f + ": " + e);
             return 0;
         }
+        /* An entry's window is cleared to its own 31 bytes, so two entries closer together
+         * than that overlap: processing 0x42bb6 after 0x42bd5 cleared the instruction the
+         * earlier pass had just decoded at 0x42bd5, and the body at 0x42B9F then fell off the
+         * end again.  Ascending order makes that impossible - every window starts at or
+         * after the entries already handled - so the order of the file does not matter. */
+        java.util.List<Long> addrs = new java.util.ArrayList<>();
         for (String line : lines) {
             line = line.replaceAll("#.*", "").trim();
             if (line.isEmpty()) continue;
-            long a;
-            try { a = Long.parseLong(line.replaceFirst("^0[xX]", ""), 16); }
-            catch (NumberFormatException e) { println("extra32: bad address " + line); continue; }
+            try { addrs.add(Long.parseLong(line.replaceFirst("^0[xX]", ""), 16)); }
+            catch (NumberFormatException e) { println("extra32: bad address " + line); }
+        }
+        java.util.Collections.sort(addrs);
+        for (long a : addrs) {
             Address t = toAddr(a);
             MemoryBlock tb = currentProgram.getMemory().getBlock(t);
             if (tb == null || !tb.isExecute() || !tb.isInitialized()) {
@@ -890,6 +898,10 @@ public class EmitC32 extends GhidraScript {
             }
             else {
                 sb.append(String.format("  /* falls off the end at 0x%08x without a function to continue in */\n", functionEnd));
+                /* A hole the emitter could not fill is only a real defect when the program walks
+                 * into it, and a run names every one it reaches: this is a host-side report (no
+                 * guest state is touched), printed once per address by runtime32.c. */
+                sb.append(String.format("  host_fell_off(0x%08xu);\n", functionEnd));
                 cutShortDead++;
                 println(String.format("EmitC32: fn_%08x ends at 0x%08x without control flow and is not"
                     + " followed by a function (body cut short - see the entry list)", functionEntry, functionEnd));

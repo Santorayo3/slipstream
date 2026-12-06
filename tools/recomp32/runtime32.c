@@ -378,14 +378,26 @@ uint32_t guest_flags(void)
          | (R8(0x208) ? 0x0100u : 0)     /* TF */
          | (g_iflag   ? 0x0200u : 0)     /* IF */
          | (R8(0x20a) ? 0x0400u : 0)     /* DF */
-         | (R8(0x20b) ? 0x0800u : 0);    /* OF */
+         | (R8(0x20b) ? 0x0800u : 0)     /* OF */
+         | (R8(0x20d) ? 0x4000u : 0)     /* NT - part of the dword PUSHFD/IRET carry */
+         | (R8(0x211) ? 0x40000u : 0)    /* the four bits Ghidra keeps beyond OF */
+         | (R8(0x212) ? 0x80000u : 0)
+         | (R8(0x213) ? 0x100000u : 0)
+         | (R8(0x214) ? 0x200000u : 0);
 }
 
 /* The IRETD at the end of a handler pops EFLAGS into the flag *register*; the translated
  * code keeps its condition codes in R8(0x200..0x20b), which the handler's own instructions
  * will have overwritten - so the interrupted flags come back from the frame we pushed.
  * The emitter calls this after its own POPFD/IRETD too (Ghidra writes EFLAGS as one dword
- * and never decomposes it), so the two builds put the same bytes back. */
+ * and never decomposes it), so the two builds put the same bytes back.
+ *
+ * The five bytes beyond OF are part of that: the emitter decomposes a whole-EFLAGS write
+ * into R8(0x20d) (NT) and R8(0x211..0x214) as well, so a save/restore that stops at OF
+ * leaves them stale.  Measured at the first shot fired: R8(0x20d) was 1 in the
+ * translation and 0 in the interpreter while both shadows said EFLAGS=0x203, and the two
+ * bytes it then reached (0x29960, 0x29AD4) differed by exactly 0x4000 from poll 38 798 336
+ * until the value was rewritten. */
 void set_guest_flags(uint32_t f)
 {
     R8(0x200) = (f & 0x0001u) ? 1 : 0;
@@ -397,6 +409,11 @@ void set_guest_flags(uint32_t f)
     R8(0x209) = (f & 0x0200u) ? 1 : 0;
     R8(0x20a) = (f & 0x0400u) ? 1 : 0;
     R8(0x20b) = (f & 0x0800u) ? 1 : 0;
+    R8(0x20d) = (f & 0x4000u) ? 1 : 0;
+    R8(0x211) = (f & 0x40000u) ? 1 : 0;
+    R8(0x212) = (f & 0x80000u) ? 1 : 0;
+    R8(0x213) = (f & 0x100000u) ? 1 : 0;
+    R8(0x214) = (f & 0x200000u) ? 1 : 0;
     g_iflag   = (f & 0x0200u) ? 1 : 0;
 }
 
@@ -1033,6 +1050,22 @@ void host_call_check(uint32_t target, uint32_t esp_in)
             " at entry %llu\n",
             target, MEM32(esp_in), R32(0x010), esp_in, (int)(R32(0x010) - esp_in - 4),
             (unsigned long long)g_entries);
+}
+
+/* A body whose end has no instruction and no body to continue in returns to its caller
+ * here.  Most of those ends are in data (a string or a table the analysis decoded as code)
+ * and the program never runs into them; the ones it does run into are translation holes,
+ * and the run names them the way it names a call into an untranslated address.  One line
+ * per address, so a single run lists every hole it walked into. */
+void host_fell_off(uint32_t addr)
+{
+    static uint32_t seen[64];
+    static int n;
+    int i;
+    for (i = 0; i < n; i++) if (seen[i] == addr) return;
+    if (n < (int)(sizeof seen / sizeof seen[0])) seen[n++] = addr;
+    fprintf(stderr, "guest: body fell off the end at 0x%08x (polls=%llu entries=%llu pc=%08x)\n",
+            addr, (unsigned long long)g_polls, (unsigned long long)g_entries, g_pc_hint);
 }
 
 /* A window into the entry stream: SLIP_TRACE_ENTRY=<count> prints the first <count>

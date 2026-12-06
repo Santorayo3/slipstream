@@ -369,6 +369,11 @@ SLIP_RUN_AT=0x5bb6e                          # run that region in the interprete
 --dump-fb fb.ppm                             # the mode 13h framebuffer through the DAC
 ```
 
+A body that has no instruction at its end and no body to continue in returns to its caller, and the
+emitted C says so on stderr (`guest: body fell off the end at 0x0003bdab (polls=… entries=… pc=…)`,
+once per address).  That line is how the driving run named its last two analysis holes without a
+build-and-run cycle each: the body's end *is* the address the entry list needs.
+
 Two of those grew during the mouse hunt: `SLIP_TRACE_ENTRY=<from>:<count>` prints a *window*
 into the entry stream (a fault names the entry it happened at, and the 32-entry ring is far too
 short to show the chain that led there), and a watch line now ends with `polls=`, so a store can
@@ -512,12 +517,27 @@ pointer width.
 | keyboard walk to the menu (Enter/Space/Enter...) | 8 388 608 | 432 of 3 833 (11.3 %) | 370 288 |
 | clicks to the vehicle screen, no race (`SLIP_MOUSE`, script in [Where the run stands](#where-the-run-stands-measured)) | 31 457 280 | 610 of 3 833 (15.9 %) | 1 039 212 |
 | ... + the View-click, Accept and a track (Arizona): **Choose Track**, the track loader and the race itself | 67 108 864 | **1 127 of 3 833 (29.4 %)** | 10 459 712 |
+| ... + the throttle held (space) from just after the track loads: the car **drives** (602 km/h, clock running, lap 1) | 40 894 464 | **1 204 of 3 832 (31.4 %)** | 2 437 528 |
+| ... + Ctrl (select weapon) and Alt (fire) during the drive | 46 137 344 | 1 219 of 3 832 (31.8 %) | 3 731 631 |
+| ... + Alt held *without* Ctrl, so the **BLASTER fires**: two projectile entities are created in the race's entity list and fly | 46 137 344 | **1 257 of 3 833 (32.8 %)** | 3 738 608 |
+
+(The denominator is the number of translated bodies, and it grows by one for every address added to
+`tools/ghidra/extra32.txt`, so the rows above it were measured against 3 832 or 3 833.)
 
 So the oracle validates the machine and the ISA completely, and the scripted race now covers
 nearly a third of the program - the largest single step so far, because the race loop pulls in the
-cockpit renderer, the track/collision code and the music tick at once.  The rest (71 %) is what
-the race has not needed yet: the other vehicle types, the two-player split screen, the other nine
-tracks, the results/save screens.
+cockpit renderer, the track/collision code and the music tick at once.  Driving adds another 77
+bodies in *fewer* polls than the parked run took, because the moving car reaches the physics, the
+fixed-point transforms and the object-message dispatcher the parked one never calls.  The rest
+(69 %) is what the race has not needed yet: the other vehicle types, the two-player split screen,
+the other nine tracks, the pickups and the weapon ids no run has fired yet, and the
+results/save screens.
+
+A body that a run *enters* is validated by construction (the two builds must agree byte for byte);
+one it never enters is translated but unvalidated, and the tool for that is the synthetic-entry
+sweep of the per-function harness, which enters a body from another body's recorded state.  It is
+the honest answer to "is the code we never drove correct", and it is a background batch, not
+something a scripted run gives for free.
 
 **`all=` does not hash the segment-base caches.**  `R32(0x110)`/`R32(0x114)` are where the
 emitted code keeps `seg_base()` results for FS/GS (Ghidra lifts `FS:[x]` to base + offset and
@@ -997,6 +1017,98 @@ report over 67.1 M polls (`--port-report`):
 
 The vehicle does not move (0 km/h) because nothing holds the throttle: the script never presses a
 driving control, which is input scripting, not state.
+
+**The driving run (`space` held), measured.**  The manual's keyboard mapping is the key to the
+script: *cursor keys pitch/steer, **SPACE accelerate**, ALT fire, CTRL select weapon*, so the earlier
+up-arrow press ramped the stick's Y axis (`0x54422` reached `0xC000`) and moved nothing.  Holding
+space from just after the track loads (`SLIP_PRESS=…,2400000:39:900000`) turns the parked cockpit
+into a car at **353 km/h** (40.4 M polls) and **602 km/h** (46.1 M polls), with 3 741 708 function
+entries against 716 846 for 44.0 M polls parked; the race clock (`0x54454`/`0x54458`, ms) goes
+4 257 -> 9 500 across the interval and the HUD reads `LAP 1`.  State parity holds while it moves:
+**157 of 157** hash points over 40 894 464 polls (`--mem-hash 0x40000`) have the same `ram=` and
+`all=`, the same ports (`7 388 216/154 629`) and the same `pc` (`0x2cb8d`); `entries=` drifts
+2 441 483 against 2 437 528 (+0.16 %).  Coverage 1 204 of 3 832 bodies (31.4 %).
+
+The same port report over the driving run says the car still needs no device:
+
+```
+3dah 7013266   388h 256998   389h 62034    40h 65536   20h 40035   43h 32767
+03h 12702      0ch 6352     3c9h 39297    3c8h 12843  201h 984    22ch 14
+```
+
+- the retrace wait still dominates (7.0 M) - the loop stays vsync-bound while driving;
+- the OPL2 stream is smaller than the parked run's (257 k against 1.14 M) simply because the
+  driving run is shorter (40.9 M polls against 67.1 M): the same music path, less of it;
+- the 8237 is written and still idle (12 702/6 352), IRQ5 never rises, the SB16 sees only `0x22C`.
+  Firing (ALT) was the obvious next script for exactly that reason - a shot is where a *sample*
+  stream would start - and it did not: the fire run programs the 8237 more often but still starts
+  no transfer, so the shot is made of geometry and the driver copes without the device.  See
+  *The projectile, measured* below.
+- the video mode stays 13h.
+
+**The weapons, measured.**  Ctrl and Alt are the manual's *select weapon* and *fire*, and the run
+uses both: the HUD switches `BLASTER` -> `TURBO` on the Ctrl press (the race loop's
+`TEST word [0x54424],8` toggles `0x592DA` between three weapon ids) and the five Alt presses reach
+the car's message handler (`TEST EAX,0x4` -> `CALL 0x51248`, `CALL 0x440CA`).  Firing programmes
+the 8237 more often (`0x03` 12 702 -> 13 962, `0x0C` 6 352 -> 6 982) but still starts no transfer,
+and the SB16 still only ever sees its reset port - so the shot's *sample* is the first thing that
+will need the DMA channel and IRQ5, and the driver survives its absence by polling.
+
+That run also closed the last state divergence on this path, and it was one byte wide: the machine's
+`guest_flags()`/`set_guest_flags()` saved and restored the condition codes up to OF, but the emitter
+decomposes a whole-EFLAGS write into `R8(0x20D)` (NT) and `R8(0x211…0x214)` as well, so those five
+bytes were stale after any delivery or key hook.  At poll 38 798 336 (the first shot) the register
+files differed in exactly `0x20D` - 1 against 0 - while both shadows said `EFLAGS=0x203`; the words
+it fed (`0x29960`, `0x29AD4`) then differed by `0x4000` until they were rewritten, which is why the
+hashes parted at 41.2 M polls and met again at exit.  With the five bytes carried, the run has
+**177 of 177** hash points identical (`--mem-hash 0x40000` to 46 137 344 polls, coverage
+1 219 of 3 832 = 31.8 %).
+
+**The projectile, measured.**  Alt pressed *alone* (no Ctrl, so the HUD keeps `BLASTER`) is the
+shot, and the shot is in the state, not in the picture.  `0x5C407` loads the handler address
+(`MOV EDI,0x5C481` … `CALL 0x26CC5`, with `XOR EDX`/`XOR EBP` for its two other arguments); the
+allocator pairs `fn_00026c25` (find a free record) with `fn_00026cc5` (fill it: `+0x14/+0x18/+0x1C`
+= the creator's EAX/EBX/ECX, `+0x30/+0x38/+0x3C` = EBP/handler/EDX) and posts message `0x101`, which
+`fn_000269a5` dispatches through `+0x38`.  The race's entity list is a doubly-linked list based at
+`0x8C32F0` (`[0x26628]`), stride `0xAE`, `+0` = a live count, `+4` = next, `+8` = previous, and it
+reads exactly as the game's world:
+
+| slot | handler | what the record is |
+|---|---|---|
+| 0 | – | the list head (count, first) at `0x8C32F0` |
+| 1 | `0x5047C` | the player's car - the only record the trigger changes (`+0x90` 0 -> `0x1F4`, `+0x9C` 0 -> 1) |
+| 2-15 | `0x42BD5` | the fourteen AI opponents (`+0x30` takes four values, `0x156`-`0x159`) |
+| 16 | `0x4A3B2` | one more entity (`+0x30` is a pointer, `0x92DD3C`) |
+| 17, 18 | **`0x5C481`** | the shot: two projectiles, one per barrel |
+
+In a no-fire run at the same poll (38 928 384) slot 16's `+4` is 0 and slots 17/18 still hold the
+renderer's scratch span table (increasing 16-bit y values); with the trigger held, slot 16 -> 17 ->
+18 and both new records carry `0x5C481` at `+0x38` with their position at `+0x14/+0x18/+0x1C`.  The
+tail of the fire run's entry trace names the bodies in order: `fn_00026cc5` twice (create),
+`fn_0005c481` four times (the `0x101` message plus one dispatch per frame) and `fn_0003d4e9` twice
+(the per-frame update, which falls off its end into `0x3D4EC`).  Both bodies are in `extra32.txt`
+now; before them the run faulted on `call to 0x0005c481, which is not inside any translated
+function (ret=00026d27)` and then on `body fell off the end at 0x0003d4e9`.  And the shot *travels*:
+131 072 polls (1.9 frames) after the dump above both positions have moved by exactly the same delta
+(`z +0x1092E`, `x -0x1CEC`, 16.16 fixed point) - a projectile, not a decoration.
+
+`0x5C741` (`MOV EDI,0x5C741` at `0x5C6C7`) is the same shape and is deliberately **not** in the list
+yet: no run reaches it, and an entry that nothing executes is a guessed body, not a translated one.
+Parity on the fire script is **149 of 149** hash points identical to 38 928 384 polls, and at the
+full 46 137 344 polls it enters **1 257 of 3 833** bodies (32.8 %) - 38 more than the Ctrl+Alt run
+at the same length, all of them the shot.
+
+Driving into new code named four holes, two tooling defects and one stale flag byte, all of the
+family the later entries in `tools/ghidra/extra32.txt` record: `0x42B99` and `0x42BB6` (the callback
+`0x42AB1` registers and the `CMP dword [0x53FE8],0` behind it), `0x3BDAB` (`CALL 0x2329D`) and
+`0x3BDE9` (`MOV [0x3BE9C],AX`, its `0x9C` decoded as `PUSHFD`).  The first differing byte of the
+whole accelerating run was the store the third of them had skipped - `0x3BE9A` held `3FFB` in the
+interpreter and `0` in the translation - which is what a state diff is for.  Two defects were in
+the tooling: `extra32.txt` windows (31 bytes each) could erase each other's decoded instructions
+because the file was processed in its own order, so the list is now sorted; and a body that falls
+off its end now emits `host_fell_off(0x…)`, which the runtime prints once per address the program
+actually walks into, so one run lists every hole the new path reaches instead of naming one per
+build-and-run cycle.
 
 Every row reproduces byte for byte across runs.  The framebuffer hash of the logo
 (`e0bebe30dd354a06`) has not moved across the whole far-jump, short-body, interpreter,
