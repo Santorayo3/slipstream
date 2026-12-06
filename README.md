@@ -377,8 +377,36 @@ race-over tail at 0x5A662 is skipped, why the race phase `[0x54408]` is never se
 Championship.  Steering the menu to Single Race (`0x543F0 = 0x12`) reaches new code and named a new
 boundary: `0x35467`, the tail of `FUN_0003544F` that the analyser cut at its `CALL 0x36E57`, where the
 harness fell off the end (`body fell off the end at 0x35477`) and then called `0x31bd3a47`.  With
-`0x35467` in the entry list the Single Race path runs further and now stops at `0x35F0B`: the slot
-module still has bodies to claim (27 statically known holes between 0x33000 and 0x37000).
+`0x35467` in the entry list the Single Race path runs further and stopped at `0x35F0B`, where the
+bytes are `MOV EBP,[EDI+0xD0]` (`8B AF D0 00 00 00`) and the analysis had a function entry four bytes
+inside it (`FUN_00035F0F`, at `0x35F0F`).
+
+**The entry list now outranks a function entry that sits inside it, and Single Race reaches the
+race.**  `EmitC32.fillBodyHeads()` gave every entry that has no instruction at it the same treatment
+(clear the containing unit, decode from the entry); at `0x35F0F` that invented an `ADD [EAX],AL` out
+of the tail of the real instruction *and* destroyed the boundary `extra32.txt` decodes at `0x35F0B`,
+so the body that falls through into it had nothing to continue in.  An entry the list proves is
+inside such a unit now re-bases the body onto the list's address instead (`body head: 0x35f0f
+re-based on the entry 0x35f0b inside it`), and `fn_00035ED0` tail-transfers into `fn_00035f0b`.
+Measured in machine state: the menu script that moves the highlight one step down writes
+`[0x543F0] = 0x12` (Single Race) at poll 38 643 376, the race phase `[0x54408]` reaches **5** at poll
+44 935 756, and one run covers 80 408 927 polls with **no `body fell off the end` line at all**.
+
+**And the opponents move in Single Race.**  `SLIP_AI_LOG=1` samples the entity records
+(`[0x26628]`, stride `0xAE`); entities 2..10 now travel - over the 34 samples between poll 44.9 M and
+79.7 M each takes 29 distinct positions, e.g. entity 2 from `37.839 2.929 76.466` to
+`37.976 1.537 112.111`, where in Practice the same 14 records held one constant position for 230 s.
+That trace is the autopilot's missing racing line.
+
+**The next blocker is the image, not the translation.**  At 80 408 927 polls the run stops on
+`call to 0x01034ced, which is not inside any translated function`: the `CALL` at `0x44FFB` reads
+`E8 ED FC FE 00` from the image, while the file holds `E8 ED FC FE FF` there - a near call to
+`0x44CED`.  The difference is an LE fixup record whose source offset is **0xFFFD** (page 37, file
+`0x39B58`: `07 10 FD FF 01 9C 50 02 00`), an offset that cannot exist in a 0x1000-byte page; the
+32-bit add lands at `0x44FFD` and its carry rewrites the two bytes behind it.  The oracle stops at
+the same call with **identical guest RAM** (306 hash points, no `ram=` difference), so this is a
+shared image question, not a translation defect, and the fixup table is where the next session
+starts.
 
 **The flown course is at parity.**  The same script run to 134 217 728 polls on both builds gives 511
 hash points with **0 real differences** (479 differ only in `entries=`, the documented accounting,

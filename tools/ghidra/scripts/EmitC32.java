@@ -103,6 +103,11 @@ public class EmitC32 extends GhidraScript {
     String currentFunctionName;
     /* instructions decoded at a function entry whose head the analysis left as data */
     final Map<Long, List<Instruction>> heads = new LinkedHashMap<>();
+    /* function entry -> the address the entry list proves it really starts at (fillBodyHeads) */
+    final Map<Long, Long> headRebase = new LinkedHashMap<>();
+    /* the addresses tools/ghidra/extra32.txt names: the running program proved them to be
+     * instruction starts, so they outrank a function entry the analysis put inside them */
+    final Set<Long> extraAddrs = new TreeSet<>();
 
     /* One emitted function: a Ghidra Function, or a run of instructions that the listing
      * decodes but no function body contains (see orphanBodies()). */
@@ -114,7 +119,8 @@ public class EmitC32 extends GhidraScript {
     }
 
     // ---- statistics ------------------------------------------------------------
-    int opCount, insnCount, fallThroughs, cutShort, cutShortDead, auxMissing, afEmitted, intSites,
+    int opCount, insnCount, fallThroughs, cutShort, cutShortDead, cutShortDeadOrphan, auxMissing,
+        afEmitted, intSites,
         indirectCalls, computedJumps, x87Insns, farCalls, farJumps, relBranchInsns, orphanInsns,
         filledInsns, clearedBlockers, extraInsns, repStringOps, headInsns, pushSegFills, eflagsFills;
     int[] intVectors = new int[256];
@@ -172,7 +178,9 @@ public class EmitC32 extends GhidraScript {
         List<Body> bodies = new ArrayList<>();
         for (Function f : functions) {
             covered.add(f.getBody());
-            bodies.add(new Body(f.getEntryPoint().getOffset(), f.getName(),
+            long bodyEntry = f.getEntryPoint().getOffset();
+            Long rebased = headRebase.get(bodyEntry);
+            bodies.add(new Body(rebased != null ? rebased : bodyEntry, f.getName(),
                                 f.getBody().getNumAddresses(), instructionsOf(f.getBody())));
         }
         /* A body whose entry byte was not an instruction keeps the instructions decoded
@@ -375,7 +383,9 @@ public class EmitC32 extends GhidraScript {
         r.append(String.format("p-code ops       : %d%n", opCount));
         r.append(String.format("fall throughs    : %d%n", fallThroughs));
         r.append(String.format("bodies cut short : %d continue at the next instruction, %d have nothing to"
-            + " continue in%n", cutShort, cutShortDead));
+            + " continue in (%d of them the end of an orphan run - a fragment, not a function body - so"
+            + " %d function bodies end without a continuation)%n",
+            cutShort, cutShortDead, cutShortDeadOrphan, cutShortDead - cutShortDeadOrphan));
         r.append(String.format("AF carry helpers : %d emitted, %d flag-setting instructions without an anchor%n",
             afEmitted, auxMissing));
         r.append(String.format("INT sites        : %d%n", intSites));
@@ -509,6 +519,7 @@ public class EmitC32 extends GhidraScript {
         }
         java.util.Collections.sort(addrs);
         for (long a : addrs) {
+            extraAddrs.add(a);
             Address t = toAddr(a);
             MemoryBlock tb = currentProgram.getMemory().getBlock(t);
             if (tb == null || !tb.isExecute() || !tb.isInitialized()) {
@@ -636,12 +647,42 @@ public class EmitC32 extends GhidraScript {
     int fillBodyHeads() {
         int n = 0;
         var listing = currentProgram.getListing();
+        Set<Long> declared = new TreeSet<>();
+        for (Function f : currentProgram.getFunctionManager().getFunctions(true))
+            declared.add(f.getEntryPoint().getOffset());
+        Set<Long> rebasedTargets = new TreeSet<>();
         for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
             Address e = f.getEntryPoint();
             MemoryBlock b = currentProgram.getMemory().getBlock(e);
             if (b == null || !b.isExecute() || !b.isInitialized()) continue;
             if (listing.getInstructionAt(e) != null) continue;
             CodeUnit cu = listing.getCodeUnitContaining(e);
+            /* An entry the analysis put *inside* an authoritative instruction is the
+             * analysis' mistake, not the instruction's.  FUN_00035F0F starts four bytes
+             * into the `MOV EBP,[EDI+0xD0]` that tools/ghidra/extra32.txt decodes at
+             * 0x35F0B - the analysis missed the head and started late.  Clearing the
+             * instruction and decoding from the entry would both invent `ADD [EAX],AL`
+             * out of its tail and destroy the boundary the program ran; the body that
+             * falls through into 0x35F0B was then left with nothing to continue in (the
+             * single race stopped at poll 45 274 102 there).  The entry list wins: the
+             * body is re-based onto the address the program proved.  A body that starts
+             * after an instruction that *does* exist needs none of this - find_insn()
+             * enters that instruction and the body continues through it (0x15C38). */
+            if (cu instanceof Instruction && cu.getMinAddress().compareTo(e) < 0
+                && extraAddrs.contains(cu.getMinAddress().getOffset())
+                && !declared.contains(cu.getMinAddress().getOffset())
+                && rebasedTargets.add(cu.getMinAddress().getOffset())) {
+                long base = cu.getMinAddress().getOffset();
+                headRebase.put(e.getOffset(), base);
+                List<Instruction> head = new ArrayList<>();
+                head.add((Instruction) cu);
+                heads.put(base, head);
+                n++;
+                filledInsns += head.size();
+                println(String.format("body head: 0x%x re-based on the entry 0x%x inside it (%s)",
+                                      e.getOffset(), base, cu));
+                continue;
+            }
             if (cu != null) {
                 listing.clearCodeUnits(cu.getMinAddress(), cu.getMaxAddress(), false);
                 clearedBlockers++;
@@ -898,6 +939,7 @@ public class EmitC32 extends GhidraScript {
             }
             else {
                 sb.append(String.format("  /* falls off the end at 0x%08x without a function to continue in */\n", functionEnd));
+                if (body.name.startsWith("ORPHAN at 0x")) cutShortDeadOrphan++;
                 /* A hole the emitter could not fill is only a real defect when the program walks
                  * into it, and a run names every one it reaches: this is a host-side report (no
                  * guest state is touched), printed once per address by runtime32.c. */
