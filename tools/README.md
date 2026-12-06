@@ -1,4 +1,4 @@
-# Slipstream 5000 — recompilation toolchain (starting point)
+﻿# Slipstream 5000 â€” recompilation toolchain (starting point)
 
 This tree is the toolchain of the **Tubular Worlds** recompilation
 ([`../reference/tubular-recomp/`](../reference/tubular-recomp/), MIT) copied into the
@@ -8,7 +8,7 @@ Watcom/DOS/4GW game and the target front end is Unity, so the pipeline has to be
 adapted.  This file records what was copied, what applies as-is, what does not, and
 what the first new pieces are.
 
-The copied code is MIT-licensed — see
+The copied code is MIT-licensed â€” see
 [`../reference/tubular-recomp/LICENSE`](../reference/tubular-recomp/LICENSE).
 
 ## The target (verified from the binaries)
@@ -27,7 +27,7 @@ The copied code is MIT-licensed — see
 `SLIPSTRM.RES` (58.7 MB, plus `SLIPMED.RES`, `SLIPCD.RES`, `SLIPMIN.RES`) is the game
 data; `*.GDV` are Gremlin Digital Video files used by `PLAYGDV.EXE`.
 
-### LE layout (SLIPSTRM.EXE) — measured, not assumed
+### LE layout (SLIPSTRM.EXE) â€” measured, not assumed
 
 Header fields that matter (offsets relative to the `LE` signature; every one below was
 cross-checked against the data it points at):
@@ -51,7 +51,7 @@ cross-checked against the data it points at):
 | 0x6C | fixup record table | 0x465 |
 | 0x70 | imported module table | 0x2464C |
 | 0x78 | imported proc table | 0x2464C |
-| 0x80 | data pages | 0x27200 — **wrong for this file**, see below |
+| 0x80 | data pages | 0x27200 â€” **wrong for this file**, see below |
 | 0x94 | automatic data object | 3 |
 
 ```
@@ -72,10 +72,10 @@ file offset of file page n = LE + 0x247B0 + (n - 1) * 0x1000
 
 That offset is **not in the header**: `e32_datapage` (0x27200) points 0x2A50 bytes past
 the end of the file, and the fixup section ends at 0x2464C.  It is found by *testing*
-candidate offsets against the fixup records — every record names the 32-bit value it
+candidate offsets against the fixup records â€” every record names the 32-bit value it
 expects at the location it patches, and only 0x247B0 makes all 17,665 of them agree.  Two
 independent corroborations: the pages then end exactly at the last byte of the file, and
-the first object page decodes as Watcom code (`CC EB FD 90…` then a `push ebx/ecx/ebp`
+the first object page decodes as Watcom code (`CC EB FD 90â€¦` then a `push ebx/ecx/ebp`
 prologue).
 
 **Fixups.** The fixup page table is 106 dwords at `LE+0x2BD` (its last entry is the record
@@ -88,15 +88,15 @@ source type 7 (OFFSET32) with an internal target: 5,521 with a 16-bit target off
 **Object bases at run time.** DOS/4GW does not place the objects where `e32_vbase` says.
 Measured in a running program: obj1 at 0x10000 (as stored), obj2 at **0x6F000**, obj3 at
 **0x70000**.  Evidence: obj2's interrupt handler (`push ax; push bx; push cx; push dx;
-sti; mov al,20h; out 20h,al; …`, bytes at obj2+0x21E) is at load+0x6F21E, obj3's data
-(`"Slipstream will not …"`) starts at load+0x70000, and ESP = 0x70000 + 0xA6A0 is exactly
-the top of obj3 — the automatic data object sits at the next 64 KB boundary after the
+sti; mov al,20h; out 20h,al; â€¦`, bytes at obj2+0x21E) is at load+0x6F21E, obj3's data
+(`"Slipstream will not â€¦"`) starts at load+0x70000, and ESP = 0x70000 + 0xA6A0 is exactly
+the top of obj3 â€” the automatic data object sits at the next 64 KB boundary after the
 code object and the small object just below it.  Pass them explicitly:
 `-ObjectBase '0x10000,0x6F000,0x70000'` (the default is the header's values, which are
 wrong for this file but right for PLAYGDV/LOGO as far as is known).
 
-**Entry.** `eip` 0x53978 in obj1 → image **0x63978**, which is `EB 76` followed by
-"WATCOM C/C++32 Run-Time library. Copyright…" — the Watcom startup stub that jumps over
+**Entry.** `eip` 0x53978 in obj1 â†’ image **0x63978**, which is `EB 76` followed by
+"WATCOM C/C++32 Run-Time library. Copyrightâ€¦" â€” the Watcom startup stub that jumps over
 its own banner; the first runtime instruction is at 0x639F0.
 
 PLAYGDV: 4 objects at bases 0x10000/0x30000/0x40000/0x50000, entry 0x10000:0x405C,
@@ -127,31 +127,31 @@ How to take a dump (DOSBox-X 2024.07.01, the copy in `H:\Spiele\DosBox\DosBox-X`
 
 1. start the game (`SLIPSTRM.EXE 5000`) with the game directory mounted;
 2. **Alt+Pause** opens the debugger (Ctrl+Pause does not);
-3. `SELINFO cs` — CS is a *flat* selector (base `00000000`, limit `FFFFFFFF`), so linear
+3. `SELINFO cs` â€” CS is a *flat* selector (base `00000000`, limit `FFFFFFFF`), so linear
    addresses are what the code uses;
 4. `MEMDUMPBIN cs:0 600000` writes `MEMDUMP.BIN` into the process working directory
-   (`MEMDUMPBIN seg:off len` — there is no filename argument).
+   (`MEMDUMPBIN seg:off len` â€” there is no filename argument).
 
 An earlier version of this file read the same dump as proof that the fixup tables were
 "loaded as object data" at the start of the code object, i.e. that page data starts one
 page after the LE header.  That came from the wrong page offset: with the pages at
 0x247B0 the fixup tables are outside the image, the code object starts as Watcom code and
-the comparison above is clean.  The lesson is the one this project runs on — the dump is
+the comparison above is clean.  The lesson is the one this project runs on â€” the dump is
 ground truth, an interpretation of it is not.
 
 ### What the game needs from the machine
 
-* **x87 FPU** — the EXE contains `Maths coprocessor required.` and `floating-point
+* **x87 FPU** â€” the EXE contains `Maths coprocessor required.` and `floating-point
   support not loaded`; the 3D engine is floating point.  The recompiled code and the
   oracle both need x87 semantics (Ghidra emits `FLOAT_*` p-code for these instructions).
-* **DPMI** — `DOS4GW Int031h function 0500h/0502h` calls (DOS memory allocation through
+* **DPMI** â€” `DOS4GW Int031h function 0500h/0502h` calls (DOS memory allocation through
   INT 31h) besides the usual `INT 21h`.
-* **VESA/VGA** — `VesaInstall`; assume banked/linear framebuffer modes in addition to
+* **VESA/VGA** â€” `VesaInstall`; assume banked/linear framebuffer modes in addition to
   mode 13h/mode X.
-* **Watcom calling convention** — `__watcall` (register arguments EAX/EDX/EBX/ECX,
+* **Watcom calling convention** â€” `__watcall` (register arguments EAX/EDX/EBX/ECX,
   return EAX/EDX, caller-saved); set this in Ghidra so the decompiler and `EmitC`
   see the right argument locations.
-* Sound: AdLib/OPL2, Sound Blaster (IRQ/DMA strings), Roland — the old `opl.c` model is
+* Sound: AdLib/OPL2, Sound Blaster (IRQ/DMA strings), Roland â€” the old `opl.c` model is
   a useful starting point.
 
 ## What is here
@@ -187,7 +187,7 @@ ground truth, an interpretation of it is not.
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` + the generated tables into `build32\slipstrm32.exe` (MSVC x86) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
-| `ghidra/run-ghidra-16bit.ps1` | the old 16-bit runner — the template for the new one |
+| `ghidra/run-ghidra-16bit.ps1` | the old 16-bit runner â€” the template for the new one |
 | `ghidra/entries/example-part2.txt` | example of the extra-entry-point list format |
 | `oracle/*.ps1` | differential-oracle harness: `function-diff.ps1` (16-bit) and `function-diff32.ps1` (this port - per-function replay, synthetic entries, state diff) |
 | `recomp/*.ps1`, `recomp/*.py` | code-emission/build/package helpers |
@@ -253,7 +253,7 @@ What changes from the 16-bit emitter, and why:
 | far jumps | - | `JMPF` transfers through a 48-bit pointer whose bytes are part of the instruction - and the program patches them: the SOS timer handler writes the vector it saved into the operand of its own `JMPF 0000:00000000` at `0x28AD9` and chains to it.  So `emitFarJump()` emits `R16(0x102) = MEM16(sel slot)` and `g_tail = seg_base(CS) + MEM32(off slot)` - the same bytes the CPU fetches - instead of the constant Ghidra lifted from the image (that constant turned the chain into a jump to 0, and every tick then leaked twelve bytes of guest stack) |
 | non-contiguous bodies | a body is one contiguous range | Ghidra's bodies are address *sets*, and the entry is not necessarily in the first range: `FUN_0005BC74` is `[[0x5BC14,0x5BC18],[0x5BC74,0x5BC79]]`.  Emitted in address order, *entering* the function ran the `0x5BC14` block (`JMP 0x5BB8F`) and the entry's own `SAR EDX,1 / JNC` came after it, unreachable - the dispatch loop's counter register was never shifted, so it never terminated.  `splitRanges()` emits one body per contiguous run with the run holding the entry first (cutting it at the entry if the entry is inside), so a CALL always starts at the address the machine calls: 4 171 bodies instead of 3 285 |
 | entry | `fn_XXXX()` | `call_near(RECOMP_ENTRY_ADDR)`: the entry at `0x63978` is itself a jump thunk to `0x639F0` |
-| a REP string instruction | (its p-code loop polled per element) | one *instruction* on the CPU: Ghidra lifts `MOVSB.REP` as a loop inside it, and the loop-head rule ("a backward branch is where guest time passes") put a `host_poll()` at that internal label - one poll, i.e. one microsecond, per byte.  A 64 KiB background blit then cost 64 ms of guest time, the game measured its own frame at seven retraces (`[0x12d6c]` = 100 ms) and its 100 ms-granularity fade loop never terminated.  REP instructions are now left out of the loop-head set and charged once, after the loop, for the elements they consumed: `host_rep_charge(start - R32(ECX), width)` at 8 bytes per poll (a 486 moves ~11 bytes/µs; a poll is one backward branch, 20-40 cycles).  140 sites; the consumed count matters because the runtime's `strlen` is `repne scasb` with a count of `0xFFFFFFFF` |
+| a REP string instruction | (its p-code loop polled per element) | one *instruction* on the CPU: Ghidra lifts `MOVSB.REP` as a loop inside it, and the loop-head rule ("a backward branch is where guest time passes") put a `host_poll()` at that internal label - one poll, i.e. one microsecond, per byte.  A 64 KiB background blit then cost 64 ms of guest time, the game measured its own frame at seven retraces (`[0x12d6c]` = 100 ms) and its 100 ms-granularity fade loop never terminated.  REP instructions are now left out of the loop-head set and charged once, after the loop, for the elements they consumed: `host_rep_charge(start - R32(ECX), width)` at 8 bytes per poll (a 486 moves ~11 bytes/Âµs; a poll is one backward branch, 20-40 cycles).  140 sites; the consumed count matters because the runtime's `strlen` is `repne scasb` with a count of `0xFFFFFFFF` |
 | output | one `recomp.c` | 18 parts of 192 bodies plus a dispatch unit, so a 40 MB translation compiles and stays readable |
 
 ### What the analysis says the emitter must handle
@@ -352,6 +352,16 @@ build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
 GUEST_WATCH=70b84:6                          # report writes into a range
 GUEST_WATCH_READ=71a64:8                     # ... and reads
 SLIP_WATCH_VALUE=a0a00000:a0afffff           # report stores *of* a value in a range
+SLIP_AUTO_PATH="69.2,16.7,67;72.5,17.1,73.9"  # keyboard driver: the course line, x,y,z per point
+SLIP_AUTO_SLOTS=1eb2,87a,858,...             # ... or a slot route: follow the track's slot graph
+SLIP_AUTO_AT=2400000                         # ... first poll (default 2400000)
+SLIP_AUTO_EVERY=8000                         # ... controller period in polls
+SLIP_AUTO_NEAR=0.8                           # ... how close counts as reaching a path point
+SLIP_AUTO_DEAD=0.05                          # ... heading dead band (radians)
+SLIP_AUTO_TURN=3.15                          # ... release the throttle above this heading error
+SLIP_AUTO_LOG=1                              # ... print every decision
+SLIP_AI_LOG=1                                # the opponents' 16.16 positions every SLIP_AI_EVERY polls
+SLIP_COUNT=42a9a,586f2                       # how often those body starts are entered (both builds)
 SLIP_TRACE_POLL=125090:125110                # the poll-site address of every poll in a range
 SLIP_TRACE_REP=1                             # every REP charge (elements, bytes, polls, hint)
 SLIP_TRACE_FAR=1                             # every far transfer the interpreter takes
@@ -369,11 +379,114 @@ SLIP_RUN_AT=0x5bb6e                          # run that region in the interprete
 --dump-fb fb.ppm                             # the mode 13h framebuffer through the DAC
 ```
 
+`SLIP_AUTO_PATH` / `SLIP_AUTO_SLOTS` is a **closed-loop keyboard driver**.  The harness has no
+window, so a lap has to be flown from the machine's own state: the controller reads the car's 16.16
+world position out of the race's entity list (`[0x26628] + 0xAE + 0x14/0x18/0x1c`), takes the heading
+over its last six samples (so a wall bounce cannot flip it), and presses left/right/up/down/space
+itself through the same `machine_key()` path the scripted presses use.  Nothing in the guest is
+written, so it is still *input*: both builds compute the same keys from the same state and a parity
+run stays a parity run.  Measured with it - a left hold takes the car to -x and a right hold to +x from
+the same state (68.385/66.280 against 70.284/67.272 after `0x200000` polls of the key from
+`0x2500000`).
+
+Two ways to give it a course, both measured:
+
+* `SLIP_AUTO_SLOTS` lists the lap as **slot offsets of the track's own graph** (`[0x33D40]` +
+  offset).  The driver lifts each slot's origin and box out of guest memory, steers at the origin of
+  the next slot, and advances when its own copy of the game's containment test
+  (`FUN_000384ed`/`FUN_00038524`: position minus origin against six signed 1/1024-unit bounds) says
+  the car has entered that slot, so a wall contact cannot make it lose its place.
+* `SLIP_AUTO_PATH` lists the lap as a **line of x,y,z points** (world units).  It aims at the next
+  point and advances when it arrives (or is past it), which is what a recorded lap needs; the y of
+  each point matters - the corridor's height is not constant, and a craft 1 unit low cannot enter a
+  doorway whose box starts at y = 17.09.
+
+Both were used to fly the craft round the course; see the section on the course and the lap counter
+below for what they reach and where they still stop.
+
 A body that has no instruction at its end and no body to continue in returns to its caller, and the
-emitted C says so on stderr (`guest: body fell off the end at 0x0003bdab (polls=… entries=… pc=…)`,
+emitted C says so on stderr (`guest: body fell off the end at 0x0003bdab (polls=â€¦ entries=â€¦ pc=â€¦)`,
 once per address).  That line is how the driving run named its last two analysis holes without a
 build-and-run cycle each: the body's end *is* the address the entry list needs.
 
+### The course, the lap counter and the Practice mode (measured, 2026-12)
+
+**The lap is a slot graph, and the counter is decided on one transition of it.**  `[0x33D40]` is the
+slot array, `[0x33D44]` the box table.  A slot record names its box at +2, up to three neighbours at
+`+4`/`+8`/`+0xC` (offsets into the same array, 0 = none) and its own 16.16 origin at
+`+0x12`/`+0x16`/`+0x1A`; a box has a validity word at +4 and six signed 1/1024-unit bounds at
+`+8..+0x12`.  `FUN_000384ED` subtracts the origin from the position and `FUN_00038524` compares the
+result with those bounds - that is the game's "which slot am I in", and `FUN_0003A99B` is the cell
+grid that proposes candidate slots to it.  The car carries the slot it is in as a pointer at +0xD0
+(the word offset is that pointer minus `[0x33D40]`, which is what `FUN_00034BE0` returns after
+subtracting).
+
+Walking the neighbours from the first slot `0x087A` closes a chain of **59 slots** whose first and
+last box touch exactly at the finish line.  `FUN_0005A4EC` runs once per frame over the driver
+records at `[0x592D0]` = `0x54444` (count at +0, stride 0x4E) and compares the new slot with the
+stored one at `+0x28`: first->last sets the flag at `+0x22` (a bounce backwards over the line, and
+it is swallowed), last->first is a lap.  The record itself:
+
+| offset | meaning | first measured value |
+|---|---|---|
+| `+0x0E` | lap time (ms) | 5 315 at 42 M polls |
+| `+0x12` | total time (ms) | 5 315 |
+| `+0x16` | best lap (ms) | 0 |
+| `+0x1A` | racer handle | 0x00AE |
+| `+0x1C` | progress (from `FUN_0003BD0D`) | 0x00EBFD07 |
+| `+0x20` | **lap counter** | 0, then 1 at the line |
+| `+0x22` | backwards-over-the-line flag | 0 |
+| `+0x24`/`+0x26` | rank | 1 |
+| `+0x28` | current slot | `0x1EB2` (last) at boot, `0x087A` (first) after the line |
+| `+0x2A`/`+0x2E` | engine / control damage (16.16) | 0.0, then 2.0/1.0 per contact |
+
+Measured writes (translation build, `GUEST_WATCH=54466:a`): poll 32 114 912 initialises the record
+(`0x54466 <- 0`, `0x5446E <- 0x1EB2`); poll **39 614 179** writes `0x5446E <- 0x087A` and
+`0x54466 <- 1`; from there the `INC` at 0x5A62F increments the counter on every further last->first
+transition.  A second lap has not been produced yet: the autopilot flies the chain in order
+(`0x1EB2` -> `0x087A` -> `0x858` -> ... -> `0x1908` -> ... -> `0x1DF2`, 95 % of the circuit, 200 M
+polls) but cannot get through the doorway between slots `0x1068` and `0x1234` on every attempt -
+the boxes touch at z = 48.0 over x 19.1..21.6, the craft turns with a large radius, and it either
+clips the pillar beside the opening or loses its line; the recovery pass then costs the lap.
+
+**The opponent cars are frozen because the session is Practice.**  The race type is `[0x543F0]`.
+The menu texts in `res/game/SLIPCD.RES` name the one-player modes and the menu code at `0x4CEAC`
+maps them: `OP11..Practice` -> 0x11, `OP12..Single Race` -> 0x12, `OP13..Championship` -> 0x13
+(German: `Training`, `Einzelrennen`, `Meisterschaft`).  The scripted walk selects item 0, so
+`0x543F0 = 0x11` is written at poll 15 049 277 - Practice.  Consequences, all measured:
+
+* `FUN_0005A4EC` skips its race-over tail for 0x11 (`CMP [0x543F0],0x11; JZ` at 0x5A662), and the
+  race loop never sets the phase word `[0x54408]` to 5 (0x58AD7 is skipped, 0x58AFA stores 0).
+* the 14 opponent entities still exist (handler `0x42BD5`, stride 0xAE) and still take the spawn
+  positions of the table at `[[0x592D6]*4+0x5502C] = 0x55058`, count **14**, 16-byte records of
+  (x, y, z, session) - but their 16.16 positions never change: `SLIP_AI_LOG` sampled all 14 every
+  262 144 polls for 230 s of race time and every path is 0.0 units long.  `SLIP_COUNT` shows the AI
+  creator `FUN_00042A9A` *is* entered 14 times, so the craft exist; their per-frame drive is only
+  reached in Single Race or Championship.
+
+Steering the menu to Single Race (`0x543F0 = 0x12`) reaches code the Practice session never runs and
+named a new boundary: at poll 45 271 438 the run reported
+`guest: body fell off the end at 0x00035477` and then `call to 0x31bd3a47, which is not inside any
+translated function`.  `0x35467` is the tail of `FUN_0003544F`, which the analyser cut at its
+`CALL 0x36E57` (the emitted C even says `body cut short at 0x00035467 - continue there` and emitted
+it as an ORPHAN, so the harness could not follow it); the bytes there are `MOV EDI,[EDI+0xD0]`
+(8B BF D0 00 00 00) then the box lookup.  With `35467` in the entry list the path runs further and
+now stops at `0x35F0B`, where the entry list alone cannot help: the emitter continues a cut-short
+body only when the next address is a Ghidra function (`call_near`) or already holds an instruction of
+an orphan run (`g_tail`), and `0x35F0B` is neither - `ExtraEntries32` refuses to make it a function
+because the five bytes before it are the `CALL 0x36E57`, not a terminator or alignment padding.  The
+slot module therefore still has bodies to claim: 27 statically known holes between 0x33000 and
+0x37000, listed by the emitted C's `falls off the end at 0x...` lines.  The next lever is the tooling
+the 16-bit pipeline already uses for exactly this: `FixOrphans.java` gives every orphaned instruction
+run a function of its own (`run-ghidra-16bit.ps1` runs it; the 32-bit emit does not), which is what
+would let `0x35ED0`'s run reach its real end.
+
+**Parity of the flown course** (`--polls 0x8000000 --mem-hash 0x40000 --port-report`, the same
+script on both builds): 511 hash points, **0 real differences**, 479 differing only in `entries=`,
+32 identical in every field; exit `ram=bd3321e7e6a40ce2 all=d131be6d81816846` at `pc=0x32c2d` on
+both, ports 19 878 134 in / 511 126 out, coverage 1 256 of 3 835 (32.8 %) from the oracle build.  The
+lap-counter write at 39 614 179 falls inside that window, so the one counter step this port has
+produced is identical on both builds.
 Two of those grew during the mouse hunt: `SLIP_TRACE_ENTRY=<from>:<count>` prints a *window*
 into the entry stream (a fault names the entry it happened at, and the 32-entry ring is far too
 short to show the chain that led there), and a watch line now ends with `polls=`, so a store can
@@ -386,10 +499,10 @@ the translation being involved.  Aligning its instruction trace against the entr
 translated run address by address is what named the non-contiguous-body bug: the interpreter's
 `SAR EDX,1` halved EDX six times and returned, the translation's EDX never changed.
 
-`hash N <why> ram=… all=… polls=… entries=… pc=…` hashes guest RAM on its own (`ram`) and
+`hash N <why> ram=â€¦ all=â€¦ polls=â€¦ entries=â€¦ pc=â€¦` hashes guest RAM on its own (`ram`) and
 together with the register file and the x87 stack (`all`), so a differing line says
 whether memory moved or the two builds are simply at different instructions.  A watch line
-`watch: #n write 00800000 (4) <- e9e20100 at pc=0006c0b6 …` names the address, the value
+`watch: #n write 00800000 (4) <- e9e20100 at pc=0006c0b6 â€¦` names the address, the value
 and the function that produced it (`pc` is the last function entry, which is what the
 emitted code records; inside a sound driver it is the driver's own linear address, because
 the interpreter reports the instruction it is about to run).  The two runs must be
@@ -400,7 +513,7 @@ Four things the harness learned while chasing the tick's twelve lost bytes:
 
 * **A delivery must give the guest stack back.**  `deliver_vector` compares the ESP it
   pushed the interrupt frame at with the ESP the handler returned with and reports
-  `intr: vector 08 returned with esp …, entered with … (12 bytes leaked)` - the state that
+  `intr: vector 08 returned with esp â€¦, entered with â€¦ (12 bytes leaked)` - the state that
   names a handler whose IRETD never ran.  Measuring 12 bytes per tick instead of
   subtracting `esp` at two points eight million polls apart is what turned a wild pointer
   into a one-line report.
@@ -470,7 +583,7 @@ Two things the harness had to learn for the 32-bit program:
   instruction printed a different `caller=` on every run and the lookup named whatever
   function happened to land on that offset (a `malloc` fault was once resolved to
   `fn_00043708 + 0xb54`).
-* **The watch prints the caller now.**  `watch: write 7155d (2) <- 00000407 ... caller=0x…`
+* **The watch prints the caller now.**  `watch: write 7155d (2) <- 00000407 ... caller=0xâ€¦`
   names the instruction that stored, which is what turned "some pointer is wrong" into "the
   program registered its own callback as `(CS, 0x672BB)` at `0x61D45`": the `pc` hint said
   only `0x5db74`, the entry of the routine, and the routine writes four different pointers.
@@ -520,9 +633,11 @@ pointer width.
 | ... + the throttle held (space) from just after the track loads: the car **drives** (602 km/h, clock running, lap 1) | 40 894 464 | **1 204 of 3 832 (31.4 %)** | 2 437 528 |
 | ... + Ctrl (select weapon) and Alt (fire) during the drive | 46 137 344 | 1 219 of 3 832 (31.8 %) | 3 731 631 |
 | ... + Alt held *without* Ctrl, so the **BLASTER fires**: two projectile entities are created in the race's entity list and fly | 46 137 344 | **1 257 of 3 833 (32.8 %)** | 3 738 608 |
+| ... the same script run to 134.2 M polls: fifteen **wall contacts** (the HUD's engine/control damage step to 30.0/15.0), two new boundaries (`0x40074`, `0x4A399`) and still no lap | 134 217 728 | **1 260 of 3 835 (32.9 %)** | 28 858 984 |
+| the autopilot course (`SLIP_AUTO_PATH`, 277 points) to 134.2 M polls: three quarters of a lap flown, the **lap counter 0 -> 1** at the line, and 0 real parity differences | 134 217 728 | **1 256 of 3 835 (32.8 %)** | 27 475 965 / 27 620 228 |
 
 (The denominator is the number of translated bodies, and it grows by one for every address added to
-`tools/ghidra/extra32.txt`, so the rows above it were measured against 3 832 or 3 833.)
+`tools/ghidra/extra32.txt`, so the rows above it were measured against 3 832, 3 833 or 3 835.)
 
 So the oracle validates the machine and the ISA completely, and the scripted race now covers
 nearly a third of the program - the largest single step so far, because the race loop pulls in the
@@ -576,7 +691,7 @@ What the oracle found, in the order it named them (each line is the evidence, no
   stays 16 bits, or it would zero the program's own word at `0x209D8`.)
 * **`DIV`/`IDIV r/m16` had AX and DX swapped.**  `IDIV CX` at `0x336E9` is the integer
   square-root/slope helper: the remainder went where the quotient belongs, so every direction
-  table came out ~5 % off (`±11006` where the exact value is `16384*cos 45 = 11585`).
+  table came out ~5 % off (`Â±11006` where the exact value is `16384*cos 45 = 11585`).
 * **The BIOS-tick stand-in updated the machine, not the CPU.**  `guest_machine_handler()` writes
   `g_regs` (that is what the translation's registers *are*), and the interpreter's own copy
   overwrote the ESP it had just popped - every chained tick leaked the 12-byte interrupt frame
@@ -697,7 +812,7 @@ modes and VESA are *machine models*, and a model that is merely plausible produc
 
 The note that "every probe believes a device is present because `port_in` answers 0xFF"
 does not describe this program.  `SLIPSTRM.EXE` performs **no port I/O at all** before it
-hands the job to the driver (`run: … ports in/out 0/0`), and it never asks for General
+hands the job to the driver (`run: â€¦ ports in/out 0/0`), and it never asks for General
 MIDI: the music card in `CONFIG.INI` is AdLib (`0xA002`), so the MPU-401/GM path is not
 taken and the executable does not touch `0x388`/`0x389` either.  The hardware questions
 are asked by the **loaded driver module**, which is why they cannot be answered yet:
@@ -730,7 +845,7 @@ writes `hmidrv-sb16.asm` / `fmmidi.asm` next to it.
 Two things this needed from the rest of the machine, both verified against the guest:
 
 * **The card.** The driver was written for the SB16 (`SoundCard=0xE015`), and it performs the
-  standard dialogue: DSP reset on 0x226 → 0xAA, version with 0xE1, sample rate with 0x41,
+  standard dialogue: DSP reset on 0x226 â†’ 0xAA, version with 0xE1, sample rate with 0x41,
   transfer with 0x14/0x24, mixer through 0x224/0x225, and the 8237 DMA controller written
   directly.  `tools/recomp32/sb16.c` models the DSP's read/write buffers, its command parser
   and the mixer register file; with it the card's handshake succeeds where it succeeds on
@@ -770,15 +885,15 @@ With the SB16 selected - the configuration the GOG install ships - the guest now
    0xA002), copies its 0x40-byte record, and *calls the entry points the record names*
    (`far 0x54A:0x7F` and `0x5AE:0x7F` = the module's service 4 and 6 bodies);
 6. then derives its resource path from the **program path in the DOS environment block**
-   (`FUN_0001EF74`: INT 21h 6200h → PSP → environment → the string after the terminating
+   (`FUN_0001EF74`: INT 21h 6200h â†’ PSP â†’ environment â†’ the string after the terminating
    NUL), which needed a real environment (`COMSPEC` and `PATH`, then the count word and
    `C:\SLIP5000\SLIPSTRM.EXE` - the walk skips exactly to the empty entry, so the block must
    have the layout DOS produces), and opens `C:\SLIP5000\SLIPSTRM.RES`;
-7. reads the archive trailer (lseek −4 from the end), seeks to the directory it names and
-   reads **0x10BA4 bytes** - 2447 entries × 0x1C - into a malloc'd block, XOR-decrypting the
+7. reads the archive trailer (lseek âˆ’4 from the end), seeks to the directory it names and
+   reads **0x10BA4 bytes** - 2447 entries Ã— 0x1C - into a malloc'd block, XOR-decrypting the
    first 16 bytes of each entry with `SOFTWAREFINERY` because the count word has bit 31 set;
 8. opens `SLIPCD.RES` (the installer's "full CD" archive, preferred over `SLIPSTRM.RES` for
-   the 68 544-byte directory), loads two 5404-byte AdLib patch banks (`ADLIB-` header, 128 →
+   the 68 544-byte directory), loads two 5404-byte AdLib patch banks (`ADLIB-` header, 128 â†’
    126 records of 0x1E bytes at +0x61C) out of `SLIPSTRM.RES`, and calls the FM driver's
    service 0x60C twice, which walks and repacks those tables in place (`FUN_00807D37` in the
    module) and initialises the OPL2 (`out 388 <- 01`, `out 389 <- 20`, then 0xB0..0xB8 = 0,
@@ -957,7 +1072,7 @@ program's own check.  Reaching it closed two interpreter flag defects and six an
 boundaries, each named by state:
 
 * **`ADC`/`SBB` chained the carry as a second operation, not as a modified operand.**  `alu()` in
-  `i386.c` computed `b2 = b + cf` and then the flags of `a ± b2`; the CPU performs two adds and
+  `i386.c` computed `b2 = b + cf` and then the flags of `a Â± b2`; the CPU performs two adds and
   ORs the carries, which is what the emitted C does (`add1 ^ add2`).  `b + cf` can carry out of
   bit 3 or into the sign bit, so AF/OF/CF then differ.  Measured against the machine's own
   `SBB`/`ADC` instruction (inline asm, EFLAGS read directly) over every 16-bit operand pair and
@@ -1021,7 +1136,7 @@ driving control, which is input scripting, not state.
 **The driving run (`space` held), measured.**  The manual's keyboard mapping is the key to the
 script: *cursor keys pitch/steer, **SPACE accelerate**, ALT fire, CTRL select weapon*, so the earlier
 up-arrow press ramped the stick's Y axis (`0x54422` reached `0xC000`) and moved nothing.  Holding
-space from just after the track loads (`SLIP_PRESS=…,2400000:39:900000`) turns the parked cockpit
+space from just after the track loads (`SLIP_PRESS=â€¦,2400000:39:900000`) turns the parked cockpit
 into a car at **353 km/h** (40.4 M polls) and **602 km/h** (46.1 M polls), with 3 741 708 function
 entries against 716 846 for 44.0 M polls parked; the race clock (`0x54454`/`0x54458`, ms) goes
 4 257 -> 9 500 across the interval and the HUD reads `LAP 1`.  State parity holds while it moves:
@@ -1056,7 +1171,7 @@ will need the DMA channel and IRQ5, and the driver survives its absence by polli
 
 That run also closed the last state divergence on this path, and it was one byte wide: the machine's
 `guest_flags()`/`set_guest_flags()` saved and restored the condition codes up to OF, but the emitter
-decomposes a whole-EFLAGS write into `R8(0x20D)` (NT) and `R8(0x211…0x214)` as well, so those five
+decomposes a whole-EFLAGS write into `R8(0x20D)` (NT) and `R8(0x211â€¦0x214)` as well, so those five
 bytes were stale after any delivery or key hook.  At poll 38 798 336 (the first shot) the register
 files differed in exactly `0x20D` - 1 against 0 - while both shadows said `EFLAGS=0x203`; the words
 it fed (`0x29960`, `0x29AD4`) then differed by `0x4000` until they were rewritten, which is why the
@@ -1066,7 +1181,7 @@ hashes parted at 41.2 M polls and met again at exit.  With the five bytes carrie
 
 **The projectile, measured.**  Alt pressed *alone* (no Ctrl, so the HUD keeps `BLASTER`) is the
 shot, and the shot is in the state, not in the picture.  `0x5C407` loads the handler address
-(`MOV EDI,0x5C481` … `CALL 0x26CC5`, with `XOR EDX`/`XOR EBP` for its two other arguments); the
+(`MOV EDI,0x5C481` â€¦ `CALL 0x26CC5`, with `XOR EDX`/`XOR EBP` for its two other arguments); the
 allocator pairs `fn_00026c25` (find a free record) with `fn_00026cc5` (fill it: `+0x14/+0x18/+0x1C`
 = the creator's EAX/EBX/ECX, `+0x30/+0x38/+0x3C` = EBP/handler/EDX) and posts message `0x101`, which
 `fn_000269a5` dispatches through `+0x38`.  The race's entity list is a doubly-linked list based at
@@ -1075,7 +1190,7 @@ reads exactly as the game's world:
 
 | slot | handler | what the record is |
 |---|---|---|
-| 0 | – | the list head (count, first) at `0x8C32F0` |
+| 0 | â€“ | the list head (count, first) at `0x8C32F0` |
 | 1 | `0x5047C` | the player's car - the only record the trigger changes (`+0x90` 0 -> `0x1F4`, `+0x9C` 0 -> 1) |
 | 2-15 | `0x42BD5` | the fourteen AI opponents (`+0x30` takes four values, `0x156`-`0x159`) |
 | 16 | `0x4A3B2` | one more entity (`+0x30` is a pointer, `0x92DD3C`) |
@@ -1106,9 +1221,47 @@ whole accelerating run was the store the third of them had skipped - `0x3BE9A` h
 interpreter and `0` in the translation - which is what a state diff is for.  Two defects were in
 the tooling: `extra32.txt` windows (31 bytes each) could erase each other's decoded instructions
 because the file was processed in its own order, so the list is now sorted; and a body that falls
-off its end now emits `host_fell_off(0x…)`, which the runtime prints once per address the program
+off its end now emits `host_fell_off(0xâ€¦)`, which the runtime prints once per address the program
 actually walks into, so one run lists every hole the new path reaches instead of naming one per
 build-and-run cycle.
+
+**The race's moving counters, measured (what they are not).**  The driving script extended to
+**134 217 728 polls** keeps the two builds byte-identical - **512 of 512** hash points
+(`--mem-hash 0x40000`) with the same `ram=` and `all=`, exit `ram=888c5c98fedcdbec
+all=c35c478b8195bc6d` at `pc=0x2e3d0`, ports 20 537 672/511 126, **1 260 of 3 835** bodies (32.9 %) -
+but the two 16.16 fields that move during it are the cockpit's **damage gauges**, and the program's
+own code says so:
+
+* the player car's message handler `FUN_00052035` (entered for the car's two handler ids,
+  `0x5047C` and `0x51293`) reaches the record through the entity's `+0x20` (`0x8C339E` -> `0x54446`),
+  *adds* the contact's `EAX`/`EBX` arguments into `+0x2A`/`+0x2E` (`+2.0`/`+1.0`) and clamps both at
+  `0x640000` (100.0);
+* the accessor `FUN_0005219D` hands that pair to its callers, saturating the second at 100.0 when the
+  car's flags `+0x26`/`+0x2C` say it is out;
+* `FUN_00044557` shifts each down by 16 - the integer part of the 16.16 value - and calls
+  `FUN_000572F2` twice, which fills a bar between `x=0x18..0x43` (y `0xB8`) and `x=0xFC..0x127`
+  (y `0xBA`): the **ENGINE DAMAGE** and **CONTROL DAMAGE** bars at the bottom of the picture.
+
+The first writes are at 40 389 924 and 47 527 770 polls (`+0x2E` 0 -> 1.0 -> 2.0, `+0x2A` 0 -> 2.0 ->
+4.0), `GUEST_WATCH=54470:8` names them, and a right-stick variant moves the first to 40 263 666
+polls - so they follow the craft's position (wall contacts), not a lap.  Five whole-RAM dumps (40.0,
+44.8, 48.2, 109.1 and 124.1 M polls, `--dump-mem 0:4000000`) contain exactly one 16.16 dword that
+advances by an equal positive step across the contacts (`+0x2E` at `0x54474`) and exactly one small
+integer (`0x8BCB98`, 73 -> 74 -> 75 - inside a sprite buffer whose neighbours are the renderer's
+`0xE1E1E1E1` fill, not a game variable), so the lap counter is not something a straight-line drive
+moves: a throttle held all the way to 134 217 728 polls (97 s of race time) leaves the gauges at
+30.0/15.0 (fifteen contacts, `entries=28 858 984`) with no other counter moved.  The craft crawls (its
+own 16.16 position advances 1.4-3.2 units per million polls) and the keyboard stick
+(`FUN_00059A05`: `min(dt*4, 0x4000)` per call toward `Â±0x4000`, back to 0 when released) has to be
+driven along a course that is not decoded yet (the track cell grid at `[0x33F08]`, 12 x 4 x 20, and
+the minimap's polyline are the two candidates).
+
+Getting the drive that far named two more boundaries, the same shape as the earlier ones and both in
+`tools/ghidra/extra32.txt` now: `0x40074` (`CMP EAX,0x17D400`, behind a float table - the translation
+stopped at 121 622 328 polls with `call to 0x00040074, which is not inside any translated function`)
+and `0x4A399` (`CALL 0x11E2F`, the second method - `CALL dword [obj+0x3c]` from `0x37E53` - of the
+object whose message handler is `0x4A3B2`; stopped at 124 091 790 polls).  With both in, the
+134.2 M-poll drive runs without a hole and the body count is **3 835**.
 
 Every row reproduces byte for byte across runs.  The framebuffer hash of the logo
 (`e0bebe30dd354a06`) has not moved across the whole far-jump, short-body, interpreter,
@@ -1240,7 +1393,7 @@ With both, the interrupted code no longer drifts: **0 leaks in 60 M polls**, the
 counter at `0x0040:006C` equals the number of chained ticks (1 091 in 60 s = 18.2 Hz), and the
 tick now reaches the game's own time accumulator (`0x12E3A`: `[0x12E58] += [0x12D64]`,
 `[0x12E54] += [0x12D60]` - a 64-bit game clock) through the guest-to-guest part of the chain
-(the FM driver's `0x64835` → the SOS driver's `0x289d7` → the BIOS tick).
+(the FM driver's `0x64835` â†’ the SOS driver's `0x289d7` â†’ the BIOS tick).
 
 The countdown also shows the driver is right about its own rate: the guest programs the 8253
 with divisor 1193 (1 kHz) and ~98 % of the ticks take the driver's own path (58 795 `OUT 0x20`
@@ -1263,7 +1416,7 @@ does nothing, `SLIP_PRESS=400000:1c:100000` shows the credits screen (1 428 079 
 ### Input: the keyboard hook, the BIOS buffer and the mouse
 
 The program does not read port 0x60.  It allocates a DOS block (`INT 31h 0100h`, 0x18
-paragraphs → segment 0x349), copies a 0x171-byte real-mode template from `0x6f2c0` into it and
+paragraphs â†’ segment 0x349), copies a 0x171-byte real-mode template from `0x6f2c0` into it and
 installs it as the real-mode `INT 15h` handler at `0x349:0x109`.  That hook is the machine's
 keyboard intercept: it consumes scan codes delivered with `AH=4F` and sets bits 0 and 1 of its
 own table at `0x3490 + scancode` (make) or clears them (break, the scan code with bit 7 set),
@@ -1398,7 +1551,7 @@ frame spanned seven retraces.  The cause is in the emitter: Ghidra lifts `MOVSB.
 *inside* the instruction, the poll rule ("a backward branch is where time passes") put a
 `host_poll()` at that internal label, and the 64 KiB background blit therefore cost 64 000 polls -
 one microsecond per byte.  On the real CPU a `rep movsb` has no backward branch at all and runs at
-about 3 cycles a byte (~11 bytes/µs at 33 MHz).  The emitter now leaves REP instructions out of
+about 3 cycles a byte (~11 bytes/Âµs at 33 MHz).  The emitter now leaves REP instructions out of
 the loop-head set and charges their hardware time once, *after* the loop and for the elements the
 loop actually consumed (`host_rep_charge(start_count - R32(ECX), width)`, 8 bytes per poll): the
 consumed count matters because the runtime's `strlen` is `repne scasb` with a count of
@@ -1627,22 +1780,22 @@ that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
 | `oracle/build-oracle.ps1`, `recomp/build.ps1`, `recomp/gen-c.ps1` | build wiring is reusable |
 | `recomp/make-pack.py`, `recomp/make-icon.py` | packaging helpers; Unity has its own packaging, but `make-icon.py` is useful for the window icon |
 | `recomp/patch-wide.py` | Tubular-specific (16:9/widescreen guest patches); not applicable |
-| `../reference/tubular-recomp/src/recomp/vga.c` | **port to C#/Unity** — register-level VGA: modes 12h/13h/mode X, write modes 0–3 and latches, CRTC start/line-compare, palette, retrace latch |
-| `../reference/tubular-recomp/src/recomp/opl.c` | **ported in part** — `tools/recomp32/opl.c` has the chip's machine side (latch, register file, status, timers); the synthesiser (9 channels, envelopes, waveforms, feedback) is not ported yet |
-| `../reference/tubular-recomp/src/recomp/machine.c` | **port/adapt** — memory map, PIT/PIC, port I/O, virtual clock, input queue, interrupt delivery |
-| `../reference/tubular-recomp/src/recomp/dos.c`, `bios.c` | **port/adapt** — INT 21h/10h/16h service table; add INT 31h (DPMI) and Watcom runtime behaviour |
-| `../reference/tubular-recomp/src/recomp/state.c` | **port/adapt** — machine-state fixture format and byte diff |
+| `../reference/tubular-recomp/src/recomp/vga.c` | **port to C#/Unity** â€” register-level VGA: modes 12h/13h/mode X, write modes 0â€“3 and latches, CRTC start/line-compare, palette, retrace latch |
+| `../reference/tubular-recomp/src/recomp/opl.c` | **ported in part** â€” `tools/recomp32/opl.c` has the chip's machine side (latch, register file, status, timers); the synthesiser (9 channels, envelopes, waveforms, feedback) is not ported yet |
+| `../reference/tubular-recomp/src/recomp/machine.c` | **port/adapt** â€” memory map, PIT/PIC, port I/O, virtual clock, input queue, interrupt delivery |
+| `../reference/tubular-recomp/src/recomp/dos.c`, `bios.c` | **port/adapt** â€” INT 21h/10h/16h service table; add INT 31h (DPMI) and Watcom runtime behaviour |
+| `../reference/tubular-recomp/src/recomp/state.c` | **port/adapt** â€” machine-state fixture format and byte diff |
 | `../reference/tubular-recomp/src/oracle/cpu86.c` | **read** as the structure to follow for the 386 oracle (fixtures, state diff, `host_poll` placement); the interpreter itself is this port's `i386.c` |
 | `../reference/tubular-recomp/src/recomp/{overlay,shield,lives,cheat,wide,settings,music}.c`, `frontend_win.c` | Tubular-specific enhancements/front end; read for patterns only |
-| `../reference/tubular-recomp/docs/status.md`, `oracle.md` | **read first** — the debugging methodology and the pitfalls that cost days |
+| `../reference/tubular-recomp/docs/status.md`, `oracle.md` | **read first** â€” the debugging methodology and the pitfalls that cost days |
 
 ## First steps for the new pipeline
 
-1. **`ghidra/le-image.ps1`** — scan for `LE\0\0`, parse the header/object table/page map,
+1. **`ghidra/le-image.ps1`** â€” scan for `LE\0\0`, parse the header/object table/page map,
    apply the fixups and write a flat image plus a layout file (object bases, entry, stack,
    code/data page ranges).  Done; the page area is found by testing the fixup records
    against the file and confirmed with `verify-image.ps1` against a memory dump.
-2. **`ghidra/scripts/LePrep.java`** — one memory block per object at its base,
+2. **`ghidra/scripts/LePrep.java`** â€” one memory block per object at its base,
    `x86:LE:32:default`, flat code/data model, the entry function at `0x63978`, the stack
    at `0x7A6A0`.  Import with `BinaryLoader` (Ghidra 12.2 has **no LE loader**).  Done.
 3. Run the generic scripts (`DecompileAll`, `DumpListing`, `ExportModel`, `ProgramStats`,
@@ -1714,9 +1867,9 @@ emitter:
   expects time to pass; call `host_poll()` there or timers never fire.
 * **Unique varnodes are storage**: one C variable per offset at the widest size,
   narrower reads cast it.
-* **Bodies that run off their end continue in the next function** — call the successor
+* **Bodies that run off their end continue in the next function** â€” call the successor
   instead of returning.
 * **A call target that is not a function entry goes through `call_near()`**, never a
   direct call.
 * When the runtime prints `entry X is not an instruction of fn_Y` or `bad call to X`,
-  the analysis is missing an entry point — extend the entry list.
+  the analysis is missing an entry point â€” extend the entry list.

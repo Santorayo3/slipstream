@@ -1,4 +1,4 @@
-# Addresses the running program proved to be code and the analysis left without an
+﻿# Addresses the running program proved to be code and the analysis left without an
 # instruction: one hex address per line, read by EmitC32.java.  Each one clears whatever
 # the analysis put there and decodes from that address, so the translation is total over
 # the code the program actually runs.  A gap shows itself as
@@ -162,3 +162,51 @@
 # entities are two more records in the race's own list at [0x26628] = 0x8C32F0 (stride 0xAE,
 # handler +0x38 = 0x5C481) - so what 0x3D4E9 fills is still open, and nothing needs it yet.
 3d4e9
+
+# 0x40074: a direct call target in the race's own course code, reached only after the craft
+# has flown further than a straight line takes it.  The throttle held from 0x2400000 stopped
+# the translation at 121 622 328 polls with
+#     guest: call to 0x00040074, which is not inside any translated function (esp=0007a554
+#     ret=0003f2f6 prev=00040074 in_isr=0, cs=0407)
+# - the caller is 0x3F2F6 (the guest stack below it reads 00953e9c 00953ea8 00000003) and the
+# 0x40074 window the analysis had was the tail of the preceding routine, not its entry.
+40074
+
+# 0x4A399: the second method of the same object record whose message handler is 0x4A3B2 (the
+# race list's slot 16: +0x38 = 0x4A3B2, +0x3C = 0x4A399).  With 0x40074 in, the drive stopped at
+# 124 091 790 polls with
+#     guest: call to 0x0004a399, which is not inside any translated function (esp=0007a52c
+#     ret=00037e53 prev=0004a399 ...)
+# 0x3F2F6/0x37E53 is the `CALL dword [obj+0x3c]` dispatch; the four dwords before the entry
+# (0x4A387..0x4A398: 0040 0000 / 0000 0000 / 4000 0000 / 0000 0040) are a float table, and the
+# analysis decoded from 0x4A398 (INC EAX) so the `CALL 0x11E2F` at 0x4A399 had no unit.
+4a399
+
+
+# 0x35467: the tail of FUN_0003544f, cut short by the analyser at the CALL 0x36E57 - the
+# emitted body says so itself ("body cut short at 0x00035467 - continue there") and emits it
+# as an ORPHAN, so the harness could not follow the tail and the run died there in Single
+# Race mode:
+#     guest: body fell off the end at 0x00035477 (polls=45271438 ...)
+#     guest: call to 0x31bd3a47, which is not inside any translated function ...
+# The bytes at 0x35467 are `MOV EDI,[EDI+0xD0]` (8B BF D0 00 00 00) - the slot pointer the
+# car carries - then `MOVZX EDI,word [EDI+0x1E]` + `ADD EDI,[0x33D44]`, i.e. the box lookup
+# that follows FUN_00036E57.  This body is only reached by a race that is not Practice:
+# [0x543F0]=0x11 is Practice, 0x12 Single Race, 0x13 Championship (menu texts OP11..OP13).
+35467
+
+35f0b
+
+# 0x35F0B: the next tail in the same slot module, named by the Single Race run once 0x35467 was in.
+# The bytes are `MOV EBP,[EDI+0xD0]` (8B AF D0 00 00 00) then `MOV [0x36234],EBP`, `OR EBP,EBP`,
+# `JZ`, `CMP EBP,[0x36230]`, `JZ` and the position-delta compare against 0x36214/18/1C - the same
+# "read the slot the car carries" prologue as 0x35ED0.  Practice never reaches this module.
+#
+# It decodes (the log says: extra32: 0x35f0b decoded MOV EBP,dword ptr [EDI + 0xd0]) but it does
+# NOT yet close the hole: the emitter can only continue a cut-short body when the address is a
+# Ghidra function (call_near) or already holds an instruction inside an orphan run (g_tail), and
+# neither holds here.  ExtraEntries32 refuses to make it a function because the bytes before it are
+# the E8 4C 0F 00 00 of "CALL 0x36E57", not a terminator or alignment padding, so the run still
+# reports: guest: body fell off the end at 0x00035f0b (polls=45274102).  The real fix is to give
+# the orphan run at 0x35ED0 a body extent that reaches the real function end - what FixOrphans.java
+# does in the 16-bit pipeline (run-ghidra-16bit.ps1); the 32-bit model does not run it yet.

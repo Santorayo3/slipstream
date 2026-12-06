@@ -1,4 +1,4 @@
-/*
+﻿/*
  * runtime32.c - the headless machine the generated 32-bit translation runs on.
  *
  * This is the compile target for EmitC32's output and the seed of the real runtime:
@@ -738,6 +738,322 @@ static void mouse_tick(void)
     }
 }
 
+
+/* ---- the closed-loop keyboard driver (SLIP_AUTO) --------------------------------------
+ * A lap needs the craft flown, and this harness has no window, so the input has to be
+ * derived from the machine's own state: the controller reads the car's 16.16 world
+ * position out of the race's entity list ([0x26628] + 0xAE + 0x14/0x18/0x1c), takes the
+ * heading from the position's own history and presses the keys the game reads.  Nothing
+ * in the guest is written, so this is still *input*: both builds compute the same keys
+ * from the same state and a parity run stays a parity run.  Every decision is printed, so
+ * the schedule it produces can be recorded and replayed as a fixed press list.
+ *
+ * The course is followed the way the game itself judges it, along the track's slot graph.
+ * [0x33D40] is the slot array, [0x33D44] the box table: a slot names its box at +2 and
+ * its own 16.16 origin at +0x12/+0x16/+0x1a, and the box holds a validity word at +4 and
+ * six signed 1/1024-unit bounds at +8..+0x12 (FUN_000384ed/FUN_00038524).  The lap is
+ * decided on the last->first slot transition (FUN_0005a4ec), so the driver is given the
+ * route as a list of slot offsets and steers at the origin of the next one - the centre of
+ * its box, the point furthest from its walls - advancing when the car's own box test says
+ * it has entered that slot.  Re-measuring the test in the host instead of reading the
+ * car's cached pointer keeps the progress monotone through a wall contact.
+ *
+ *   SLIP_AUTO_SLOTS="1eb2,87a,858,..."  the lap route, slot offsets relative to [0x33d40]
+ *   SLIP_AUTO_EVERY=<hex polls>         controller period   (default 0x8000)
+ *   SLIP_AUTO_AT=<hex poll>             first decision      (default 0x2400000)
+ *   SLIP_AUTO_DEAD=<radians>            heading dead band   (default 0.05)
+ *   SLIP_AUTO_TURN=<radians>            release the throttle above this error (default 3.15)
+ *   SLIP_AUTO_LOG=1                     print every decision
+ */
+#define AUTO_SLOT_MAX 128
+#define AUTO_PATH_MAX 512
+#define AUTO_HIST     6
+#define AUTO_KEY_L 0
+#define AUTO_KEY_R 1
+#define AUTO_KEY_U 2
+#define AUTO_KEY_D 3
+#define AUTO_KEY_SPACE 4
+static unsigned short g_aslot[AUTO_SLOT_MAX];
+static struct { double ox, oy, oz, lo[3], hi[3]; int ok; } g_aroute[AUTO_SLOT_MAX];
+static struct { double x, y, z; } g_apath[AUTO_PATH_MAX];
+static int      g_apathn, g_apathi, g_arejoin;
+static unsigned long long g_astall2;
+static int      g_astall2i;
+static double   g_auto_near = 0.8;
+static int      g_aslotn, g_asloti, g_aroute_ok, g_auto_on, g_auto_log;
+static unsigned long long g_auto_next, g_auto_period, g_auto_at;
+static double   g_auto_dead = 0.05, g_auto_turn = 3.15;
+static uint8_t  g_auto_key[5];
+static double   g_ahist[AUTO_HIST][3];
+static unsigned long long g_astall_at;
+static int      g_astall_i;
+static int      g_ahist_i, g_ahist_n;
+
+static uint32_t gm32(uint32_t a) { uint32_t v; memcpy(&v, g_mem + (a & (GUEST_RAM_SIZE - 1)), 4); return v; }
+static double   gm16_16(uint32_t a) { return (double)(int32_t)gm32(a) / 65536.0; }
+static int      gm16(uint32_t a) { int16_t v; memcpy(&v, g_mem + (a & (GUEST_RAM_SIZE - 1)), 2); return v; }
+static unsigned gm16u(uint32_t a) { uint16_t v; memcpy(&v, g_mem + (a & (GUEST_RAM_SIZE - 1)), 2); return v; }
+
+/* SLIP_AI_LOG=1 records where the opponents are.  They fly the course for a living, so
+ * their own trajectories are a proven racing line and the cheapest way to learn a route
+ * the player's craft has never completed; SLIP_AI_EVERY sets the sampling period. */
+static void ai_tick(void)
+{
+    static int on = -1, ents = 14;
+    static unsigned long long next, period;
+    if (on < 0) {
+        const char *e = getenv("SLIP_AI_LOG");
+        on = (e && *e && *e != '0');
+        period = 0x40000;
+        if ((e = getenv("SLIP_AI_EVERY"))) period = strtoull(e, NULL, 16);
+        if ((e = getenv("SLIP_AI_ENTS"))) ents = atoi(e);
+        if (on) fprintf(stderr, "ai: logging %d opponents every %llu polls\n", ents, period);
+    }
+    if (!on || g_polls < next) return;
+    next = g_polls + period;
+    uint32_t base = gm32(0x26628);
+    if (base < 0x10000 || base > GUEST_RAM_SIZE - 0x1000) return;
+    for (int i = 2; i < 2 + ents && i < 20; i++) {
+        uint32_t e = base + 0xAE * (uint32_t)i;
+        fprintf(stderr, "ai: poll=%llu ent=%d %.3f %.3f %.3f\n", g_polls, i,
+                gm16_16(e + 0x14), gm16_16(e + 0x18), gm16_16(e + 0x1c));
+    }
+}
+
+static void auto_key(int i, uint8_t scan, int want)
+{
+    if (g_auto_key[i] == want) return;
+    g_auto_key[i] = (uint8_t)want;
+    machine_key(want ? scan : (uint8_t)(scan | 0x80));
+}
+
+static void auto_release(void)
+{
+    auto_key(AUTO_KEY_L, 0x4b, 0); auto_key(AUTO_KEY_R, 0x4d, 0);
+    auto_key(AUTO_KEY_U, 0x48, 0); auto_key(AUTO_KEY_D, 0x50, 0);
+    auto_key(AUTO_KEY_SPACE, 0x39, 0);
+}
+
+static void auto_init(void)
+{
+    const char *s = getenv("SLIP_AUTO_PATH");
+    const char *e;
+    if (s && *s) {                                     /* a recorded line, point by point */
+        g_auto_on = 1;
+        while (*s && g_apathn < AUTO_PATH_MAX) {
+            int n = 0;
+            double x, y, z;
+            if (sscanf(s, "%lf,%lf,%lf%n", &x, &y, &z, &n) != 3) break;
+            g_apath[g_apathn].x = x; g_apath[g_apathn].y = y; g_apath[g_apathn].z = z;
+            g_apathn++;
+            s += n;
+            while (*s == ';' || *s == ' ') s++;
+        }
+    }
+    if (!g_auto_on) {
+        s = getenv("SLIP_AUTO_SLOTS");
+        if (!s || !*s) return;
+        g_auto_on = 1;
+    }
+    g_auto_period = 0x8000;
+    g_auto_at = 0x2400000;
+    if ((e = getenv("SLIP_AUTO_EVERY"))) g_auto_period = strtoull(e, NULL, 16);
+    if ((e = getenv("SLIP_AUTO_AT"))) g_auto_at = strtoull(e, NULL, 16);
+    if ((e = getenv("SLIP_AUTO_DEAD"))) g_auto_dead = atof(e);
+    if ((e = getenv("SLIP_AUTO_TURN"))) g_auto_turn = atof(e);
+    if ((e = getenv("SLIP_AUTO_NEAR"))) g_auto_near = atof(e);
+    g_auto_log = getenv("SLIP_AUTO_LOG") != NULL;
+    if (g_apathn) {
+        fprintf(stderr, "auto: %d path point(s), period %llu polls, near %.2f, start at %llu\n",
+                g_apathn, g_auto_period, g_auto_near, g_auto_at);
+        return;
+    }
+    s = getenv("SLIP_AUTO_SLOTS");
+    while (*s && g_aslotn < AUTO_SLOT_MAX) {
+        char *end;
+        unsigned long v = strtoul(s, &end, 16);
+        if (end == s) break;
+        if (v && v < 0x10000) g_aslot[g_aslotn++] = (unsigned short)v;
+        s = end;
+        while (*s == ',' || *s == ';' || *s == ' ') s++;
+    }
+    fprintf(stderr, "auto: %d slot(s) on the route, period %llu polls, dead band %.3f,"
+            " start at %llu\n", g_aslotn, g_auto_period, g_auto_dead, g_auto_at);
+}
+
+/* The track's slot table is only built when a track loads, so the route's origins and
+ * boxes are lifted out of guest memory on the first decision and then kept. */
+static void auto_read_route(void)
+{
+    uint32_t sbase = gm32(0x33D40), bbase = gm32(0x33D44);
+    if (sbase < 0x10000 || sbase > GUEST_RAM_SIZE - 0x100) return;
+    if (bbase < 0x10000 || bbase > GUEST_RAM_SIZE - 0x100) return;
+    for (int k = 0; k < g_aslotn; k++) {
+        uint32_t s = sbase + g_aslot[k];
+        g_aroute[k].ox = gm16_16(s + 0x12);
+        g_aroute[k].oy = gm16_16(s + 0x16);
+        g_aroute[k].oz = gm16_16(s + 0x1a);
+        uint32_t box = bbase + gm16u(s + 2);
+        g_aroute[k].ok = gm16u(box + 4) != 0;
+        for (int i = 0; i < 3; i++) {
+            g_aroute[k].lo[i] = gm16(box + 8 + 4 * i) * (64.0 / 65536.0);
+            g_aroute[k].hi[i] = gm16(box + 0xa + 4 * i) * (64.0 / 65536.0);
+        }
+    }
+    g_aroute_ok = 1;
+    if (g_auto_log)
+        for (int k = 0; k < g_aslotn; k++)
+            fprintf(stderr, "auto: route %d slot 0x%04x origin (%7.3f,%7.3f,%7.3f) box %s"
+                    " x[%+6.2f..%+6.2f] y[%+5.2f..%+5.2f] z[%+6.2f..%+6.2f]\n", k,
+                    g_aslot[k], g_aroute[k].ox, g_aroute[k].oy, g_aroute[k].oz,
+                    g_aroute[k].ok ? "valid" : "EMPTY",
+                    g_aroute[k].lo[0], g_aroute[k].hi[0], g_aroute[k].lo[1],
+                    g_aroute[k].hi[1], g_aroute[k].lo[2], g_aroute[k].hi[2]);
+}
+
+static int auto_in_slot(int k, double x, double y, double z)
+{
+    if (k < 0 || k >= g_aslotn || !g_aroute[k].ok) return 0;
+    return x >= g_aroute[k].ox + g_aroute[k].lo[0] && x <= g_aroute[k].ox + g_aroute[k].hi[0] &&
+           y >= g_aroute[k].oy + g_aroute[k].lo[1] && y <= g_aroute[k].oy + g_aroute[k].hi[1] &&
+           z >= g_aroute[k].oz + g_aroute[k].lo[2] && z <= g_aroute[k].oz + g_aroute[k].hi[2];
+}
+
+static void auto_tick(void)
+{
+    if (!g_auto_on || g_polls < g_auto_at || g_polls < g_auto_next) return;
+    g_auto_next = g_polls + g_auto_period;
+    uint32_t base = gm32(0x26628);
+    if (base < 0x10000 || base > GUEST_RAM_SIZE - 0x400) return;
+    uint32_t car = base + 0xAE;                       /* slot 1 = the player's car */
+    double px = gm16_16(car + 0x14), py = gm16_16(car + 0x18), pz = gm16_16(car + 0x1c);
+    if (!g_aroute_ok) auto_read_route();
+    if (!g_aroute_ok) return;
+
+    g_ahist[g_ahist_i][0] = px; g_ahist[g_ahist_i][1] = py; g_ahist[g_ahist_i][2] = pz;
+    g_ahist_i = (g_ahist_i + 1) % AUTO_HIST;
+    if (g_ahist_n < AUTO_HIST) g_ahist_n++;
+
+    double hx = 0, hz = 0;                            /* heading over the whole window, so a
+                                                       * single wall bounce cannot flip it */
+    if (g_ahist_n > 1) {
+        int newest = (g_ahist_i + AUTO_HIST - 1) % AUTO_HIST;
+        int oldest = (g_ahist_i + AUTO_HIST - g_ahist_n) % AUTO_HIST;
+        double dx = g_ahist[newest][0] - g_ahist[oldest][0];
+        double dz = g_ahist[newest][2] - g_ahist[oldest][2];
+        double d = sqrt(dx * dx + dz * dz);
+        if (d > 1.0 / 4096.0) { hx = dx / d; hz = dz / d; }
+    }
+
+    double tx, ty, tz;
+    if (g_apathn) {                                   /* follow a recorded line point by point:
+                                                       * a flown line is the only evidence that
+                                                       * a gap in the geometry is passable */
+        for (;;) {                                     /* advance on arrival, and also once the
+                                                       * car is past the point along the line: a
+                                                       * lateral error of a metre must not freeze
+                                                       * the index behind the craft */
+            if (g_apathi >= g_apathn) { auto_release(); return; }
+            double dx = g_apath[g_apathi].x - px, dz = g_apath[g_apathi].z - pz;
+            double d = sqrt(dx * dx + dz * dz);
+            double sx = 0.0, sz = 0.0;
+            if (g_apathi + 1 < g_apathn) {
+                sx = g_apath[g_apathi + 1].x - g_apath[g_apathi].x;
+                sz = g_apath[g_apathi + 1].z - g_apath[g_apathi].z;
+            }
+            int past = (dx * sx + dz * sz) < 0.0;
+            if (!(d < g_auto_near || (past && d < 6.0))) break;
+            if (g_auto_log)
+                fprintf(stderr, "auto: poll=%llu pass point %d at (%.3f, %.3f) dist %.3f\n",
+                        g_polls, g_apathi, px, pz, d);
+            g_apathi++;
+        }
+        if (g_astall2i != g_apathi) { g_astall2i = g_apathi; g_astall2 = g_polls; }
+        else if (g_polls - g_astall2 > 0x200000) {
+            /* no progress for 2 s of race time: the index has lost the craft, so jump to the
+             * first point of the line that is actually reachable (this is what a driver does
+             * after a wall contact - rejoin the line, do not chase a point behind the wall) */
+            int moved = 0;
+            for (int k = g_apathi + 1; k < g_apathi + 60 && k < g_apathn; k++) {
+                double ex = g_apath[k].x - px, ez = g_apath[k].z - pz;
+                if (ex * ex + ez * ez < 144.0) { g_apathi = k; moved = 1; break; }
+            }
+            if (!moved && g_apathi + 1 < g_apathn) g_apathi++;
+            g_astall2 = g_polls;
+            g_astall2i = g_apathi;
+            if (g_auto_log)
+                fprintf(stderr, "auto: poll=%llu stalled: index moved to %d at (%.3f, %.3f)\n",
+                        g_polls, g_apathi, px, pz);
+        }
+        tx = g_apath[g_apathi].x; ty = g_apath[g_apathi].y; tz = g_apath[g_apathi].z;
+        {   /* rejoin: when the craft is well off the line, aim at the nearest point ahead
+             * instead of at the one after it - a diagonal chase into a doorway is exactly
+             * how it gets pinned against the wall beside it */
+            double ddx = tx - px, ddz = tz - pz;
+            if (ddx * ddx + ddz * ddz > 2.25) {
+                int best = g_apathi;
+                double bd = ddx * ddx + ddz * ddz;
+                for (int k = g_apathi + 1; k < g_apathi + 24 && k < g_apathn; k++) {
+                    double ex = g_apath[k].x - px, ez = g_apath[k].z - pz;
+                    double d2 = ex * ex + ez * ez;
+                    if (d2 < bd) { bd = d2; best = k; }
+                }
+                g_arejoin = best;
+                tx = g_apath[best].x; ty = g_apath[best].y; tz = g_apath[best].z;
+            }
+        }
+    } else {
+        int was = g_asloti;                           /* the guest's own containment test,
+                                                       * on the car's own 16.16 position */
+        for (int k = g_asloti; k < g_asloti + 3 && k < g_aslotn; k++)
+            if (auto_in_slot(k, px, py, pz) && k > g_asloti) g_asloti = k;
+        if (g_asloti != was && g_auto_log)
+            fprintf(stderr, "auto: poll=%llu entered route slot %d/0x%04x at (%.3f, %.3f, %.3f)\n",
+                    g_polls, g_asloti, g_aslot[g_asloti], px, py, pz);
+        if (g_asloti + 1 >= g_aslotn) { auto_release(); return; }
+
+        if (g_astall_i != g_asloti) { g_astall_i = g_asloti; g_astall_at = g_polls; }
+        else if (g_polls - g_astall_at > 0x600000 && g_auto_log)
+            fprintf(stderr, "auto: poll=%llu stalled in slot %d/0x%04x, returning to its centre\n",
+                    g_polls, g_asloti, g_aslot[g_asloti]);
+
+        /* Aim at the centre of the slot the car is in, and at the next slot's centre only
+         * once it has passed this one.  The boxes meet at their edges, so aiming straight
+         * at the next slot from an entry edge cuts the corner through the wall between
+         * them. */
+        double cx = g_aroute[g_asloti].ox, cy = g_aroute[g_asloti].oy, cz = g_aroute[g_asloti].oz;
+        double nx = g_aroute[g_asloti + 1].ox, ny = g_aroute[g_asloti + 1].oy,
+               nz = g_aroute[g_asloti + 1].oz;
+        int passed = (px - cx) * (nx - cx) + (pz - cz) * (nz - cz) > 0.0;
+        int stalled = g_polls - g_astall_at > 0x600000;
+        int to_next = passed && !stalled;
+        tx = to_next ? nx : cx; ty = to_next ? ny : cy; tz = to_next ? nz : cz;
+    }
+    double ax = tx - px, az = tz - pz;
+    double dist = sqrt(ax * ax + az * az);
+    double err = atan2(ax, az) - atan2(hx, hz);
+    while (err > 3.14159265358979) err -= 6.28318530717959;
+    while (err < -3.14159265358979) err += 6.28318530717959;
+
+    int left = 0, right = 0, up = 0, down = 0;
+    if (err > g_auto_dead) right = 1;
+    else if (err < -g_auto_dead) left = 1;
+    if (ty - py > 0.10) up = 1;
+    else if (ty - py < -0.10) down = 1;
+
+    auto_key(AUTO_KEY_SPACE, 0x39, fabs(err) < g_auto_turn);   /* coast into a hard turn */
+    auto_key(AUTO_KEY_L, 0x4b, left);
+    auto_key(AUTO_KEY_R, 0x4d, right);
+    auto_key(AUTO_KEY_U, 0x48, up);
+    auto_key(AUTO_KEY_D, 0x50, down);
+    if (g_auto_log)
+        fprintf(stderr, "auto: poll=%llu pos=(%7.3f,%7.3f,%7.3f) at %d/%d"
+                " target 0x%04x=(%7.3f,%6.3f,%7.3f) dist=%6.3f err=%+.3f keys=%c%c%c%c\n",
+                g_polls, px, py, pz, g_asloti, g_aslotn, g_aslot[g_asloti + 1],
+                tx, ty, tz, dist, err,
+                left ? 'L' : '-', right ? 'R' : '-', up ? 'U' : '-', down ? 'D' : '-');
+}
+
 /* An interrupt is a modelled service: the emitted code calls dos_int(vector) with the
  * argument registers already loaded.  SLIP_TRACE_INT=1 prints every call with the
  * registers DOS/DPMI services actually read; a vector that is not modelled is reported
@@ -942,6 +1258,8 @@ void host_poll(void)
     }
     press_tick();
     mouse_tick();
+    auto_tick();
+    ai_tick();
     /* DOS termination never returns: the emitted code keeps running after the INT, which
      * on real DOS cannot happen.  Stop at the next poll so the run ends where the program
      * ends instead of executing whatever follows the INT. */
@@ -1091,9 +1409,35 @@ static int entry_in_window(unsigned long long index)
  * the whole register file - the thread you pull when the two implementations disagree. */
 static int g_trace_regs;
 
+/* SLIP_COUNT=addr[,addr...]: how many times each of those body starts is entered, printed
+ * with the run summary.  The entry trace is a *window* over the entry stream, so it cannot
+ * answer "was this function ever called" - this can, in one run and in both builds. */
+#define COUNT_MAX 16
+static struct { uint32_t a; unsigned long long n; } g_count[COUNT_MAX];
+static int g_countn;
+
+static void count_init(void)
+{
+    const char *s = getenv("SLIP_COUNT");
+    g_countn = 0;
+    if (!s) return;
+    while (*s && g_countn < COUNT_MAX) {
+        char *end;
+        unsigned long v = strtoul(s, &end, 16);
+        if (end == s) break;
+        g_count[g_countn].a = (uint32_t)v;
+        g_count[g_countn].n = 0;
+        g_countn++;
+        s = end;
+        while (*s == ',' || *s == ' ') s++;
+    }
+}
+
 void guest_entry(uint32_t addr)
 {
     g_entries++;
+    for (int i = 0; i < g_countn; i++)
+        if (g_count[i].a == addr) g_count[i].n++;
     g_pc_hint = addr;
     oracle_state_at(addr, g_entries);
     g_trace[g_trace_n % TRACE_RING] = addr;
@@ -1217,6 +1561,8 @@ static void report(void)
     oracle_flush_state();
     fprintf(stderr, "run: %llu polls, %llu function entries, ports in/out %llu/%llu\n",
             g_polls, g_entries, g_io_in, g_io_out);
+    for (int i = 0; i < g_countn; i++)
+        fprintf(stderr, "     count %08x: %llu entries\n", g_count[i].a, g_count[i].n);
     if (g_tick_chain)
         fprintf(stderr, "     timer ticks completed by the BIOS handler (chained): %llu\n",
                 g_tick_chain);
@@ -1335,7 +1681,9 @@ int main(int argc, char **argv)
     g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
     g_no_irq = getenv("SLIP_NO_IRQ") != 0;   /* A/B: the same build without interrupts */
     press_init();                            /* SLIP_PRESS: scheduled key presses */
+    count_init();                            /* SLIP_COUNT: per-address entry counters */
     mouse_init();                            /* SLIP_MOUSE: scheduled mouse events */
+    auto_init();                             /* SLIP_AUTO: the closed-loop keyboard driver */
     {
         const char *j = getenv("SLIP_TRACE_JUMP");
         if (j) {

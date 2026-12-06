@@ -1,4 +1,4 @@
-# Slipstream 5000 — Unity recompilation
+﻿# Slipstream 5000 â€” Unity recompilation
 
 A from-scratch recompilation of the MS-DOS game *Slipstream 5000* (The Software
 Refinery / Gremlin Interactive, 1995) into Unity.
@@ -8,9 +8,9 @@ Refinery / Gremlin Interactive, 1995) into Unity.
 | path | contents |
 |------|----------|
 | `Slipstream 5000/` | the Unity project (6000.3.23f1) |
-| `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, … |
-| `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness — see [tools/README.md](tools/README.md) |
-| `reference/tubular-recomp/` | frozen copy of the 16-bit Tubular Worlds project (MIT) the toolchain came from: its C runtime, oracle and docs — see [reference/README.md](reference/README.md) |
+| `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, â€¦ |
+| `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness â€” see [tools/README.md](tools/README.md) |
+| `reference/tubular-recomp/` | frozen copy of the 16-bit Tubular Worlds project (MIT) the toolchain came from: its C runtime, oracle and docs â€” see [reference/README.md](reference/README.md) |
 
 ## Status
 
@@ -212,7 +212,7 @@ loader to the race closed six analysis boundaries and two interpreter flag defec
 machine state and not by a picture:
 
 * **ADC/SBB folded the carry into the operand.**  The interpreter computed `b2 = b + cf` and then
-  the flags of `a ± b2`.  That is not the same operation: `b + cf` can carry out of bit 3 or into
+  the flags of `a Â± b2`.  That is not the same operation: `b + cf` can carry out of bit 3 or into
   the sign bit, so AF/OF/CF then disagree with the CPU.  Measured against this machine's own
   `SBB`/`ADC` over every 16-bit operand pair and both carries (33 554 432 cases): the folded form
   is wrong 1 048 576 times, the two-step chain (`add1 ^ add2`, which is what the emitted C
@@ -266,7 +266,7 @@ named by machine state, and the run now needs no device: the 8237 is still only 
 rises and the video stays 13h while the car drives and fires.
 
 **The shot is in the state.**  Alt *alone* (no Ctrl, so the HUD keeps `BLASTER`) fires, and firing
-does more than run code: `0x5C407` loads the handler (`MOV EDI,0x5C481` … `CALL 0x26CC5`), the
+does more than run code: `0x5C407` loads the handler (`MOV EDI,0x5C481` â€¦ `CALL 0x26CC5`), the
 allocator appends **two** entities to the race's entity list - one per barrel - whose handler field
 `+0x38` is `fn_0005c481`, and `fn_0003d4e9` updates them every frame.  The entry trace of one shot
 names them in order: `fn_00026cc5` twice (create), `fn_0005c481` four times (the `0x101` message and
@@ -301,19 +301,94 @@ no run reaches it yet, and an entry nothing executes is a guess.
   just decoded: `0x42BD5` printed "decoded" and still had no body, which is why the run then stopped
   on `call to 0x00042bd5, which is not inside any translated function`.  The list is now sorted, so
   the order of the file cannot matter.
-* **A body that falls off its end now says so.**  `EmitC32` emits `host_fell_off(0x…)` where it
+* **A body that falls off its end now says so.**  `EmitC32` emits `host_fell_off(0xâ€¦)` where it
   used to only write a comment; the runtime prints one line per address the program actually walks
-  into (`guest: body fell off the end at 0x0003bdab (polls=40382488 …)`).  That turned four
+  into (`guest: body fell off the end at 0x0003bdab (polls=40382488 â€¦)`).  That turned four
   build-and-run cycles into two: one run lists every hole the new path reaches.
 * **The flag byte Ghidra keeps beyond OF was not saved with the rest.**  Ghidra models `EFLAGS` as
-  one dword, so the emitter decomposes a whole-EFLAGS write into `R8(0x200…0x20b)` *and*
-  `R8(0x20D)` (NT) plus `R8(0x211…0x214)`; the machine's own save/restore (`guest_flags()` /
+  one dword, so the emitter decomposes a whole-EFLAGS write into `R8(0x200â€¦0x20b)` *and*
+  `R8(0x20D)` (NT) plus `R8(0x211â€¦0x214)`; the machine's own save/restore (`guest_flags()` /
   `set_guest_flags()` in `runtime32.c`) stopped at OF, so those five bytes were never restored by a
   delivery or a key hook.  The first shot fired made it visible: at poll 38 798 336 the register
   files differed in **exactly one byte** (`0x20D`: 1 against 0) while both shadows said
   `EFLAGS=0x203`, and the two words that byte fed (`0x29960`, `0x29AD4`) then differed by
   `0x4000` until they were rewritten - which is why the run's hashes diverged at 41.2 M polls and
   met again at exit.  Both functions now carry the five bytes, as the CPU's PUSHFD/IRETD do.
+
+**The drive now runs nearly three times as far, and its two moving counters are the damage gauges.**
+The same script run to **134 217 728 polls** keeps the builds byte-identical: **512 of 512** hash
+points (`--mem-hash 0x40000`) have the same `ram=` **and** `all=`, the exit hashes are
+`ram=888c5c98fedcdbec all=c35c478b8195bc6d` on both sides at the same `pc` (`0x2e3d0`), the port
+counts match (20 537 672 in / 511 126 out) and the run enters **1 260 of 3 835** bodies (32.9 %),
+nearly three times the 46.1 M of the fire run and past two new analysis boundaries (`0x40074`,
+`0x4A399` - the race's `CALL dword [obj+0x3c]` method, both named by the run and added to
+`tools/ghidra/extra32.txt`).  Inside that run exactly two 16.16 fields of the player's race record
+(`0x54446`, reached as the car entity's `+0x20` at `0x8C339E`) move: `+0x2A` (`0x54470`) and `+0x2E`
+(`0x54474`), both written at the same polls.  They are the **engine** and **control damage** bars, and
+the program says so itself: `FUN_00052035` (the message handler the player car's two entry addresses
+share, `0x5047C`/`0x51293`) adds the contact's arguments into those two record fields (`+2.0` and
+`+1.0`) and clamps both at `0x640000` (100.0), the accessor `FUN_0005219D` returns the pair and
+saturates the second at 100.0 when the car's own flags (`+0x26`/`+0x2C`) say it is out, and
+`FUN_00044557` shifts each down by 16 (the integer part) and hands it to `FUN_000572F2`, which fills
+a bar between `x=0x18..0x43` and `x=0xFC..0x127` on the two rows `y=0xB8/0xBA` - the two gauges along
+the bottom of the cockpit.  The first two writes are at 40 389 924 and 47 527 770 polls, and a
+right-steer variant moves the *first* to 40 263 666 while leaving the second near 48.4 M: the events
+follow where the craft is, not the clock, i.e. they are wall contacts.
+
+**The lap counter is found, and it moves.**  The race keeps one record per human driver at
+`[0x592D0]` = `0x54444` (count at +0, stride 0x4E): lap time `+0x0E`, total `+0x12`, best `+0x16`,
+racer handle `+0x1A`, progress `+0x1C`, **lap counter `+0x20`**, the backwards-over-the-line flag
+`+0x22`, rank `+0x24`, **current slot `+0x28`**, and the two damage gauges at `+0x2A`/`+0x2E`.
+`FUN_0005A4EC` runs once per frame: it asks the track for the car's slot (`FUN_00034BE0`, which
+subtracts `[0x33D40]` from the pointer the car carries at +0xD0) and only when the slot changes does
+it compare the old and the new slot with the graph's first and last slot (`FUN_00034C32`/
+`FUN_00034C3F`, the header words at `[0x33D40]+4` and `+6`).  first->last sets the flag and is
+otherwise ignored; last->first is the finish line and does the bookkeeping.  Measured in machine
+state, on the translation build: the record is initialised at poll 32 114 912 with the car in slot
+`0x1EB2` (the last slot) and the counter at 0, and at poll **39 614 179** the slot word becomes
+`0x087A` (the first slot) and `0x54466` is written **0 -> 1** - the car is at z = 64.006, the line,
+at that instant.  Every further last->first transition increments it at the `INC` at 0x5A62F; the
+mode check at 0x5A662 only gates the race-over tail.
+
+**The course is the track's slot graph, and it is now decoded.**  `[0x33D40]` is the slot array,
+`[0x33D44]` the box table.  A slot names its box at +2, up to three neighbours at +4/+8/+0xC and its
+own 16.16 origin at `+0x12`/`+0x16`/`+0x1A`; a box holds a validity word at +4 and six signed
+1/1024-unit bounds at `+8..+0x12`, which `FUN_00038524` compares against position minus origin - that
+is the game's own "which slot am I in", and the harness re-measures it to track progress.  Walking the
+neighbours from `0x087A` gives the lap as a closed chain of **59 slots** whose first and last box meet
+exactly at the line.  The harness driver in `tools/recomp32/runtime32.c` follows that chain, steering
+at the origin of the next slot and advancing on the box test, and it takes a craft round **95 % of the
+circuit**: from the grid at (68, 62) round the north (z = 93), the west (x = 19), the south-east loop
+(z = 4) and back up to (69, 40) at 200 M polls, with the slot word stepping through the whole chain in
+order.  What stops it is one junction, not the model: the doorway between slots `0x1068` and `0x1234`
+(boxes x 18.0..28.0 / z 48.0..54.6 and x 19.1..21.6 / z 43.6..48.0) is passable only inside a narrow
+lane, and a craft that turns with a large radius and cannot be braked either clips the pillar between
+the two doorways or loses its line and has to be flown back.  Nothing was patched to get there: the
+counter reached 1 by driving.
+
+**The opponents are frozen because the session is Practice, and the state says so.**  The race type is
+`[0x543F0]`.  The menu texts in `res/game/SLIPCD.RES` name the three one-player modes
+(`OP11..Practice`, `OP12..Single Race`, `OP13..Championship`; German `Training`/`Einzelrennen`/
+`Meisterschaft`), and the menu code at `0x4CEAC` maps item 0 -> 0x11, 1 -> 0x12, 2 -> 0x13.  The
+scripted walk selects **Practice**: `0x543F0 = 0x11`, written at poll 15 049 277.  That is why the
+race-over tail at 0x5A662 is skipped, why the race phase `[0x54408]` is never set to 5, and why the
+14 opponent entities take the spawn positions of the table at `[[0x592D6]*4+0x5502C] = 0x55058`
+(count **14**) and *never move* - their per-frame drive is only reached in Single Race or
+Championship.  Steering the menu to Single Race (`0x543F0 = 0x12`) reaches new code and named a new
+boundary: `0x35467`, the tail of `FUN_0003544F` that the analyser cut at its `CALL 0x36E57`, where the
+harness fell off the end (`body fell off the end at 0x35477`) and then called `0x31bd3a47`.  With
+`0x35467` in the entry list the Single Race path runs further and now stops at `0x35F0B`: the slot
+module still has bodies to claim (27 statically known holes between 0x33000 and 0x37000).
+
+**The flown course is at parity.**  The same script run to 134 217 728 polls on both builds gives 511
+hash points with **0 real differences** (479 differ only in `entries=`, the documented accounting,
+and 32 are identical in every field), the same exit `ram=bd3321e7e6a40ce2 all=d131be6d81816846` at
+`pc=0x32c2d`, the same ports 19 878 134 in / 511 126 out, and 1 256 of 3 835 bodies (32.8 %) entered
+from the oracle build.  The lap-counter write at 39 614 179 lies inside that window, so the one
+counter step this port has produced is identical on both builds.  The next step is the second step of
+that counter - a completed lap - and it is a control problem, not a model problem: the course is
+decoded, the craft flies 95 % of it, and what is left is the doorway between slots `0x1068` and
+`0x1234`, where the craft's turning radius and the corridor's width do not agree yet.
 
 
 The work then went into the tooling rather than into the next screen, because the divergences
@@ -343,6 +418,6 @@ the emitter's design and the survey it is based on.
 
 ## Legal
 
-*Slipstream 5000* is © The Software Refinery Ltd / Gremlin Interactive.  The game data in
+*Slipstream 5000* is Â© The Software Refinery Ltd / Gremlin Interactive.  The game data in
 `res/game/` is not part of this repository.  The copied tooling and reference code are
 MIT-licensed; see [reference/tubular-recomp/LICENSE](reference/tubular-recomp/LICENSE).
