@@ -1,0 +1,326 @@
+# Plan — what must be true before the Unity reimplementation starts
+
+Status: **agreed 2026-12-06**.  Seven steps, executed one per session (or more, if a step
+turns out bigger than it looks).  Each step has an exit criterion, an artifact and a risk
+note, so a later session can start from the table and not from memory.
+
+This document exists because the port is now good enough to *ask* the question.  It is a
+working plan: at the start of a session read the status table and the step you are on; at the
+end, update the status and add a row to the log at the bottom, and commit the artifact the
+step produced.
+
+---
+
+## 1. The goal and the fidelity contract
+
+The reimplementation is a **rewrite in Unity**, not the translated C compiled into the
+player.  The 32-bit build (`build32\slipstrm32.exe`) stays as the **reference and test
+oracle** — it is what "correct" means, and it is not shipped.
+
+Two tiers, and they are decided, not open:
+
+### Tier A - must be identical to the original (gameplay / simulation)
+
+Verified **state against state**, never picture against picture:
+
+* craft and opponent simulation state per step: position and velocity (16.16), heading and
+  angular rate, engine/throttle model, control angles, damage, contact/collision flags;
+* which slot the craft is in and how it changes (the track containment test), the lap and
+  sector transitions, the finish line, the ranking, the race phase and the start countdown;
+* the per-driver record (`0x54444`, stride `0x4E`) and the per-entity record
+  (`[0x26628]`, stride `0xAE`) - the fields we have decoded, and any we add;
+* every input to a gameplay decision: table lookups, physics constants, the AI's
+  parameters, and any random number drawn;
+* the **timing** of the simulation: the same number of steps, the same per-step integer
+  arithmetic, the same truncation.  No `float` lerp, no `Time.deltaTime`, no frame-rate
+  dependent smoothing inside the simulation.
+
+### Tier B - free to diverge (presentation)
+
+Rendering (resolution, aspect ratio, HDR, Built-in RP, shaders, effects), UI (uGUI, TMP,
+layout, fonts), audio (synthesis, mixing, 3D), input *mapping*, and any framebuffer-level
+presentation.  Divergence here is wanted - higher resolution, other aspect ratios, a higher
+frame rate - and issues are fixable in the Editor.
+
+### Consequences of the split (decisions, not options)
+
+* **D1 - the simulation runs one step per original frame, decoupled from the render frame.**
+  The original advances its world once per pass through its frame loop, and the loop is paced
+  by the VGA retrace (a frame is ≈ 69 000 polls, and the game's own clock sometimes measures
+  seven retraces, so the pacing is *not* a constant - see the open question below).  Unity
+  therefore drives a fixed-step accumulator whose step is the original's frame step, and the
+  visual layer only samples the last one or two simulation states; a rendering frame may run
+  0, 1 or N simulation steps.  The renderer must never feed back into the simulation.
+* **D2 - the oracle is over state, not pixels.** A "verifiably identical" claim is a diff of
+  simulation state between the C# build and the 32-bit build on identical inputs.  Screenshots
+  only say "this looks like the right screen".
+* **D3 - the translated C is not embedded.** It is the reference implementation we test
+  against; the Unity side reimplements the same behaviour.
+* **D4 - "interface, not implementation" for the Tier B boundary.** The gameplay side may
+  assume: a rendered frame at most once per visual frame, audio as events, UI as events.
+  It must not assume the reverse (that a frame was drawn, that audio played, that a key was
+  sampled at a particular moment).  Where the original reads an input device, the *sampling
+  rule* is Tier A (see step 2's input note); the mapping from Unity input to that rule is
+  Tier B.
+
+## 2. What is already retired - do not redo it
+
+Measured facts, for the record (details and evidence in [README.md](README.md) and
+[tools/README.md](tools/README.md)):
+
+* LE loading, page placement, **relocation** (including the straddling-fixup rule that cost
+  12 bytes in 10 windows) and the run-time object bases.
+* The Watcom C/C++32 runtime, flat memory, DPMI/DOS services, INT 21h/31h/33h/2Fh, timer and
+  interrupt delivery, the BIOS tick chain.
+* VGA mode 13h, the DAC, the frame loop against the retrace, the 8253 delay loop.
+* The `.RES` container, resource loading, the SOS/HMIDRV sound drivers loaded and run against
+  a modelled SB16 + YM3812.
+* The translation is at **parity with an independent interpreter**: 1 314 boot/menu hash
+  points, 19 race-window points, 511 flown-course points, all with 0 real differences in
+  guest RAM.
+* Single Race reaches the countdown (`[0x54408]` 5->0), the opponents fly, and the whole
+  5 033 164 800-poll run is fault-free.
+
+What that does **not** buy: only **32.4 %** of the 3 832 bodies are entered in a 100 M-poll
+Single Race run, and 32.8 % in the Practice flown course.  Parity certifies code that runs;
+two thirds of the program has never run in any parity-checked execution.
+
+## 3. The seven steps
+
+| # | step | why it matters for the rewrite | risk | state |
+|---|---|---|---|---|
+| 1 | complete a lap (counter -> 2) | the lap/sector/finish rules *are* the race; only 0->1 has ever been observed | medium | open |
+| 2 | reach race-over and the results | the largest never-executed state machine (rank, best lap, phase) | medium | open |
+| 3 | explain the opponents' stop at poll 134.2 M | an unexplained state is an unexplained rule; we would reimplement it by accident | low | open |
+| 4 | a second track | validates the track *format*, not one dataset | medium | open |
+| 5 | coverage per **gameplay** module | turns "32 % of bodies" into "which rules are unobserved" | low | open |
+| 6 | write the data formats down | this is the artifact Unity actually consumes | medium | open |
+| 7 | the simulation-state contract | without it the oracle cannot drive a C# build at all | low | open |
+
+Steps 1 -> 2 -> 3 are sequential (a lap is needed to reach the finish, and the freeze must be
+understood before the race-over state can be trusted).  Step 4 can run in parallel with any of
+them.  Step 5 should follow 1-4 so it measures the final set of runs.  Steps 6 and 7 are
+independent and can be done at any point; 7 should be done before the first C# gameplay commit.
+
+---
+
+### Step 1 - Complete a lap, lap counter 2
+
+**Why.** The lap counter reached 1 exactly once (poll 39 614 179, Practice, the autopilot
+crossing the line after 95 % of the circuit).  A second lap has never been produced, because
+the autopilot cannot get through the doorway between slots `0x1068` and `0x1234`.  Until a
+lap completes *twice*, the finish-line rule, the sector transitions, the lap-time bookkeeping
+and the "backwards over the line" flag are unvalidated - and those are precisely the rules a
+rewrite has to reproduce.
+
+**How.**
+1. Derive the closed **59-slot route** from `[0x33D40]` by walking the neighbours at
+   `+4`/`+8`/`+0xC` from `0x087A`, and store it as a file the harness can load
+   (e.g. `tools/recomp32/routes/course-1.slots`, fed to `SLIP_AUTO_SLOTS`).  A dump mode in
+   the harness (`SLIP_DUMP_SLOTS=1`) is the cleanest way to produce and re-check it.
+2. Fly it with `SLIP_AUTO_SLOTS` and, as a cross-check, with `SLIP_AUTO_PATH` built from the
+   opponent traces (the AI does complete the course - step 3 explains when it stops).
+3. Tune only the *driver* (steering policy, throttle, approach to the doorway), never the
+   game model.
+
+**Exit criterion.**
+* `[0x54466]` reaches **2** in one run, with no `body fell off the end`, no bad call, no fault.
+* `+0x0E`/`+0x12` (lap time / total time) advance on the second lap and `+0x16` (best lap) is
+  set from the first.
+* The same run repeated on `--oracle` has **0 real differences** (`--mem-hash 0x40000`).
+
+**Artifact.** The route file + a paragraph in [tools/README.md](tools/README.md) with the
+measured lap times and the counter addresses.
+
+**Risk.** Medium: it is a control problem (the doorway), not a model problem - but if the
+route file reveals that the graph is not closed in the way the docs claim, that is a finding
+worth having before the rewrite.
+
+---
+
+### Step 2 - Reach race-over and the results
+
+**Why.** Nothing has ever run the race-over tail (`0x5A662`, the mode check that Practice
+skips).  The ranking (`+0x24`/`+0x26`), the best-lap bookkeeping, the phase transitions after
+the flag and whatever the results screen writes are all unobserved - and they are gameplay.
+
+**How.**
+* Let the race finish (step 1's driver, or a shorter race if the game supports one).
+* Watch `[0x54408]` past the finish, the driver records, and the phase/ranking words; use
+  `SLIP_COUNT` on the race-over bodies to prove they were entered.
+* Also record the **non-finishing** path (what the game does when the player never crosses),
+  because the rewrite needs to reproduce it too.
+
+**Exit criterion.** A documented state machine for the race phases: every state, the write
+that enters it, and the input that leaves it - plus a parity run that covers the whole race
+with 0 real differences.  The results/ranking fields are named and their values are explained.
+
+**Artifact.** A section in [tools/README.md](tools/README.md) ("race states and results") and
+the parity numbers.
+
+**Risk.** Medium: reaching the finish depends on step 1; the results screen may pull in the
+high-score/record persistence path, which is gameplay-adjacent and would need a decision (see
+open questions).
+
+---
+
+### Step 3 - Explain the opponents' stop at poll 134.2 M
+
+**Why.** In Single Race the opponents fly for about 76 M polls and then **stop dead at the
+same positions in both builds** (poll 134.2 M, found by `SLIP_AI_LOG`).  Because the oracle
+does it too, it is the game's behaviour - but *which* rule stops them is unknown, and an
+unknown rule will be re-invented wrongly in C#.
+
+**How.** `SLIP_COUNT` on the AI update and the entity handler (`0x42BD5`, the creator
+`0x42A9A`), a watch on the entity records' state fields, and the race phase - narrow it to the
+condition that stops the per-frame drive (a "finished/removed" flag, a race-over phase, a
+distance or time limit, or an entity-pool state).
+
+**Exit criterion.** One paragraph that names the condition, the address that tests it and the
+write that sets it, with the poll at which it happens.  If it turns out to be a defect rather
+than a design (it should not, both builds agree), fix it and re-run steps 1-2.
+
+**Risk.** Low - it is reading, not modelling.
+
+---
+
+### Step 4 - A second track
+
+**Why.** As far as the record shows, exactly one track has ever been loaded.  That validates
+one *dataset*, not the track **format** - and the rewrite's level loader depends on the
+format.  Different tracks may have different slot counts, heights, box tables and spawn
+tables.
+
+**How.** Find how the track is chosen (race setup / menu / resource id), load a different one,
+run the same scripted start, and derive its route with the step 1 machinery.  If the game has
+a "training" track and separate race tracks, check both.
+
+**Exit criterion.** A second track: craft spawns, slot graph rebuilds from its own data, the
+opponents fly, one run at parity with the oracle (hash points, 0 real differences), and the
+track data explained in the format notes of step 6 with a second dataset as evidence.
+
+**Risk.** Medium: if the track is selected by a menu we have not decoded, this may uncover
+another menu state machine.
+
+---
+
+### Step 5 - Coverage per gameplay module (the gate)
+
+**Why.** "32 % of bodies" mixes Watcom/DOS/resource code the rewrite throws away with game
+logic it must reproduce.  The number that matters is per module: the slot/course module
+(`0x33000..0x37000`), the physics/collision helpers, the entity handlers, the race rules
+(`0x58Axx`, `0x5A4EC`), the AI, the menu logic that writes game state (`[0x543F0]` etc.).
+
+**How.** Extend the coverage report (`--bodies-report`) to bucket entries by address range
+(or feed `SLIP_COUNT` a generated list of entries per module).  Map ranges to modules from
+[tools/README.md](tools/README.md) and the decompiled C in `re\decomp_all\`.
+
+**Exit criterion.** A table: gameplay module x bodies entered / not entered, for the union of
+the step 1-4 runs.  **Gate:** no module the rewrite must reimplement has unentered bodies,
+or each remaining one is explicitly listed with a reason.
+
+**Risk.** Low.
+
+---
+
+### Step 6 - Write the data formats down
+
+**Why.** The artifact Unity consumes is **data + rules**, not a faithful executable.  The
+formats must be written as readers, not as prose.
+
+**How / what.** For each:
+* track: slot array (`[0x33D40]`), box table (`[0x33D44]`), heights, the spawn table
+  (`[[0x592D6]*4+0x5502C]`), the cell grid (`FUN_0003A99B`);
+* entity record `0xAE` (positions, handlers at `+0x38`/`+0x3C`, state fields);
+* driver record `0x4E` (all fields we know, plus the ones steps 1-2 add);
+* the `.RES` container (already decoded - write it up for the asset side);
+* AI parameters and physics constants (the tables the AI and collision code read);
+* for Tier B (needed as assets, not as rules): palettes, sprites, model/texture data, sound
+  banks - at least enough to extract them.
+
+**Exit criterion.** `docs/formats/*.md`, each with a byte map, and each proven by the harness
+(or a small reader script) reading the real data and reproducing the game's own numbers
+(e.g. a slot's origin and box bounds decoded from the file match what the running game
+holds in memory).
+
+**Risk.** Medium: the format of the *models/textures* is the largest unknown and the least
+urgent (Tier B), but the track and the records are Tier A.
+
+---
+
+### Step 7 - The simulation-state contract
+
+**Why.** Without it, "verifiably the same gameplay" is unenforceable, and the rewrite's
+correctness collapses back to screenshots - which this project's method rejects.
+
+**How.**
+* Define a versioned **snapshot**: frame/step index, the Tier A register subset, the
+  gameplay RAM region (or a named field list), the driver records, the entity records.
+* Implement it in the harness: `SLIP_SIM_SNAPSHOT=<path>:<every N steps>` writes one binary
+  record per step (or per N), and a `simdiff` tool diffs two streams with a per-field report.
+* Specify the same interface for C#: a `SimulationState` struct with exactly those fields,
+  produced at the same step boundaries.
+
+**Exit criterion.** A translation run produces a snapshot stream; a deliberately broken stub
+(or a hand-edited snapshot) is diffed to a named field by the tool; the C# side has the
+specification and one worked example (e.g. the menu idle state, or the first 10 000 steps of a
+race) reproduced by a stub.
+
+**Risk.** Low technically, high value - do it before the first C# gameplay commit.
+
+---
+
+## 4. Definition of done - "the reimplementation can start"
+
+All of:
+
+1. Steps 1-7 complete, with their artifacts in the repo.
+2. Every **gameplay** module has been entered at least once, or is listed with a reason
+   (step 5's gate).
+3. Each race mode that will be reimplemented has been driven to completion once at parity:
+   Practice, Single Race, Championship (`0x11`/`0x12`/`0x13`) - at least one full race each.
+4. At least two tracks at parity (step 4).
+5. Track, record and AI/physics tables documented and read back by a reader (step 6).
+6. The snapshot contract implemented on the C side and specified for C# (step 7).
+7. A written list of **accepted deviations**.  For Tier A it should be empty; anything on it
+   needs a reason and an owner.
+
+## 5. Open questions to settle as the steps run
+
+* **x87 precision.** The physics path uses x87 (`53 x87 instructions` in the whole program).
+  The translation keeps `fpu_t` as a host double; the original keeps 80-bit intermediates.
+  For "identical" gameplay we must decide: reproduce the x87 arithmetic (80-bit) in C#, or
+  prove the physics is integer-only in the paths that matter.  Resolve before step 7, it
+  changes the snapshot format.
+* **Frame-based or time-based?** The original advances the world once per frame.  If every
+  gameplay quantity is computed per frame with fixed integer/x87 arithmetic, a Unity fixed
+  step reproduces it exactly and the frame *duration* does not matter.  If anything is scaled
+  by a measured frame time (the game reads the 8253/PIT and its own clock), that scaling is
+  Tier A and has to be identified and reproduced - and a fixed Unity step would then be wrong.
+  Settle this while doing step 1 (it is a reading task, and it also tells us how the driver's
+  control period relates to frames) and record the answer here.
+* **Random numbers.** Find every random source used by gameplay (start positions, damage,
+  AI) and pin it: a seeded generator whose sequence is part of Tier A, or a reproduction of
+  the original's seed source.  If the original seeds from the timer, "identical" means
+  "identical for the same sequence", and the snapshot must carry the generator state.
+* **Persistence.** If the game stores best laps/high scores, the on-disk format is gameplay
+  adjacent (a reimplementation should read/write the same file).  Decide in step 2.
+* **Input sampling.** The original samples devices once per frame; a rewrite that reads input
+  per rendered frame would change the simulation.  The sampling *rule* is Tier A; the mapping
+  is Tier B.
+* **Race setup.** Craft selection / track selection / difficulty (if any) change gameplay
+  parameters; whoever implements the Unity UI must still write the same values into the same
+  simulation inputs.  Enumerate them in step 4.
+
+## 6. What we deliberately do **not** validate
+
+Rendering, palette, aspect, resolution, frame rate; UI layout, fonts, TMP; audio synthesis
+and mixing; input mapping; the intro/logo executables (`LOGO.EXE`, `PLAYGDV.EXE`, `.GDV`) -
+they are presentation and can be re-shot in Unity.  The 1:1 pixel behaviour of the cockpit
+and the track view is *not* a target, only the state they are drawn from.
+
+## 7. Log
+
+| date | step | result |
+|---|---|---|
+| 2026-12-06 | plan | agreed; steps 1-7 opened |
