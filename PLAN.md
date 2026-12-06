@@ -89,7 +89,7 @@ two thirds of the program has never run in any parity-checked execution.
 
 | # | step | why it matters for the rewrite | risk | state |
 |---|---|---|---|---|
-| 1 | complete a lap (counter -> 2) | the lap/sector/finish rules *are* the race; only 0->1 has ever been observed | medium | open |
+| 1 | complete a lap (counter -> 2) | the lap/sector/finish rules *are* the race; only 0->1 has ever been observed | medium | **done** |
 | 2 | reach race-over and the results | the largest never-executed state machine (rank, best lap, phase) | medium | open |
 | 3 | explain the opponents' stop at poll 134.2 M | an unexplained state is an unexplained rule; we would reimplement it by accident | low | open |
 | 4 | a second track | validates the track *format*, not one dataset | medium | open |
@@ -292,13 +292,15 @@ All of:
   For "identical" gameplay we must decide: reproduce the x87 arithmetic (80-bit) in C#, or
   prove the physics is integer-only in the paths that matter.  Resolve before step 7, it
   changes the snapshot format.
-* **Frame-based or time-based?** The original advances the world once per frame.  If every
-  gameplay quantity is computed per frame with fixed integer/x87 arithmetic, a Unity fixed
-  step reproduces it exactly and the frame *duration* does not matter.  If anything is scaled
-  by a measured frame time (the game reads the 8253/PIT and its own clock), that scaling is
-  Tier A and has to be identified and reproduced - and a fixed Unity step would then be wrong.
-  Settle this while doing step 1 (it is a reading task, and it also tells us how the driver's
-  control period relates to frames) and record the answer here.
+* **Frame-based or time-based?  Answered (step 1, measured): time-based.**  The original measures
+  a per-frame delta from a 70 Hz PIT counter (`FUN_00012D80` installs it, `0x12E3A` is the ISR),
+  clamps it to [14, 1000] ms and derives `[0x12D70] = delta * 16.384` (truncated).  Every gameplay
+  integration multiplies by it - the entity integrator `FUN_00026A97` does
+  `speed * [0x12D70] >> 14` into the 16.16 position, and the vehicle update does the same for each
+  control surface.  The delta is *not* constant (28, 29 and 71 ms were all measured in one run), so
+  a Unity fixed step is only correct if it reproduces this delta sequence: the frame delta is
+  Tier A and belongs in the step 7 snapshot.  Details in
+  [tools/README.md](tools/README.md#a-lap-completed-and-the-four-readings-that-unblocked-the-driver-measured-2026-12).
 * **Random numbers.** Find every random source used by gameplay (start positions, damage,
   AI) and pin it: a seeded generator whose sequence is part of Tier A, or a reproduction of
   the original's seed source.  If the original seeds from the timer, "identical" means
@@ -324,3 +326,4 @@ and the track view is *not* a target, only the state they are drawn from.
 | date | step | result |
 |---|---|---|
 | 2026-12-06 | plan | agreed; steps 1-7 opened |
+| 2026-12-06 | 1 | **done.** `[0x54466]` reaches 2 in one run (Single Race, 150 994 944 polls, no fall-off/bad call/fault); lap 74 785 ms, best lap set from it, total time advances, `+0x0D` finished = 1. Same run on `--oracle` `--mem-hash 0x40000`: 576 points, 0 real differences. Route committed as [tools/recomp32/routes/course-1.slots](tools/recomp32/routes/course-1.slots) (59 slots, closed) and produced by the new `SLIP_DUMP_SLOTS`. Four readings changed the picture: the driver records start at `0x54446` (the list at `0x54444` has a u16 count first), the simulation is **time-based** (frame delta from a 70 Hz PIT counter, open question answered above), the player's craft is entity 10 (found through the record's handle at `+0x1A`), and the arrows drive a *sticky* analogue stick at `[0x54420]`/`[0x54422]` while Space quits the race. Details: [tools/README.md](tools/README.md#a-lap-completed-and-the-four-readings-that-unblocked-the-driver-measured-2026-12). |

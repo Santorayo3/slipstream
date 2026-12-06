@@ -1,4 +1,4 @@
-﻿/*
+/*
  * runtime32.c - the headless machine the generated 32-bit translation runs on.
  *
  * This is the compile target for EmitC32's output and the seed of the real runtime:
@@ -761,9 +761,15 @@ static void mouse_tick(void)
  *   SLIP_AUTO_SLOTS="1eb2,87a,858,..."  the lap route, slot offsets relative to [0x33d40]
  *   SLIP_AUTO_EVERY=<hex polls>         controller period   (default 0x8000)
  *   SLIP_AUTO_AT=<hex poll>             first decision      (default 0x2400000)
- *   SLIP_AUTO_DEAD=<radians>            heading dead band   (default 0.05)
- *   SLIP_AUTO_TURN=<radians>            release the throttle above this error (default 3.15)
+ *   SLIP_AUTO_LOOK=<metres>             look-ahead along the route (default 6)
+ *   SLIP_AUTO_NEAR=<metres>             path mode arrival radius (default 0.8)
  *   SLIP_AUTO_LOG=1                     print every decision
+ *
+ * The craft is the entity the player's driver record names (its handle at +0x1a is a byte
+ * offset into [0x26628]) and the arrows drive the two *sticky* analogue axes the game
+ * exposes at 0x54420/0x54422, so the driver servos those axes; see the notes on
+ * FUN_00059904/FUN_00059A05.  Space is not a control - it ends the race - so it is never
+ * pressed.
  */
 #define AUTO_SLOT_MAX 128
 #define AUTO_PATH_MAX 512
@@ -780,9 +786,9 @@ static int      g_apathn, g_apathi, g_arejoin;
 static unsigned long long g_astall2;
 static int      g_astall2i;
 static double   g_auto_near = 0.8;
+static double   g_auto_look = 6.0;
 static int      g_aslotn, g_asloti, g_aroute_ok, g_auto_on, g_auto_log;
 static unsigned long long g_auto_next, g_auto_period, g_auto_at;
-static double   g_auto_dead = 0.05, g_auto_turn = 3.15;
 static uint8_t  g_auto_key[5];
 static double   g_ahist[AUTO_HIST][3];
 static unsigned long long g_astall_at;
@@ -793,6 +799,124 @@ static uint32_t gm32(uint32_t a) { uint32_t v; memcpy(&v, g_mem + (a & (GUEST_RA
 static double   gm16_16(uint32_t a) { return (double)(int32_t)gm32(a) / 65536.0; }
 static int      gm16(uint32_t a) { int16_t v; memcpy(&v, g_mem + (a & (GUEST_RAM_SIZE - 1)), 2); return v; }
 static unsigned gm16u(uint32_t a) { uint16_t v; memcpy(&v, g_mem + (a & (GUEST_RAM_SIZE - 1)), 2); return v; }
+
+/* ---- the slot graph, and the closed route (SLIP_DUMP_SLOTS) ---------------------------
+ * The course is a graph, not a chain, and the lap is one transition of it: FUN_0005A4EC
+ * reads the array's first and last slot from the header words at +4 and +6 and counts a lap
+ * on last -> first (and sets the backwards flag at +0x22 on first -> last).
+ *
+ * A slot record names its box at +2, up to three neighbours at +4/+8/+0xC and its own
+ * 16.16 origin at +0x12/+0x16/+0x1a; the box holds a mesh offset at +4 (0 = no geometry,
+ * the slot cannot be entered) and six signed 1/1024-unit bounds at +8..+0x12, which
+ * FUN_00038524 compares against position-origin after scaling them by 64.
+ *
+ * The two forward neighbours are stored in a geometric order, not as "prev/next" - at
+ * 0x0860 the previous slot is +8 and at 0x083e it is +4 - and near 0x1e5e the track forks
+ * into two drivable continuations that rejoin at 0x1ace.  So the walk picks, at every
+ * slot, the neighbour whose origin lies furthest along the direction the walk is already
+ * travelling (the test a driver applies), preferring a slot it has not seen yet so that
+ * the two-slot parallel lanes around 0x0b1a/0x081c cannot trap it in a 2-cycle.
+ *
+ *   SLIP_DUMP_SLOTS=<hex poll>[:<file>]  dump the route once the array is loaded
+ */
+#define SLOT_WALK_MAX 128
+static int slots_dump(const char *path)
+{
+    uint32_t sbase = gm32(0x33D40), bbase = gm32(0x33D44);
+    if (sbase < 0x10000 || sbase > GUEST_RAM_SIZE - 0x1000) return 0;
+    if (bbase < 0x10000 || bbase > GUEST_RAM_SIZE - 0x1000) return 0;
+    unsigned w0 = gm16u(sbase), w2 = gm16u(sbase + 2);
+    unsigned first = gm16u(sbase + 4), last = gm16u(sbase + 6);
+    if (!first || !last) return 0;                 /* the track is not in memory yet */
+    if (gm16u(sbase + first) == 0 && gm16u(sbase + first + 2) == 0) return 0;
+
+    static unsigned short route[SLOT_WALK_MAX];
+    int n = 0, closed = 0;
+    unsigned cur = first, prev = last;
+    for (int i = 0; i < SLOT_WALK_MAX; i++) {
+        route[n] = (unsigned short)cur;
+        double ox = gm16_16(sbase + cur + 0x12), oy = gm16_16(sbase + cur + 0x16),
+               oz = gm16_16(sbase + cur + 0x1a);
+        unsigned box = bbase + gm16u(sbase + cur + 2);
+        double bx[3], bz[3];
+        int valid = gm16u(box + 4) != 0;
+        for (int k = 0; k < 3; k++) {
+            bx[k] = gm16(box + 8 + 4 * k) * (64.0 / 65536.0);
+            bz[k] = gm16(box + 0xa + 4 * k) * (64.0 / 65536.0);
+        }
+        fprintf(stderr, "slots: %2d %04x type %u box %04x origin (%7.3f,%6.3f,%7.3f)"
+                " box %s x[%+6.2f..%+6.2f] y[%+5.2f..%+5.2f] z[%+6.2f..%+6.2f] n=[%04x %04x %04x]\n",
+                n, cur, gm16u(sbase + cur), gm16u(sbase + cur + 2), ox, oy, oz,
+                valid ? "geometry" : "EMPTY",
+                bx[0], bz[0], bx[1], bz[1], bx[2], bz[2],
+                gm16u(sbase + cur + 4), gm16u(sbase + cur + 8), gm16u(sbase + cur + 0xC));
+        n++;
+        double hx = ox - gm16_16(sbase + prev + 0x12), hz = oz - gm16_16(sbase + prev + 0x1a);
+        double hn = sqrt(hx * hx + hz * hz);
+        if (hn > 0) { hx /= hn; hz /= hn; }
+        unsigned best = 0;
+        double bestdot = -2;
+        for (int k = 0; k < 3; k++) {
+            unsigned cand = gm16u(sbase + cur + 4 + 4 * k);
+            if (!cand || cand == prev || cand >= 0x10000) continue;
+            double cx = gm16_16(sbase + cand + 0x12) - ox;
+            double cz = gm16_16(sbase + cand + 0x1a) - oz;
+            double cn = sqrt(cx * cx + cz * cz);
+            if (cn <= 0) continue;
+            double dot = (cx * hx + cz * hz) / cn;
+            int was = 0;
+            for (int j = 0; j < n; j++) if (route[j] == cand) was = 1;
+            if (was) dot -= 0.5;
+            if (dot > bestdot) { bestdot = dot; best = cand; }
+        }
+        if (!best) { fprintf(stderr, "slots: dead end at %04x\n", cur); break; }
+        if (best == first) { closed = 1; break; }
+        prev = cur;
+        cur = best;
+    }
+    fprintf(stderr, "slots: array %08x boxes %08x w0=%04x w2=%04x first=%04x last=%04x"
+            " -> %d slot(s), %s\n", sbase, bbase, w0, w2, first, last, n,
+            closed ? "closed" : "NOT CLOSED");
+    if (!closed) return 1;
+    fprintf(stderr, "slots: route");
+    for (int i = 0; i < n; i++) fprintf(stderr, "%s%04x", i ? "," : " ", route[i]);
+    fprintf(stderr, "\n");
+    if (path && *path) {
+        FILE *f = fopen(path, "wb");
+        if (!f) fprintf(stderr, "slots: cannot write %s\n", path);
+        else {
+            for (int i = 0; i < n; i++) fprintf(f, "%s%04x", i ? "," : "", route[i]);
+            fprintf(f, "\n");
+            fclose(f);
+            fprintf(stderr, "slots: wrote %d slot(s) to %s\n", n, path);
+        }
+    }
+    return 1;
+}
+
+static void slots_tick(void)
+{
+    static int on = -1, done;
+    static unsigned long long at;
+    static char path[512];
+    if (on < 0) {
+        const char *e = getenv("SLIP_DUMP_SLOTS");
+        on = 0;
+        if (e && *e) {
+            char *end;
+            at = strtoull(e, &end, 16);
+            if (*end == ':' && end[1]) {
+                strncpy(path, end + 1, sizeof path - 1);
+                for (char *p = path; *p; p++) if (*p == '/') *p = '\\';
+            }
+            on = 1;
+            fprintf(stderr, "slots: dumping at poll %llu%s%s\n", at, path[0] ? " to " : "", path);
+        }
+    }
+    if (!on || done || g_polls < at) return;
+    if (!slots_dump(path)) return;                 /* not loaded yet: retry next poll */
+    done = 1;
+}
 
 /* SLIP_AI_LOG=1 records where the opponents are.  They fly the course for a living, so
  * their own trajectories are a proven racing line and the cheapest way to learn a route
@@ -859,9 +983,8 @@ static void auto_init(void)
     g_auto_at = 0x2400000;
     if ((e = getenv("SLIP_AUTO_EVERY"))) g_auto_period = strtoull(e, NULL, 16);
     if ((e = getenv("SLIP_AUTO_AT"))) g_auto_at = strtoull(e, NULL, 16);
-    if ((e = getenv("SLIP_AUTO_DEAD"))) g_auto_dead = atof(e);
-    if ((e = getenv("SLIP_AUTO_TURN"))) g_auto_turn = atof(e);
     if ((e = getenv("SLIP_AUTO_NEAR"))) g_auto_near = atof(e);
+    if ((e = getenv("SLIP_AUTO_LOOK"))) g_auto_look = atof(e);
     g_auto_log = getenv("SLIP_AUTO_LOG") != NULL;
     if (g_apathn) {
         fprintf(stderr, "auto: %d path point(s), period %llu polls, near %.2f, start at %llu\n",
@@ -877,17 +1000,21 @@ static void auto_init(void)
         s = end;
         while (*s == ',' || *s == ';' || *s == ' ') s++;
     }
-    fprintf(stderr, "auto: %d slot(s) on the route, period %llu polls, dead band %.3f,"
-            " start at %llu\n", g_aslotn, g_auto_period, g_auto_dead, g_auto_at);
+    fprintf(stderr, "auto: %d slot(s) on the route, period %llu polls, start at %llu\n",
+            g_aslotn, g_auto_period, g_auto_at);
 }
 
 /* The track's slot table is only built when a track loads, so the route's origins and
- * boxes are lifted out of guest memory on the first decision and then kept. */
+ * boxes are lifted out of guest memory on the first decision and then kept.  [0x33D40]
+ * is only a valid slot array once the header names the first and last slot (words at +4
+ * and +6, which is what FUN_0005a4ec compares against), so a decision that arrives before
+ * the track has loaded has to wait instead of caching an empty array. */
 static void auto_read_route(void)
 {
     uint32_t sbase = gm32(0x33D40), bbase = gm32(0x33D44);
     if (sbase < 0x10000 || sbase > GUEST_RAM_SIZE - 0x100) return;
     if (bbase < 0x10000 || bbase > GUEST_RAM_SIZE - 0x100) return;
+    if (gm16u(sbase + 4) == 0 || gm16u(sbase + 6) == 0) return;
     for (int k = 0; k < g_aslotn; k++) {
         uint32_t s = sbase + g_aslot[k];
         g_aroute[k].ox = gm16_16(s + 0x12);
@@ -919,13 +1046,94 @@ static int auto_in_slot(int k, double x, double y, double z)
            z >= g_aroute[k].oz + g_aroute[k].lo[2] && z <= g_aroute[k].oz + g_aroute[k].hi[2];
 }
 
+/* The player's craft is the entity its own driver record names.  [0x592d0] is the record
+ * list (count u16 at +0, then 0x4e-byte records), the player is the record whose type word
+ * at +2 is 0 and its handle at +0x1a is the entity's *byte* offset into [0x26628] - 0x6cc
+ * in Practice, i.e. entity 10, while the nine opponents are 1..9.  Reading entity 1 instead
+ * is a stationary opponent, which is why a driver aimed at the wrong craft never moved. */
+static uint32_t auto_player_entity(void)
+{
+    uint32_t list = gm32(0x592D0), base = gm32(0x26628);
+    if (list < 0x10000 || list > GUEST_RAM_SIZE - 0x100) return 0;
+    if (base < 0x10000 || base > GUEST_RAM_SIZE - 0x1000) return 0;
+    unsigned n = gm16u(list);
+    if (!n || n > 32) return 0;
+    for (unsigned k = 0; k < n; k++) {
+        uint32_t rec = list + 2 + 0x4E * k;
+        if (gm16u(rec + 2) != 0) continue;
+        unsigned h = gm16u(rec + 0x1A);
+        if (!h || h >= 0x1000) return 0;
+        return base + h;
+    }
+    return 0;
+}
+
+/* Pure pursuit on the route polyline (closed through the finish line).  The craft's
+ * position is projected onto the nearest segment, and the aim point is `look` metres
+ * further along the route.  This survives a wall contact (the projection simply lands on
+ * an earlier segment) and it starts turning before a corner, which a "steer at the next
+ * slot centre" rule does not: measured, that rule overshot the 0x1e5e fork at 3.8 m/s and
+ * then circled the craft for 90 M polls. */
+static int route_carrot(double px, double pz, double look,
+                        double *tx, double *ty, double *tz)
+{
+    int best = 0, best_seg = 0;
+    double bt = 0, bd = 1e18;
+    for (int k = 0; k < g_aslotn; k++) {
+        int k2 = (k + 1) % g_aslotn;
+        if (!g_aroute[k].ok || !g_aroute[k2].ok) continue;
+        double ax = g_aroute[k].ox, az = g_aroute[k].oz;
+        double sx = g_aroute[k2].ox - ax, sz = g_aroute[k2].oz - az;
+        double len2 = sx * sx + sz * sz;
+        double t = len2 > 0 ? ((px - ax) * sx + (pz - az) * sz) / len2 : 0;
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        double qx = ax + sx * t, qz = az + sz * t;
+        double d = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
+        if (d < bd) { bd = d; best = k; bt = t; best_seg = k; }
+    }
+    if (bd > 900.0) return (int)bd;                /* off the course: no carrot */
+    double left = look;
+    int k = best_seg;
+    double fx = g_aroute[best_seg].ox +
+                (g_aroute[(best_seg + 1) % g_aslotn].ox - g_aroute[best_seg].ox) * bt;
+    double fy = g_aroute[best_seg].oy +
+                (g_aroute[(best_seg + 1) % g_aslotn].oy - g_aroute[best_seg].oy) * bt;
+    double fz = g_aroute[best_seg].oz +
+                (g_aroute[(best_seg + 1) % g_aslotn].oz - g_aroute[best_seg].oz) * bt;
+    double step = sqrt((g_aroute[(best_seg + 1) % g_aslotn].ox - g_aroute[best_seg].ox) *
+                       (g_aroute[(best_seg + 1) % g_aslotn].ox - g_aroute[best_seg].ox) +
+                       (g_aroute[(best_seg + 1) % g_aslotn].oz - g_aroute[best_seg].oz) *
+                       (g_aroute[(best_seg + 1) % g_aslotn].oz - g_aroute[best_seg].oz)) *
+                 (1.0 - bt);
+    for (int guard = 0; guard < g_aslotn; guard++) {
+        int nk = (k + 1) % g_aslotn;
+        if (step >= left) {
+            double f = left / step;
+            *tx = fx + (g_aroute[nk].ox - fx) * f;
+            *ty = fy + (g_aroute[nk].oy - fy) * f;
+            *tz = fz + (g_aroute[nk].oz - fz) * f;
+            return 0;
+        }
+        left -= step;
+        fx = g_aroute[nk].ox; fy = g_aroute[nk].oy; fz = g_aroute[nk].oz;
+        k = nk;
+        step = sqrt((g_aroute[(k + 1) % g_aslotn].ox - fx) *
+                    (g_aroute[(k + 1) % g_aslotn].ox - fx) +
+                    (g_aroute[(k + 1) % g_aslotn].oz - fz) *
+                    (g_aroute[(k + 1) % g_aslotn].oz - fz));
+        if (step <= 0) return -1;
+    }
+    *tx = fx; *ty = fy; *tz = fz;
+    return 0;
+}
+
 static void auto_tick(void)
 {
     if (!g_auto_on || g_polls < g_auto_at || g_polls < g_auto_next) return;
     g_auto_next = g_polls + g_auto_period;
-    uint32_t base = gm32(0x26628);
-    if (base < 0x10000 || base > GUEST_RAM_SIZE - 0x400) return;
-    uint32_t car = base + 0xAE;                       /* slot 1 = the player's car */
+    uint32_t car = auto_player_entity();
+    if (!car) return;
     double px = gm16_16(car + 0x14), py = gm16_16(car + 0x18), pz = gm16_16(car + 0x1c);
     if (!g_aroute_ok) auto_read_route();
     if (!g_aroute_ok) return;
@@ -1003,31 +1211,12 @@ static void auto_tick(void)
             }
         }
     } else {
-        int was = g_asloti;                           /* the guest's own containment test,
-                                                       * on the car's own 16.16 position */
-        for (int k = g_asloti; k < g_asloti + 3 && k < g_aslotn; k++)
-            if (auto_in_slot(k, px, py, pz) && k > g_asloti) g_asloti = k;
-        if (g_asloti != was && g_auto_log)
-            fprintf(stderr, "auto: poll=%llu entered route slot %d/0x%04x at (%.3f, %.3f, %.3f)\n",
-                    g_polls, g_asloti, g_aslot[g_asloti], px, py, pz);
-        if (g_asloti + 1 >= g_aslotn) { auto_release(); return; }
-
-        if (g_astall_i != g_asloti) { g_astall_i = g_asloti; g_astall_at = g_polls; }
-        else if (g_polls - g_astall_at > 0x600000 && g_auto_log)
-            fprintf(stderr, "auto: poll=%llu stalled in slot %d/0x%04x, returning to its centre\n",
-                    g_polls, g_asloti, g_aslot[g_asloti]);
-
-        /* Aim at the centre of the slot the car is in, and at the next slot's centre only
-         * once it has passed this one.  The boxes meet at their edges, so aiming straight
-         * at the next slot from an entry edge cuts the corner through the wall between
-         * them. */
-        double cx = g_aroute[g_asloti].ox, cy = g_aroute[g_asloti].oy, cz = g_aroute[g_asloti].oz;
-        double nx = g_aroute[g_asloti + 1].ox, ny = g_aroute[g_asloti + 1].oy,
-               nz = g_aroute[g_asloti + 1].oz;
-        int passed = (px - cx) * (nx - cx) + (pz - cz) * (nz - cz) > 0.0;
-        int stalled = g_polls - g_astall_at > 0x600000;
-        int to_next = passed && !stalled;
-        tx = to_next ? nx : cx; ty = to_next ? ny : cy; tz = to_next ? nz : cz;
+        double cxx, cyy, czz;
+        if (route_carrot(px, pz, g_auto_look, &cxx, &cyy, &czz) != 0) {
+            auto_release();
+            return;
+        }
+        tx = cxx; ty = cyy; tz = czz;
     }
     double ax = tx - px, az = tz - pz;
     double dist = sqrt(ax * ax + az * az);
@@ -1035,22 +1224,42 @@ static void auto_tick(void)
     while (err > 3.14159265358979) err -= 6.28318530717959;
     while (err < -3.14159265358979) err += 6.28318530717959;
 
+    /* The keys do not steer the craft, they move the *stick*: FUN_00059a05 subtracts the
+     * frame delta from the axis word while a key is held and leaves the word where it is
+     * when the key is released, so an axis parked at full lock keeps the craft turning and
+     * a bang-bang driver spirals (measured: the craft circled from 65 M to 130 M polls
+     * after one overshoot at the 0x1e5e fork).  The driver therefore servos the axes it can
+     * read back at 0x54420/0x54422 (x = 0x4b/0x4d, y = 0x48/0x50) instead of pressing a key
+     * for as long as the error says.  A key is held until the axis reaches the value the
+     * heading error asks for and then released. */
+    double want_x = err * 1.6, want_y = -(ty - py) * 0.8;
+    if (want_x > 1) want_x = 1; else if (want_x < -1) want_x = -1;
+    if (want_y > 1) want_y = 1; else if (want_y < -1) want_y = -1;
+    double cur_x = (double)gm16(0x54420) / 16384.0;
+    double cur_y = (double)gm16(0x54422) / 16384.0;
     int left = 0, right = 0, up = 0, down = 0;
-    if (err > g_auto_dead) right = 1;
-    else if (err < -g_auto_dead) left = 1;
-    if (ty - py > 0.10) up = 1;
-    else if (ty - py < -0.10) down = 1;
+    if (cur_x < want_x - 0.08) right = 1;
+    else if (cur_x > want_x + 0.08) left = 1;
+    /* the second axis runs the other way (measured: 0x48 drives it to -1, 0x50 to +1, and
+     * +1 descends), so "up" presses 0x48 for a *negative* axis value */
+    if (cur_y < want_y - 0.08) down = 1;
+    else if (cur_y > want_y + 0.08) up = 1;
 
-    auto_key(AUTO_KEY_SPACE, 0x39, fabs(err) < g_auto_turn);   /* coast into a hard turn */
+    /* The arrows are the whole driving control: the binding record at 0x492ba is
+     * scheme 0 with 4b/4d/48/50 (left, right, up, down) on the two stick axes, and the
+     * three action keys 39/38/1d (space, alt, ctrl).  Space is *not* a throttle - the
+     * race loop tests that scan code at 0x58d3a and returns, so a held space ends the
+     * race after one frame (measured: 673 frame iterations without it, 1 with it).
+     * The craft accelerates by itself. */
     auto_key(AUTO_KEY_L, 0x4b, left);
     auto_key(AUTO_KEY_R, 0x4d, right);
     auto_key(AUTO_KEY_U, 0x48, up);
     auto_key(AUTO_KEY_D, 0x50, down);
     if (g_auto_log)
         fprintf(stderr, "auto: poll=%llu pos=(%7.3f,%7.3f,%7.3f) at %d/%d"
-                " target 0x%04x=(%7.3f,%6.3f,%7.3f) dist=%6.3f err=%+.3f keys=%c%c%c%c\n",
-                g_polls, px, py, pz, g_asloti, g_aslotn, g_aslot[g_asloti + 1],
-                tx, ty, tz, dist, err,
+                " target (%7.3f,%6.3f,%7.3f) dist=%6.3f err=%+.3f stick=(%+.2f,%+.2f) want=(%+.2f,%+.2f) keys=%c%c%c%c\n",
+                g_polls, px, py, pz, g_asloti, g_aslotn,
+                tx, ty, tz, dist, err, cur_x, cur_y, want_x, want_y,
                 left ? 'L' : '-', right ? 'R' : '-', up ? 'U' : '-', down ? 'D' : '-');
 }
 
@@ -1260,6 +1469,7 @@ void host_poll(void)
     mouse_tick();
     auto_tick();
     ai_tick();
+    slots_tick();
     /* DOS termination never returns: the emitted code keeps running after the INT, which
      * on real DOS cannot happen.  Stop at the next poll so the run ends where the program
      * ends instead of executing whatever follows the INT. */

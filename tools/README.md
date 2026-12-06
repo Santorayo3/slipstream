@@ -435,18 +435,20 @@ grid that proposes candidate slots to it.  The car carries the slot it is in as 
 (the word offset is that pointer minus `[0x33D40]`, which is what `FUN_00034BE0` returns after
 subtracting).
 
-Walking the neighbours from the first slot `0x087A` closes a chain of **59 slots** whose first and
-last box touch exactly at the finish line.  `FUN_0005A4EC` runs once per frame over the driver
-records at `[0x592D0]` = `0x54444` (count at +0, stride 0x4E) and compares the new slot with the
-stored one at `+0x28`: first->last sets the flag at `+0x22` (a bounce backwards over the line, and
-it is swallowed), last->first is a lap.  The record itself:
+Walking the neighbours from the first slot closes a chain of **59 slots** whose first and last box
+touch exactly at the finish line.  `FUN_0005A4EC` runs once per frame over the driver records
+(`[0x592D0]` = `0x54444`, a u16 count at +0 and the records from **`0x54446`**, stride 0x4E) and
+compares the new slot with the stored one at `+0x28`: first->last sets the flag at `+0x22` (a bounce
+backwards over the line, and it is swallowed), last->first is a lap.  The record itself (**offsets
+are relative to the first record, `0x54446`**; the values below were recorded before the slot
+offsets were re-derived, see *A lap completed* for the current ones):
 
 | offset | meaning | first measured value |
 |---|---|---|
 | `+0x0E` | lap time (ms) | 5 315 at 42 M polls |
 | `+0x12` | total time (ms) | 5 315 |
 | `+0x16` | best lap (ms) | 0 |
-| `+0x1A` | racer handle | 0x00AE |
+| `+0x1A` | racer handle (entity byte offset) | 0x00AE |
 | `+0x1C` | progress (from `FUN_0003BD0D`) | 0x00EBFD07 |
 | `+0x20` | **lap counter** | 0, then 1 at the line |
 | `+0x22` | backwards-over-the-line flag | 0 |
@@ -457,11 +459,12 @@ it is swallowed), last->first is a lap.  The record itself:
 Measured writes (translation build, `GUEST_WATCH=54466:a`): poll 32 114 912 initialises the record
 (`0x54466 <- 0`, `0x5446E <- 0x1EB2`); poll **39 614 179** writes `0x5446E <- 0x087A` and
 `0x54466 <- 1`; from there the `INC` at 0x5A62F increments the counter on every further last->first
-transition.  A second lap has not been produced yet: the autopilot flies the chain in order
-(`0x1EB2` -> `0x087A` -> `0x858` -> ... -> `0x1908` -> ... -> `0x1DF2`, 95 % of the circuit, 200 M
-polls) but cannot get through the doorway between slots `0x1068` and `0x1234` on every attempt -
-the boxes touch at z = 48.0 over x 19.1..21.6, the craft turns with a large radius, and it either
-clips the pillar beside the opening or loses its line; the recovery pass then costs the lap.
+transition.  (Those slot offsets are from a Practice run of the *old* image; the current track's
+first and last slots are `0x067A`/`0x069C` - the offsets depend on what the resource loader put in
+the array.)  A second lap had never been produced at the time: the autopilot flew the chain in order
+and could not get through the doorway between slots `0x1068` and `0x1234` on every attempt.  That is
+now closed - see *A lap completed, and the four readings that unblocked the driver* below, which
+also records that the door was not the geometry but the entity index, the sticky stick and Space.
 
 **The opponent cars are frozen because the session is Practice.**  The race type is `[0x543F0]`.
 The menu texts in `res/game/SLIPCD.RES` name the one-player modes and the menu code at `0x4CEAC`
@@ -641,6 +644,111 @@ Two things the harness had to learn for the 32-bit program:
   names the instruction that stored, which is what turned "some pointer is wrong" into "the
   program registered its own callback as `(CS, 0x672BB)` at `0x61D45`": the `pc` hint said
   only `0x5db74`, the entry of the routine, and the routine writes four different pointers.
+
+
+### A lap completed, and the four readings that unblocked the driver (measured, 2026-12)
+
+Step 1 of [PLAN.md](../../PLAN.md) is done: `[0x54466]` (the lap counter) reaches **2**, the best
+lap is set from the first lap, and the whole run is fault-free.  Four measurements got there, and
+three of them correct a belief that had been in these notes.
+
+**1. The driver list is `[0x592D0] = 0x54444`, and the first record starts at `0x54446`.**
+`FUN_0005A4EC` is the lap logic and it says so itself: `MOVZX ECX,[ESI]` (a u16 count at +0),
+`ADD EDI,2` (records at +2), then `ADD EDI,0x4E` per iteration.  So the *list object* is a
+two-byte header followed by the records: `[0x592D0] + 0x20` is the lap counter of record 0, which
+is `0x54466` - the address the harness has been watching all along.  **Every field offset in the
+table above is relative to `0x54446`, not to `0x54444`**; the count is `word[0x54444]` (= 10 in a
+Single Race, always 10 - the player plus nine opponents).  `0x54440`/`0x54442` are a different
+structure.  Decoded, record 0 (the player) reads: `+2` type 0 (1 = player 2, 2 = opponent,
+3 = ...), `+0xC` pause, `+0xD` finished, `+0xE` lap time (ms), `+0x12` total time (ms), `+0x16` best
+lap (ms), `+0x1A` handle, `+0x1C` progress, `+0x20` lap counter, `+0x22` backwards flag,
+`+0x24`/`+0x26` rank, `+0x28` current slot, `+0x2A`/`+0x2E` damage (16.16).
+
+**2. The simulation is time-based, not frame-based, and the clock is a 70 Hz PIT counter.**
+`FUN_00012D80` installs a 70 Hz timer (rate clamped to `0x46`) whose ISR (`0x12E3A`) adds
+`[0x12D64] = 0x49240000` (fraction) and `[0x12D60] = 14` (integer ms) to `[0x12E54]` per tick.
+Once per frame `FUN_00058B17` calls `FUN_00012E5C`+`FUN_00012E7B`, which measures the *frame
+delta* from that counter, clamps it to `[14, 1000]` ms and stores it at `[0x12D6C]`; `FUN_00012F2C`
+then derives `[0x12D68] = 1000/delta` and `[0x12D70] = ((delta>>2)<<16)/1000` (= delta*16.384
+truncated - measured: 458 for delta 28, 1114 for delta 71).  `FUN_00012F03` returns the triple and
+`FUN_00012F15` the third member, and gameplay multiplies by it: the entity integrator
+`FUN_00026A97` does `speed * [0x12D70]` then `SHRD …,14` and adds it to the 16.16 position, and the
+vehicle update (`0x50EA8`, `0x50F16`, …) does the same for every control surface.  Measured frame
+deltas in one run: 28, 29 and 71 ms - a *variable* step, so a fixed-step rewrite has to reproduce
+the delta sequence, not a constant (see the open question in PLAN.md).
+
+**3. The craft is entity 10, not entity 1, and the driver must find it through the record.**
+The handle at record `+0x1A` is the entity's **byte offset** into `[0x26628]` (`0xAE` per entity):
+the player's is `0x6CC` (entity 10), the nine opponents are `0xAE`…`0x61E` (entities 1…9).  A
+driver that reads `[0x26628] + 0xAE` is watching an opponent, which in Practice never moves -
+that alone explains "the autopilot flies 95 % of the circuit" from a stationary craft and a route
+index that advanced on its own.
+
+**4. The controls are two sticky analogue axes, and Space quits the race.**  `FUN_00059904` reads
+the binding record at `0x492BA` (player 1; `0x492CA` = player 2): scheme 0, keys
+`4B 4D 48 50` (left, right, up, down) on two axes, plus `39 38 1D` (space, alt, ctrl) as three
+button bits.  `FUN_00059A05` moves an axis by `[0x12D70]*4` while its key is held and **leaves the
+axis where it is when the key is released** - the stick is sticky, not self-centring - so a
+bang-bang "press left while the error is negative" driver spirals: measured, one overshoot at the
+fork between `0x1E5E` and `0x1D5A` cost 90 M polls of circling.  The live axes are readable at
+`[0x54420]`/`[0x54422]` (±0x4000 = ±1) and `[0x54424]` is the button mask, so the driver servos
+the axis instead of pressing a key blindly.  Two more measured facts: `0x48` drives the second
+axis negative and `0x50` positive, and **holding Space ends the race** - the race loop tests scan
+code `0x39` at `0x58D3A` (and bit 8 of the mask, which is `0x50`) and returns; `FUN_000586F2`
+iterates 673 times in 100 M polls without it and once with it.  The craft accelerates by itself;
+there is no throttle key.
+
+**The route.**  `SLIP_DUMP_SLOTS=<poll>[:<file>]` walks the slot graph and writes the route.  The
+graph is *not* a chain: `[0x33D40]`'s header names the finish pair (first slot at +4, last at +6 -
+`0x067A` and `0x069C` in this track), a slot names its box at +2 and up to three neighbours at
+`+4`/`+8`/`+0xC`, and the two forward fields are ordered *geometrically*, so which one is "ahead"
+flips with the local direction (at `0x0860` the previous slot is +8, at `0x083E` it is +4).  Near
+`0x1E5E` the track forks into two drivable continuations that rejoin at `0x1ACE`, and around
+`0x0B1A`/`0x081C` two parallel two-slot lanes sit between the same pair.  The walk therefore takes,
+at every slot, the neighbour whose origin lies furthest along the direction the walk is travelling
+and prefers one it has not visited, which closes a **59-slot** circuit and reproduces the 51-slot
+line the opponents actually fly (they take the other side of the fork).  The route is committed as
+[tools/recomp32/routes/course-1.slots](recomp32/routes/course-1.slots):
+
+```
+SLIP_DUMP_SLOTS=0x2800000:tools\recomp32\routes\course-1.slots
+slots: array 008a5dd8 boxes 008a8da4 w0=2faa w2=000a first=067a last=069c -> 59 slot(s), closed
+```
+
+The array is only valid once the track has loaded (poll 40 456 020 in a Practice/Single-Race run:
+`[0x33D40]` is written by the resource loader `FUN_000344DB`, and only after `FUN_000586F2` has
+been entered), so both the dump and the driver wait for the header to name the finish pair instead
+of caching a zeroed array.
+
+**The lap, measured** (Single Race, the practice press script, `SLIP_AUTO_SLOTS` = the route,
+`SLIP_AUTO_AT=0x2800000`): the craft is released at poll 50 348 081 (after the `[0x54408]` 5→0
+countdown), leaves the spawn slot `0x069C` at ~50 M, and the route originals carry it once round
+the circuit in **74 785 ms**; at `--polls 0x9000000` (150 994 944) the player's record reads
+
+| field | value |
+|---|---|
+| `+0x0D` finished | **1** (the race is one lap: `[0x5440E]` reached) |
+| `+0x0E` lap time | 5 086 (ms of the lap in progress when the flag was set) |
+| `+0x12` total time | **74 785** |
+| `+0x16` best lap | **74 785** - set from the first completed lap |
+| `+0x20` lap counter | **2** (0→1 at the start line, 1→2 after one lap) |
+| `+0x28` slot | `0x1E3C` |
+
+and the run reports **no `body fell off the end`, no `call to 0x…`, no fault** in 150 994 944
+polls (34 648 947 entries); `SLIP_COUNT=586f2,5a4ec` gives **989 / 988** frame iterations, i.e. the
+lap logic ran once per frame for the whole race.  The craft is *halted* at `+0x0D` = 1: position
+frozen, input ignored, speed 3.26 - the finished state, not a wedge.
+
+**The same run on `--oracle` is at parity**: `--polls 0x9000000 --mem-hash 0x40000` gives 576 hash
+points, **0 real differences** (544 differ only in `entries=`), and both builds exit on the same
+state - `ram=151193c810d78141 all=5fd6ee935d9cf826` at `pc=0x6382b`, 150 994 944 polls, ports
+21 011 956 in / 356 770 out.  So the doorway the autopilot used to lose, the fork, the finish line,
+the lap bookkeeping and the finish flag are all reached with the two builds byte-identical.
+
+**`SLIP_AUTO_LOOK`** is the new driver knob (metres of look-ahead, default 6).  The driver now
+projects the craft onto the route polyline and steers at a point `look` metres further along it
+(`route_carrot()` in `runtime32.c`), which starts a corner early enough that the `0x1E5E` fork is
+taken at 3.8 m/s where "steer at the next slot centre" overshot and circled.
 
 
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
