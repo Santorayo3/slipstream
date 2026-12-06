@@ -390,23 +390,34 @@ inside such a unit now re-bases the body onto the list's address instead (`body 
 re-based on the entry 0x35f0b inside it`), and `fn_00035ED0` tail-transfers into `fn_00035f0b`.
 Measured in machine state: the menu script that moves the highlight one step down writes
 `[0x543F0] = 0x12` (Single Race) at poll 38 643 376, the race phase `[0x54408]` reaches **5** at poll
-44 935 756, and one run covers 80 408 927 polls with **no `body fell off the end` line at all**.
+44 935 756 and then counts **4, 3, 2, 1, 0** down to the green light at poll 50 348 081, and one run
+covers **5 033 164 800 polls with no `body fell off the end`, no bad call and no fault** (199 M
+entries).
 
-**And the opponents move in Single Race.**  `SLIP_AI_LOG=1` samples the entity records
-(`[0x26628]`, stride `0xAE`); entities 2..10 now travel - over the 34 samples between poll 44.9 M and
-79.7 M each takes 29 distinct positions, e.g. entity 2 from `37.839 2.929 76.466` to
-`37.976 1.537 112.111`, where in Practice the same 14 records held one constant position for 230 s.
-That trace is the autopilot's missing racing line.
+**And the opponents move in Single Race, in parity with the oracle.**  `SLIP_AI_LOG=1` samples the
+entity records (`[0x26628]`, stride `0xAE`); entities 2..10 each take 11 distinct positions - entity 2
+runs `37.839 2.929 76.466` -> `21.318 1.565 94.275` -> `47.536 0.860 121.384` ->
+`74.230 1.398 109.325` -> ... -> `36.773 1.610 96.820` at poll 134.2 M, where *both* builds hold it -
+where in Practice the same 14 records keep one constant position for 230 s.  All 182 positions at the
+13 sample polls the `--oracle` build reaches are identical on both builds.  That trace is the
+autopilot's missing racing line.
 
-**The next blocker is the image, not the translation.**  At 80 408 927 polls the run stops on
-`call to 0x01034ced, which is not inside any translated function`: the `CALL` at `0x44FFB` reads
-`E8 ED FC FE 00` from the image, while the file holds `E8 ED FC FE FF` there - a near call to
-`0x44CED`.  The difference is an LE fixup record whose source offset is **0xFFFD** (page 37, file
-`0x39B58`: `07 10 FD FF 01 9C 50 02 00`), an offset that cannot exist in a 0x1000-byte page; the
-32-bit add lands at `0x44FFD` and its carry rewrites the two bytes behind it.  The oracle stops at
-the same call with **identical guest RAM** (306 hash points, no `ram=` difference), so this is a
-shared image question, not a translation defect, and the fixup table is where the next session
-starts.
+**And the race window is at parity with the oracle**: `--polls 0x9000000 --mem-hash 0x800000
+--hash-range 0x1000:0x520000` gives 19 hash points with **0 real differences** (18 differ only in
+`entries=`) and the same exit `ram=407ea3d1a06ef36a all=b7ca135ab6ada3c5` at `pc=0x6382b` - the mode
+write, the countdown, the opponents' whole run and the point where they stop.
+
+**That blocker was the image, and the reference dump settled it.**  The run used to stop at
+80 408 927 polls on `call to 0x01034ced`, an address the loader never produced: the `CALL` at
+`0x44FFB` read `E8 ED FC FE 00` from the image where `SLIPSTRM.EXE` holds `E8 ED FC FE FF` (a near
+call to `0x34CED`).  Ten LE fixup records give the source offset as a *negative* 16-bit page
+displacement (`0xFFFD` = the field starts three bytes before the page), and `le-image.ps1` treated
+them as plain page offsets, so the second copy of a straddling field landed `0x10000` past it and its
+carry rewrote the two bytes behind it - 12 bytes in 10 windows.  DOS/4GW's **own relocated memory**
+(`H:\TEMP\le\MEMDUMP.BIN`, load base `0x1DC000`) holds the file's bytes at every one of them, so the
+fix is measured rather than argued: the offset is signed and the duplicate is skipped.  With the
+corrected image the call is a near call to `0x34CED`, which is a real function entry
+(`fn_00034ced`, `0x34CED..0x34D8E`).
 
 **The flown course is at parity.**  The same script run to 134 217 728 polls on both builds gives 511
 hash points with **0 real differences** (479 differ only in `entries=`, the documented accounting,

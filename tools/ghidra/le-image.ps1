@@ -26,7 +26,11 @@
 
     Applying the fixups means: value += e32_vbase[target object].  All 17,665 records of
     SLIPSTRM.EXE are source type 7 (OFFSET32) with an internal target, so the source is a
-    32-bit value and no addend, chain or import case occurs.
+    32-bit value and no addend, chain or import case occurs.  The source offset is a *signed*
+    16-bit displacement from the page start: ten records use the negative form, where the
+    32-bit field starts in the page before the one the record names (the linker records a
+    field that straddles a page end in both pages it touches).  Those resolve to an address
+    already patched by the other copy, so each field is relocated exactly once.
 
 .PARAMETER Exe
     Path of the LE executable.
@@ -186,7 +190,9 @@ function TestPageBase([int]$candidate, [int]$sample) {
     $ok = 0; $n = 0
     for ($i = 0; $i -lt $records.Count; $i += $step) {
         $r = $records[$i]
-        $fo = $le + $candidate + $r.Page * $pageSize + $r.Offset
+        $off = [long]$r.Offset
+        if ($off -ge 0x8000) { $off -= 0x10000 }     # signed: see the note at the fixups
+        $fo = $le + $candidate + $r.Page * $pageSize + $off
         $n++
         if ($fo + 4 -gt $b.Length) { continue }
         if ([long]([BitConverter]::ToUInt32($b, $fo)) -eq $r.TargetOffset) { $ok++ }
@@ -232,14 +238,32 @@ foreach ($pg in $pages) {
 }
 
 # --- apply the fixups (module load address 0) ---------------------------------------
+# The source offset is a *signed* 16-bit displacement from the start of the page.  A 32-bit
+# field whose last bytes fall past the page end is recorded twice by the linker: once in the
+# page it starts in, and once in the page after it with the negative offset (page 36 offset
+# 0xFFD also appears as page 37 offset 0xFFFD).  Both name the same linear address, and the
+# field is patched once - DOS/4GW's relocated memory has the file's own bytes at all ten of
+# these addresses (verified byte for byte against H:\TEMP\le\MEMDUMP.BIN).  Adding the page
+# position to the raw offset instead put the second copy a whole 0x10000 past the field and
+# its carry rewrote the two bytes behind it: the CALL at 0x44FFB read `E8 ED FC FE 00`
+# instead of `E8 ED FC FE FF`, and the Single Race run called 0x01034CED - an address no
+# loader ever produced.
 $patched = 0
 $unpatched = 0
+$straddling = 0
+$patchedAt = @{}
 foreach ($r in $records) {
     if ($r.TargetObject -lt 1 -or $r.TargetObject -gt $objectCount) { $unpatched++; continue }
     $pg = $owner[$r.Page]
     if ($null -eq $pg) { throw "fixup on page $($r.Page) has no owner" }
-    $addr = $objects[$pg.Object - 1].Base + $pg.Page * $pageSize + $r.Offset
+    $off = [long]$r.Offset
+    if ($off -ge 0x8000) { $off -= 0x10000 }
+    $lin = [long]$pg.Page * $pageSize + $off
+    if ($lin -lt 0) { $unpatched++; continue }
+    $addr = [long]$objects[$pg.Object - 1].Base + $lin
     if ($addr + 4 -gt $image.Length) { $unpatched++; continue }
+    if ($patchedAt.ContainsKey($addr)) { $straddling++; continue }
+    $patchedAt[$addr] = $true
     $delta = [long]$objects[$r.TargetObject - 1].Base + $r.Addend
     $v = [long]([BitConverter]::ToUInt32($image, [int]$addr)) + $delta
     $v = $v % 4294967296
@@ -283,7 +307,7 @@ foreach ($o in $objects) {
 
 Write-Host ("{0}: LE at 0x{1:X}, {2} objects, {3} pages of 0x{4:X} at file 0x{5:X} ({6} copied)" -f `
     $base, $le, $objectCount, $pageCount, $pageSize, $pageBase, $copied)
-Write-Host ("  fixups : {0} applied, {1} skipped" -f $patched, ($unpatched + $skipped))
+Write-Host ("  fixups : {0} applied, {1} skipped, {2} straddling duplicate(s)" -f $patched, ($unpatched + $skipped), $straddling)
 if ($fromEnd -ne $pageBase) {
     Write-Host ("  note   : pages end 0x{0:X} bytes past the end of the file (e32_datapage says 0x{1:X})" -f `
         ($pageBase - $fromEnd), $dataPageField)

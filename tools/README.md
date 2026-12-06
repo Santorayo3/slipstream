@@ -85,6 +85,20 @@ source type 7 (OFFSET32) with an internal target: 5,521 with a 16-bit target off
 *target offset*; the loader adds the target object's base and the module load address.
 `le-image.ps1` adds the object base, i.e. it produces the program "loaded at address 0".
 
+The **source offset is a signed 16-bit displacement from the page start**, and ten records
+use that: a 32-bit field whose last bytes fall past the page end is recorded twice, once in
+the page it starts in and once in the page after it with a negative offset (page 36 offset
+`0xFFD` also appears as page 37 offset `0xFFFD`).  Both name the same address and the field
+is patched **once** - DOS/4GW's own relocated memory has the file's bytes at all ten of
+those addresses (checked against the memory dump, see below).  Treating the negative copy
+as a plain page offset put it a whole `0x10000` past the field and its carry rewrote the two
+bytes behind it; the worst of the ten was the `CALL` at `0x44FFB`, which then read
+`E8 ED FC FE 00` (target `0x01034CED`, outside the module) instead of `E8 ED FC FE FF`
+(target `0x34CED`, a real function entry).  12 bytes in 10 windows were wrong in an image that had
+been accepted as "verified byte for byte" - the dump below is what caught it, and the acceptance test
+is now the ten addresses `0x3EFFE 0x42FFF 0x44FFD 0x49FFF 0x4DFFE 0x53FFE 0x55FFF 0x59FFD
+0x69FFF 0x6DFFE`.
+
 **Object bases at run time.** DOS/4GW does not place the objects where `e32_vbase` says.
 Measured in a running program: obj1 at 0x10000 (as stored), obj2 at **0x6F000**, obj3 at
 **0x70000**.  Evidence: obj2's interrupt handler (`push ax; push bx; push cx; push dx;
@@ -245,7 +259,7 @@ What changes from the 16-bit emitter, and why:
 | AF | computed from `a ^ b ^ result` | same rule (`R8(0x204)`), 37 596 carry helpers emitted |
 | code the analysis left undefined | - | a function body can be *shorter than its own address set*: `FUN_0005bc2a`'s body covers `0x5BC81..0x5BC85` and those bytes are still `??`.  Before collecting bodies the emitter linear-sweeps every undefined byte of an executable, initialised block (`fillCodeHoles()`), stepping over bytes that do not decode and leaving every defined code unit alone.  This only fills holes; it never re-interprets the analysis.  2 499 instructions come back in the `CODE` blocks |
 | a decode the analyser refuses | - | `DisassembleCommand` reports success and creates *nothing* when an instruction that starts inside the bytes the frontier needs is already there, and such an instruction was decoded from a wrong seed.  Ghidra's `0x29C66` (`3D 8B 35 F8 9A` - "CMP EAX,0x9AF8358B") is one byte early, so the real `MOV ESI,[0x29AF8]` at `0x29C67` never got an instruction and `FUN_00029C58` looked like a 15-byte function that returns in its middle.  The fill now drops a blocking instruction (never one a function owns) and asks again: 1 991 recovered |
-| a short body | a body is `fn_XXXX()` | a body that ends without a control transfer emits `g_tail = <next instruction>; return;` so the machine continues where it would: `bodies cut short : 114 continue at the next instruction, 637 have nothing to continue in (592 of them the end of an orphan run - a fragment, not a function body - so 45 function bodies end without a continuation)` (the raw count was 983, then 638).  A body that continues in *nothing* is a defect when it had pushes on the stack: `SLIP_TRACE_STACK` measures the result (see the harness section).  The 592 orphan ends are where a linear sweep's fragment runs into data (the sweep decodes tables and strings as instructions, 27 605 of them are in no function body); of the 467 ends that land on *undefined* bytes only 5 still decode, 229 are bytes that do not decode at all and 226 are one-byte gaps in front of an instruction a function owns, i.e. the analysis decoded the previous instruction one byte short - an analysis repair, not a missing entry |
+| a short body | a body is `fn_XXXX()` | a body that ends without a control transfer emits `g_tail = <next instruction>; return;` so the machine continues where it would: `bodies cut short : 114 continue at the next instruction, 636 have nothing to continue in (591 of them the end of an orphan run - a fragment, not a function body - so 45 function bodies end without a continuation)` (the raw count was 983, then 638).  A body that continues in *nothing* is a defect when it had pushes on the stack: `SLIP_TRACE_STACK` measures the result (see the harness section).  The 591 orphan ends are where a linear sweep's fragment runs into data (the sweep decodes tables and strings as instructions, 27 603 of them are in no function body); of the ends that land on *undefined* bytes only a handful still decode, ~229 are bytes that do not decode at all and ~226 are one-byte gaps in front of an instruction a function owns, i.e. the analysis decoded the previous instruction one byte short - an analysis repair, not a missing entry |
 | addresses the analysis missed entirely | - | one hex address per line in `ghidra/extra32.txt` (`extraEntries()`): the address is cleared and decoded, and a `guest: call to 0xXXXXXXXX, which is not inside any translated function` report names the next one to add.  The list is **authoritative**: it now re-decodes even where an instruction already exists (the hole filler's boundary is not the program's - it decoded `2E 00` in front of `0x26DE6` as a `CS:`-prefixed instruction and swallowed the `JMP`), and it keeps decoding until the 31-byte window has no undefined byte left, because one `DisassembleCommand` stops at the first control transfer and the code behind it (0x136B8's `PUSHAD` prologue and the `CALL 0x26F35` that fills EBX) would then be silently deleted.  Two entries can be needed for one routine: a byte that refuses to decode from a sweep does decode as an entry of its own (0x26DE8, 0x1FE21).  12 entries; the same list also carries the *stack* defects (0x12639, 0x249A6), where a body was cut short in the middle of a push sequence |
 | a body whose *head* the analysis left as data | - | a function's first instruction is not always at its entry: `FUN_00023538`'s body started at `0x23539` and the entry byte (`56` = `PUSH ESI`) was data, so entering the function pushed nothing and its `POP ESI` took the return address - the caller's `ESI` became a data address and four bytes of the guest stack were lost per call.  `FUN_00047150`'s head is `PUSHAD` with `0x47151` inside an instruction the analysis had decoded from before the entry, so its body was one instruction and the `POPAD` lived in another body (-36 bytes per call).  `fillBodyHeads()` gives every such entry the entry list's treatment - clear the window, decode it linearly, stop at the body's own first instruction - and `run()` prepends the result to the body; the analysis' address set is left alone.  **The entry list outranks the function entry**: when the entry has no instruction and lies *inside* an instruction that starts at an `extra32.txt` address, nothing is cleared - the body is re-based onto that address instead (`body head: 0x35f0f re-based on the entry 0x35f0b inside it`).  At `0x35F0F` the analysis started four bytes late, inside the `MOV EBP,[EDI+0xD0]` the entry list decodes at `0x35F0B`; clearing and decoding from the entry both invented an `ADD [EAX],AL` out of the instruction's tail and destroyed the boundary the program ran, which left `fn_00035ED0` - the body that falls through into it - with nothing to continue in (Single Race stopped at poll 45 274 102).  With the re-base the fall-through is a `g_tail` into `fn_00035f0b`.  16 entries (0x15c38, 0x16d6e, 0x17220, 0x20a87, 0x2124f, 0x23538, 0x44812, 0x458c8, 0x47150, 0x49d12, 0x4c6fe, 0x5135e, 0x53da9, 0x5c06d, 0x639f0 - the program entry's `STI` - plus 0x35f0f re-based onto 0x35f0b) |
 | re-emitting | - | `-readOnly` in `emit32.args` keeps every model mutation of the run *transient*.  Without it headless saves the program, the fills accumulate (1 006 -> 1 309 -> 692 in three runs) and the emitted code stops being reproducible from the analysis |
@@ -476,25 +490,43 @@ the instruction the list had just decoded - see the re-base row in the emitter t
 fixed the path is clean:
 
 * `[0x543F0] = 0x12` at poll **38 643 376** (the `cf0000:50:60000` Down step in the script),
-* the race phase `[0x54408]` reaches **5** at poll **44 935 756** (the value Practice never sets),
-* **no `body fell off the end` line at all** in 80 408 927 polls,
-* and the opponents **move**: `SLIP_AI_LOG=1` samples the records at `[0x26628]` (stride 0xAE) and
-  entities 2..10 each take 29 distinct positions over the 34 samples between poll 44.9 M and 79.7 M,
-  e.g. entity 2 `37.839 2.929 76.466` -> `37.976 1.537 112.111`.  In Practice the same records held
-  one constant position for 230 s; the race handler is only entered off the `0x12`/`0x13` path.  The
-  trace is the racing line the autopilot is missing, but it covers only the first ~35 s of the race
-  because the run stops at poll 80.4 M (below), so the full line needs that settled first.
+* the race phase `[0x54408]` reaches **5** at poll **44 935 756** (the value Practice never sets) and
+  then counts down **4, 3, 2, 1, 0** at 46.5 M / 47.4 M / 48.4 M / 49.4 M / **50 348 081** - the start
+  countdown, which never ran in Practice,
+* **no `body fell off the end`, no `call to 0x...`, no fault at all** in 5 033 164 800 polls
+  (199 026 034 entries), and none in the 149 946 368-poll run either,
+* and the corrected target really is entered: `SLIP_COUNT=34ced,44fb4,44ccc,35f0b` over 100 M polls
+  reports **186 / 176 / 0 / 765** entries - the call at `0x44FFB` runs `fn_00034ced` 186 times, the
+  body `0x35F0B` the earlier fix re-based is entered 765 times, and the neighbouring `0x44CCC` (the
+  one Ghidra decoded `0x44CED` inside) is never entered at all,
+* and the opponents move and stay in parity: `SLIP_AI_LOG=1` samples the records at `[0x26628]`, and
+  all 182 positions at the 13 sample polls the `--oracle` build also reaches are **identical** on
+  both builds (entities 2..10 each take 11 distinct positions, entity 2 from `37.839 2.929 76.466`
+  through `21.318 1.565 94.275`, `47.536 0.860 121.384`, `74.230 1.398 109.325` and back to
+  `36.773 1.610 96.820` at poll 134.2 M, after which both builds hold it).  In Practice the same 14
+  records held one constant position for 230 s.  The trace is the autopilot's missing racing line.
 
-**The blocker after that is the image, not the translation.**  At 80 408 927 polls the run stops on
-`call to 0x01034ced, which is not inside any translated function`.  The `CALL` at `0x44FFB` reads
-`E8 ED FC FE 00` from `re\import\slipstrm.img`, while `SLIPSTRM.EXE` holds `E8 ED FC FE FF` there - a
-near call to `0x44CED`.  The three differing bytes come from an LE fixup record whose **source offset
-is 0xFFFD** (fixup page 37, file `0x39B58`: `07 10 FD FF 01 9C 50 02 00`), an offset that cannot
-exist in a 0x1000-byte page: the 32-bit add is applied at `0x44FFD` and its carry rewrites the two
-bytes behind it (`FF`->`00` at `0x44FFF`, `5F`->`60` at `0x45000`).  The image is otherwise
-reproducible (a fresh `le-image.ps1` run applies the same 17 665 records and produces a byte-identical
-file), and the oracle stops at the same call with **identical guest RAM** (306 hash points, no `ram=`
-difference), so this is a loader/image question to settle before the race can run further.
+**The race window is at parity** (`--polls 0x9000000 --mem-hash 0x800000 --hash-range
+0x1000:0x520000`, the same press script on both builds): 19 hash points, **0 real differences** (18
+differ only in `entries=`), the same exit `ram=407ea3d1a06ef36a all=b7ca135ab6ada3c5` at `pc=0x6382b`,
+ports 21.0 M in / 357 K out on both.  That covers the mode write, the countdown, the opponents'
+whole 76 M-poll run and the point where they stop - i.e. the code the Practice session never
+reaches is now as faithful as the code it does.
+
+**The blocker after that was the image, and the reference dump settled it.**  The run used to stop at
+80 408 927 polls on `call to 0x01034ced`.  The `CALL` at `0x44FFB` read `E8 ED FC FE 00` from
+`re\import\slipstrm.img`, while `SLIPSTRM.EXE` holds `E8 ED FC FE FF` there - a near call to
+`0x34CED`.  Ten of the 17 665 fixup records give their source offset as a **negative 16-bit page
+displacement** (page 37 offset `0xFFFD` = the field starts 3 bytes before that page): the linker
+records a 32-bit field that straddles a page end in both pages it touches.  `le-image.ps1` treated
+the negative copy as a plain page offset, so it landed `0x10000` past the field and its carry
+rewrote the two bytes behind it.  DOS/4GW's own relocated memory (a `MEMDUMPBIN` dump of the running
+program, load base `0x1DC000`) holds the file's bytes at all ten addresses, so the fix is measured:
+the offset is signed and a field already patched is skipped.  With the corrected image the call is a
+near call to `0x34CED` - a real function entry, `fn_00034ced` `0x34CED..0x34D8E` - and the run covers
+**149 946 368 polls with no fault, no fall-off and no bad call** (34 613 617 entries, 41 s).
+The ten addresses to check an image against on any re-generation are `0x3EFFE 0x42FFF 0x44FFD
+0x49FFF 0x4DFFE 0x53FFE 0x55FFF 0x59FFD 0x69FFF 0x6DFFE`.
 
 **Parity of the flown course** (`--polls 0x8000000 --mem-hash 0x40000 --port-report`, the same
 script on both builds): 511 hash points, **0 real differences**, 479 differing only in `entries=`,
@@ -506,6 +538,13 @@ Two of those grew during the mouse hunt: `SLIP_TRACE_ENTRY=<from>:<count>` print
 into the entry stream (a fault names the entry it happened at, and the 32-entry ring is far too
 short to show the chain that led there), and a watch line now ends with `polls=`, so a store can
 be placed in time instead of only in the code.
+
+The **boot/menu baseline** is the acceptance test that must not move on any emitter or image change:
+`--polls 0x520000 --mem-hash 0x1000 --hash-range 0x1000:0x520000` gives 1 314 hash points with
+**0 real differences** (2 differ only in `entries=`), the same exit
+`ram=9f9bb74dceccade6 all=d75b12fe994a55e0` at `pc=0x2cb8d` on both builds, `entries=29288`.  The
+hashes are the ones the *current* image produces - the ten fixup corrections changed 12 bytes of
+guest RAM, so an older recording of this line is not comparable.
 
 `SLIP_RUN_AT` is the second implementation of the ISA applied to the *program's own* code:
 `i386.c` executes the bytes at that linear address from a clean register file (segments base 0,
