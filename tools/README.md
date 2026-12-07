@@ -285,7 +285,10 @@ What changes from the 16-bit emitter, and why:
   i.e. a 64-bit integer square root (`FILD qword / FSQRT / FRNDINT / FISTP`), one
   `FNINIT/FSTCW/FLDCW` probe and two compares.  **There is no floating-point 3D maths**:
   the engine is fixed point.  `"Maths coprocessor required."` is the Watcom runtime's own
-  message.
+  message.  *(Superseded 2026-12-07: that count reads a partial export.  The audit in
+  [docs/formats/x87-audit.md](../../docs/formats/x87-audit.md) lists all 46 sites from the
+  translation's own instruction set - 18 in the three real math bodies, 28 in data regions no
+  run enters - and shows the simulation is integer-only.)*
 * **INT - 184 instructions in the listing, 166 inside functions**: `0x10` 5, `0x11` 1,
   `0x16` 6, `0x21` 72, `0x2F` 5, `0x31` 71, `0x33` 3, `0x4B` 2, `0x3` 1 (plus `INT3` 12,
   `INT1` 1 and `INTO` 1 in the listing, 19 INT in code outside functions).  Every one is
@@ -1185,6 +1188,53 @@ word `[0x543f0]` = `0x11` (Training/Practice), (60,55) -> `0x12` (Single Race), 
 What would move the number cheapest, in order: the four main-menu screens with a click script that
 finishes them (Configuration and Best Drivers are pure menu paths), the garage's three sub-screens,
 the other eight track rows (each is a click at `x=233`, `y=33+16.5*i`), and a Championship race.
+
+### Step 0: the v1 gaps, measured (2026-12-07)
+
+Step 0 of [docs/unity-plan.md](../../docs/unity-plan.md) asks for those gaps to be closed.  Here
+is what a scripted run reaches, and what it does not - the numbers are the entry sets of the
+runs, the parity is `--mem-hash 0x40000` on the translation and on `--oracle`:
+
+| run | script | polls | bodies | parity |
+|---|---|---|---|---|
+| `es_bestdrv` | main menu -> **Best Drivers** (60,109) | 35.6 M | 527 | - |
+| `es_config` | **Configuration** (60,92) -> General -> cycle the five rows -> Ok | 35.6 M | 502 | - |
+| `es_garage2` | the race script, then the garage: Weapons -> Left Pod -> a weapon -> Ok -> Turbo -> a turbine -> Systems -> a unit -> **Start Race** | 66.1 M | 1 263 | 169 of 169, `ram=`/`all=` identical |
+| `es_champ2` | race type **Championship** (60,73) -> vehicle -> track -> Start Race | 134.2 M | 1 004 | 225 of 225, `ram=`/`all=` identical |
+| `es_track0` | the race script with the **first** Choose Track row (Arizona) | 58.7 M | 1 243 | 225 of 225, `ram=`/`all=` identical |
+| `es_track1`..`es_track9` | the same script with rows 2..10 | 58.7 M | ~550 each | 225 of 225, `ram=`/`all=` identical |
+| union of the ten runs above and the step-5 ten | | | **1 537 of 3 829 (40.1 %)** | |
+
+The +32 bodies include the **countdown state machine `0x57A79`** (never entered before), the
+championship front end (`0x41DA2`, `0x41F..`, `0x5787B`, `0x57EFF`, `0x581..`) and the weapon /
+turbo / systems lists (`0x4BF26`, `0x4C0EA`, `0x4C476`, `0x5C06D`, `0x5C0B3`).
+
+**The geometry, measured.**  The garage's four rows sit between the separators at
+`y = 83/111/139/167`, so their centres are **97 (Weapons), 125 (Turbo), 153 (Systems), 181 (Start
+Race)**; the visible text baseline is ~12 px above the row centre (a click at 86 or 108 selects the
+row *above* the label you are looking at - which is why the first attempt covered nothing).  The
+Weapons panel reuses the same four rows for Load / Left Pod / Right Pod / Ok, and a row click there
+opens the weapon, turbine or systems grid.
+
+**What is still not reached** (and therefore not claimed):
+
+* **the eight other tracks.**  The Choose Track list is drawn at `x=233`, `y = 33 + 16.5*i`, and
+  the rows are where the picture says; but only the **first** row's click advances the screen.
+  Moving onto a row and clicking, clicking twice, hovering then clicking, and hovering then pressing
+  Enter all leave the screen where it is (their entry sets are the ~550-body choose-screen set).
+  The same list widget advances from the race-type menu on one click, so the rule that differs is
+  in this screen, not in the widget.  Until it is found, eight tracks have never been loaded.
+* **the Championship race.**  The mode reaches a cutscene ("TV CAMERA", a radio line) and does not
+  reach the race loop `0x586F2` in 134.2 M polls.  The front end and the cutscene bodies are
+  covered; the race is not.
+* **the Configuration screen's four inner buttons** (Controls, Detailed, Difficulty, Sound) do not
+  open under the same click script; only General opens and its five rows toggle.  The top-level
+  screen and General are covered.
+
+**Parity of the new runs.**  Every point of every run has identical `ram=`/`all=`; two points differ
+only in the `pc` hint (`0x1FED6` in the translation against `0x1FF21` in the interpreter, during a
+mouse delivery - `pc` is context, like `entries=`, which also drifts by a few per million polls).
+
 
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
 

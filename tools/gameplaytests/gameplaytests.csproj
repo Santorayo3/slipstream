@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The unit tests for the frozen gameplay tables (docs/formats/constants.md).
+       It links the Unity project's own files, so the table code that ships and the table
+       code that is proven here are one file.  Run it with "dotnet run" on this project;
+       it takes an optional "root DIR" argument (see Program.cs). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>gameplaytests</AssemblyName>
+    <RootNamespace>GameplayTests</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <LangVersion>9.0</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\GameplayTables.cs" Link="GameplayTables.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\IntegerMath.cs" Link="IntegerMath.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\GameplayConstants.cs" Link="GameplayConstants.cs" />
+  </ItemGroup>
+
+</Project>

@@ -54,6 +54,12 @@ Slipstream 5000/.vscode/
 ExportedObj/
 .consulo/
 *.csproj
+# ... except the hand-written project files under tools/ (simstub, gameplaytests): the
+# patterns above exist for Unity's generated projects, and a test that cannot be built
+# from a fresh clone is not a test.
+!tools/**/*.csproj
+tools/**/obj/
+tools/**/bin/
 *.unityproj
 *.sln
 *.slnx

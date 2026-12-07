@@ -382,8 +382,38 @@ poll front-end example writes `identical - 1 step(s), 22 field(s)`, and `--break
 `--break game_clock` and `--break rng_a` are named by `simdiff`.  The v1 `game_clock` bug (the
 ISR's code bytes at `0x12E3A`) is fixed to the accumulator at `0x12E54:0x12E58`.  `SLIP_TAPE`
 records 60 steps of delta plus the `Enter` make/break and the mouse move/down/up events at the
-expected steps.  Still open in this step: the v1 coverage gaps, `MATHS.BIN` extraction/table
-freezing, and the written x87 audit.
+expected steps.
+
+The rest of Step 0 is **done** (same day):
+
+* **`MATHS.BIN` and the integer trig are frozen** - [docs/formats/constants.md](formats/constants.md)
+  §1-2.  The three tables are `floor()` of a documented formula (all 20 483 entries verified, and
+  the whole 40 972-byte file rebuilt byte for byte), the five wrappers and the two `floor(sqrt)`
+  helpers are ported as [IntegerMath.cs](../../Slipstream%205000/Assets/Slipstream/Sim/IntegerMath.cs)
+  over hydrated tables
+  ([GameplayTables.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayTables.cs)), and
+  [tools/gameplaytests](../../tools/gameplaytests/Program.cs) proves the generator, the wrappers
+  (against the mathematical definition and exact quadrant vectors), the square roots (against
+  `BigInteger`), and reads every scalar back out of the doc.  The vehicle/track parameter tables
+  are content: their *layout* is frozen and
+  [GameplayData](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayConstants.cs) hydrates the
+  values from the extracted executable, checking the pointers.
+* **The x87 audit is written** - [docs/formats/x87-audit.md](formats/x87-audit.md).  46 x87 opcode
+  sites: 18 in three real bodies (the control-word probe and the two truncating integer square
+  roots), 28 in data regions neither the program nor any run enters.  The model reports no maths
+  coprocessor, so the corpus never executes one of them; both square-root paths are
+  `floor(sqrt)` for the values the game passes.  The simulation is integer-only.
+* **The v1 coverage gaps: partly closed** - the garage's three sub-screens, the Best Drivers and
+  Configuration top-level screens, the Championship front end and the **countdown state machine**
+  (`0x57A79`, never entered before) are now run and at parity; the union is **1537 of 3829
+  bodies (40.1 %)**.  The table and the measurements are in
+  [tools/README.md](../tools/README.md) "Step 0: the v1 gaps".  **Not closed**: the Choose Track
+  list only advances on the *first* row's click (rows 2-10 keep the screen under every input form
+  tried), so eight tracks are still never loaded; the Championship sits in a cutscene and never
+  reaches the race loop; the Configuration screen's four inner buttons (Controls / Detailed /
+  Difficulty / Sound) do not open.  Those stay v1.1 with the deviation recorded, as this step's
+  risk note allows.
+
 
 ### Step 1 — Unity skeleton, headless runner, CI
 

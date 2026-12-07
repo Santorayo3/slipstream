@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The worked example of the simulation-state contract.  It links the Unity project's own
+       contract file so the C# side that ships and the C# side that is proven here are one file. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>simstub</AssemblyName>
+    <RootNamespace>SimStub</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationState.cs" Link="SimulationState.cs" />
+  </ItemGroup>
+
+</Project>
