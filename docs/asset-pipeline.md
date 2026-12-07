@@ -1,0 +1,149 @@
+# The asset pipeline: baked in the Editor, stripped from the build, rehydrated at runtime
+
+The project must *feel* like a normal Unity project: a `Mesh` you can select on a `MeshFilter` and
+move, a `Material` you can tune in the Inspector, a `Sprite` on an `Image` inside a real `Canvas`, a
+prefab you drop into a scene.  At the same time the player may not contain a single byte of the
+original data ([unity-plan.md](./unity-plan.md) §3.4) and the build audit is a test, not a promise
+(§3.5).  This document is how both hold at once.
+
+Status: **design agreed 2026-12-07, ships piloted**; the sprite/UI/font/scenery bakes arrive with
+their decoders ([tier-b-plan.md](./formats/tier-b-plan.md)).
+
+## 1. The rule that shapes everything
+
+No original, and no *converted* copy of an original, is committed or shipped.  A baked `Mesh` is
+converted original data exactly like a copied `.RES`, so it can never be added to the repository or
+pulled into a build.  What it *can* be is a local, regenerable derivative — the same arrangement a
+normal project uses for lightmaps, navmeshes or imported `.fbx`: produced on the machine that has the
+source, ignored by version control.
+
+* baked assets live in **`Assets/Generated/`**, which is git-ignored;
+* the baker is one command and reproducible;
+* every reference is stable without the binaries (section 3).
+
+## 2. Three states of the same object
+
+| state | lives in | produced by | what the serialised data holds |
+|---|---|---|---|
+| **authored** | `Assets/Generated/…` (this machine) | `ContentBaker` from the extracted cache | a real object reference (`Mesh`, `Material`, `Sprite`, …) **and** the content id |
+| **stripped** | the player's data | `ContentBuildStripper` per built scene, in memory | the content id only; the reference is `null` |
+| **rehydrated** | the running game | the hydrator, from the archive the user supplied | the content id only, resolved at load |
+
+The invariant that makes this trustworthy: **the Editor and the player run the same builder.** A
+baked mesh is `ShpMeshBuilder.Build(ShpFile, MaterialFile, PaletteFile)` — the identical call the
+runtime hydrator makes.  A difference between the two is a bug, never a tuning question, and it is
+checked as state (vertex count, submesh count, bounds, per-group palette index), not as a picture.
+
+## 3. Deterministic GUIDs — why committed scenes keep working
+
+Every Unity reference is a GUID.  If a baked asset got the GUID Unity invents at import, a scene
+committed with that reference would dangle on every other machine and on every re-bake.  So the baker
+writes the GUID itself:
+
+```
+ContentId.Guid  =  first 16 bytes of SHA-256("slipstream:" + id), set to the v5 version/variant bits
+GUID for asset =  the same derivation over a per-asset key, e.g. "norway.pal#RedMetal"
+```
+
+Recipe per asset: `AssetDatabase.CreateAsset` → rewrite the `guid:` line of its `.meta` →
+`AssetDatabase.ImportAsset(path, ForceUpdate)`.  The GUID depends on the id and the asset's role
+only — never on the machine, the archive path, or the bake order — so a bake on a second machine
+reconnects every committed reference without a repair step.  Material and prefab keys add a role
+suffix (`<paletteId>#<material name>`) because one `.MAT` record yields one material per palette.
+
+Missing content is therefore a named, repairable state: a reference that does not resolve is reported
+as `missing baked asset for racer0.shp - run Slipstream > Bake original content`, never as a pink
+prefab.
+
+## 4. What the baker writes
+
+`Assets/Generated/` mirrors the ids, **one asset per file** (a sub-asset would need a deterministic
+local file id as well; one asset per file keeps a reference equal to a single GUID):
+
+| path | asset | built from |
+|---|---|---|
+| `Meshes/<id>.asset` | `Mesh`, one submesh per `.SHP` material name | `ShpMeshBuilder.Build` |
+| `Palettes/<id>.asset` | 256×1 point-sampled palette texture | `PaletteFile.ToEightBitImage()` |
+| `Materials/<paletteId>/<materialId>/<Name>.mat` | `PaletteLit` material with the LUT and `_PaletteIndex` | `MaterialFile` record → `ShpMeshBuilder.NearestPaletteIndex` |
+| `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
+| `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
+
+A material is palette-specific (the `_PaletteIndex` is resolved against one `.PAL`), which is why the
+palette is part of its path and of its GUID key.  `bake.json` is what drift detection compares
+against and what `BakeReport` reports on.
+
+```
+Slipstream > Bake original content…
+unity command script eval --code 'Slipstream.Editor.ContentBaker.BakeAll();'
+```
+
+Baking needs the extracted cache from [unity-plan.md](./unity-plan.md) §3.4 (`Slipstream > Extract
+original content…`); it never reads `res/game` directly and never writes outside `Assets/Generated/`.
+
+## 5. The strip
+
+`ContentBuildStripper` implements `IProcessSceneWithReport`.  For every scene the build packs it walks
+each component's `SerializedObject` and nulls any object reference whose asset path starts with
+`Assets/Generated/`.  It runs **in memory, during the build**, on the scene that is being serialised —
+so the authored scene on disk keeps its references and a failed build can never leave the project
+stripped.
+
+Why this hook and not the alternatives:
+
+* a second, stripped scene set breaks the "edit one scene" workflow and drifts;
+* rewriting `EditorBuildSettings` from `IPreprocessBuildWithReport` is too late — the scene list is
+  already in `BuildPlayerOptions`;
+* rewriting the authored scenes on disk and restoring them in `IPostprocessBuildWithReport` risks the
+  authoring data when the Editor dies mid-build.
+
+The rule is a folder prefix rather than a per-type hook, so it covers meshes and materials today and
+sprites, fonts and audio the day their bakes exist, without touching the stripper.
+
+## 6. Rehydration at runtime
+
+`ContentHydrator` already stores only the id (`racer0.shp`); `ShipMeshHydrator` rebuilds the mesh,
+the LUT and the materials when `sharedMesh` is missing.  In the Editor the baked asset is present, so
+the same component has nothing to do and the scene shows the real ship — which is the point of the
+whole arrangement.
+
+* **Play Mode** uses the baked assets by default (fast, no extraction).  A `RuntimePath` toggle on the
+  hydrator forces the shipping path so it can be exercised without building.
+* **In the player** the reference is null and the hydrator fills it from `ContentRuntime`.
+* A missing source, a bad id or a decode failure is reported with its name on the component and in the
+  console; the baked asset is *not* a fallback in the player, because in the player there is none.
+
+## 7. Audit and tests
+
+| check | kind | what it pins |
+|---|---|---|
+| `player-data-generated` / build report | audit | the build packed nothing under `Assets/Generated/` |
+| `tracked-generated` | audit | nothing under `Assets/Generated/` is tracked by git |
+| bake → strip → rehydrate parity | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 866 / 9) |
+| strip leaves the ids | EditMode test | a stripped scene still names every content id and references no generated asset |
+| fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent test skips with its reason, like the `MATHS.BIN` oracle tests |
+
+The parity test is the load-bearing one: it is the state equivalent of "the model still looks the
+same", and it is the only thing that may be called evidence here.
+
+## 8. What a fresh clone looks like
+
+`git clone` → open the Editor → the preview scenes show empty `MeshFilter`s and one warning per
+missing baked asset → `Slipstream > Extract original content…` then `Slipstream > Bake original
+content…` → the scenes show the ships.  Committed scenes, prefabs and canvases never need repair,
+because every reference is derived from an id (section 3).
+
+## 9. Order of work
+
+1. **ships** — mesh, materials, palette LUT, prefab (this slice);
+2. **sprites and UI** — needs the `.SPR` / `.ST0` / `.ST1` / `.ST2` / `.ART` decoders; then an `Image`
+   on a real `Canvas` is authored exactly like any Unity UI, and the stripper nulls the sprite;
+3. **fonts** — `.FNT` → a TMP font asset; `Text` authored normally;
+4. **scenery** — `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.
+
+## 10. Limits, stated up front
+
+* baked assets are machine-local and regenerable; **never hand-edit them**, the baker overwrites them;
+* a generated asset may never live outside `Assets/Generated/`, or the strip will not see it;
+* one material asset per (palette, library, name) — hundreds of small files, not one per object;
+* the editor mesh and the runtime mesh are the same code path today, but nothing stops a future
+  optimiser from splitting them — if it does, the parity test is what fails.

@@ -386,30 +386,35 @@ The registry holds **every** entry of the archive (2 448 on `SLIPCD.RES`), not j
 ones: the manifest makes the ids and offsets cheap, and a later decoder can ask for an entry that
 was not extracted yet.
 
-## 6. Hydration skeleton (no Addressables)
+## 6. Hydration, and the baked-asset layer
 
-`Addressables` is not installed, so the "editor-only reference" is a **GUID string**, not
-`AssetReference`.  A string cannot create an asset dependency at all, which is strictly safer than
-an object field compiled out with `#if UNITY_EDITOR` while the scene YAML may still carry the
-reference.
+The player is the constraint: it must not contain a byte of the original data, so the scene cannot
+*serialise* the mesh, material, sprite or font it shows.  It serialises the **content id** and an
+ordinary Unity reference that is null in the player and real in the Editor:
 
 ```csharp
 public abstract class ContentHydrator : MonoBehaviour
 {
-    [SerializeField] string assetId;                       // "can.trd" - the only thing the player needs
-#if UNITY_EDITOR
-    [SerializeField] string editorAssetGuid;                // resolves through AssetDatabase for previews
-#endif
-    protected abstract void OnContent(byte[] bytes, ContentId id);
+    [SerializeField] string assetId;      // "racer0.shp" - the only thing the player needs
+    protected abstract void OnContent(ContentId id, byte[] bytes);
     // OnEnable -> ContentRuntime.Store.ReadAsync(id) -> OnContent; a missing id logs a named error.
 }
 ```
 
+The reference next to it is the normal one - `MeshFilter.sharedMesh`, `MeshRenderer.sharedMaterials`,
+`Image.sprite`.  `ContentBaker` fills them from the extracted cache into `Assets/Generated/`
+(git-ignored, deterministic GUIDs per id), and `ContentBuildStripper` (`IProcessSceneWithReport`)
+nulls every reference under that folder in each packed scene, in memory.  So the Editor authors real
+assets - a mesh you can move, a material you can tune, a canvas you can lay out - and the player
+rehydrates those objects at load.  The design, the folder layout and the strip's rationale are
+[asset-pipeline.md](./asset-pipeline.md).
+
 `ContentSettings` (a ScriptableObject in `Assets/Scripts/Content/`) stores **paths only**:
 `sourcePath` and an optional `cacheRootOverride`.  It never holds bytes, and no generated original
-asset is ever placed next to it.  A scene's only content state is the `assetId` string.
-`ContentRuntime` is the static facade that turns the settings into an open `ContentStore` (and
-remembers `LastProblem` when it cannot); nothing else in the game opens a file from the user's copy.
+asset is ever placed next to it.  A scene's content state is the `assetId` string plus the baked
+reference the strip removes.  `ContentRuntime` is the static facade that turns the settings into an
+open `ContentStore` (and remembers `LastProblem` when it cannot); nothing else in the game opens a
+file from the user's copy.
 
 ## 7. The build audit
 
@@ -421,13 +426,14 @@ was found.  The EditMode test asserts the list is empty, and a second test prove
 | `tracked-extension` | `git ls-files` (fallback: a walk that skips `res/`, `re/`, `build*/`, `Library/`, ...) contains no `.RES .EXE .GDV .SHP .SPR .SMP .PAL .TRD .TRC .TRK .CAM .ANN .FNT .ART .HMP .ZON .BNK .ST0/.ST1/.ST2`.  `.MAT` is **not** in the list: Unity uses it for materials, so an original `.MAT` is caught by its content instead |
 | `asset-signature` | every file under `Assets/` except C# and Markdown source contains none of the original signatures, searched **case-sensitively as the archive stores them**: `SOFTWAREREFINERY`, `REFINERY.SMP`, `MINEDROP.SMP`, `BLASTER .SMP`, `CAN.TRD`, `CAN.TRC`, `NORWAY.TRD`, `MATHS   .BIN`.  A scene's lowercase `"can.trd"` id is *not* a signature - it is the intended way to name the content |
 | `asset-archive` | every non-source file under `Assets/` that `ResArchive.Detect` accepts as a `.RES` (the trailer/directory shape), so a renamed archive is caught |
-| `build-report` | when `BuildReport.GetLatestReport()` exists: no packed asset has an original extension, none comes from an original-content folder, and none is rooted outside the project (`Path.IsPathRooted` or a `..` segment) |
+| `build-report` | when `BuildReport.GetLatestReport()` exists: no packed asset has an original extension, none comes from an original-content folder, **none comes from `Assets/Generated/`** (a baked mesh, material, sprite or prefab the strip missed), and none is rooted outside the project (`Path.IsPathRooted` or a `..` segment) |
+| `tracked-generated` | `git ls-files` contains nothing under `Assets/Generated/`: the baked assets are a local derivative of the user's copy, never a repository file |
 | `player-data` | for every `*_Data` directory under `build/` and `Slipstream 5000/Builds`: the same signature and `asset-archive` tests as `Assets/` |
 
 The rule names in a finding are `asset-extension`, `asset-signature`, `asset-archive`,
 `asset-unreadable`, `player-data-extension`, `player-data-signature`, `player-data-archive`,
-`build-report` and `tracked-extension`; the finding's `Path` is absolute, and `Summary` prints every
-finding one per line.
+`build-report`, `tracked-extension` and `tracked-generated`; the finding's `Path` is absolute, and
+`Summary` prints every finding one per line.
 
 The two directions are both tests: `AuditIsCleanOnThisRepository` and
 `AuditDetectsACopiedArchive` (copies `res/game/SLIPMIN.RES` to `Assets/__audit_probe/SLIPMIN.RES`

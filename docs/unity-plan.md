@@ -144,37 +144,43 @@ Addressables is useful but not sufficient:
 * a **custom `ResourceProvider`** can return a `Mesh`/`Texture2D`/`Material`/`AudioClip` that was
   created at runtime.  That is the piece that lets the player hydrate from the user's files.
 
-**Decision (2026-12-07): default to the simpler mechanism — a plain ID registry plus hydration
-components, with editor-only `AssetReference` fields for authoring.**  It is the smallest amount
-of machinery that provably keeps the original assets out of the build, and it is easy to test with
-the build audit.  Addressables is kept as an optional later layer for async loading, ref-counting
-and lifetime if the ID registry becomes awkward; it is not a prerequisite.  The hydration
-component API is the same either way, so this can be revisited without touching the scenes.
+**Decision (2026-12-07, revised the same day): a plain ID registry, assets baked locally into
+`Assets/Generated/`, and a build step that strips them.**  The first draft used editor-only
+`AssetReference` fields with a `HideFlags.DontSave` preview, which keeps originals out of the build
+for free but leaves `MeshFilter`, `Image` and `Material` fields empty in the Inspector — a scene could
+not be *authored* like a Unity scene.  The revision bakes real assets from the user's own copy (git-
+ignored), lets scenes reference them directly, and nulls those references inside each packed scene
+(`IProcessSceneWithReport`) so the player serialises ids only.  The full design is
+[asset-pipeline.md](./asset-pipeline.md).
+
+Addressables is kept as an optional later layer for async loading, ref-counting and lifetime if the
+ID registry becomes awkward; it is not a prerequisite, and the hydration component API is the same
+either way.
 
 ### 3.2 The hydration pattern
 
-Every presentation object that comes from original data is represented by a small component with
-two fields:
+Every presentation object that comes from original data is represented by a small component that
+carries the **content id**, while the scene holds the **real reference**:
 
 ```csharp
-[SerializeField] string assetId;                 // "ship.cobra.hull", "track.can.mesh.4f2a"
-#if UNITY_EDITOR
-[SerializeField] AssetReference editorAsset;     // a GUID only; resolves in the Editor
-#endif
+[SerializeField] string assetId;                 // "racer0.shp"
+// the ordinary Unity fields next to it are the authored ones:
+MeshFilter.sharedMesh                           // the baked Mesh asset
+MeshRenderer.sharedMaterials                    // the baked Material assets
+Image.sprite                                    // the baked Sprite asset
 ```
 
-* **In the Editor** a custom inspector resolves `editorAsset` through `AssetDatabase`, builds a
-  preview object with `HideFlags.DontSave | HideFlags.DontSaveInBuild`, and shows the real mesh,
-  material or sprite in the scene and game view.  The preview is never saved into the scene.
-* **At runtime** the same component asks the content library for `assetId`; the library reads the
-  extracted archive and builds the object.
-* **At build time** the `#if UNITY_EDITOR` block is compiled out, so the GUID does not exist in
-  the player's serialised data and the original asset cannot be pulled in.
+* **In the Editor** the baked assets from `Assets/Generated/` are assigned normally, so the ship is a
+  mesh you can select, move and rotate, the material is one you can tune, and a canvas is a canvas.
+* **At build time** `ContentBuildStripper` nulls every reference under `Assets/Generated/` in each
+  packed scene, in memory — the authored scene on disk is untouched — so the player serialises the id
+  and nothing else.
+* **At runtime** the same component asks the content library for `assetId`, rebuilds the object from
+  the user's archive and assigns it to the same fields.
 
-This is the practical pattern that satisfies both "the Editor uses the original asset" and "the
-build does not" without a second project.  It is also honest about the cost: `MeshFilter`,
-`MeshRenderer` and `Material` fields cannot point at originals directly; the hydration components
-wrap them.
+Deterministic GUIDs (§3.3) are what make the committed references survive a re-bake and a second
+machine.  The design, the folder layout, the strip's rationale and its tests are in
+[asset-pipeline.md](./asset-pipeline.md).
 
 ### 3.3 Stable IDs and deterministic GUIDs
 
@@ -220,6 +226,9 @@ original asset is ever committed.
 An Editor test fails the build if any of these is true:
 
 * the `BuildReport` lists an asset under the local original package;
+* the `BuildReport` lists an asset under `Assets/Generated/` — a baked mesh, material, sprite or
+  prefab that the strip missed;
+* `git ls-files` shows anything under `Assets/Generated/` (the folder is a local derivative);
 * the Addressables layout contains a bundle for the `OriginalContent` group;
 * the built player's data contains a known original signature (the `.RES` trailer/directory shape,
   `SOFTWAREREFINERY`, or entry names such as `REFINERY`, `CAN.TRD`);
