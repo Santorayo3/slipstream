@@ -10,17 +10,22 @@ against the running game.  Method, for every format:
 
 | format | reader | proof |
 |---|---|---|
-| [`.RES` archive container](./res-container.md) | `tools/formats/res-read.ps1` | all 2 447 names decrypt to printable names + one of 18 extensions; the last entry ends exactly at the directory offset; `CAN.TRC` is **byte-identical** to the box table the game holds at `[0x33D44]` |
-| [track: `.TRD` slot graph + `.TRC` box table](./track.md) | `tools/formats/track-read.ps1` | `.TRD` equals the slot array at `[0x33D40]` byte for byte; a slot's origin decodes to the position the game reports, its box bounds to the box `FUN_00038524` tests |
-| [driver record `0x4E` and entity record `0xAE`](./records.md) | `tools/formats/records.ps1` | the values decode to numbers the game showed: `CASH: $750`, lap 5 057 ms, rank, slot `0x0836`, entity handle `0x6CC`, and the entity list the renderer walks |
+| [`.RES` archive container](./res-container.md) | [res-read.ps1](../../tools/formats/res-read.ps1) + [ResArchive.cs](../../Slipstream%205000/Assets/Slipstream/Content/ResArchive.cs) | all 2 447 names decrypt to printable names + one of 19 extensions; the payload is flat and the last entry ends exactly at the directory offset; `CAN.TRC` is **byte-identical** to the box table the game holds at `[0x33D44]` |
+| [track: `.TRD` slot graph + `.TRC` box table](./track.md) | [track-read.ps1](../../tools/formats/track-read.ps1) + [TrackData.cs](../../Slipstream%205000/Assets/Slipstream/Content/TrackData.cs) | `.TRD` equals the slot array at `[0x33D40]` byte for byte; a slot's origin decodes to the position the game reports, its box bounds to the box `FUN_00038524` tests; the C# walk reproduces the recorded NORWAY route |
+| [driver record `0x4E` and entity record `0xAE`](./records.md) | [records.ps1](../../tools/formats/records.ps1) + [RaceRecords.cs](../../Slipstream%205000/Assets/Slipstream/Content/RaceRecords.cs) | the values decode to numbers the game showed: `CASH: $750`, lap 5 057 ms, rank, slot `0x0836`, entity handle `0x6CC`, and the entity list the renderer walks |
 | [gameplay constants](./constants.md) | [GameplayTables.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayTables.cs) / [IntegerMath.cs](../../Slipstream%205000/Assets/Slipstream/Sim/IntegerMath.cs) / [GameplayConstants.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayConstants.cs) | the documented generator reproduces all 20 483 `MATHS.BIN` entries and the whole file byte for byte; the trig wrappers match the mathematical definition; every scalar appears in the doc and is read back by [tools/gameplaytests](../../tools/gameplaytests/Program.cs) |
 | [x87 audit](./x87-audit.md) | [ProbeAddr.java](../../tools/ghidra/scripts/ProbeAddr.java) + the emitted C | 46 x87 opcode sites: 18 in the three real math bodies, 28 in data/decode artifacts that no run enters; the simulation is integer-only |
 | [the time base](./clock.md) | [SimulationClock.cs](../../Slipstream%205000/Assets/Slipstream/Sim/SimulationClock.cs) + `tools/simrun --verify` | the ISR model reproduces **697 of 697** recorded clock accumulators exactly, and all 697 recorded frame deltas obey the scale/inverse rules; `tools/simrun --check` re-derives them from the tape |
-| `.TRK`, `.CAM`, `.MAT`, `.ANN`, `.PAL`, `.SMP`, `.SPR`, `.SHP`, ... | - | **not decoded yet**: sizes and headers are in the catalogue below, the payloads are Tier B |
+| `.TRK`, `.CAM`, `.MAT`, `.ANN`, `.PAL`, `.SMP`, `.SPR`, `.SHP`, ... | - | **not decoded yet**: sizes and headers are in the catalogue below, the payloads are Tier B - the plan for them is [tier-b-plan.md](./tier-b-plan.md) |
 
 The `.RES` container and the track/record formats are **Tier A** (gameplay); the models, textures,
 sprites and sound banks are **Tier B** (assets) and are only catalogued here - see
 [PLAN.md](../../PLAN.md) step 6 for why that split is allowed.
+
+The readers that ship in the game are the C# ones in `Slipstream.Content`; the cache, the source
+picker, the id registry and the build audit around them are described in
+[../content-pipeline.md](../content-pipeline.md).  The PowerShell scripts stay as the independent
+second opinion the byte maps were written from.
 
 ## What the archive holds (SLIPSTRM.RES)
 

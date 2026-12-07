@@ -54,10 +54,11 @@ padding.
 
 ## Proof
 
-* **Every name decrypts.** All 2 447 names come out as 8 printable characters and one of 18
+* **Every name decrypts.** All 2 447 names come out as 8 printable characters and one of 19
   extensions (`.SMP` 980, `.SPR` 886, `.SHP` 280, `.ST0`/`.ST1`/`.ST2` 52 each, `.ANN` 32,
   `.MAT` 23, `.FNT` 18, `.ART` 11, `.TRC`/`.TRD`/`.TRK`/`.CAM`/`.PAL` 10 each, `.HMP` 7,
-  `.ZON`/`.BNK` 2 each = 2 447).  A wrong key cannot do that.
+  `.ZON`/`.BNK` 2 each = 2 447; `SLIPCD.RES` adds the single `.BIN`, `MATHS   .BIN`, for 2 448).
+  A wrong key cannot do that.
 * **The payload is flat.** The last entry ends exactly at the directory offset
   (`0x37F38D0` for `SLIPSTRM.RES`), so a read is `seek(offset); read(size)` with no decompression
   and no framing.

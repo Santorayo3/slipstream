@@ -548,6 +548,59 @@ program.  Schedule the decoders against the oracle's loader functions, and accep
 presentation assets (`.TRK` scenery, `.CAM`, `.ANN`) may ship as "not decoded" in v1 if the
 geometry already looks right without them.
 
+**Progress (2026-12-07): the first slice is done and green; the decoders are next.**
+
+The design of record is [content-pipeline.md](content-pipeline.md) - the two decisions a later
+session cannot cheaply undo are stated there first: **the cache is a directory tree outside the
+project, keyed by the archive's SHA-256 and described by a line-based manifest**, and **the registry
+is a plain `ContentId` -> entry map with an async-shaped store, not Addressables**.
+
+* **Tier A readers, engine-free, in `Slipstream.Content`** -
+  [ResArchive.cs](../../Slipstream%205000/Assets/Slipstream/Content/ResArchive.cs) (the `.RES`
+  container over a stream plus a base offset, so an ISO extent reads like a file),
+  [TrackData.cs](../../Slipstream%205000/Assets/Slipstream/Content/TrackData.cs) (slot graph, the
+  proven walk, the box table), [RaceRecords.cs](../../Slipstream%205000/Assets/Slipstream/Content/RaceRecords.cs)
+  (0x4E/0xAE layouts) and [Iso9660.cs](../../Slipstream%205000/Assets/Slipstream/Content/Iso9660.cs).
+  Every reader returns a `ContentResult` with a named `ContentError` and the offending path and
+  entry; nothing throws on user data.  MATHS.BIN keeps its one parser in `Sim`
+  (`GameplayTables.TryFromMathsBin`).
+* **What the real archives prove** - `SLIPCD.RES` has 2 448 entries, its directory at `0x37FD8DC`,
+  a flat payload ending exactly there, and `MATHS   .BIN` (40 972 bytes at `0xDD1806`) equal to
+  `GameplayTables.Generate().ToMathsBin()` byte for byte; all four archives parse; the C# walk
+  reproduces the 59-slot NORWAY route recorded from the running game and CAN ends at `0x10CE`.
+  Two byte-map corrections came out of the work: slot types run to 31, and HAWAII's `.TRC` header
+  word is `0x2EEA` (recorded, not gated, because its boxes parse identically).
+* **Source picker** - [ContentSource.cs](../../Slipstream%205000/Assets/Slipstream/Content/ContentSource.cs):
+  a folder (GOG install, mounted CD, extracted CD), a single `.RES`, an ISO 9660 image, or a loose
+  MATHS.BIN, with `SLIPCD.RES` first because it is the only archive with MATHS.BIN.
+* **Cache** - [ContentCache.cs](../../Slipstream%205000/Assets/Slipstream/Content/ContentCache.cs):
+  `%LOCALAPPDATA%\Slipstream 5000\content` by default, `SLIP_CONTENT` overrides the root,
+  `<first 16 hex of the archive's SHA-256>/manifest.txt` plus `entries/`.  It extracts the 61
+  required Tier A entries and the nine `.ANN`, reports progress, fails with `MissingEntry` before
+  writing anything, is a no-op on a second run and repairs a truncated entry.  The Editor drives it
+  through `Slipstream.Editor.ContentSetup` (menu item and a scriptable `Extract`).
+* **Registry and hydration skeleton** - `ContentId` (lowercase canonical string, deterministic
+  GUID from `SHA-256("slipstream:" + id)`), `ContentRegistry` over **every** entry,
+  `ContentStore` with `ReadAsync` on the interface, `ContentSettings` (a ScriptableObject holding
+  two paths and no bytes), `ContentRuntime`, and `ContentHydrator` whose editor reference is a GUID
+  **string** (no `AssetReference`: Addressables is not installed, and a string cannot create a
+  dependency).
+* **Build audit** - [BuildAudit.cs](../../Slipstream%205000/Assets/Slipstream/Editor/BuildAudit.cs),
+  an EditMode test that fails on the offending path.  It is clean on this repository (324 files and
+  the built player's data scanned) and it *fires*: a copied `SLIPMIN.RES` in `Assets/` is caught by
+  its extension, the same bytes renamed to `disguised.bin` by the structural `.RES` test, and a copy
+  in `build/Slipstream_Data` as `player-data-archive`.
+* **Tests** - `tools/contenttests` (`dotnet test`, 51 tests, no Unity assemblies - which is also the
+  proof that `Content` is engine-free), the EditMode suite (12 tests, 5 of them content and the
+  audit), and the unchanged `tools/simtests` (28) and `tools/gameplaytests` (17).  CI runs the host
+  suite.
+
+**What is left in Step 2** is exactly Tier B: the decoders (plan in
+[formats/tier-b-plan.md](formats/tier-b-plan.md), starting with `.PAL` and `.SHP`), the concrete
+hydrators they feed, and the track/ship viewer window.  The exit criterion's "the Editor shows a
+real ship and a real track" therefore belongs to the next session; the byte-identical round trip and
+the zero-original-assets build are already met and tested.
+
 ### Step 3 — Track, entities, and the vertical slice
 
 **Why.** One complete race on one track proves the whole stack: content → sim → presentation →

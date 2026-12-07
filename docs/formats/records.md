@@ -53,7 +53,13 @@ A doubly-linked list of `0xAE`-byte records: the head is the list itself (`+0` l
 | `+0x3C` | u32 | the handler's EDX argument |
 | `+0x6C` | i32 | power (the vehicle update writes it from the thrust table at `0x51D6B`) |
 | `+0x90`, `+0x9C` | u32 | fire state (the trigger changes `+0x90` 0 -> `0x1F4` and `+0x9C` 0 -> 1) |
-| `+0xD0` | u32 | the slot pointer mid-race (minus `[0x33D40]` it is the slot offset) |
+| `+0xD0` | u32 | **past the stride** (see below): the reference script read it anyway |
+
+`+0xD0` is 208, but a record is `0xAE` (174) bytes, so that word belongs to the *next* record's
+`+0x22` area.  The C# reader (`EntityRecordList` in
+[RaceRecords.cs](../../Slipstream%205000/Assets/Slipstream/Content/RaceRecords.cs)) therefore exposes
+every field up to `+0x9C` and not this one; it needs a re-measurement (a watchpoint on the slot it is
+supposed to mirror) before anything may use it.
 
 The entity list in a Practice race, measured with `SLIP_TRACE_ENTER` and a memory dump:
 

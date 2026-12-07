@@ -1340,6 +1340,42 @@ harness and the tape:
   simulation layer breaks the build here first.
 
 
+### Step 2: the content pipeline's first slice (2026-12-07)
+
+The readers, the source picker, the cache, the id registry and the build audit are described in
+[docs/content-pipeline.md](../../docs/content-pipeline.md).  What belongs here is how they were
+checked against the real archives and what doing it corrected:
+
+* **`.RES`** - `tools/contenttests` reads `res\game\SLIPCD.RES` (58 778 788 bytes, directory
+  `0x37FD8DC`, 2 448 entries) and holds every entry to the file: the payload is flat and ends at the
+  directory, sampled entries are byte-identical to an independent seek+read, and the only `.BIN`
+  entry (`MATHS   `, 40 972 bytes at `0xDD1806`) equals `GameplayTables.Generate().ToMathsBin()` byte
+  for byte.  Sixteen deliberate corruptions (trailer, count, gap, last entry, name, key, extension,
+  duplicate, type, size) each come back with their own error code and a message naming the entry.
+* **`.TRD`/`.TRC`** - the C# walk reproduces the NORWAY route that was recorded out of the running
+  game's memory (`067a,1f1e,...,069c`, 59 slots) and CAN ends at `0x10CE`.  Two byte-map corrections
+  came out of doing it: the slot type runs to 31 (not 5), and HAWAII's `.TRC` header word is
+  `0x2EEA` where the other nine carry `0x000A`.  It is recorded, not gated, because HAWAII's boxes
+  parse with the same layout and every referenced box sits below its pool end.
+* **`0x4E`/`0xAE` records** - the layouts follow `docs/formats/records.md`; `+0xD0` turned out to lie
+  past the `0xAE` stride, so the reader does not expose it until it is re-measured.
+* **The cache** - `SLIP_CONTENT` names the root, the archive's SHA-256 names the subdirectory, and
+  the manifest lists all 2 448 entries plus the 70 extracted files (61 required + the nine `.ANN`).
+  A second run is a no-op (manifest text and timestamp unchanged), a truncated entry is repaired, and
+  a missing `MATHS.BIN` fails with its name before anything is written.
+* **The audit** - `Slipstream.Editor.BuildAudit` scans the tracked files, `Assets/`, the last
+  `BuildReport` and every `*_Data` player directory.  It is clean on this repository (324 files,
+  player data included) and it names a planted `SLIPMIN.RES` in `Assets/`, a *renamed* copy by its
+  structure, and one planted in `build/Slipstream_Data` as
+  `player-data-archive: ... - the file parses as a .RES archive with 2 entries`.
+
+```powershell
+dotnet test tools\contenttests                                   # 51 reader/cache/registry tests
+unity command test run --project-path "<proj>" --mode EditMode   # 12 tests, 5 of them content
+unity command script eval --file <file> --project-path "<proj>"  # Slipstream.Editor.BuildAudit.Run()
+```
+
+
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
 
 The 16-bit project settled this question and the answer carries over unchanged: **ground truth is

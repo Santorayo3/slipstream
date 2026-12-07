@@ -1,0 +1,455 @@
+# The content pipeline: readers, source picker, cache, registry, audit
+
+Step 2 of [unity-plan.md](./unity-plan.md).  This page is the **design of record** for the first
+slice: the Tier A readers, the source picker, the extraction cache, the ID registry skeleton and the
+build audit.  The Tier B decoders (`.PAL`, `.SHP`, `.MAT`, `.SPR`, `.TRK`, `.CAM`, `.FNT`, `.SMP`)
+are the second slice and are planned separately in [formats/tier-b-plan.md](./formats/tier-b-plan.md).
+
+Two decisions here are expensive to undo, so they are stated first and justified:
+
+1. **The cache is a directory tree outside the project, keyed by the archive's SHA-256**, described
+   by a small line-based manifest.  Nothing in the game's content path ever writes into `Assets/`.
+2. **The registry is a plain `ContentId` (a string) to entry map, and the store is async-shaped but
+   synchronous underneath.**  No Addressables, no GUID-based asset database at runtime; the
+   deterministic GUID exists only so the *Editor* can reconnect authoring references.
+
+Everything in `Slipstream.Content` is engine-free (`noEngineReferences`, and
+[tools/contenttests](../tools/contenttests) compiles the same sources with no Unity assemblies at
+all).  Unity types appear only in `Slipstream.Game` (hydration) and `Slipstream.Editor` (audit,
+wizard).
+
+## 1. Assembly split
+
+| assembly | what lives there | Unity types? |
+|---|---|---|
+| `Slipstream.Content` | `.RES` reader, `.TRD`/`.TRC` readers, record layouts, ISO 9660 reader, source picker, cache + manifest, registry, store | no |
+| `Slipstream.Sim` | `GameplayTables` (the MATHS.BIN layout - **the only** MATHS.BIN parser), gameplay constants | no |
+| `Slipstream.Game` | `ContentSettings` (the ScriptableObject that stores paths), `ContentRuntime`, `ContentHydrator` | yes |
+| `Slipstream.Editor` | `BuildAudit`, the content wizard window, the track/ship viewer (second slice) | yes |
+| `Slipstream.Tests` | EditMode: audit (both directions), reader smoke, cache, registry over the real archive | yes |
+
+`GameplayTables` stays in `Sim`: the registry resolves the `maths.bin` entry to *bytes*, and the
+simulation-side caller parses them with `GameplayTables.TryFromMathsBin`.  The layout is documented
+once, in [formats/constants.md](./formats/constants.md); the content layer never re-implements it.
+
+## 2. Reader API and error codes
+
+User-supplied bytes are never trusted, so every reader **returns a result and does not throw on bad
+data**.  Exceptions are reserved for programmer errors (a null argument) and I/O failures from the
+operating system.
+
+```csharp
+public enum ContentError
+{
+    None = 0,
+    NotFound,              // the path does not exist or is not a file
+    TooShort,              // shorter than the format's smallest legal structure
+    BadTrailer,            // the last dword does not name a directory inside the file
+    BadDirectory,          // the count/directory does not fit between the directory word and EOF
+    BadHeader,             // a track/record header word is impossible (no first slot, no records)
+    SlotOutOfRange,        // a slot neighbour points outside the slot pool
+    BoxOutOfRange,         // a box reference or chain leaves the .TRC entry
+    EntryCountImplausible, // 0 entries, or more than the directory can hold (cap 65535)
+    EntryOutsideData,      // an entry's offset + size leaves the data area [0, directoryOffset)
+    EntriesNotContiguous,  // the payload is flat: entry[i].offset must equal entry[i-1].end
+    LastEntryNotAtDirectory, // the last entry must end exactly at the directory offset
+    NameNotPrintable,      // a decrypted name/extension is not a legal 8.3 ASCII name
+    UnknownExtension,      // an extension outside the known catalogue
+    DuplicateName,         // two entries resolve to the same id
+    UnsupportedEntryType,  // the type word is not 2 (the only value the shipped archives use)
+    MissingEntry,          // a required entry is absent (names the entry)
+    SourceUnsupported,     // a directory without an archive, an unknown file, an ISO without SLIPCD.RES
+    IsoNotIso9660,         // no primary volume descriptor at sector 16
+    IsoEntryMissing,       // the ISO has no such 8.3 name in its root directory
+    CacheIncomplete,       // a manifest exists but a listed file is missing or its size changed
+    ManifestCorrupt,       // the manifest's own grammar does not parse
+    CacheWriteFailed,      // the cache could not be written (I/O)
+}
+
+public sealed class ContentProblem   // the structured answer to "why"
+{
+    public ContentError Code { get; }
+    public string Message { get; }        // human text, always contains the path/entry
+    public string Path { get; }           // the offending file, if any
+    public string EntryName { get; }      // the offending entry, if any
+    public int EntryIndex { get; }        // -1 when not an entry
+}
+
+public readonly struct ContentResult<T>  // Ok / Problem, never both
+{
+    public bool Ok { get; }
+    public T Value { get; }
+    public ContentProblem Problem { get; }
+}
+```
+
+### `ResArchive` - the `.RES` container
+
+```csharp
+public sealed class ResArchive : IDisposable
+{
+    public static ContentResult<ResArchive> Open(string path);
+    public static ContentResult<ResArchive> Open(Stream stream, long baseOffset, long length, string label,
+                                                 IDisposable owner = null);   // an ISO extent
+    public static ContentResult<int> Detect(string path);                     // the audit's structural test
+    public string Label { get; }              // file name or the ISO's 8.3 name
+    public long Length { get; }               // the archive region's length
+    public long DirectoryOffset { get; }      // == base + the trailer's offset
+    public int Count { get; }
+    public bool NamesEncrypted { get; }
+    public IReadOnlyList<ContentEntryInfo> Entries { get; }
+
+    public ContentEntryInfo? Find(ContentId id);
+    public ContentResult<byte[]> Read(ContentEntryInfo entry);
+    public ContentResult<byte[]> Read(ContentId id);
+    public ContentResult<string> ComputeSha256();   // hex of the archive region only
+}
+
+public readonly struct ContentEntryInfo
+{
+    public ContentId Id { get; }        // "can.trd"
+    public string Name { get; }         // "CAN     " - the eight raw bytes, space padded
+    public string Extension { get; }    // ".TRD"
+    public uint Type { get; }           // 2
+    public uint Offset { get; }         // relative to the archive's start
+    public uint Size { get; }
+    public string FileName { get; }     // "CAN.TRD"
+}
+```
+
+**Validation order** (each step returns the first failure, with the index/offset in the message):
+
+1. the file exists and is at least 8 bytes (`TooShort`);
+2. the trailer dword is `>= 8` and `<= Length - 4`, and 4-aligned (`BadTrailer`);
+3. the directory word's count is 1..65535 and `DirectoryOffset + 4 + 0x1C * count <= Length`
+   (`BadDirectory`, `EntryCountImplausible`);
+4. per entry: decrypt the 16 bytes at `+0x04` with `SOFTWAREFINERY` when bit 31 of the count word is
+   set; the 8 name bytes must be printable ASCII, non-empty after trimming, with no path separator
+   and no dot; bytes 8..11 must be one of the known extensions; bytes 12..15 must decrypt to zero
+   (`NameNotPrintable`, `UnknownExtension`, and `UnsupportedEntryType` for `type != 2`);
+5. duplicates are rejected (`DuplicateName`);
+6. the data area is flat and complete: entries are contiguous in directory order starting at 0 and
+   the last entry ends exactly at `DirectoryOffset` (`EntriesNotContiguous`,
+   `LastEntryNotAtDirectory`, `EntryOutsideData`).
+
+The known extension catalogue (19 values, measured on `SLIPCD.RES` and `SLIPSTRM.RES`):
+
+```
+.SMP 980  .SPR 886  .SHP 280  .ST0 52  .ST1 52  .ST2 52  .ANN 32  .MAT 23  .FNT 18  .ART 11
+.TRC 10   .TRD 10   .TRK 10   .CAM 10  .PAL 10  .HMP 7   .BNK 2   .ZON 2   .BIN 1 (`SLIPCD` only)
+```
+
+Structure measurements the tests assert (`SLIPCD.RES`, the CD archive, is the one the game uses):
+
+| file | bytes | directory | entries | notes |
+|---|---:|---:|---:|---|
+| `SLIPCD.RES` | 58 778 788 | `0x37FD8DC` | 2 448 | the only archive with `MATHS   .BIN` (40 972 = `0xA00C` bytes) |
+| `SLIPSTRM.RES` | 58 737 788 | `0x37F38D0` | 2 447 | identical minus MATHS.BIN |
+| `SLIPMED.RES` | 14 531 362 | `0xDD1806` | 1 491 | 24 `.SMP` of 980 |
+| `SLIPMIN.RES` | 11 592 | `0x2D08` | 2 | two `.FNT` |
+
+### `TrackSlotGraph` / `TrackBoxTable` - `.TRD`/`.TRC`
+
+```csharp
+public static ContentResult<TrackSlotGraph> TrackSlotGraph.Parse(byte[] trd);
+public static ContentResult<TrackBoxTable>  TrackBoxTable.Parse(byte[] trc);
+
+public sealed class TrackSlotGraph
+{
+    public int Size, Format;            // == entry size, 0x000A
+    public ushort First, Last, PoolEnd;
+    public IReadOnlyList<TrackSlot> Slots;          // every 0x22-aligned record inside [pool start, PoolEnd)
+    public TrackSlot SlotAt(int offset);
+    public List<int> WalkRoute();                   // the documented heading walk, offsets
+    public ContentResult<int> Validate(int boxTableLength);  // offsets and box references in range
+}
+
+public readonly struct TrackSlot
+{
+    public int Offset, Type;  public ushort BoxOffset;
+    public int Neighbour0, Neighbour1, Neighbour2;         // slot offsets, 0 = none
+    public int NeighbourMesh0, NeighbourMesh1, NeighbourMesh2;
+    public TrackVector3 Origin;                            // x, y, z as raw 16.16 ints
+    public ushort TrailingOffset, Flags;
+}
+
+public sealed class TrackBoxTable
+{
+    public int Size, Format, BoxPoolEnd;
+    public TrackBox BoxAt(int offset);
+    public ContentResult<int> Validate();
+}
+
+public readonly struct TrackBox
+{
+    public int Offset; public ushort Id, Next, MeshOffset, Unknown6;
+    public short XLo, XHi, YLo, YHi, ZLo, ZHi;   // 1/64 of a 1/1024 world unit
+}
+```
+
+The walk is the one proven in [formats/track.md](./formats/track.md) and against the running game:
+pick the unused neighbour with the highest dot product against the current heading (a visited
+candidate is penalised by 0.5).  The reader's proof is that NORWAY's route reproduces the recorded
+59-slot route character for character and CAN's walk ends at `0x10CE`.
+
+Two measured corrections to the byte map, both encoded in the reader:
+
+* the slot type is not `0..5`: the ten tracks use `0..31`;
+* the `.TRC` word at `+0x06` is `0x000A` on nine tracks and `0x2EEA` on HAWAII, whose boxes parse
+  with the same layout, so the reader records it (`Format`) and does not gate on it.  The size word,
+  the box-pool end and every referenced box still have to hold together (`SizeMismatch`,
+  `BoxOutOfRange`).
+
+### Records - `0x4E` driver, `0xAE` entity
+
+```csharp
+public static ContentResult<DriverRecordTable> DriverRecordTable.Parse(byte[] block); // count + stride
+public readonly struct DriverRecord
+{
+    public int Index;                 // 0-based record number
+    public uint Flags, Cash;          // +0x00, +0x04
+    public ushort FieldIndex;         // +0x0A
+    public bool Finished;             // +0x0D
+    public ushort LapMs;              // +0x0E
+    public uint TotalMs;              // +0x12
+    public ushort BestLapMs;          // +0x16
+    public int EntityHandle;          // +0x1A
+    public uint Progress;             // +0x1C
+    public ushort Lap, Backwards, Rank, Rank2, Slot;
+    public int EngineDamage, ControlDamage;   // 16.16, +0x2A/+0x2E
+    public ushort FooterA;            // +0x4A
+}
+
+public static ContentResult<EntityRecordList> EntityRecordList.Parse(byte[] block); // head + 0xAE stride
+public readonly struct EntityRecord
+{
+    public int Handle;                // the record's byte offset in the list
+    public int LiveCount; public uint Next, Previous;
+    public TrackVector3 Position;     // +0x14/+0x18/+0x1C, 16.16
+    public uint DriverRecord, Speed, State, Handler, HandlerArgument, Power, Fire1, Fire2;
+}
+```
+
+Both are pure layouts with no arbitration: the test on a real dump (when one is present under
+`build32/`) checks the numbers [formats/records.md](./formats/records.md) records.
+
+`+0xD0` ("the slot pointer") is **not** exposed: it lies past the `0xAE` stride, so the reference
+script that read it was reading into the next record.  The field needs a re-measurement before a
+reader may claim it.
+
+## 3. The source picker
+
+```csharp
+public enum ContentSourceKind { Folder, IsoImage, LooseMaths }
+public sealed class ContentSource : IDisposable
+{
+    public static ContentResult<ContentSource> Locate(string path);   // file or directory
+    public ContentSourceKind Kind { get; }
+    public string Root { get; }            // the directory or the image
+    public string ArchivePath { get; }     // the resolved .RES (folder/ISO), null for loose
+    public string ArchiveName { get; }     // "SLIPCD.RES"
+    public ContentResult<ResArchive> OpenArchive();   // a file stream or an ISO extent
+}
+```
+
+`Locate` accepts:
+
+* a **directory** (a GOG install, a mounted CD, an extracted CD): look for
+  `SLIPCD.RES`, `SLIPSTRM.RES`, `SLIPMAX.RES`, `SLIPMED.RES`, `SLIPMIN.RES` in that order
+  (case-insensitively); `SLIPCD.RES` first because it is the only archive with MATHS.BIN.  If no
+  archive is present but a `MATHS.BIN` is, the source is `LooseMaths` and the caller is told
+  `MissingEntry` when anything else is asked for.
+* a **file**: `.RES` → that archive; a `.BIN` whose bytes parse as MATHS.BIN → `LooseMaths`;
+  otherwise try it as an **ISO 9660 image** (a primary volume descriptor at sector 16 whose root
+  directory holds `SLIPCD.RES`).
+
+`Iso9660Volume` is deliberately minimal: sector size 2048, LBA 16 for the PVD, the root directory
+record at PVD+156, walk the root's directory records (`;1` stripped), ignore Rock Ridge/Joliet, and
+expose `(offset = extent LBA * 2048, length)` for a file.  That is all that is needed to find and
+read a 58 MB archive inside a CD image.
+
+Required entries (`ContentRequirements.V1`): `MATHS   .BIN`, and for each of the ten track names
+(`CHICAGO CAN NEWYORK AMAZON EGYPT LONDON NORWAY HAWAII TOKYO CAVE`) the `.TRD`, `.TRC`, `.TRK`,
+`.CAM`, `.MAT`, `.PAL` entry and the `.ANN` when the archive has one (`CAN` has none).  Tier B adds
+its asset sets when the decoders exist.  A missing requirement is reported as `MissingEntry` with
+the entry's file name, never as a silent skip.
+
+In the Editor the picker is `Slipstream.Editor.ContentSetup`: the menu item *Slipstream/Extract
+original content...* asks for the folder and extracts, and `ContentSetup.Extract(sourcePath,
+cacheRoot)` is the scriptable form (`unity command test`/`script eval` use it).  The settings asset it
+creates (`Assets/Slipstream/Content/ContentSettings.asset`) holds the two paths and nothing else; the
+audit scans it like any other asset.
+
+## 4. The cache and its manifest
+
+```
+<root>                          %LOCALAPPDATA%\Slipstream 5000\content  (SLIP_CONTENT overrides)
+  settings.txt                  one line: the source path last used (advisory, not authority)
+  <sourceKey>\                   sourceKey = the first 16 hex chars of SHA-256(the archive region)
+    manifest.txt
+    entries\CAN.TRD             the extracted entries (Tier A + MATHS today)
+    entries\MATHS.BIN
+```
+
+`SLIP_CONTENT` **replaces `<root>`** (not the subdirectory), so tests and CI get a private cache with
+`SLIP_CONTENT=<temp dir>`.  It is read once per process by `ContentCache.DefaultRoot`.
+
+`manifest.txt` is UTF-8 (ASCII), LF-terminated, and is written to `manifest.txt.tmp` then moved, so a
+directory that has a manifest is complete.  Grammar (`#` starts a comment; every value is
+space-separated; hex has a `0x` prefix):
+
+```
+slipstream-content 1                       # format version of this file
+reader 1                                   # the ContentReaders version that wrote it
+source-kind folder | iso | loose
+source-path C:\Games\Slipstream 5000\SLIPCD.RES
+archive-name SLIPCD.RES
+archive-bytes 58778788
+archive-sha256 3b1f...                     # of the archive region, lowercase hex
+entry 0 REFINERY .SMP 0x0 0x1a6e8          # index, trimmed name, extension, offset, size
+entry 1 MINEDROP .SMP 0x1a6e8 0x2134
+...
+extracted CAN.TRD 0x2e66 0x8c0e <sha256>   # file name, size, sha256 of the extracted file
+extracted MATHS.BIN 0xa00c <sha256>
+```
+
+A second run is a **no-op** when the manifest's `reader` equals `ContentReaders.Version` and its
+`archive-sha256` equals the source's hash and every `extracted` file exists with the recorded size.
+Anything else re-extracts *all* listed entries into the same directory and rewrites the manifest (the
+directory is keyed by the hash, so a different archive lands in a different directory).
+
+`ContentCache.Extract` reports progress through `IProgress<ContentProgress>`:
+
+```csharp
+public readonly struct ContentProgress { public string Stage; public string Entry; public int Done; public int Total; }
+```
+
+and returns `ContentCacheResult { ContentCacheStatus Status; string Directory; string ManifestPath; }`
+with `Status` = `Created`, `AlreadyCurrent` or `Repaired`.  A missing required entry fails with
+`MissingEntry` **before** anything is written.
+
+`ContentStore` is the runtime face of the cache:
+
+```csharp
+public interface IContentStore
+{
+    Task<ContentResult<byte[]>> ReadAsync(ContentId id);            // completes synchronously today
+    bool TryRead(ContentId id, out byte[] bytes, out ContentProblem problem);
+    string ExtractedPath(ContentId id);                            // null when not extracted
+    ContentRegistry Registry { get; }
+}
+```
+
+The `Task`-returning member is the shape hydration components use.  Today it returns
+`Task.FromResult(...)`; a later background/AssetBundle layer can replace the implementation without
+touching a scene, which is the whole point of putting it on the interface now.
+
+## 5. The ID registry
+
+`ContentId` is the stable name and the only thing a scene stores:
+
+```csharp
+public readonly struct ContentId : IEquatable<ContentId>
+{
+    public string Value { get; }        // canonical lowercase: "can.trd", "maths.bin"
+    public string Name { get; }         // "CAN"
+    public string Extension { get; }    // ".TRD"
+    public Guid Guid { get; }           // deterministic, see below
+    public static ContentId FromEntry(string name, string extension);
+    public static bool TryParse(string value, out ContentId id);
+}
+```
+
+* **Canonical form**: `TrimEnd(name).ToLowerInvariant() + extension.ToLowerInvariant()`; the
+  extension keeps its dot.  A name/extension pair is unique in every shipped archive (measured), so
+  the id is unique too.
+* **Deterministic GUID**: the first 16 bytes of `SHA-256("slipstream:" + Value)`, with version 5 and
+  the RFC 4122 variant bits set, so every machine that extracts the same archive derives the same
+  GUID and an editor reference reconnects without repair.  It is only ever used *inside the
+  Editor*; the player stores the string.
+
+```csharp
+public sealed class ContentRegistry
+{
+    public static ContentRegistry FromArchive(ResArchive archive);
+    public int Count { get; }
+    public IEnumerable<ContentId> Ids { get; }
+    public bool TryGet(ContentId id, out ContentEntryInfo entry);
+    public IReadOnlyList<ContentId> Missing(IEnumerable<ContentId> required);
+}
+```
+
+The registry holds **every** entry of the archive (2 448 on `SLIPCD.RES`), not just the extracted
+ones: the manifest makes the ids and offsets cheap, and a later decoder can ask for an entry that
+was not extracted yet.
+
+## 6. Hydration skeleton (no Addressables)
+
+`Addressables` is not installed, so the "editor-only reference" is a **GUID string**, not
+`AssetReference`.  A string cannot create an asset dependency at all, which is strictly safer than
+an object field compiled out with `#if UNITY_EDITOR` while the scene YAML may still carry the
+reference.
+
+```csharp
+public abstract class ContentHydrator : MonoBehaviour
+{
+    [SerializeField] string assetId;                       // "can.trd" - the only thing the player needs
+#if UNITY_EDITOR
+    [SerializeField] string editorAssetGuid;                // resolves through AssetDatabase for previews
+#endif
+    protected abstract void OnContent(byte[] bytes, ContentId id);
+    // OnEnable -> ContentRuntime.Store.ReadAsync(id) -> OnContent; a missing id logs a named error.
+}
+```
+
+`ContentSettings` (a ScriptableObject in `Assets/Slipstream/Content/`) stores **paths only**:
+`sourcePath` and an optional `cacheRootOverride`.  It never holds bytes, and no generated original
+asset is ever placed next to it.  A scene's only content state is the `assetId` string.
+`ContentRuntime` is the static facade that turns the settings into an open `ContentStore` (and
+remembers `LastProblem` when it cannot); nothing else in the game opens a file from the user's copy.
+
+## 7. The build audit
+
+`BuildAudit.Run(repoRoot)` returns a list of findings; each finding names the rule, the path and what
+was found.  The EditMode test asserts the list is empty, and a second test proves the audit *fires*.
+
+| rule | what it checks |
+|---|---|
+| `tracked-extension` | `git ls-files` (fallback: a walk that skips `res/`, `re/`, `build*/`, `Library/`, ...) contains no `.RES .EXE .GDV .SHP .SPR .SMP .PAL .TRD .TRC .TRK .CAM .ANN .FNT .ART .HMP .ZON .BNK .ST0/.ST1/.ST2`.  `.MAT` is **not** in the list: Unity uses it for materials, so an original `.MAT` is caught by its content instead |
+| `asset-signature` | every file under `Assets/` except C# and Markdown source contains none of the original signatures, searched **case-sensitively as the archive stores them**: `SOFTWAREREFINERY`, `REFINERY.SMP`, `MINEDROP.SMP`, `BLASTER .SMP`, `CAN.TRD`, `CAN.TRC`, `NORWAY.TRD`, `MATHS   .BIN`.  A scene's lowercase `"can.trd"` id is *not* a signature - it is the intended way to name the content |
+| `asset-archive` | every non-source file under `Assets/` that `ResArchive.Detect` accepts as a `.RES` (the trailer/directory shape), so a renamed archive is caught |
+| `build-report` | when `BuildReport.GetLatestReport()` exists: no packed asset has an original extension, none comes from an original-content folder, and none is rooted outside the project (`Path.IsPathRooted` or a `..` segment) |
+| `player-data` | for every `*_Data` directory under `build/` and `Slipstream 5000/Builds`: the same signature and `asset-archive` tests as `Assets/` |
+
+The rule names in a finding are `asset-extension`, `asset-signature`, `asset-archive`,
+`asset-unreadable`, `player-data-extension`, `player-data-signature`, `player-data-archive`,
+`build-report` and `tracked-extension`; the finding's `Path` is absolute, and `Summary` prints every
+finding one per line.
+
+The two directions are both tests: `AuditIsCleanOnThisRepository` and
+`AuditDetectsACopiedArchive` (copies `res/game/SLIPMIN.RES` to `Assets/__audit_probe/SLIPMIN.RES`
+and the same bytes to `disguised.bin`, requires one finding from the extension rule and one from the
+content rule, then deletes both in `finally` and requires the audit to be clean again).  The
+player-data half was verified the same way by hand: copying `SLIPMIN.RES` into
+`build/Slipstream_Data/planted.bin` produced
+`player-data-archive: ...\planted.bin - the file parses as a .RES archive with 2 entries`, and
+removing it restored "clean (324 files scanned, player data scanned)".
+
+## 8. Tests
+
+| suite | runner | covers |
+|---|---|---|
+| [tools/contenttests](../tools/contenttests) | `dotnet test`, no Unity | every reader against the real archives, the rejection cases, the ISO reader on a synthesised image, the manifest round trip, the cache's second run and repair, the registry, the deterministic GUID (51 tests) |
+| `Slipstream.Tests` (EditMode) | `unity command test run` | the build audit both ways, the registry over the real `SLIPCD.RES`, a cache extraction into a temp root, MATHS.BIN through `GameplayTables`, the track readers (12 tests) |
+| [tools/simtests](../tools/simtests) | `dotnet test` | unchanged; the proof that `Sim` is engine-free (28 tests) |
+
+The strong proofs are inherited from the formats docs and must keep holding:
+
+* `SLIPCD.RES` → 2 448 entries, directory `0x37FD8DC`, flat payload, `MATHS   .BIN` 40 972 bytes,
+  `Refinery` at offset 0, `CAN.TRC` at `0x1C82CF`;
+* the extracted MATHS.BIN equals `GameplayTables.Generate()` entry for entry;
+* NORWAY's walk equals the 59-slot route recorded from the running game; CAN's ends at `0x10CE`;
+* a `.RES`/entry read is byte-identical to the same range read independently from the file.
+
+Nothing original is copied into `Assets/` or committed: the tests read `res/game` (git-ignored) or a
+`SLIP_CONTENT_SOURCE` path, and the cache lives outside the repository.

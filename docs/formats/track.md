@@ -51,7 +51,7 @@ only through the graph, and the first slot of a track is at `0x0C`, `0x12` or `0
 the track.  A slot record:
 
 ```
-+0x00 u16  type (0..5 seen)
++0x00 u16  type (0..31 seen across the ten tracks; NORWAY uses 0..13, LONDON up to 31)
 +0x02 u16  box offset - relative to [0x33D44], the .TRC blob
 +0x04 u16  neighbour 0 slot offset (0 = none)
 +0x06 u16  neighbour 0 mesh offset
@@ -79,11 +79,21 @@ and near `0x1E5E` the track forks into two drivable continuations.  `FUN_0005A4E
 +0x00 u16  size (== the entry size)
 +0x02 u16  0
 +0x04 u16  0
-+0x06 u16  format = 0x000A
-+0x08 u16  end of the box table (0x8E25 on NORWAY, 0xB60C on CAN)
-+0x0A u16  \  four words, not decoded (a bounding box, 0x54/0x182/0x26/0x70 on NORWAY)
-+0x10 u16  /
++0x06 u16  format - 0x000A on nine tracks, 0x2EEA on HAWAII (see below)
++0x08 u16  end of the box table (0x8E25 on NORWAY, 0xB60C on CAN); the geometry follows it
++0x0A u16  \  four words, not decoded (a bounding box, 0x54/0x182/0x26/0x70 on NORWAY; all zero
++0x10 u16  /  on HAWAII)
 ```
+
+Measured on all ten tracks with the reader in
+[TrackData.cs](../../Slipstream%205000/Assets/Slipstream/Content/TrackData.cs):
+
+* the word at `+0x06` is **not** a format gate: HAWAII's `.TRC` carries `0x2EEA` and its boxes parse
+  with the same layout as the other nine (box ids, sibling links and mesh offsets all resolve, and
+  the highest referenced box is `0xB5F0`, below its `0xB846` pool end).  The reader records the word
+  and validates the structure instead;
+* every track's highest referenced box offset lies below its pool end, and the bytes between the pool
+  end and the entry size are the geometry (0x21E..0x55A bytes).
 
 Box record (offsets relative to `[0x33D44]`):
 
@@ -131,6 +141,12 @@ exactly these fields, which is why the same numbers appear in the driver's route
 tools\formats\track-read.ps1 -Track NORWAY          # header, first 14 slots of the lap, the route
 tools\formats\track-read.ps1 -Track CAN -Route      # just the route line
 ```
+
+The shipped reader is `TrackSlotGraph` / `TrackBoxTable` in
+[TrackData.cs](../../Slipstream%205000/Assets/Slipstream/Content/TrackData.cs).  `tools/contenttests`
+holds it to the same numbers: NORWAY's walk equals the route above character for character, CAN's
+walk ends at `0x10CE`, slot `0x067A` decodes to type 1, box `0x50CA`, neighbours `0x069C/0x1F1E/0`
+and origin `(34.080, 1.865, 75.775)`, and every box the ten tracks reference parses.
 
 Decoded NORWAY lap (first rows):
 
