@@ -648,6 +648,33 @@ Two things the harness had to learn for the 32-bit program:
 
 ### A lap completed, and the four readings that unblocked the driver (measured, 2026-12)
 
+> **Correction (measured later, same notes).**  The lap below is a real lap of the race loop and
+> it is at parity, but **the craft was not driven by the `SLIP_AUTO` driver: the game's autopilot
+> flew it.**  The press script never drove the front end, so the front end idled into the attract
+> race, and that race enables the autopilot switch:
+>
+> * `GUEST_WATCH=543f0:4` on the step-1 script reports **`write 000543f0 <- 00000012 at
+>   pc=00055843`** - inside `FUN_000557B6`, whose prologue sets `[0x54410]=1` (0x5582F),
+>   `[0x54414]=1` (0x55839), `[0x50254]=1` (0x55843) and `[0x543F0]=0x12` (0x5584C).  It is not the
+>   menu path, which writes the mode from `pc=0x25C09` (the scripted front end) at poll 15 049 277.
+> * the same run's front-end block reads `[0x5440E] = 1` (one lap), `[0x54410] = [0x54414] = 1`
+>   and `[0x50254] = 1`.  A real Single Race keeps `[0x5440E] = 6` and leaves all three flags 0.
+> * `FUN_000512D9` is what feeds the physics, and with `[0x50254] != 0` it returns
+>   `FUN_0005135E`'s triple instead of the stick at `[0x54420]`.  The driver's key presses still
+>   move the axis words (measured: `[0x54420] = -0x4000` while `0x4B` is held), but nothing reads
+>   them: the autopilot never reads `0x54420` either, so its output is unaffected.
+> * with **no driver at all** (`SLIP_AI_LOG=1 SLIP_AI_ENTS=9`, the step-1 press script, no
+>   `SLIP_AUTO_*`) entity 10 - the player, handle `0x6CC` - leaves `42.969 2.929 74.757` at poll
+>   54.5 M and flies the circuit by itself (`23.002 1.696 81.284`, `36.459 1.611 97.276`,
+>   `58.690 2.217 87.326`, ...).  The 182 "opponent" positions quoted below, entities 2..10, include
+>   that autopilot-flown craft.
+>
+> So the first lap proves the race loop, the lap bookkeeping, the finish rule and the parity of the
+> new code - it does not prove that an input-driven craft can be flown, and it does not prove that
+> "the craft accelerates by itself; there is no throttle key" (that sentence is retracted below).
+> The attract race is also the cheapest way to reach a *moving* craft and the whole race-over
+> tail: it sets `[0x5440E]=1`, so one lap finishes it.
+
 Step 1 of [PLAN.md](../../PLAN.md) is done: `[0x54466]` (the lap counter) reaches **2**, the best
 lap is set from the first lap, and the whole run is fault-free.  Four measurements got there, and
 three of them correct a belief that had been in these notes.
@@ -695,8 +722,12 @@ fork between `0x1E5E` and `0x1D5A` cost 90 M polls of circling.  The live axes a
 the axis instead of pressing a key blindly.  Two more measured facts: `0x48` drives the second
 axis negative and `0x50` positive, and **holding Space ends the race** - the race loop tests scan
 code `0x39` at `0x58D3A` (and bit 8 of the mask, which is `0x50`) and returns; `FUN_000586F2`
-iterates 673 times in 100 M polls without it and once with it.  The craft accelerates by itself;
-there is no throttle key.
+iterates 673 times in 100 M polls without it and once with it.  ~~The craft accelerates by itself;
+there is no throttle key.~~  **Retracted** - that was measured in the attract race, where
+`FUN_0005135E` provides the whole input triple, thrust included.  In a real Single Race
+(`[0x50254]=0`) the keys only move `[0x54420]`/`[0x54422]` and the player's craft does not move at
+all (measured: entity 10 frozen at `69.506 16.683 52.462` for the whole race while the opponents
+fly); what supplies thrust there is still unknown - see the open item below.
 
 **The route.**  `SLIP_DUMP_SLOTS=<poll>[:<file>]` walks the slot graph and writes the route.  The
 graph is *not* a chain: `[0x33D40]`'s header names the finish pair (first slot at +4, last at +6 -
