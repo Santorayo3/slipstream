@@ -172,6 +172,7 @@ ground truth, an interpretation of it is not.
 
 | path | contents |
 |------|----------|
+| `formats/res-read.ps1`, `formats/track-read.ps1`, `formats/records.ps1` | readers for the `.RES` container, a track's `.TRD`/`.TRC` pair and the driver/entity record arrays; byte maps and the proofs are in [../docs/formats/](../docs/formats/README.md) |
 | `ghidra/scripts/` | the 18 Ghidra Java scripts, copied verbatim |
 | `ghidra/mz-image.ps1` | MZ load-image splitter (16-bit; works for LOADPATS/INSTALL) |
 | `ghidra/le-info.ps1` | reports the LE header, object table and page map of the DOS/4GW exes (verified on all three) |

@@ -1,0 +1,40 @@
+# Formats - index
+
+Byte maps of the data the reimplementation consumes, each written from the files **and** proven
+against the running game.  Method, for every format:
+
+1. a reader in `tools/formats/` parses the real shipped data;
+2. the same bytes are dumped out of the running program with the harness (`--dump-mem`), or a
+   number the game itself displayed/used is compared;
+3. the two agree - that is the proof, not a plausible-looking hexdump.
+
+| format | reader | proof |
+|---|---|---|
+| [`.RES` archive container](./res-container.md) | `tools/formats/res-read.ps1` | all 2 447 names decrypt to printable names + one of 18 extensions; the last entry ends exactly at the directory offset; `CAN.TRC` is **byte-identical** to the box table the game holds at `[0x33D44]` |
+| [track: `.TRD` slot graph + `.TRC` box table](./track.md) | `tools/formats/track-read.ps1` | `.TRD` equals the slot array at `[0x33D40]` byte for byte; a slot's origin decodes to the position the game reports, its box bounds to the box `FUN_00038524` tests |
+| [driver record `0x4E` and entity record `0xAE`](./records.md) | `tools/formats/records.ps1` | the values decode to numbers the game showed: `CASH: $750`, lap 5 057 ms, rank, slot `0x0836`, entity handle `0x6CC`, and the entity list the renderer walks |
+| `.TRK`, `.CAM`, `.MAT`, `.ANN`, `.PAL`, `.SMP`, `.SPR`, `.SHP`, ... | - | **not decoded yet**: sizes and headers are in the catalogue below, the payloads are Tier B |
+
+The `.RES` container and the track/record formats are **Tier A** (gameplay); the models, textures,
+sprites and sound banks are **Tier B** (assets) and are only catalogued here - see
+[PLAN.md](../../PLAN.md) step 6 for why that split is allowed.
+
+## What the archive holds (SLIPSTRM.RES)
+
+| extension | count | what it is |
+|---|---|---|
+| `.SMP` | 980 | sound samples (`REFINERY`, `MINEDROP`, `BLASTER`, `ENGSTART`, ...) |
+| `.SPR` | 886 | sprites |
+| `.SHP` | 280 | 3D shapes / meshes |
+| `.ST0` `.ST1` `.ST2` | 52 each | backdrop / station art sets |
+| `.ANN` | 32 | per-track annotation (10 of them are the tracks' own) |
+| `.MAT` | 23 | materials |
+| `.FNT` | 18 | fonts |
+| `.ART` | 11 | artwork |
+| `.TRC` `.TRD` `.TRK` `.CAM` `.PAL` | 10 each | the ten tracks: boxes+geometry, slot graph, ?, camera, palette |
+| `.HMP` | 7 | ? |
+| `.ZON` `.BNK` | 2 each | ? |
+
+The ten track names in the data are `CHICAGO`, `CAN`, `NEWYORK`, `AMAZON`, `EGYPT`, `LONDON`,
+`NORWAY`, `HAWAII`, `TOKYO`, `CAVE` - the Choose Track screen shows *Arizona* where the data says
+`CAN` and *France* where the data says `CAVE`, so the screen's labels are not the entry names.

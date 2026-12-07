@@ -95,7 +95,7 @@ two thirds of the program has never run in any parity-checked execution.
 | 3b | input -> response, measured (not a lap) | the input chain is the only unproven link, and the thrust rule is still unexplained | medium | **done** |
 | 4 | a second track | validates the track *format*, not one dataset | medium | **done** |
 | 5 | coverage per **gameplay** module | turns "32 % of bodies" into "which rules are unobserved" | low | **done** |
-| 6 | write the data formats down | this is the artifact Unity actually consumes | medium | open |
+| 6 | write the data formats down | this is the artifact Unity actually consumes | medium | **done** |
 | 7 | the simulation-state contract | without it the oracle cannot drive a C# build at all | low | open |
 
 Steps 1 -> 2 -> 3 are sequential (a lap is needed to reach the finish, and the freeze must be
@@ -391,6 +391,41 @@ holds in memory).
 **Risk.** Medium: the format of the *models/textures* is the largest unknown and the least
 urgent (Tier B), but the track and the records are Tier A.
 
+**Result (measured 2026-12).**  [docs/formats/](../docs/formats/README.md) now holds three byte
+maps, each proven against the running game rather than against a plausible hexdump, plus three
+readers in `tools/formats/`:
+
+* **`.RES` container** ([res-container.md](../docs/formats/res-container.md)).  Trailer dword =
+  directory offset; directory = a count word (bit 31 = names encrypted) and `count * 0x1C` entries;
+  entry = `u32` type, an 8-character name plus a 4-character extension plus four zero bytes, then
+  offset and size.  The 16-byte field is XORed with the **16-byte** key at guest `0x1F180`, which the
+  dump shows to be `SOFTWAREREFINERY` (the decrypt loop is `FUN_0001F01A`, `MOV ECX,0x10`).  All
+  2 447 names decrypt to printable names + one of 18 extensions, and the last entry ends exactly at
+  the directory offset, so the payload is flat.  The archive's own catalogue: `.SMP` 980 (sounds),
+  `.SPR` 886, `.SHP` 280, `.ST0/1/2` 52 each, `.ANN` 32, `.MAT` 23, `.FNT` 18, `.ART` 11, and the ten
+  tracks' `.TRC`/`.TRD`/`.TRK`/`.CAM`/`.PAL`.
+* **Track** ([track.md](../docs/formats/track.md)).  `.TRD` (slot graph: header `size / format 0x0A /
+  first / last / pool end`, `0x22`-byte slot records with the box at `+0x02`, three neighbours at
+  `+0x04/+0x08/+0x0C` and the 16.16 origin at `+0x12/+0x16/+0x1A`) loads to `[0x33D40]`; `.TRC` (box
+  table: `+0x04` mesh offset, six 1/1024 bounds at `+0x08..+0x13`) loads to `[0x33D44]`, and the slot's
+  `+0x02` is an offset into it.  Proof: `CAN.TRC` is byte-identical to the memory dump (0 differing
+  bytes in `0x7000`), `CAN.TRD` differs only in five words the game writes while racing, and
+  `track-read.ps1 -Track NORWAY -Route` reproduces the committed 59-slot route
+  (`tools/recomp32/routes/course-1.slots`) character for character **from the file alone**.
+* **Records** ([records.md](../docs/formats/records.md)).  Driver record `0x4E` at `0x54446` (count
+  word at `0x54444`) and entity record `0xAE` at `[0x26628]`.  Proof: the decoded dump of a finished
+  one-lap race shows the winner with `total == best lap == 63 543 ms`, the player as record 10 of 10
+  with rank 8 and slot `0x0836`, every record carrying `750` (the `CASH: $750` the garage screen
+  prints), handles stepping down by `0xAE`, and the player's entity position `(74.969, 17.270,
+  78.822)` matching slot `0x0836`'s origin `(75.348, 17.125, 78.318)`.
+* **Not decoded, and listed as such**: `.TRK` (`0x638`-`0x1c28`), `.CAM`, `.MAT`, `.ANN`, `.PAL`,
+  the `.TRD` words `0x0A..0x12`, `.TRC`'s geometry section, and all models/textures/sprites/sound
+  banks (Tier B).
+
+**Result artifact.** [docs/formats/](../docs/formats/README.md), [res-container.md](../docs/formats/res-container.md),
+[track.md](../docs/formats/track.md), [records.md](../docs/formats/records.md) and the readers
+`tools/formats/{res-read,track-read,records}.ps1`.
+
 ---
 
 ### Step 7 - The simulation-state contract
@@ -475,3 +510,4 @@ and the track view is *not* a target, only the state they are drawn from.
 | 2026-12-07 | 3b | **done.** Input -> response measured in a real Practice race (mode `0x11` written by the menu path at `pc=0x25C09`; `[0x50254]` stays **0**, so *not* the attract race). The thrust rule is named: the vehicle update saves the control word at `[0x51EBE]` (`0x51B75`), tests **bit 0** at `0x51BB6` and writes `dword [entity+0x6C]` at `0x51D6B`; keyboard bit 0 is the key bound at profile `+0xA` = **`0x39` Space** (alt `0x38` -> bit 1 = trigger/shot, ctrl `0x1D` -> bit 2 = `FUN_00051248` weapon select), and the AI sets bit 0 unconditionally at `0x513A2`. Measured per key (A/B, one key each): Space -> power `0x22EF6`, speed 1.09, +27 units; `4B/4D` -> `[0x54420]` ramps to ±0x4000 (yaw); `48/50` -> `[0x54422]` (pitch); Alt -> two `0x5C481` projectiles per press; Ctrl -> `0x51248` once per press, no projectile; Enter/Esc do nothing in a race. Two old claims retracted: the stick self-centres on release (measured decay) and Space does not quit (`0x58D3A` reads the button bitmap `[0x1FC0C]`). Countdown `[0x54408]` gates throttle and attitude (bits 0/1 and both axes; measured: power stays 0 until the frame after it reaches 0). Contacts write record `+0x2A`/`+0x2E` from `FUN_00052035`. Parity: the Space+left+right+Alt+Ctrl script is **201 of 201** hash points identical (`--mem-hash 0x40000 --polls 0x3200000`, exit `ram=24b167535e282a07 all=58e5a9fbec66ccfe`). Details and the probe command lines: [tools/README.md](tools/README.md#controls-and-input-the-chain-measured-plan-step-3b-2026-12). |
 | 2026-12-07 | 4 | **done.** Two tracks through the same loader. Selection is `[0x543FC]` = the Choose Track row's field `+4` (`0x5A1EF`); the id is not the row index (first row = id 6) and the attract race randomises it 1..9 (`0x55860`), which is where id 4 came from. **Track 6**: array `0x947C50`/boxes `0x94AAD8` at poll 31 841 829, header `2e66 000a 087a 1eb2 1ef6 0018 00c0 006c 0086 0022`, finish pair `087A`/`1EB2`, craft spawns at `last`, Practice (opponents parked), **parity 201/201** (`--mem-hash 0x40000` to 52 428 800 polls, exit `ram=13cd140dac76a613 all=b4db622ff21f4894`). **Track 4**: header `2faa 000a 067a 069c 1f40 0012 02aa 015c 01c6 0022`, finish pair `067A`/`069C`, the committed 59-slot closed route, nine AI opponents fly and finish it, parity from step 1 (576 points). The format is identical on both: header (size, 0x000A, first, last, pool end = highest slot + 0x22, three loader words, `0x12` = 0x22), `0x22`-byte slot records (type, box offset, three neighbour+box pairs, 16.16 origin) and box records (validity at +4, six signed 1/1024 bounds at +8..+13). The greedy route walk dead-ends on track 6 at `0x10CE` (side lane at `0x1068`) - a harness policy limit, noted for step 5. Also added the mouse position to `SLIP_TRACE_MOUSE` so a script's click geometry is checkable. Details: [tools/README.md](tools/README.md#tracks-one-format-two-datasets-measured-plan-step-4-2026-12). |
 | 2026-12-07 | 5 | **done, gate not met.** New harness switch `SLIP_ENTRY_SET=<path>`: a 1 MiB bitmap marked in `guest_entry()`, written at exit as the ascending list of body starts entered, aligned with the 3 829 bodies of `build32\oracle_tables.c`. Ten runs (boot, five-`Enter` front end, the track-6 Practice race of step 3b, the attract lap, a **real Single Race** through the menus, that race plus the teardown release -> the standings, and the four other main-menu entries) union to **1 505 of 3 829 bodies = 39.3 %**. Per module: startup 267/531, runtime helpers 38/45, input 107/228, entity/records 294/527, timer/video/sound wrappers 62/135, course 147/274, string/maths/resource 134/372, front end 124/426, vehicle 64/263, race family 52/270, dispatch/runtime 216/758. Every documented gameplay entry point is entered (two notes: `0x55bc4` is a mid-body address, and the front-end screen family `0x4e000-0x4efff`, 69 bodies with sole caller `0x4d485`, is never opened). Two findings: a **real Single Race is now scriptable** - One Player (60,33), the race-type list's row under the pointer picks the mode ((60,55) -> `[0x543f0]=0x12`, (60,73) -> `0x13`), vehicle, Accept, Arizona, Start Race - and the **standings screen was a model gap, not an input gap**: two runs (301 989 888 and 805 306 368 polls) reached the normal end at poll 156 567 264 and entered nothing afterwards because the teardown waits for 32 sound voices; clearing `[0x54084]` after the finish enters `0x5a820` once. The 2 324 unentered bodies are listed per module with a reason (unopened screens 302, garage/weapons and second player 199, two-player race + championship + replay 218, eight unvisited tracks 127, other sound configs and joystick 264, runtime paths and unused stubs 542, entity/sprite/input/helper variants 632). Details and the click script: [tools/README.md](tools/README.md#coverage-which-bodies-the-runs-reach-per-module-plan-step-5-2026-12). |
+| 2026-12-07 | 6 | **done.** Three byte maps in [docs/formats/](docs/formats/README.md), each proven against the running game: the `.RES` container (trailer dword = directory offset, count word with bit 31 = names encrypted, `0x1C`-byte entries; the 16-byte field is XORed with the key at guest `0x1F180`, `SOFTWAREREFINERY`, dump-verified and 16 bytes in `FUN_0001F01A`; all 2 447 names decrypt to printable names + one of 18 extensions, and the last entry ends exactly at the directory), the track (`.TRD` slot graph -> `[0x33D40]`, `.TRC` box table -> `[0x33D44]`, slot `+0x02` indexes it, `0x22`-byte slots with neighbours at `+0x04/+0x08/+0x0C` and 16.16 origin at `+0x12/+0x16/+0x1A`, boxes with a mesh word at `+0x04` and six 1/1024 bounds at `+0x08..+0x13`) and the records (driver `0x4E` at `0x54446` with cash `+0x04`, lap times `+0x0E/+0x12/+0x16`, handle `+0x1A`, counter `+0x20`, rank `+0x24`, slot `+0x28`; entity `0xAE` at `[0x26628]` with position `+0x14/+0x18/+0x1C` and handler `+0x38`). Proofs: `CAN.TRC` byte-identical to the memory dump (0 differences in `0x7000`), `CAN.TRD` differing only in five runtime scratch words, `track-read.ps1 -Track NORWAY -Route` reproducing the committed 59-slot route from the file alone, and the finished-race record dump matching the numbers the game itself uses (winner `total == best lap == 63 543`, `CASH: $750` on all ten records, handles stepping down by `0xAE`, slot `0x0836` origin against the player entity position). Readers: `tools/formats/{res-read,track-read,records}.ps1`. Not decoded and listed as such: `.TRK`, `.CAM`, `.MAT`, `.ANN`, `.PAL`, the `.TRD` words `0x0A..0x12`, the `.TRC` geometry, and all models/textures/sprites/sounds (Tier B). |

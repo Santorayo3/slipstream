@@ -1,0 +1,101 @@
+# The race's two record arrays: driver `0x4E` and entity `0xAE`
+
+Both are Tier A: they *are* the race state.  Everything below is either measured by the project
+(see [../../tools/README.md](../../tools/README.md)) or decoded out of a `--dump-mem` capture; the
+bytes that are still unknown are marked as such, not guessed.
+
+## Driver records - `[0x592D0]` = `0x54444`
+
+```
++0x000  u16   count                     (1 in Practice, 10 in a Single Race)
++0x002  ...   record 0                 (stride 0x4E, so record r is at 0x54446 + 0x4E * r)
+```
+
+Record map (offsets relative to `0x54446`; the player is the **last** record in a full field - its
+index word is 10 of 10, and in Practice (1 record) it is 1):
+
+| offset | type | meaning | evidence |
+|---|---|---|---|
+| `+0x00` | u32 | record type / flags (player `0x00000007`, opponents `0x00020001`..`0x00020009`) | dump below |
+| `+0x04` | u32 | cash, `750` - the garage screen prints `CASH: $750` | dump below |
+| `+0x0A` | u16 | index in the field, 1-based (player 10, opponents 1..9) | dump below |
+| `+0x0C` | u32 | `+0x0D` = **finished** (the byte) | `0x5A676` writes it, `0x51549` tests it |
+| `+0x0E` | u16 | lap time, ms (5 072 on the player's lap; 74 785 in the attract lap) | dump below, step 1 |
+| `+0x12` | u32 | total time, ms | dump below |
+| `+0x16` | u16 | best lap, ms (equals the total after one lap) | dump below |
+| `+0x1A` | u16 | the racer's entity handle (`0x6CC` player, `0xAE`..`0x61E` opponents) | dump below |
+| `+0x1C` | u32 | progress along the course, from `FUN_0003BD0D` | `tools/README.md` |
+| `+0x20` | u16 | **lap counter** (0 -> 1 at the start line, 2 after a lap) | `0x5A62B`, dumps |
+| `+0x22` | u16 | backwards-over-the-line flag (swallows a `first -> last` transition) | `FUN_0005A4EC` |
+| `+0x24`, `+0x26` | u16 | **rank** (both carry it) | `0x5A67A` counts finished records into `+0x24` |
+| `+0x28` | u16 | **current slot** (`0x0836` mid-race, `0x1EB2` at the spawn on track 6) | dumps |
+| `+0x2A` | i32 | engine damage, 16.16 | `FUN_00052035` adds on contact |
+| `+0x2E` | i32 | control damage, 16.16 | `FUN_00052035` adds on contact |
+| `+0x32`..`+0x38` | u16 | `0xFFFF` x4 when there is no best lap | dump below |
+| `+0x4A` | u16 | ? (3 on the player, 0 on opponents) | dump below |
+| rest | | **not decoded** | |
+
+## Entity records - `[0x26628]` = `0x8C32F0`
+
+A doubly-linked list of `0xAE`-byte records: the head is the list itself (`+0` live count, `+4` next,
+`+8` previous), and a record's **handle** is its byte offset in the list (`0xAE` = entity 1, `0x6CC`
+= entity 10 - the player).  The driver record names its entity through `+0x1A`, which is that handle.
+
+| offset | type | meaning |
+|---|---|---|
+| `+0x00` | u16 | live count / flags |
+| `+0x04`, `+0x08` | u32 | next / previous record |
+| `+0x14`, `+0x18`, `+0x1C` | i32 | position x, y, z, 16.16 |
+| `+0x20` | u32 | the driver record this entity belongs to |
+| `+0x2C` | i32 | speed |
+| `+0x30` | u32 | state: four values `0x156`..`0x159` on the AI opponents, a pointer on entity 16 |
+| `+0x38` | u32 | **handler** - the per-entity update body (`0x5047C` the player's car, `0x42BD5` the AI opponents, `0x5C481` a shot) |
+| `+0x3C` | u32 | the handler's EDX argument |
+| `+0x6C` | i32 | power (the vehicle update writes it from the thrust table at `0x51D6B`) |
+| `+0x90`, `+0x9C` | u32 | fire state (the trigger changes `+0x90` 0 -> `0x1F4` and `+0x9C` 0 -> 1) |
+| `+0xD0` | u32 | the slot pointer mid-race (minus `[0x33D40]` it is the slot offset) |
+
+The entity list in a Practice race, measured with `SLIP_TRACE_ENTER` and a memory dump:
+
+| slot | handler | what it is |
+|---|---|---|
+| 0 | - | the list head at `0x8C32F0` |
+| 1 | `0x5047C` | the player's car |
+| 2-15 | `0x42BD5` | the fourteen AI opponents |
+| 16 | `0x4A3B2` | one more entity (`+0x30` is a pointer) |
+| 17, 18 | `0x5C481` | a shot, two projectiles (one per barrel) once the trigger is held |
+
+After a race the same dump shows all ten records carrying handler `0x5047C` (the field has stopped
+being AI-driven and the cars are parked at their finish positions), so the handler at `+0x38` is a
+*phase* attribute, not a per-entity constant.
+
+## Proof
+
+`--dump-mem` of `0x54444` at the end of a finished one-lap Single Race (polls 161 480 704), decoded
+by `tools/formats/records.ps1`:
+
+```
+driver records: 10, first record at 0x54446, stride 0x4e
+  # index     cash laptime    total  bestlap   lap  rank    slot  engine control
+  0    10      750    5072   103671    38135     2     8 0x0836       0  -12600
+  1     9      750   43207   125262        0     1    10 0x0758       0       0
+  2     8      750    3800   104943    39407     2     9 0x0858       0    7192
+  ...
+  9     1      750   45200    63543    63543     2     1 0x1848       0       0
+```
+
+* the **winner** (record 9, rank 1) has `total = best lap = 63 543` - a one-lap race, so the total
+  and the best lap must be the same number, and they are;
+* the player is record 0 of 10 with index 10, rank 8, slot `0x0836`;
+* every record carries `750`, which is what the garage screen showed as `CASH: $750`;
+* the handles `0x6CC`, `0x61E`, `0x570`, ... step down by `0xAE` - the entity list's stride;
+* the same dump's entity record (handle `0x6CC`) has position `(74.969, 17.270, 78.822)` and handler
+  `0x5047C`, and slot `0x0836` in `CAN.TRD` has origin `(75.348, 17.125, 78.318)` - the record says
+  the car is in the slot the track geometry says it is in.
+
+## Reader
+
+```powershell
+tools\formats\records.ps1 -Drivers  build32\drivers.bin     # --dump-mem 54444:400
+tools\formats\records.ps1 -Entities build32\entities.bin    # --dump-mem 8c32f0:800
+```
