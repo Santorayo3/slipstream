@@ -172,7 +172,9 @@ because every reference is derived from an id (section 3).
    `RawImage` in `31_UiPreview.unity` (done for `.SPR`); the `.ST0`/`.ST1`/`.ST2`/`.ART` screens need
    their decoders first;
 3. **fonts** — `.FNT` → a TMP font asset; `Text` authored normally;
-4. **scenery** — `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.
+4. **cutscenes** — `.GDV` decoded at runtime into a `RenderTexture`, with the replacement order of
+   [video.md](./video.md) so a licensed upscale or an own clip drops in without a code change;
+5. **scenery** — `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.
 
 ## 10. Limits, stated up front
 

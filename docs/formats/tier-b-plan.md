@@ -36,7 +36,8 @@ A screenshot is orientation ("this is the ship model screen"); it is never the a
 
 `.PAL` (done) → `.SHP` (done) → `.MAT` (done) → `.SPR` (done) / `.ST0` / `.ST1` / `.ST2` (done - the
 localised UI strings, [st.md](./st.md)) / `.ART` (screens and
-billboards) → `.FNT` (fonts, needed for any text) → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
+billboards) → `.FNT` (fonts, needed for any text) → `.GDV` (the cutscenes, [../video.md](../video.md))
+→ `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
 `.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
 ship as "not decoded" in v1).
 

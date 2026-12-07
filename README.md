@@ -11,6 +11,7 @@ Refinery / Gremlin Interactive, 1995) into Unity.
 | [docs/unity-plan.md](docs/unity-plan.md) | **the Unity reimplementation plan** — the four assemblies, the content layer (original files in the Editor, never in the build), the 70 Hz simulation / 60 fps render split, and the eight implementation steps with exit criteria |
 | [docs/content-pipeline.md](docs/content-pipeline.md) | **the content pipeline's design of record**: the `.RES`/`.TRD`/`.TRC`/record readers, the source picker, the cache and its manifest, the id registry, the hydration skeleton and the build audit |
 | [docs/asset-pipeline.md](docs/asset-pipeline.md) | **how a scene holds real assets without shipping them**: baked into `Assets/Generated/` from the user's copy, stripped inside each packed scene, rehydrated by content id at runtime, and the deterministic GUIDs that keep committed references valid |
+| [docs/video.md](docs/video.md) | **the cutscenes**: a clip is an id, resolved at load time from a local replacement (`.mp4`, any resolution), a shipped `StreamingAssets` clip, or the original `.GDV` decoded at runtime - and which of those may be committed |
 | `Slipstream 5000/` | the Unity project (6000.3.23f1) |
 | `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, â€¦ |
 | `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness â€” see [tools/README.md](tools/README.md) |
