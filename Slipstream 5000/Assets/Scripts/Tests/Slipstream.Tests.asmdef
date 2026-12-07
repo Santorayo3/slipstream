@@ -6,6 +6,7 @@
         "Slipstream.Content",
         "Slipstream.Game",
         "Slipstream.Editor",
+        "UnityEngine.UI",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

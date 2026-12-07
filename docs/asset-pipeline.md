@@ -6,10 +6,11 @@ prefab you drop into a scene.  At the same time the player may not contain a sin
 original data ([unity-plan.md](./unity-plan.md) §3.4) and the build audit is a test, not a promise
 (§3.5).  This document is how both hold at once.
 
-Status: **ships verified end to end 2026-12-07** - baked, stripped (689 packed assets, 0 from
-`Assets/Generated/`), and rehydrated in a player build (`RACER0.SHP -> 866 vertices, 9 material
-slots`, the same palette indices as the Editor).  The sprite/UI/font/scenery bakes arrive with their
-decoders ([tier-b-plan.md](./formats/tier-b-plan.md)).
+Status: **ships and sprites verified end to end 2026-12-07** - baked, stripped (692 packed assets,
+0 from `Assets/Generated/` over the six build scenes), and rehydrated in a player build: the ship logs `RACER0.SHP -> 866
+vertices, 9 material slots` and the Canvas logs `GREMLOGO.SPR -> 320x200 RawImage texture`, with the
+same palette indices the Editor shows.  The `.ST0`/`.ST1`/`.ST2`/`.ART` screens and the fonts arrive
+with their decoders ([tier-b-plan.md](./formats/tier-b-plan.md)).
 
 ## 1. The rule that shapes everything
 
@@ -67,13 +68,15 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Meshes/<id>.asset` | `Mesh`, one submesh per `.SHP` material name | `ShpMeshBuilder.Build` |
 | `Palettes/<id>.asset` | 256×1 point-sampled palette texture | `PaletteFile.ToEightBitImage()` |
 | `Materials/<paletteId>/<materialId>/<Name>.mat` | `PaletteLit` material with the LUT and `_PaletteIndex` | `MaterialFile` record → `ShpMeshBuilder.NearestPaletteIndex` |
+| `Sprites/<id>.asset` | RGBA32 `Texture2D`, point-sampled, rows flipped to Unity's origin | `SpriteFile.ToRgb` through the sprite's own palette or a fallback `.PAL` |
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
-One bake of the current data writes **280 meshes, 10 palettes, 40 materials and a prefab for each
-mesh of the ship family** (the ten race ships plus their part and skin variants - `RACER0A`,
-`RACER0SD`, `RACER1J0`, … - 143 in all).  A mesh that no prefab uses is still a `Mesh` asset you can
-drop on a `MeshFilter`; only the prefabs come with the material slots already wired.
+One bake of the current data writes **280 meshes, 10 palettes, 40 materials, 143 ship prefabs and 5
+screens** (the 320×200 images that carry their own palette: `BESTBACK`, `CONNECT`, `GREMLOGO`,
+`MAINMENU`, `TITLE`; any other `.SPR` bakes through `ContentBaker.BakeSprite`).  A mesh that no prefab
+uses is still a `Mesh` asset you can drop on a `MeshFilter`; only the prefabs come with the material
+slots already wired.
 
 A material is palette-specific (the `_PaletteIndex` is resolved against one `.PAL`), which is why the
 palette is part of its path and of its GUID key.  `bake.json` is what drift detection compares
@@ -134,20 +137,26 @@ Two consequences that the first stripped player build made concrete:
   (`Resources.Load` finds none) until the first-run setup exists, so `ContentPreview` falls back to an
   in-memory settings object when `SLIP_CONTENT_SOURCE` is set.  That is how the player probe (section
   7) opens the user's folder.
+* **UI is the same machinery.**  `SceneBuilder.BuildUiPreview` writes `31_UiPreview.unity`: a plain
+  `Canvas` (Screen Space Overlay, 320×200 reference) with a `RawImage` whose texture is the baked
+  `Sprites/gremlogo.spr.asset`, plus a `SpriteHydrator` carrying the id.  In the Editor that is an
+  ordinary Canvas you can move and resize; the strip nulls the texture and the hydrator rebuilds it
+  (`SpriteRenderer` works the same way - the component checks for either).
 
 ## 7. Audit and tests
 
 | check | kind | what it pins |
 |---|---|---|
-| build report | audit | the build packed nothing under `Assets/Generated/` (measured: **689 packed assets, 0 generated**) |
+| build report | audit | the build packed nothing under `Assets/Generated/` (measured: **693 packed assets, 0 generated**, six scenes) |
 | `tracked-generated` | audit | nothing under `Assets/Generated/` is tracked by git |
-| bake → strip → rehydrate parity | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 866 / 9) |
-| strip leaves the ids | EditMode test | a stripped scene still names every content id and references no generated asset, and a non-generated material survives |
-| player rehydration | manual probe, recorded | a build whose only scene is the stripped ship preview logs `RACER0.SHP -> 866 vertices, 9 material slots (REDMETAL x119 @119, …)` from `Player.log` |
+| bake → strip → rehydrate parity, mesh | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 866 / 9) |
+| bake → strip → rehydrate parity, sprite | EditMode test | the baked texture and `SpriteTexture.Build` over the same entry are pixel-for-pixel equal, and its GUID is `GuidFor("<id>#sprite")` |
+| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material **and** the baked `RawImage` texture, and keeps a runtime-created material |
+| player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 RawImage texture (own palette)` |
 | fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent tests skip with their reason, like the `MATHS.BIN` oracle tests |
 
-The parity test is the load-bearing one: it is the state equivalent of "the model still looks the
-same", and it is the only thing that may be called evidence here.
+The parity tests are the load-bearing ones: they are the state equivalent of "it still looks the
+same", and they are the only thing that may be called evidence here.
 
 ## 8. What a fresh clone looks like
 
@@ -158,9 +167,10 @@ because every reference is derived from an id (section 3).
 
 ## 9. Order of work
 
-1. **ships** — mesh, materials, palette LUT, prefab (this slice);
-2. **sprites and UI** — needs the `.SPR` / `.ST0` / `.ST1` / `.ST2` / `.ART` decoders; then an `Image`
-   on a real `Canvas` is authored exactly like any Unity UI, and the stripper nulls the sprite;
+1. **ships** — mesh, materials, palette LUT, prefab (done);
+2. **sprites and UI** — `SpriteFile` + `SpriteTexture` + `SpriteHydrator`, a real `Canvas` with a
+   `RawImage` in `31_UiPreview.unity` (done for `.SPR`); the `.ST0`/`.ST1`/`.ST2`/`.ART` screens need
+   their decoders first;
 3. **fonts** — `.FNT` → a TMP font asset; `Text` authored normally;
 4. **scenery** — `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.
 

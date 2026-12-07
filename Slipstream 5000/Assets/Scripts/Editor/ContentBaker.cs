@@ -29,6 +29,7 @@ namespace Slipstream.Editor
         public int Palettes;
         public int Materials;
         public int Prefabs;
+        public int Sprites;
 
         public bool Ok => Problems.Count == 0;
 
@@ -39,7 +40,8 @@ namespace Slipstream.Editor
                 var text = new StringBuilder();
                 text.Append("bake: ").Append(Ok ? "ok" : "failed")
                     .Append(" (").Append(Meshes).Append(" meshes, ").Append(Palettes).Append(" palettes, ")
-                    .Append(Materials).Append(" materials, ").Append(Prefabs).Append(" prefabs)");
+                    .Append(Materials).Append(" materials, ").Append(Prefabs).Append(" prefabs, ")
+                    .Append(Sprites).Append(" sprites)");
                 foreach (string problem in Problems) text.Append("\n  ").Append(problem);
                 return text.ToString();
             }
@@ -70,6 +72,15 @@ namespace Slipstream.Editor
 
         /// <summary>The palette a baked ship is shaded with (the LUT is per track, so this is a choice).</summary>
         public const string ShipPalette = "norway.pal";
+
+        /// <summary>
+        /// The screens baked by default: the 320x200 images that carry their own palette, so they need no
+        /// track palette at all.  Any other .SPR bakes through <see cref="BakeSprite"/>.
+        /// </summary>
+        public static readonly string[] DefaultSprites =
+        {
+            "bestback.spr", "connect.spr", "gremlogo.spr", "mainmenu.spr", "title.spr",
+        };
 
         [MenuItem("Slipstream/Bake original content")]
         public static void BakeFromMenu()
@@ -122,7 +133,7 @@ namespace Slipstream.Editor
             paletteIds.Sort();
             meshIds.Sort();
 
-            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs" })
+            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Sprites" })
                 EnsureFolder(ContentPaths.BakedPath(folder));
 
             var palettes = new Dictionary<ContentId, PaletteFile>();
@@ -198,6 +209,13 @@ namespace Slipstream.Editor
                 BakePrefab(id, meshAsset, slots, materialId, paletteId, report);
             }
 
+            foreach (string name in DefaultSprites)
+            {
+                ContentId spriteContentId;
+                if (!ContentId.TryParse(name, out spriteContentId)) continue;
+                if (store.Registry.Contains(spriteContentId)) BakeSprite(store, spriteContentId, null, report);
+            }
+
             if (report.Ok) WriteBakeManifest(store, report);
             return report;
         }
@@ -208,24 +226,30 @@ namespace Slipstream.Editor
         static bool HasExtension(ContentId id, string extension) =>
             string.Equals(id.Extension, extension, StringComparison.OrdinalIgnoreCase);
 
-        static PaletteFile ReadPalette(ContentStore store, ContentId id, BakeReport report)
+        /// <summary>Bakes one .SPR as a 320-wide-or-less RGBA texture; any id, not just the default list.</summary>
+        public static bool BakeSprite(ContentStore store, ContentId id, PaletteFile fallback, BakeReport report)
         {
             byte[] bytes;
             ContentProblem problem;
             if (!store.TryRead(id, out bytes, out problem))
             {
                 report.Problems.Add(id.Value + ": " + problem);
-                return null;
+                return false;
             }
 
-            var parsed = PaletteFile.ParseTrackPalette(bytes, id.FileName);
-            if (!parsed.Ok) parsed = PaletteFile.Parse(bytes, id.FileName);
+            var parsed = SpriteFile.Parse(bytes, id.FileName);
             if (!parsed.Ok)
             {
                 report.Problems.Add(id.Value + ": " + parsed.Problem);
-                return null;
+                return false;
             }
-            return parsed.Value;
+
+            var sprite = parsed.Value;
+            var texture = SpriteTexture.Build(sprite, fallback, id.FileName);
+            string path = ContentPaths.BakedPath("Sprites", id.Value + ".asset");
+            if (!WriteAsset(texture, path, id.Value, id.Value + "#sprite", "sprites", report)) return false;
+            report.Sprites++;
+            return true;
         }
 
         static MaterialFile ReadMaterials(ContentStore store, ContentId id, BakeReport report)
@@ -239,6 +263,26 @@ namespace Slipstream.Editor
             }
 
             var parsed = MaterialFile.Parse(bytes, id.FileName);
+            if (!parsed.Ok)
+            {
+                report.Problems.Add(id.Value + ": " + parsed.Problem);
+                return null;
+            }
+            return parsed.Value;
+        }
+
+        static PaletteFile ReadPalette(ContentStore store, ContentId id, BakeReport report)
+        {
+            byte[] bytes;
+            ContentProblem problem;
+            if (!store.TryRead(id, out bytes, out problem))
+            {
+                report.Problems.Add(id.Value + ": " + problem);
+                return null;
+            }
+
+            var parsed = PaletteFile.ParseTrackPalette(bytes, id.FileName);
+            if (!parsed.Ok) parsed = PaletteFile.Parse(bytes, id.FileName);
             if (!parsed.Ok)
             {
                 report.Problems.Add(id.Value + ": " + parsed.Problem);

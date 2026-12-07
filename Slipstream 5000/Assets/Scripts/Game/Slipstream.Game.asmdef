@@ -4,7 +4,8 @@
     "references": [
         "Slipstream.Sim",
         "Slipstream.Content",
-        "Unity.InputSystem"
+        "Unity.InputSystem",
+        "UnityEngine.UI"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

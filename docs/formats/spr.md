@@ -95,8 +95,19 @@ Error codes: `TooShort` (no 16-byte header), `BadHeader` (a zero or > 1024 dimen
 
 ## The Unity side
 
-Sprites follow the same three states as the ships ([asset-pipeline.md](../asset-pipeline.md)):
-`ContentBaker` writes a `Sprite` asset (and the palette LUT) per `.SPR` into `Assets/Generated/`, a
-`SpriteHydrator` rebuilds it from the archive at runtime, and the build strip removes the baked
-reference because it lives under the baked root.  That slice lands with the UI pass; the decoder and
-its proofs are what it needs.
+Implemented with the ship machinery ([asset-pipeline.md](../asset-pipeline.md)):
+`SpriteTexture.Build` turns `Indices` into an RGBA32 `Texture2D` (rows flipped to Unity's origin,
+`FilterMode.Point`, no mipmaps, clamp), `SpriteHydrator` assigns it to a uGUI `RawImage.texture` or a
+`SpriteRenderer.sprite` from the content id, `ContentBaker` writes the screens to
+`Assets/Generated/Sprites/<id>.asset`, and the folder-prefix build strip removes that reference.
+`31_UiPreview.unity` is a normal Canvas (Screen Space Overlay, 320×200 reference) holding the logo.
+
+Evidence, from `Player.log` of a build whose strip removed the baked texture:
+
+```
+SpriteHydrator: GREMLOGO.SPR -> 320x200 RawImage texture (own palette)
+```
+
+Transparency is not modelled yet: no transparent index is proved by the traced blitter, so every
+baked pixel is opaque.  That matters as soon as a sprite is drawn *over* another one, and it is the
+first thing the `.ST0`/`.ART` slice has to settle.

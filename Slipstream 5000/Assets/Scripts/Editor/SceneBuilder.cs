@@ -1,9 +1,11 @@
 using System.Collections.Generic;
 using System.IO;
+using Slipstream.Content;
 using Slipstream.Game;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.UI;
 namespace Slipstream.Editor
 {
     /// <summary>
@@ -19,6 +21,7 @@ namespace Slipstream.Editor
         public const string FrontEndScene = Folder + "/10_FrontEnd.unity";
         public const string RaceScene = Folder + "/20_Race.unity";
         public const string ShipPreviewScene = Folder + "/30_ShipPreview.unity";
+        public const string UiPreviewScene = Folder + "/31_UiPreview.unity";
         public const string ContentSetupScene = Folder + "/90_ContentSetup.unity";
 
         [MenuItem("Slipstream/Rebuild scenes")]
@@ -30,6 +33,7 @@ namespace Slipstream.Editor
             Build(FrontEndScene, "FrontEnd", withBootstrap: true);
             Build(RaceScene, "Race", withBootstrap: true);
             BuildShipPreview();
+            BuildUiPreview();
             Build(ContentSetupScene, "ContentSetup", withBootstrap: true);
 
             EditorBuildSettings.scenes = new List<EditorBuildSettingsScene>
@@ -38,12 +42,13 @@ namespace Slipstream.Editor
                 new EditorBuildSettingsScene(FrontEndScene, true),
                 new EditorBuildSettingsScene(RaceScene, true),
                 new EditorBuildSettingsScene(ShipPreviewScene, true),
+                new EditorBuildSettingsScene(UiPreviewScene, true),
                 new EditorBuildSettingsScene(ContentSetupScene, true),
             }.ToArray();
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("Slipstream: 5 scenes rebuilt under " + Folder);
+            Debug.Log("Slipstream: 6 scenes rebuilt under " + Folder);
         }
 
         /// <summary>
@@ -106,8 +111,58 @@ namespace Slipstream.Editor
             return ship;
         }
 
-        static void Build(string path, string rootName, bool withBootstrap)
+        /// <summary>
+        /// The UI preview: a real Canvas with a uGUI RawImage showing a .SPR screen
+        /// (docs/asset-pipeline.md section 9).  The baked texture is assigned when it exists, so the
+        /// Canvas is authored like any Unity UI; the build strip nulls that reference and SpriteHydrator
+        /// rebuilds the texture from the user's archive.
+        /// </summary>
+        [MenuItem("Slipstream/Rebuild UI preview scene")]
+        public static void BuildUiPreview()
         {
+            Directory.CreateDirectory(Folder);
+            UnityEngine.SceneManagement.Scene scene =
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var camera = new GameObject("Main Camera");
+            var cam = camera.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.05f, 0.05f, 0.09f);
+            cam.orthographic = true;
+            camera.tag = "MainCamera";
+
+            var canvasObject = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler),
+                                              typeof(GraphicRaycaster));
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvasObject.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(320f, 200f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+
+            var screen = new GameObject("Gremlin logo", typeof(RectTransform), typeof(CanvasRenderer),
+                                        typeof(RawImage), typeof(SpriteHydrator));
+            screen.transform.SetParent(canvasObject.transform, false);
+            var rect = (RectTransform)screen.transform;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+
+            var image = screen.GetComponent<RawImage>();
+            image.texture = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                ContentPaths.BakedPath("Sprites", "gremlogo.spr.asset"));
+            image.color = Color.white;
+
+            screen.GetComponent<SpriteHydrator>().Configure("gremlogo.spr");
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, UiPreviewScene);
+            Debug.Log("Slipstream: UI preview written to " + UiPreviewScene +
+                      (image.texture != null ? " with the baked sprite" : " - no baked sprite"));
+        }
+
+        static void Build(string path, string rootName, bool withBootstrap)        {
             UnityEngine.SceneManagement.Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var camera = new GameObject("Main Camera");

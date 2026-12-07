@@ -1373,7 +1373,7 @@ checked against the real archives and what doing it corrected:
 
 ```powershell
 dotnet test tools\contenttests                                   # 68 reader/cache/registry tests
-unity command test run --project-path "<proj>" --mode EditMode   # 18 tests, 9 of them content
+unity command test run --project-path "<proj>" --mode EditMode   # 19 tests, 11 of them content
 unity command script eval --file <file> --project-path "<proj>"  # Slipstream.Editor.BuildAudit.Run()
 ```
 
