@@ -1,4 +1,4 @@
-﻿# Slipstream 5000 â€” recompilation toolchain (starting point)
+# Slipstream 5000 â€” recompilation toolchain (starting point)
 
 This tree is the toolchain of the **Tubular Worlds** recompilation
 ([`../reference/tubular-recomp/`](../reference/tubular-recomp/), MIT) copied into the
@@ -173,6 +173,8 @@ ground truth, an interpretation of it is not.
 | path | contents |
 |------|----------|
 | `formats/res-read.ps1`, `formats/track-read.ps1`, `formats/records.ps1` | readers for the `.RES` container, a track's `.TRD`/`.TRC` pair and the driver/entity record arrays; byte maps and the proofs are in [../docs/formats/](../docs/formats/README.md) |
+| `simdiff/simdiff.c`, `simdiff/build-simdiff.ps1` | `build32\simdiff.exe`: compares two simulation-state streams field by field by name; the contract is [../docs/sim-contract.md](../docs/sim-contract.md) |
+| `simstub/` | the worked example of that contract: a C# stub that links `Slipstream 5000\Assets\Slipstream\Sim\SimulationState.cs` and reproduces a known step, `dotnet run --project tools\simstub -- out.simrec` |
 | `ghidra/scripts/` | the 18 Ghidra Java scripts, copied verbatim |
 | `ghidra/mz-image.ps1` | MZ load-image splitter (16-bit; works for LOADPATS/INSTALL) |
 | `ghidra/le-info.ps1` | reports the LE header, object table and page map of the DOS/4GW exes (verified on all three) |
@@ -379,6 +381,8 @@ SLIP_AI_LOG=1                                # the opponents' 16.16 positions ev
 SLIP_COUNT=42a9a,586f2                       # how often those body starts are entered (both builds)
 SLIP_ENTRY_SET=build32\es.txt                 # write every body start entered, one hex line each,
                                              #   at exit (see "Coverage", below)
+SLIP_SIM_SNAPSHOT=build32\s.simrec:1000000    # write the simulation-state stream (record every
+                                             #   N polls; docs/sim-contract.md)
 SLIP_TRACE_POLL=125090:125110                # the poll-site address of every poll in a range
 SLIP_TRACE_REP=1                             # every REP charge (elements, bytes, polls, hint)
 SLIP_TRACE_FAR=1                             # every far transfer the interpreter takes

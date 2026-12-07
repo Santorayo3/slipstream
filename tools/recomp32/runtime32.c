@@ -24,6 +24,7 @@
 #include "intr.h"
 #include "sb16.h"
 #include "slipstrm_recomp.h"
+#include "simstate.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1488,6 +1489,9 @@ void host_set_clock(unsigned long long polls, unsigned long long vt_us)
     g_vt_us = vt_us;
 }
 
+/* defined with the snapshot block below; host_poll() is above it */
+static void simstate_tick(void);
+
 void host_poll(void)
 {
     g_polls++;
@@ -1521,6 +1525,7 @@ void host_poll(void)
     auto_tick();
     ai_tick();
     slots_tick();
+    simstate_tick();
     /* DOS termination never returns: the emitted code keeps running after the INT, which
      * on real DOS cannot happen.  Stop at the next poll so the run ends where the program
      * ends instead of executing whatever follows the INT. */
@@ -1714,6 +1719,125 @@ static void entry_set_write(void)
     fprintf(stderr, "entry-set: %u body start(s) entered -> %s\n", g_entry_set_n, p);
 }
 
+/* ---- the simulation-state snapshot (SLIP_SIM_SNAPSHOT, docs/sim-contract.md) ----------
+ * One versioned, self-describing record per capture: the step index, the harness clock and pc
+ * (context only - a C# build cannot reproduce those), the game's own clock, the race phase
+ * words, the stick axes, the ten driver records and the twenty entity records.  The field
+ * table goes into the file's header, so simdiff (and the C# writer) report differences by
+ * name instead of by offset.
+ *
+ *   SLIP_SIM_SNAPSHOT=<path>[:<every N polls>]     (default cadence: 0x10000 polls, a frame)
+ */
+static const sim_field g_sim_fields[] = {
+    { SIM_U32,   1,                  SIM_OFF_STEP,        0,                "step" },
+    { SIM_U64,   1,                  SIM_OFF_POLLS,       SIM_F_CONTEXT,    "polls" },
+    { SIM_U32,   1,                  SIM_OFF_PC,          SIM_F_CONTEXT,    "pc" },
+    { SIM_U64,   1,                  SIM_OFF_GAME_CLOCK,  0,                "game_clock" },
+    { SIM_U32,   1,                  SIM_OFF_PHASE,       0,                "phase" },
+    { SIM_U16,   1,                  SIM_OFF_TRACK,       0,                "track" },
+    { SIM_U16,   1,                  SIM_OFF_LAPS,        0,                "laps" },
+    { SIM_U16,   1,                  SIM_OFF_COUNTDOWN,   0,                "countdown" },
+    { SIM_U16,   1,                  SIM_OFF_DRIVERS,     0,                "drivers" },
+    { SIM_U16,   1,                  SIM_OFF_OPPONENTS,   0,                "opponents" },
+    { SIM_U16,   1,                  SIM_OFF_AI_PLAYER,   0,                "ai_player" },
+    { SIM_I32,   1,                  SIM_OFF_AXIS_YAW,    0,                "axis_yaw" },
+    { SIM_I32,   1,                  SIM_OFF_AXIS_PITCH,  0,                "axis_pitch" },
+    { SIM_I32,   1,                  SIM_OFF_AXIS_ROLL,   0,                "axis_roll" },
+    { SIM_BYTES, SIM_DRIVER_BYTES,   SIM_OFF_DRIVERS_RAW, 0,                "driver_records" },
+    { SIM_BYTES, SIM_ENTITY_BYTES,   SIM_OFF_ENTITIES_RAW, 0,               "entity_records" },
+};
+#define SIM_FIELD_COUNT ((int)(sizeof g_sim_fields / sizeof g_sim_fields[0]))
+
+static FILE    *g_sim_fp;
+static uint32_t g_sim_every = 0x10000;
+static unsigned long long g_sim_next, g_sim_step;
+
+static void sim_w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+static void sim_w64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
+static uint64_t gm64(uint32_t a) { uint64_t v; memcpy(&v, g_mem + (a & (GUEST_RAM_SIZE - 1)), 8); return v; }
+
+static void simstate_init(void)
+{
+    char path[512];
+    const char *spec = getenv("SLIP_SIM_SNAPSHOT");
+    size_t n;
+    uint32_t hdr[SIM_HDR_SIZE / 4];
+    if (!spec || !*spec) return;
+    snprintf(path, sizeof path, "%s", spec);
+    {   /* the cadence is the optional ":N" suffix; a drive letter's colon is never last */
+        char *c = strrchr(path, ':');
+        if (c && c[1]) {
+            char *end;
+            unsigned long v = strtoul(c + 1, &end, 0);
+            if (end && !*end && v) { g_sim_every = (uint32_t)v; *c = 0; }
+        }
+    }
+    g_sim_fp = fopen(path, "wb");
+    if (!g_sim_fp) { fprintf(stderr, "sim: cannot write %s\n", path); return; }
+    memset(hdr, 0, sizeof hdr);
+    memcpy(hdr, SIM_MAGIC, SIM_MAGIC_LEN);
+    hdr[2] = SIM_VERSION;
+    hdr[3] = SIM_RECORD_SIZE;
+    hdr[4] = (uint32_t)SIM_FIELD_COUNT;
+    fwrite(hdr, 1, sizeof hdr, g_sim_fp);
+    for (int i = 0; i < SIM_FIELD_COUNT; i++) {
+        uint8_t d[12];
+        uint16_t name_len = (uint16_t)strlen(g_sim_fields[i].name);
+        sim_w32(d + 0, (uint32_t)g_sim_fields[i].kind | ((uint32_t)g_sim_fields[i].count << 16));
+        sim_w32(d + 4, g_sim_fields[i].off);
+        sim_w32(d + 8, (uint32_t)name_len | ((uint32_t)g_sim_fields[i].flags << 16));
+        fwrite(d, 1, sizeof d, g_sim_fp);
+        fwrite(g_sim_fields[i].name, 1, name_len, g_sim_fp);
+        n = name_len & 3;
+        if (n) { uint8_t pad[3] = {0, 0, 0}; fwrite(pad, 1, 4 - n, g_sim_fp); }
+    }
+    g_sim_next = g_polls + g_sim_every;
+    fprintf(stderr, "sim: %s, every %u polls, %d field(s), record %u bytes\n",
+            path, g_sim_every, SIM_FIELD_COUNT, (unsigned)SIM_RECORD_SIZE);
+}
+
+static void simstate_record(void)
+{
+    static uint8_t rec[SIM_RECORD_SIZE];
+    uint32_t ents;
+    memset(rec, 0, sizeof rec);
+    sim_w32(rec + SIM_OFF_STEP, (uint32_t)g_sim_step++);
+    sim_w64(rec + SIM_OFF_POLLS, (uint64_t)g_polls);
+    sim_w32(rec + SIM_OFF_PC, g_pc_hint);
+    sim_w64(rec + SIM_OFF_GAME_CLOCK, gm64(0x12e3a));
+    sim_w32(rec + SIM_OFF_PHASE, gm32(0x543f0));
+    memcpy(rec + SIM_OFF_TRACK, g_mem + 0x543fc, 2);
+    memcpy(rec + SIM_OFF_LAPS, g_mem + 0x5440e, 2);
+    memcpy(rec + SIM_OFF_COUNTDOWN, g_mem + 0x54408, 2);
+    memcpy(rec + SIM_OFF_DRIVERS, g_mem + 0x54444, 2);
+    memcpy(rec + SIM_OFF_OPPONENTS, g_mem + 0x54440, 2);
+    memcpy(rec + SIM_OFF_AI_PLAYER, g_mem + 0x50254, 2);
+    memcpy(rec + SIM_OFF_AXIS_YAW, g_mem + 0x54420, 4);
+    memcpy(rec + SIM_OFF_AXIS_PITCH, g_mem + 0x54422, 4);
+    memcpy(rec + SIM_OFF_AXIS_ROLL, g_mem + 0x54424, 4);
+    memcpy(rec + SIM_OFF_DRIVERS_RAW, g_mem + 0x54446, SIM_DRIVER_BYTES);
+    ents = gm32(0x26628);
+    if (ents >= 0x10000 && (uint64_t)ents + SIM_ENTITY_BYTES <= GUEST_RAM_SIZE)
+        memcpy(rec + SIM_OFF_ENTITIES_RAW, g_mem + ents, SIM_ENTITY_BYTES);
+    fwrite(rec, 1, sizeof rec, g_sim_fp);
+}
+
+static void simstate_tick(void)
+{
+    if (!g_sim_fp || g_polls < g_sim_next) return;
+    g_sim_next = g_polls + g_sim_every;
+    simstate_record();
+}
+
+
+static void simstate_close(void)
+{
+    if (!g_sim_fp) return;
+    fclose(g_sim_fp);
+    g_sim_fp = NULL;
+    fprintf(stderr, "sim: %llu record(s) written\n", g_sim_step);
+}
+
 static void count_init(void)
 {
     const char *s = getenv("SLIP_COUNT");
@@ -1896,6 +2020,7 @@ static void report(void)
     if (g_hash_on) hash_report("exit");
     oracle_body_report();
     entry_set_write();
+    simstate_close();
     if (g_dumps_n) dump_now("exit");
 }
 
@@ -1984,6 +2109,7 @@ int main(int argc, char **argv)
     poke_init();                             /* SLIP_POKE: scheduled guest-memory writes */
     count_init();                            /* SLIP_COUNT: per-address entry counters */
     entry_set_init();                        /* SLIP_ENTRY_SET: the coverage bitmap */
+    simstate_init();                         /* SLIP_SIM_SNAPSHOT: the state contract */
     mouse_init();                            /* SLIP_MOUSE: scheduled mouse events */
     auto_init();                             /* SLIP_AUTO: the closed-loop keyboard driver */
     {
