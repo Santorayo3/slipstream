@@ -76,7 +76,7 @@ Four assemblies, and the dependency arrows only point one way:
 `Slipstream.Sim` and `Slipstream.Content` are compiled **twice**: by Unity (asmdef with
 `noEngineReferences`) and by a plain .NET project in `tools/simrun`.  That is how the parity
 harness runs headless from a plain .NET process, without the Editor.  The existing
-[SimulationState.cs](../Slipstream%205000/Assets/Slipstream/Sim/SimulationState.cs) is the first
+[SimulationState.cs](../Slipstream%205000/Assets/Scripts/Sim/SimulationState.cs) is the first
 piece of this and already proves the pattern: `tools/simstub` links the very same file.
 
 ### One decoder, two hosts
@@ -178,7 +178,7 @@ wrap them.
 
 ### 3.3 Stable IDs and deterministic GUIDs
 
-* The manifest (`Assets/Slipstream/Content/manifest.json`, committed) lists every logical asset
+* The manifest (`Assets/Scripts/Content/manifest.json`, committed) lists every logical asset
   ID, its archive entry, offset/length (or decode rule), type and **deterministic GUID**.
 * A deterministic GUID is derived from the logical ID (e.g. the first 16 bytes of
   `SHA-256(id)`), so every machine that imports the same original files produces the same GUIDs
@@ -389,14 +389,14 @@ The rest of Step 0 is **done** (same day):
 * **`MATHS.BIN` and the integer trig are frozen** - [docs/formats/constants.md](formats/constants.md)
   §1-2.  The three tables are `floor()` of a documented formula (all 20 483 entries verified, and
   the whole 40 972-byte file rebuilt byte for byte), the five wrappers and the two `floor(sqrt)`
-  helpers are ported as [IntegerMath.cs](../../Slipstream%205000/Assets/Slipstream/Sim/IntegerMath.cs)
+  helpers are ported as [IntegerMath.cs](../../Slipstream%205000/Assets/Scripts/Sim/IntegerMath.cs)
   over hydrated tables
-  ([GameplayTables.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayTables.cs)), and
+  ([GameplayTables.cs](../../Slipstream%205000/Assets/Scripts/Sim/GameplayTables.cs)), and
   [tools/gameplaytests](../../tools/gameplaytests/Program.cs) proves the generator, the wrappers
   (against the mathematical definition and exact quadrant vectors), the square roots (against
   `BigInteger`), and reads every scalar back out of the doc.  The vehicle/track parameter tables
   are content: their *layout* is frozen and
-  [GameplayData](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayConstants.cs) hydrates the
+  [GameplayData](../../Slipstream%205000/Assets/Scripts/Sim/GameplayConstants.cs) hydrates the
   values from the extracted executable, checking the pointers.
 * **The x87 audit is written** - [docs/formats/x87-audit.md](formats/x87-audit.md).  46 x87 opcode
   sites: 18 in three real bodies (the control-word probe and the two truncating integer square
@@ -473,7 +473,7 @@ that a compile error.
   is the EditMode suite.  `SimulationState` moved under `Slipstream.Sim` and the tools still link
   the same files, so the code that ships and the code that is proven are one source.
 * **The time base is frozen and proven** - [docs/formats/clock.md](formats/clock.md) and
-  [SimulationClock.cs](../../Slipstream%205000/Assets/Slipstream/Sim/SimulationClock.cs).  The ISR
+  [SimulationClock.cs](../../Slipstream%205000/Assets/Scripts/Sim/SimulationClock.cs).  The ISR
   model (`lo += 0x49240000`, `ms += 14 + carry`) reproduces **697 of 697** clock accumulators of a
   10-second front-end run exactly, both dwords, and all 697 recorded frame deltas obey
   `delta_scale = ((delta >> 2) << 16) / 1000` and `1000 / delta`.  The 14/15 and 28/29 sequences are
@@ -488,7 +488,7 @@ that a compile error.
   eight-frame ring for interpolation and can never feed the render state back (D1);
   **`InputRouter`** builds its action map in code and takes exactly one sample per step;
   **`GameBootstrap`** survives scene loads.  The four scenes (`00_Boot`, `10_FrontEnd`, `20_Race`,
-  `90_ContentSetup`) are **generated** by [SceneBuilder.cs](../../Slipstream%205000/Assets/Slipstream/Editor/SceneBuilder.cs)
+  `90_ContentSetup`) are **generated** by [SceneBuilder.cs](../../Slipstream%205000/Assets/Scripts/Editor/SceneBuilder.cs)
   through `unity command script eval 'Slipstream.Editor.SceneBuilder.BuildAll();'` - no YAML was
   hand-edited - and registered in the build settings.
 * **No CI** (deliberate, 2026-12-07).  A GitHub Actions workflow existed from Step 1 and was
@@ -563,11 +563,11 @@ project, keyed by the archive's SHA-256 and described by a line-based manifest**
 is a plain `ContentId` -> entry map with an async-shaped store, not Addressables**.
 
 * **Tier A readers, engine-free, in `Slipstream.Content`** -
-  [ResArchive.cs](../../Slipstream%205000/Assets/Slipstream/Content/ResArchive.cs) (the `.RES`
+  [ResArchive.cs](../../Slipstream%205000/Assets/Scripts/Content/ResArchive.cs) (the `.RES`
   container over a stream plus a base offset, so an ISO extent reads like a file),
-  [TrackData.cs](../../Slipstream%205000/Assets/Slipstream/Content/TrackData.cs) (slot graph, the
-  proven walk, the box table), [RaceRecords.cs](../../Slipstream%205000/Assets/Slipstream/Content/RaceRecords.cs)
-  (0x4E/0xAE layouts) and [Iso9660.cs](../../Slipstream%205000/Assets/Slipstream/Content/Iso9660.cs).
+  [TrackData.cs](../../Slipstream%205000/Assets/Scripts/Content/TrackData.cs) (slot graph, the
+  proven walk, the box table), [RaceRecords.cs](../../Slipstream%205000/Assets/Scripts/Content/RaceRecords.cs)
+  (0x4E/0xAE layouts) and [Iso9660.cs](../../Slipstream%205000/Assets/Scripts/Content/Iso9660.cs).
   Every reader returns a `ContentResult` with a named `ContentError` and the offending path and
   entry; nothing throws on user data.  MATHS.BIN keeps its one parser in `Sim`
   (`GameplayTables.TryFromMathsBin`).
@@ -577,10 +577,10 @@ is a plain `ContentId` -> entry map with an async-shaped store, not Addressables
   reproduces the 59-slot NORWAY route recorded from the running game and CAN ends at `0x10CE`.
   Two byte-map corrections came out of the work: slot types run to 31, and HAWAII's `.TRC` header
   word is `0x2EEA` (recorded, not gated, because its boxes parse identically).
-* **Source picker** - [ContentSource.cs](../../Slipstream%205000/Assets/Slipstream/Content/ContentSource.cs):
+* **Source picker** - [ContentSource.cs](../../Slipstream%205000/Assets/Scripts/Content/ContentSource.cs):
   a folder (GOG install, mounted CD, extracted CD), a single `.RES`, an ISO 9660 image, or a loose
   MATHS.BIN, with `SLIPCD.RES` first because it is the only archive with MATHS.BIN.
-* **Cache** - [ContentCache.cs](../../Slipstream%205000/Assets/Slipstream/Content/ContentCache.cs):
+* **Cache** - [ContentCache.cs](../../Slipstream%205000/Assets/Scripts/Content/ContentCache.cs):
   `%LOCALAPPDATA%\Slipstream 5000\content` by default, `SLIP_CONTENT` overrides the root,
   `<first 16 hex of the archive's SHA-256>/manifest.txt` plus `entries/`.  It extracts the 61
   required Tier A entries and the nine `.ANN`, reports progress, fails with `MissingEntry` before
@@ -592,8 +592,8 @@ is a plain `ContentId` -> entry map with an async-shaped store, not Addressables
   two paths and no bytes), `ContentRuntime`, and `ContentHydrator` whose editor reference is a GUID
   **string** (no `AssetReference`: Addressables is not installed, and a string cannot create a
   dependency).
-* **Build audit** - [BuildAudit.cs](../../Slipstream%205000/Assets/Slipstream/Editor/BuildAudit.cs),
-  an EditMode test that fails on the offending path.  It is clean on this repository (348 files and
+* **Build audit** - [BuildAudit.cs](../../Slipstream%205000/Assets/Scripts/Editor/BuildAudit.cs),
+  an EditMode test that fails on the offending path.  It is clean on this repository (347 files and
   the built player's data scanned) and it *fires*: a copied `SLIPMIN.RES` in `Assets/` is caught by
   its extension, the same bytes renamed to `disguised.bin` by the structural `.RES` test, and a copy
   in `build/Slipstream_Data` as `player-data-archive`.

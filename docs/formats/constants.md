@@ -5,7 +5,7 @@ vehicle *content*.  Two tiers, the same split as [PLAN.md](../../PLAN.md):
 
 * **frozen in code** — scalars the program compares, and the *layout* of the parameter tables.
   They live in
-  [GameplayConstants.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayConstants.cs)
+  [GameplayConstants.cs](../../Slipstream%205000/Assets/Scripts/Sim/GameplayConstants.cs)
   and the block at the bottom of this file is read back by
   [tools/gameplaytests](../../tools/gameplaytests/Program.cs), so a change on either side fails a
   test;
@@ -176,7 +176,7 @@ never entered in any measured run.
 ## 3. Vehicle, track and rank parameter tables
 
 These are content that ships inside `SLIPSTRM.EXE`.  The values are never embedded in the port;
-[GameplayData](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayConstants.cs) reads them
+[GameplayData](../../Slipstream%205000/Assets/Scripts/Sim/GameplayConstants.cs) reads them
 from the extracted image and checks the documented layout (the reader throws a named error if a
 release's tables are laid out differently).
 
@@ -403,8 +403,8 @@ port: they are the game's own "start here" switches.
 ## 12. The constants block
 
 Read back by `tools/gameplaytests` (`constants/doc-readback`): every public `const` of
-[GameplayConstants.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayConstants.cs) and
-[GameplayTables.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayTables.cs) must appear
+[GameplayConstants.cs](../../Slipstream%205000/Assets/Scripts/Sim/GameplayConstants.cs) and
+[GameplayTables.cs](../../Slipstream%205000/Assets/Scripts/Sim/GameplayTables.cs) must appear
 here with the same value, and no row may name a constant the code does not define.
 
 <!-- constants:begin -->

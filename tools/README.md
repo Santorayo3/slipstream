@@ -174,7 +174,7 @@ ground truth, an interpretation of it is not.
 |------|----------|
 | `formats/res-read.ps1`, `formats/track-read.ps1`, `formats/records.ps1` | readers for the `.RES` container, a track's `.TRD`/`.TRC` pair and the driver/entity record arrays; byte maps and the proofs are in [../docs/formats/](../docs/formats/README.md) |
 | `simdiff/simdiff.c`, `simdiff/build-simdiff.ps1` | `build32\simdiff.exe`: compares two simulation-state streams field by field by name; the contract is [../docs/sim-contract.md](../docs/sim-contract.md) |
-| `simstub/` | the worked example of that contract: a C# stub that links `Slipstream 5000\Assets\Slipstream\Sim\SimulationState.cs` and reproduces a known step, `dotnet run --project tools\simstub -- out.simrec` |
+| `simstub/` | the worked example of that contract: a C# stub that links `Slipstream 5000\Assets\Scripts\Sim\SimulationState.cs` and reproduces a known step, `dotnet run --project tools\simstub -- out.simrec` |
 | `ghidra/scripts/` | the 18 Ghidra Java scripts, copied verbatim |
 | `ghidra/mz-image.ps1` | MZ load-image splitter (16-bit; works for LOADPATS/INSTALL) |
 | `ghidra/le-info.ps1` | reports the LE header, object table and page map of the DOS/4GW exes (verified on all three) |
@@ -1365,7 +1365,7 @@ checked against the real archives and what doing it corrected:
   A second run is a no-op (manifest text and timestamp unchanged), a truncated entry is repaired, and
   a missing `MATHS.BIN` fails with its name before anything is written.
 * **The audit** - `Slipstream.Editor.BuildAudit` scans the tracked files, `Assets/`, the last
-  `BuildReport` and every `*_Data` player directory.  It is clean on this repository (348 files,
+  `BuildReport` and every `*_Data` player directory.  It is clean on this repository (347 files,
   player data included) and it names a planted `SLIPMIN.RES` in `Assets/`, a *renamed* copy by its
   structure, and one planted in `build/Slipstream_Data` as
   `player-data-archive: ... - the file parses as a .RES archive with 2 entries`.

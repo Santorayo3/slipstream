@@ -86,7 +86,7 @@ and near `0x1E5E` the track forks into two drivable continuations.  `FUN_0005A4E
 ```
 
 Measured on all ten tracks with the reader in
-[TrackData.cs](../../Slipstream%205000/Assets/Slipstream/Content/TrackData.cs):
+[TrackData.cs](../../Slipstream%205000/Assets/Scripts/Content/TrackData.cs):
 
 * the word at `+0x06` is **not** a format gate: HAWAII's `.TRC` carries `0x2EEA` and its boxes parse
   with the same layout as the other nine (box ids, sibling links and mesh offsets all resolve, and
@@ -143,7 +143,7 @@ tools\formats\track-read.ps1 -Track CAN -Route      # just the route line
 ```
 
 The shipped reader is `TrackSlotGraph` / `TrackBoxTable` in
-[TrackData.cs](../../Slipstream%205000/Assets/Slipstream/Content/TrackData.cs).  `tools/contenttests`
+[TrackData.cs](../../Slipstream%205000/Assets/Scripts/Content/TrackData.cs).  `tools/contenttests`
 holds it to the same numbers: NORWAY's walk equals the route above character for character, CAN's
 walk ends at `0x10CE`, slot `0x067A` decodes to type 1, box `0x50CA`, neighbours `0x069C/0x1F1E/0`
 and origin `(34.080, 1.865, 75.775)`, and every box the ten tracks reference parses.

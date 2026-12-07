@@ -26,24 +26,24 @@
     <Compile Include="CacheTests.cs" />
     <Compile Include="RegistryTests.cs" />
 
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentError.cs" Link="Content\ContentError.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentId.cs" Link="Content\ContentId.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentFormats.cs" Link="Content\ContentFormats.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ResArchive.cs" Link="Content\ResArchive.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\TrackData.cs" Link="Content\TrackData.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\PaletteFile.cs" Link="Content\PaletteFile.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\MaterialFile.cs" Link="Content\MaterialFile.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\RaceRecords.cs" Link="Content\RaceRecords.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\Iso9660.cs" Link="Content\Iso9660.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentSource.cs" Link="Content\ContentSource.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentRequirements.cs" Link="Content\ContentRequirements.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentManifest.cs" Link="Content\ContentManifest.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentCache.cs" Link="Content\ContentCache.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentRegistry.cs" Link="Content\ContentRegistry.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentStore.cs" Link="Content\ContentStore.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentError.cs" Link="Content\ContentError.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentId.cs" Link="Content\ContentId.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentFormats.cs" Link="Content\ContentFormats.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ResArchive.cs" Link="Content\ResArchive.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackData.cs" Link="Content\TrackData.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\PaletteFile.cs" Link="Content\PaletteFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\MaterialFile.cs" Link="Content\MaterialFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\RaceRecords.cs" Link="Content\RaceRecords.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\Iso9660.cs" Link="Content\Iso9660.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentSource.cs" Link="Content\ContentSource.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentRequirements.cs" Link="Content\ContentRequirements.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentManifest.cs" Link="Content\ContentManifest.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentCache.cs" Link="Content\ContentCache.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentRegistry.cs" Link="Content\ContentRegistry.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentStore.cs" Link="Content\ContentStore.cs" />
 
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\GameplayTables.cs" Link="Sim\GameplayTables.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\GameplayTables.cs" Link="Sim\GameplayTables.cs" />
   </ItemGroup>
 
   <ItemGroup>

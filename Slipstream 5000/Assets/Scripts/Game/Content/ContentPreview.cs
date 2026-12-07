@@ -10,7 +10,7 @@ namespace Slipstream.Game
 {
     public static class ContentPreview
     {
-        public const string SettingsAssetPath = "Assets/Slipstream/Content/ContentSettings.asset";
+        public const string SettingsAssetPath = "Assets/Scripts/Content/ContentSettings.asset";
 
         /// <summary>Starts ContentRuntime from the given settings (or the project's settings asset).</summary>
         public static bool EnsureStarted(ContentSettings settings)

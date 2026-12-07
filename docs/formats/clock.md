@@ -2,7 +2,7 @@
 
 The simulation is stepped in the original's frames, and a frame's length is *data*, not taste: the
 game measures it, and every gameplay rule multiplies by it.  This page is the measured contract,
-and [SimulationClock.cs](../../Slipstream%205000/Assets/Slipstream/Sim/SimulationClock.cs) is the
+and [SimulationClock.cs](../../Slipstream%205000/Assets/Scripts/Sim/SimulationClock.cs) is the
 implementation.  Everything here was read out of a reference run and then re-checked against it
 (`tools/simrun --check`, `tools/simtests`).
 
@@ -59,7 +59,7 @@ retrace, and a single frame is not a constant number of retraces.
 
 * **One simulation step per original frame**, with the step's delta taken from this model - never
   from `Time.deltaTime` and never from a float.  The render layer may run 0, 1 or N steps per
-  displayed frame ([SimulationRunner](../../Slipstream%205000/Assets/Slipstream/Game/SimulationRunner.cs)).
+  displayed frame ([SimulationRunner](../../Slipstream%205000/Assets/Scripts/Game/SimulationRunner.cs)).
 * The step is configurable (`--retraces` in `simrun`, `RetracesPerStep` on the runner) because a
   comparison run has to match the tape it is compared with; the default is one retrace, the most
   common frame.

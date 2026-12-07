@@ -13,7 +13,7 @@ the three-word PRNG state (`0x24254`, `0x24256`, `0x24258`).
 * writer: the harness, `SLIP_SIM_SNAPSHOT=<path>[:<every N polls>]` (default cadence one frame,
   `0x10000` polls)
 * reader / differ: `tools/simdiff/simdiff.c` → `build32\simdiff.exe`
-* C# end: [SimulationState.cs](../../Slipstream%205000/Assets/Slipstream/Sim/SimulationState.cs)
+* C# end: [SimulationState.cs](../../Slipstream%205000/Assets/Scripts/Sim/SimulationState.cs)
   (the struct, the field table and the writer - Unity-free, so `tools/simstub` links that exact
   file to prove the format from outside Unity)
 * worked example: [tools/simstub](../../tools/simstub) reproduces the front-end record; its bytes

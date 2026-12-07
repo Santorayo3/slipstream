@@ -95,7 +95,7 @@ $env:SLIP_PRESS='400000:1c:100000,600000:39:100000,800000:1c:100000'
 
 ## Reader
 
-`MaterialFile` in [MaterialFile.cs](../../Slipstream%205000/Assets/Slipstream/Content/MaterialFile.cs):
+`MaterialFile` in [MaterialFile.cs](../../Slipstream%205000/Assets/Scripts/Content/MaterialFile.cs):
 
 ```csharp
 var library = MaterialFile.Parse(bytes, "NORWAY.MAT").Value;

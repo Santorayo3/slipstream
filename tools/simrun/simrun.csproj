@@ -16,10 +16,10 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="SimRecFile.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationClock.cs" Link="Sim\SimulationClock.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimFrame.cs" Link="Sim\SimFrame.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\Tape\TapeFile.cs" Link="Sim\TapeFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationClock.cs" Link="Sim\SimulationClock.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimFrame.cs" Link="Sim\SimFrame.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Tape\TapeFile.cs" Link="Sim\TapeFile.cs" />
   </ItemGroup>
 
 </Project>

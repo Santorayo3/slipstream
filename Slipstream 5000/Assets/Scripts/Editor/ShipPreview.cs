@@ -58,7 +58,6 @@ namespace Slipstream.Editor
                 text += "\n  wrote " + screenshotPath;
             }
 
-            EditorSceneManager.MarkSceneDirty(scene);
             return text;
         }
 

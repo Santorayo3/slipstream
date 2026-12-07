@@ -280,7 +280,7 @@ the entry's file name, never as a silent skip.
 In the Editor the picker is `Slipstream.Editor.ContentSetup`: the menu item *Slipstream/Extract
 original content...* asks for the folder and extracts, and `ContentSetup.Extract(sourcePath,
 cacheRoot)` is the scriptable form (`unity command test`/`script eval` use it).  The settings asset it
-creates (`Assets/Slipstream/Content/ContentSettings.asset`) holds the two paths and nothing else; the
+creates (`Assets/Scripts/Content/ContentSettings.asset`) holds the two paths and nothing else; the
 audit scans it like any other asset.
 
 ## 4. The cache and its manifest
@@ -405,7 +405,7 @@ public abstract class ContentHydrator : MonoBehaviour
 }
 ```
 
-`ContentSettings` (a ScriptableObject in `Assets/Slipstream/Content/`) stores **paths only**:
+`ContentSettings` (a ScriptableObject in `Assets/Scripts/Content/`) stores **paths only**:
 `sourcePath` and an optional `cacheRootOverride`.  It never holds bytes, and no generated original
 asset is ever placed next to it.  A scene's only content state is the `assetId` string.
 `ContentRuntime` is the static facade that turns the settings into an open `ContentStore` (and
@@ -436,7 +436,7 @@ content rule, then deletes both in `finally` and requires the audit to be clean 
 player-data half was verified the same way by hand: copying `SLIPMIN.RES` into
 `build/Slipstream_Data/planted.bin` produced
 `player-data-archive: ...\planted.bin - the file parses as a .RES archive with 2 entries`, and
-removing it restored "clean (348 files scanned, player data scanned)".
+removing it restored "clean (347 files scanned, player data scanned)".
 
 ## 8. Tests
 

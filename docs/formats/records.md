@@ -57,7 +57,7 @@ A doubly-linked list of `0xAE`-byte records: the head is the list itself (`+0` l
 
 `+0xD0` is 208, but a record is `0xAE` (174) bytes, so that word belongs to the *next* record's
 `+0x22` area.  The C# reader (`EntityRecordList` in
-[RaceRecords.cs](../../Slipstream%205000/Assets/Slipstream/Content/RaceRecords.cs)) therefore exposes
+[RaceRecords.cs](../../Slipstream%205000/Assets/Scripts/Content/RaceRecords.cs)) therefore exposes
 every field up to `+0x9C` and not this one; it needs a re-measurement (a watchpoint on the slot it is
 supposed to mirror) before anything may use it.
 

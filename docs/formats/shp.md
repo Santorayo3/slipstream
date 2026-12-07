@@ -133,7 +133,7 @@ byte-identical.
 
 ## Reader
 
-`ShpFile` in [ShpFile.cs](../../Slipstream%205000/Assets/Slipstream/Content/ShpFile.cs):
+`ShpFile` in [ShpFile.cs](../../Slipstream%205000/Assets/Scripts/Content/ShpFile.cs):
 
 ```csharp
 var mesh = ShpFile.Parse(bytes, "RACER0.SHP").Value;

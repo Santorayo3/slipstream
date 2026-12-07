@@ -75,7 +75,7 @@ namespace Slipstream.Editor
             var ship = new GameObject("Racer0");
             var hydrator = ship.AddComponent<ShipMeshHydrator>();
             var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(
-                "Assets/Slipstream/Content/ContentSettings.asset");
+                "Assets/Scripts/Content/ContentSettings.asset");
             hydrator.Configure("racer0.shp", "cars.mat", "norway.pal", settings);
 
             EditorSceneManager.MarkSceneDirty(scene);

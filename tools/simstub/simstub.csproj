@@ -14,7 +14,7 @@
 
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationState.cs" Link="SimulationState.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationState.cs" Link="SimulationState.cs" />
   </ItemGroup>
 
 </Project>

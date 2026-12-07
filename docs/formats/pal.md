@@ -71,7 +71,7 @@ against all three buffers and requires one exact match, so any track the attract
 
 ## Reader
 
-`PaletteFile` in [PaletteFile.cs](../../Slipstream%205000/Assets/Slipstream/Content/PaletteFile.cs):
+`PaletteFile` in [PaletteFile.cs](../../Slipstream%205000/Assets/Scripts/Content/PaletteFile.cs):
 
 ```csharp
 var file = PaletteFile.ParseTrackPalette(bytes).Value;   // entries 0..247

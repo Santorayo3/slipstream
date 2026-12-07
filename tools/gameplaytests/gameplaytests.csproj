@@ -17,9 +17,9 @@
 
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\GameplayTables.cs" Link="GameplayTables.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\IntegerMath.cs" Link="IntegerMath.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\GameplayConstants.cs" Link="GameplayConstants.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\GameplayTables.cs" Link="GameplayTables.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\IntegerMath.cs" Link="IntegerMath.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\GameplayConstants.cs" Link="GameplayConstants.cs" />
   </ItemGroup>
 
 </Project>

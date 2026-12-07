@@ -13,7 +13,7 @@ namespace Slipstream.Editor
 {
     public static class ContentSetup
     {
-        public const string SettingsFolder = "Assets/Slipstream/Content";
+        public const string SettingsFolder = "Assets/Scripts/Content";
         public const string SettingsPath = SettingsFolder + "/ContentSettings.asset";
 
         [MenuItem("Slipstream/Extract original content...")]
@@ -65,7 +65,7 @@ namespace Slipstream.Editor
             if (settings != null) return settings;
 
             if (!AssetDatabase.IsValidFolder(SettingsFolder))
-                AssetDatabase.CreateFolder("Assets/Slipstream", "Content");
+                AssetDatabase.CreateFolder("Assets/Scripts", "Content");
             settings = UnityEngine.ScriptableObject.CreateInstance<ContentSettings>();
             AssetDatabase.CreateAsset(settings, SettingsPath);
             AssetDatabase.SaveAssets();
