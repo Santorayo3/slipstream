@@ -1203,6 +1203,7 @@ runs, the parity is `--mem-hash 0x40000` on the translation and on `--oracle`:
 | `es_garage2` | the race script, then the garage: Weapons -> Left Pod -> a weapon -> Ok -> Turbo -> a turbine -> Systems -> a unit -> **Start Race** | 66.1 M | 1 263 | 169 of 169, `ram=`/`all=` identical |
 | `es_champ2` | race type **Championship** (60,73) -> vehicle -> track -> Start Race | 134.2 M | 1 004 | 225 of 225, `ram=`/`all=` identical |
 | `es_champr` | the single-race script with `SLIP_POKE` forcing `[0x543F0] = [0x543EF] = 0x13` before the load - the championship **race** without the series | 58.7 M | 1 243 | 225 of 225, `ram=`/`all=` identical |
+| `es_practice` | main menu -> **Practice** (60,38) -> vehicle -> Accept -> track -> Start Race: mode `0x11`, **no countdown** | 58.7 M | 1 109 | 225 of 225, `ram=`/`all=` identical |
 | `es_track0` | the race script with Choose Track row 1 (returns track 6) | 58.7 M | 1 243 | 225 of 225, `ram=`/`all=` identical |
 | `es_track1`..`es_track9` | the same script with rows 2..10, `SLIP_POKE` opening the confirm gate | 58.7 M | 1 247 - 1 294 each | 225 of 225, `ram=`/`all=` identical |
 | union of the eleven runs above and the step-5 ten | | | **1 591 of 3 829 (41.6 %)** | |
@@ -1291,6 +1292,7 @@ and are not compared).
 |---|---|---|---|---|---|
 | boot, logo, attract loop | `es_boot`, `es_attract` | 2.1 M / 40.9 M | 284 / 1 325 | the step-5 table above | yes |
 | main menu, Best Drivers | `es_bestdrv` | 33.5 M | 527 | 129 | yes |
+| **Practice** (mode `0x11`, no countdown) | `es_practice` | 58.7 M | 1 109 | 225 | yes |
 | Configuration + its Sound panel | `es_config` | 33.5 M | 500 | 129 | yes |
 | garage: Weapons / Turbo / Systems + Start Race | `es_garage2` | 66.1 M | 1 263 | 169 | yes |
 | Championship front end + cutscene + countdown | `es_champ2` | 134.2 M | 1 004 | 225 | yes |
@@ -1307,10 +1309,11 @@ divergence is the exit boundary, not game state.  Row 6 (track 9) leaves the rac
 at 40.6 M polls in both builds, with every point up to it identical.
 
 
-**A note on "Practice".**  `[0x543F0]` is never stored as `0x11` by this build (only `0x12` and
-`0x13`, see [docs/formats/constants.md](../../docs/formats/constants.md) §9a), so there is no
-separate Practice mode in the code: the garage / free ride in front of the single race is what v1
-means by Practice, and it is covered by the `es_garage2` and `es_track*` runs.
+**A note on "Practice".**  The front end stores the mode from the *selected menu item's record*
+(`0x59C76`: mode = `word[item+6]`, players = `word[item+8]`), so the three main-menu entries really
+do give `0x11`, `0x12` and `0x13` - measured: Practice at `(60,38)` → `[0x543F0] = 0x11`, and the
+`es_practice` run races at parity with **no countdown** (`0x57A79` is never entered).  See
+[docs/formats/constants.md](../../docs/formats/constants.md) §9a.
 
 
 ### The differential oracle for *this* port (`i386.c` as the ground truth)

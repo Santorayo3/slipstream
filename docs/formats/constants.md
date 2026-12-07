@@ -321,11 +321,16 @@ slot the track header names (measured `0x069C` on course 1, `0x1EB2` on the seco
 
 ## 9a. The mode word `[0x543F0]`
 
-Read in nine places and compared against `0x11`, `0x12` or `0x13`, but this build only ever
-*stores* `0x12` (`0x5584C`, `0x4CD8E`) and `0x13` (`0x5598B`), plus whatever the race-type table at
-`0x4CF03` yields (its words are `0x13, 0x12, 0x12`).  No store of `0x11` exists in the translation
-and the image holds `0`, so "Practice" (`0x11`) is a compare-only value here: the front end's modes
-are the single race and the championship, and the garage/free ride sits in front of the single race.
+Written by the front end from the selected menu item's own record: `0x59C76` does
+`[0x543F0] = word[item+6]` and `[0x54440]` (the player count) `= word[item+8]`, so the mode lives in
+the menu's data rather than in a code constant.  Measured in the reference runs: **Practice →
+`0x11`**, **Single Race → `0x12`**, **Championship → `0x13`**.  The other stores are `0x12` at
+`0x5584C` / `0x4CD8E`, `0x13` at `0x5598B`, and the race-type table at `0x4CF03`
+(`0x13, 0x12, 0x12`); the image itself holds `0`.
+
+Practice differs from Single Race in what it does *not* run: **no start countdown** (`0x57A79` is
+never entered, measured `0` entries against 17 in a championship run) and no garage sub-screens.  It
+is the free ride, and it reaches the same race loop `0x586F2` with the same track data.
 
 ---
 
