@@ -158,12 +158,10 @@ namespace Slipstream.Editor
 
             // the menu text: MENUFONT's glyphs as a TMP bitmap font asset, the string looked up in
             // MAINMENU.ST0 by tag - the two decoders together, authored like any TMP text and stripped
-            // down to the font metrics (the atlas goes, the player rebuilds it)
+            // like the sprite (in the player the font is rebuilt from the user's .FNT)
             var lines = new[] { "OPT1", "OPT2" };
             var bakedFont = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(
                 ContentPaths.BakedPath("Fonts", "menufont.fnt.asset"));
-            var bakedAtlas = AssetDatabase.LoadAssetAtPath<Texture2D>(
-                ContentPaths.BakedPath("Fonts", "menufont.fnt.atlas.asset"));
             for (int i = 0; i < lines.Length; i++)
             {
                 var label = new GameObject("Menu " + lines[i], typeof(RectTransform),
@@ -177,6 +175,9 @@ namespace Slipstream.Editor
                 labelRect.sizeDelta = new Vector2(200f, 18f);
 
                 var tmp = label.GetComponent<TMPro.TextMeshProUGUI>();
+                // the baked asset is a complete TMP font - table, atlas, material - so it goes on the text
+                // like any other font and previews in the scene view with no content source open
+                tmp.font = bakedFont;
                 tmp.fontSize = bakedFont != null ? bakedFont.faceInfo.pointSize : 13f;
                 tmp.enableAutoSizing = false;
                 tmp.alignment = TMPro.TextAlignmentOptions.TopLeft;
@@ -184,19 +185,39 @@ namespace Slipstream.Editor
                 tmp.raycastTarget = false;
                 tmp.color = new Color(1f, 0.9f, 0.6f, 1f);
 
-                // the text's font is assigned at load from a runtime copy of this asset: the baked one
-                // has no atlas, so TMP would reject it, and the asset must stay metrics-only on disk
+                // the string the layout is authored against: the same tag read at load, written here so the
+                // scene previews without waiting for a callback (and so a player with no content source is
+                // not blank).  The localised string still wins when the user's table can be read.
+                tmp.text = ReadPreviewString("mainmenu.st0", lines[i]);
+                tmp.ForceMeshUpdate();
+
                 var hydrator = label.GetComponent<TmpFontHydrator>();
-                hydrator.Configure("menufont.fnt", null);
+                hydrator.Configure("menufont.fnt", tmp.text);
                 hydrator.ConfigureStringTable("mainmenu.st0", lines[i]);
-                hydrator.BakedFontAsset = bakedFont;
-                hydrator.BakedAtlas = bakedAtlas;
             }
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, UiPreviewScene);
             Debug.Log("Slipstream: UI preview written to " + UiPreviewScene +
                       (image.texture != null ? " with the baked sprite" : " - no baked sprite"));
+        }
+
+        /// <summary>
+        /// The English caption for a tag, read from the extracted cache so the scene can be authored and
+        /// previewed without a live content source.  Empty when the cache is not there - the build strip
+        /// never touches a string, and the .ST lookup at load still wins over this text.
+        /// </summary>
+        static string ReadPreviewString(string tableId, string key)
+        {
+            if (!ContentPreview.EnsureStarted(null)) return "";
+            if (!ContentId.TryParse(tableId, out var id)) return "";
+
+            var bytes = ContentRuntime.Store.Read(id);
+            if (!bytes.Ok) return "";
+
+            var parsed = StringTableFile.Parse(bytes.Value, id.FileName);
+            if (!parsed.Ok) return "";
+            return parsed.Value.Get(key) ?? "";
         }
 
         static void Build(string path, string rootName, bool withBootstrap)        {

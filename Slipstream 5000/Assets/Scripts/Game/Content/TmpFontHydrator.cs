@@ -1,16 +1,13 @@
-// The text on a Canvas (docs/unity-plan.md step 2, docs/asset-pipeline.md section 6): a TextMeshProUGUI
-// fed by the .FNT-turned-TMP font asset and, when a `.ST` tag is set, by the localised string table.
+// The text of a Canvas screen (docs/unity-plan.md step 2, docs/asset-pipeline.md section 6).
 //
-// The split the pipeline relies on:
-//   * the *font asset* (glyph rects, advances, material) is baked, ships in the build, and is assigned
-//     to the TMP text like any font;
-//   * the *atlas texture* is baked too, but only a scene field references it, so the build strip removes
-//     it from the player;
-//   * at first run the atlas is rebuilt from the user's .FNT and handed to the shipped font asset -
-//     no glyph metric is recomputed, so the shipped rects still land on the rebuilt pixels.
+// In the Editor there is nothing to do about the font: the baked TMP font asset is a *complete* asset -
+// glyph table, atlas and material - so it is assigned to the TMP_Text like any other font, previews in
+// the scene view and obeys every TMP setting.  This component then only fills in the string when it
+// comes from a localised `.ST` table.
 //
-// In a player without any bake (or with ForceRuntimePath) the font asset itself is built here, through
-// the same TmpFontBuilder the bake uses, so the two cannot drift.
+// In a player there is no baked asset at all: the strip removes it with the same folder rule it applies
+// to meshes and sprites, so `TMP_Text.font` arrives null and this component rebuilds the font from the
+// user's `.FNT` through `TmpFontBuilder` - the same call the bake makes, so the two cannot drift.
 using System.Threading.Tasks;
 using Slipstream.Content;
 using TMPro;
@@ -18,18 +15,12 @@ using UnityEngine;
 
 namespace Slipstream.Game
 {
-    [AddComponentMenu("Slipstream/TMP font hydrator")]
+    [AddComponentMenu("Slipstream/TMP text hydrator")]
     [RequireComponent(typeof(TMP_Text))]
     public sealed class TmpFontHydrator : MonoBehaviour
     {
-        [Tooltip("The .FNT entry whose atlas (and, without a baked font, metrics) this text uses.")]
+        [Tooltip("The .FNT entry to rebuild the font from when the scene has none, e.g. \"menufont.fnt\".")]
         [SerializeField] string fontId = "";
-
-        [Tooltip("The baked TMP font asset (metrics only).  The text gets a runtime copy of it.")]
-        [SerializeField] TMP_FontAsset bakedFont;
-
-        [Tooltip("The baked glyph atlas.  Null in a player: it is rebuilt from the entry at first run.")]
-        [SerializeField] Texture2D bakedAtlas;
 
         [Tooltip("The text to draw; ignored when a string table id and key are set.")]
         [TextArea] [SerializeField] string text = "";
@@ -40,29 +31,17 @@ namespace Slipstream.Game
         [Tooltip("The tag inside the string table, e.g. \"OPT1\".")]
         [SerializeField] string stringKey = "";
 
-        [Tooltip("Rebuild the atlas even when the baked one is present, i.e. the shipping path.")]
+        [Tooltip("Rebuild the font from the entry even when the scene has a baked one, i.e. the shipping path.")]
         [SerializeField] bool runtimePath;
 
         TMP_Text _text;
-        TMP_FontAsset _ownedFont;
-        Texture2D _ownedAtlas;
+        TMP_FontAsset _builtFont;
+        Texture2D _builtAtlas;
 
         public string FontId => fontId;
         public string Text => text;
-        public Texture2D BakedAtlas
-        {
-            get => bakedAtlas;
-            set => bakedAtlas = value;
-        }
 
-        /// <summary>The baked metrics-only font asset; the runtime copy is what the text is given.</summary>
-        public TMP_FontAsset BakedFontAsset
-        {
-            get => bakedFont;
-            set => bakedFont = value;
-        }
-
-        /// <summary>Forces the shipping path in the Editor - used by the tests and the probe.</summary>
+        /// <summary>Forces the shipping path in the Editor - used by the tests and for a quick check.</summary>
         public bool ForceRuntimePath
         {
             get => runtimePath;
@@ -70,6 +49,9 @@ namespace Slipstream.Game
         }
 
         public ContentProblem LastProblem { get; private set; }
+
+        /// <summary>What the last load saw - for probes and the tests.</summary>
+        public string LastOutcome { get; private set; }
 
         public void Configure(string font, string body)
         {
@@ -85,34 +67,26 @@ namespace Slipstream.Game
 
         void OnEnable()
         {
-            ContentPreview.EnsureStarted(null);
             var loading = LoadAsync();
         }
 
         void OnDisable()
         {
-            var current = _text != null ? _text.font : null;
-            if (current != null && current != bakedFont && current != _ownedFont)
+            if (_text != null && _builtFont != null && _text.font == _builtFont) _text.font = null;
+            if (_builtFont != null)
             {
-                if (current.material != null) Destroy(current.material);
-                Destroy(current);
+                if (_builtFont.material != null) Destroy(_builtFont.material);
+                Destroy(_builtFont);
+                _builtFont = null;
             }
-            if (_text != null && _text.font != null && _text.font != bakedFont) _text.font = null;
-
-            if (_ownedFont != null)
+            if (_builtAtlas != null)
             {
-                if (_ownedFont.material != null) Destroy(_ownedFont.material);
-                Destroy(_ownedFont);
-                _ownedFont = null;
-            }
-            if (_ownedAtlas != null)
-            {
-                Destroy(_ownedAtlas);
-                _ownedAtlas = null;
+                Destroy(_builtAtlas);
+                _builtAtlas = null;
             }
         }
 
-        /// <summary>Re-reads the string and the atlas - after a content source is located or re-extracted.</summary>
+        /// <summary>Re-reads the string and, when it owns the font, rebuilds it.</summary>
         public void Reload()
         {
             var loading = LoadAsync();
@@ -120,6 +94,19 @@ namespace Slipstream.Game
 
         /// <summary>The whole job, awaitable so a test can drive it without a frame.</summary>
         public async Task LoadAsync()
+        {
+            try
+            {
+                await LoadCoreAsync();
+            }
+            catch (System.Exception error)
+            {
+                // OnEnable starts this without awaiting, so an exception would otherwise vanish
+                Debug.LogError("TmpFontHydrator: " + name + " failed: " + error, this);
+            }
+        }
+
+        async Task LoadCoreAsync()
         {
             if (_text == null) _text = GetComponent<TMP_Text>();
             if (_text == null)
@@ -130,87 +117,83 @@ namespace Slipstream.Game
 
             if (!string.IsNullOrEmpty(stringTableId) && !string.IsNullOrEmpty(stringKey))
                 text = await ReadStringAsync();
+            LastOutcome = "tag=" + stringTableId + "/" + stringKey + " ready=" + ContentRuntime.Ready +
+                          " text='" + text + "' font=" + (_text.font == null ? "null" : _text.font.name);
 
-            ContentId id;
-            if (!ContentId.TryParse(fontId, out id))
+            // the shipping path: the strip removed the font, and TMP then substitutes its own default - so
+            // "no baked font" is "null or TMP_Settings.defaultFontAsset", never just null
+            if (runtimePath || HasNoBakedFont(_text))
             {
-                Debug.LogError("TmpFontHydrator: '" + fontId + "' is not a content id on " + name, this);
-                return;
+                if (!await BuildFontAsync()) return;
             }
 
-            var source = bakedFont;
-            var atlas = runtimePath ? null : bakedAtlas;
-            FontFile decoded = null;
-
-            if (atlas == null || source == null)
-            {
-                if (!ContentRuntime.Ready)
-                {
-                    Debug.LogWarning("TmpFontHydrator: no content source, so " + id.FileName +
-                                     " cannot be rebuilt on " + name, this);
-                    _text.SetAllDirty();
-                    return;
-                }
-
-                var bytes = await ContentRuntime.Store.ReadAsync(id);
-                if (!bytes.Ok)
-                {
-                    LastProblem = bytes.Problem;
-                    Debug.LogError("TmpFontHydrator: " + bytes.Problem + " on " + name, this);
-                    return;
-                }
-
-                var parsed = FontFile.Parse(bytes.Value, id.FileName);
-                if (!parsed.Ok)
-                {
-                    LastProblem = parsed.Problem;
-                    Debug.LogError("TmpFontHydrator: " + parsed.Problem + " on " + name, this);
-                    return;
-                }
-                decoded = parsed.Value;
-
-                if (atlas == null)
-                {
-                    _ownedAtlas = TmpFontBuilder.BuildAtlas(decoded, id.FileName);
-                    atlas = _ownedAtlas;
-                }
-
-                if (source == null)
-                {
-                    _ownedFont = TmpFontBuilder.Build(decoded, id.FileName);
-                    if (_ownedFont == null)
-                    {
-                        Debug.LogError("TmpFontHydrator: could not build a font asset for " + id.FileName, this);
-                        return;
-                    }
-                    source = _ownedFont;
-                }
-            }
-
-            // never touch a baked asset: the text gets a runtime copy whose material is its own, so the
-            // asset on disk stays metrics-only and an Editor save can never bake the atlas into it
-            var runtime = Instantiate(source);
-            runtime.name = source.name + " (runtime)";
-            if (source.material != null) runtime.material = new Material(source.material);
-            TmpFontBuilder.AssignAtlas(runtime, atlas);
-            _text.font = runtime;
-
-            // the string is set once the font is in place, so TMP parses it against real metrics
             _text.text = text;
-
-            _text.SetAllDirty();
             _text.ForceMeshUpdate();
             // an Editor-authored reload has no player loop behind it, so the rebuild is forced here; a
             // player rebuilds the canvas every frame and does not care
             if (!Application.isPlaying) Canvas.ForceUpdateCanvases();
+        }
+
+        static bool HasNoBakedFont(TMP_Text text)
+        {
+            var font = text.font;
+            if (font == null) return true;
+            // TMP points a text with no font at its project default; that is the stripped-player state
+            var fallback = TMP_Settings.defaultFontAsset;
+            return fallback != null && font == fallback;
+        }
+
+        async Task<bool> BuildFontAsync()
+        {            ContentId id;
+            if (!ContentId.TryParse(fontId, out id))
+            {
+                Debug.LogError("TmpFontHydrator: '" + fontId + "' is not a content id on " + name, this);
+                return false;
+            }
+
+            if (!ContentRuntime.Ready && !ContentPreview.EnsureStarted(null))
+            {
+                Debug.LogWarning("TmpFontHydrator: no content source, so " + id.FileName +
+                                 " cannot be built on " + name, this);
+                return false;
+            }
+
+            var bytes = await ContentRuntime.Store.ReadAsync(id);
+            if (!bytes.Ok)
+            {
+                LastProblem = bytes.Problem;
+                Debug.LogError("TmpFontHydrator: " + bytes.Problem + " on " + name, this);
+                return false;
+            }
+
+            var parsed = FontFile.Parse(bytes.Value, id.FileName);
+            if (!parsed.Ok)
+            {
+                LastProblem = parsed.Problem;
+                Debug.LogError("TmpFontHydrator: " + parsed.Problem + " on " + name, this);
+                return false;
+            }
+
+            var font = TmpFontBuilder.BuildComplete(parsed.Value, id.FileName, out var atlas);
+            if (font == null)
+            {
+                Debug.LogError("TmpFontHydrator: could not build a font asset for " + id.FileName, this);
+                return false;
+            }
+
+            _text.font = font;
+            _builtFont = font;
+            _builtAtlas = atlas;
             Debug.Log("TmpFontHydrator: " + id.FileName + " -> " + atlas.width + "x" + atlas.height +
-                      " atlas on " + runtime.name, this);
+                      " atlas on " + font.name, this);
+            return true;
         }
 
         async Task<string> ReadStringAsync()
         {
             ContentId id;
-            if (!ContentId.TryParse(stringTableId, out id) || !ContentRuntime.Ready) return text;
+            if (!ContentId.TryParse(stringTableId, out id)) return text;
+            if (!ContentRuntime.Ready && !ContentPreview.EnsureStarted(null)) return text;
 
             var bytes = await ContentRuntime.Store.ReadAsync(id);
             if (!bytes.Ok)

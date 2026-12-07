@@ -133,20 +133,18 @@ namespace Slipstream.Tests
 
             var notGenerated = new Material(Shader.Find("Unlit/Color")) { name = "not generated" };
 
-            // a second generated asset, the shape of a baked .FNT atlas, plus a metrics-only TMP font asset
-            // under the baked root - the font must survive the strip while the atlas does not
+            // the baked font is an ordinary baked asset now, so the strip takes it like the rest; a second
+            // generated texture stands in for the sprite case
             string probeFontAtlasPath = ProbeFolder + "/probe.fontatlas.asset";
             var probeFontAtlasAsset = new Texture2D(4, 4, TextureFormat.Alpha8, false) { name = "strip font atlas" };
             AssetDatabase.CreateAsset(probeFontAtlasAsset, probeFontAtlasPath);
             AssetDatabase.ImportAsset(probeFontAtlasPath);
             var probeFontAtlas = AssetDatabase.LoadAssetAtPath<Texture2D>(probeFontAtlasPath);
 
-            string probeMetricsFontPath = ProbeFolder + "/probe.font.asset";
-            var probeMetricsFont = ScriptableObject.CreateInstance<TMPro.TMP_FontAsset>();
-            probeMetricsFont.name = "strip metrics font";
-            AssetDatabase.CreateAsset(probeMetricsFont, probeMetricsFontPath);
-            AssetDatabase.ImportAsset(probeMetricsFontPath);
-            probeMetricsFont = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(probeMetricsFontPath);
+            var probeFont = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(
+                ContentPaths.BakedPath("Fonts", "menufont.fnt.asset"));
+            if (probeFont == null)
+                Assert.Ignore("no baked fonts - run Slipstream > Bake original content first");
 
             // a preview scene: the strip is exercised without touching the scene the user has open
             var scene = EditorSceneManager.NewPreviewScene();
@@ -172,28 +170,26 @@ namespace Slipstream.Tests
                 label.SetActive(false);
                 label.transform.SetParent(host.transform, false);
                 var tmp = label.GetComponent<TMPro.TextMeshProUGUI>();
+                tmp.font = probeFont;
                 var fontHydrator = label.AddComponent<TmpFontHydrator>();
                 fontHydrator.Configure("menufont.fnt", "One Player");
-                fontHydrator.BakedFontAsset = probeMetricsFont;
-                fontHydrator.BakedAtlas = probeFontAtlas;
 
                 Assert.That(GeneratedAssets.CountContentIds(scene), Is.EqualTo(2),
                             "two hydrators; the text uses TMP, whose font asset is not a ContentHydrator");
 
                 int stripped = GeneratedAssets.StripScene(scene);
 
-                Assert.That(stripped, Is.EqualTo(3),
-                            "the generated material, the generated sprite texture and the font atlas are removed");
+                Assert.That(stripped, Is.EqualTo(4),
+                            "the generated material, the sprite texture, the baked font and its material are removed");
                 Assert.That(renderer.sharedMaterials[0], Is.Null, "the baked material is gone from the build copy");
                 Assert.That(renderer.sharedMaterials[1], Is.SameAs(notGenerated), "a runtime material is not touched");
                 Assert.That(rawImage.texture, Is.Null, "an Image/RawImage loses its baked sprite the same way");
-                Assert.That(fontHydrator.BakedAtlas, Is.Null, "the text loses its baked font atlas the same way");
-                Assert.That(fontHydrator.BakedFontAsset, Is.SameAs(probeMetricsFont),
-                            "the metrics-only font asset stays: it is what the rebuilt atlas is assigned to");
-                Assert.That(hydrator.AssetId, Is.EqualTo("racer0.shp"),
+                Assert.That(tmp.font, Is.Not.SameAs(probeFont),
+                            "the text no longer uses the baked font; TMP falls back to its project default");                Assert.That(hydrator.AssetId, Is.EqualTo("racer0.shp"),
                             "the id is what the player rehydrates from, so the strip must keep it");
                 Assert.That(spriteHydrator.AssetId, Is.EqualTo("gremlogo.spr"));
-                Assert.That(fontHydrator.FontId, Is.EqualTo("menufont.fnt"));
+                Assert.That(fontHydrator.FontId, Is.EqualTo("menufont.fnt"),
+                            "and the font's id, which is what the player rebuilds it from");
             }
             finally
             {
@@ -201,7 +197,6 @@ namespace Slipstream.Tests
                 AssetDatabase.DeleteAsset(probePath);
                 AssetDatabase.DeleteAsset(probeTexturePath);
                 AssetDatabase.DeleteAsset(probeFontAtlasPath);
-                AssetDatabase.DeleteAsset(probeMetricsFontPath);
                 Object.DestroyImmediate(notGenerated);
             }
         }
@@ -245,31 +240,29 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void TheBakedFontShipsMetricsAndRebuildsItsAtlas()
+        public void TheBakedFontIsACompleteFontAssetAndTheStripRemovesIt()
         {
             const string bakedFontPath = "Assets/Generated/Fonts/menufont.fnt.asset";
-            const string bakedAtlasPath = "Assets/Generated/Fonts/menufont.fnt.atlas.asset";
             var baked = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(bakedFontPath);
             if (baked == null)
                 Assert.Ignore("no baked fonts - run Slipstream > Bake original content first");
             if (!OpenContent())
                 Assert.Ignore("no content source (res/game or the settings asset)");
 
-            // the font asset is the one baked asset that ships, and only because it has no pixels
+            // one asset, one GUID: table, atlas and material together, so a scene can use it like any font
             Assert.That(AssetDatabase.AssetPathToGUID(bakedFontPath),
                         Is.EqualTo(ContentId.GuidFor("menufont.fnt#font").ToString("N")));
-            Assert.That(AssetDatabase.AssetPathToGUID(bakedAtlasPath),
-                        Is.EqualTo(ContentId.GuidFor("menufont.fnt#fontatlas").ToString("N")));
             Assert.That(baked.atlasTextures, Is.Not.Null);
-            foreach (var texture in baked.atlasTextures)
-                Assert.That(texture, Is.Null, "the shipped font asset must carry no atlas texture");
-            Assert.That(baked.material.mainTexture, Is.Null, "its material must not reference an atlas either");
+            Assert.That(baked.atlasTextures.Length, Is.EqualTo(1));
+            var atlas = baked.atlasTextures[0];
+            Assert.That(atlas, Is.Not.Null, "the baked font carries its atlas: that is what makes it usable in the Editor");
+            Assert.That(atlas.name, Is.EqualTo(baked.name + " Atlas"));
+            Assert.That(baked.material.mainTexture, Is.SameAs(atlas), "and its material samples it");
+            Assert.That(ShaderUtilities.GetPadding(baked.material, false, false), Is.EqualTo(TmpFontBuilder.AtlasPadding));
 
-            Assert.That(GeneratedAssets.IsGenerated(baked), Is.False, "a metrics-only font asset is kept");
-            Assert.That(BuildAudit.IsAllowedBakedAsset(bakedFontPath), Is.True);
-            var atlasAsset = AssetDatabase.LoadAssetAtPath<Texture2D>(bakedAtlasPath);
-            Assert.That(GeneratedAssets.IsGenerated(atlasAsset), Is.True, "the atlas itself is stripped");
-            Assert.That(BuildAudit.IsAllowedBakedAsset(bakedAtlasPath), Is.False);
+            // the whole asset is generated, so the ordinary folder rule takes it out of a build
+            Assert.That(GeneratedAssets.IsGenerated(baked), Is.True);
+            Assert.That(GeneratedAssets.IsGenerated(atlas), Is.True);
 
             // the metrics are the decode's: one character per glyph, the table's advance, the grid rect
             var read = ContentRuntime.Store.Read(ContentId.Parse("menufont.fnt"));
@@ -289,17 +282,15 @@ namespace Slipstream.Tests
                 Assert.That(character.glyph.glyphRect, Is.EqualTo(expected), "rect of '" + c + "'");
             }
 
-            // rebuilding the atlas from the entry must reproduce the baked one, pixel for pixel
-            Assert.That(atlasAsset.width, Is.EqualTo(TmpFontBuilder.AtlasWidth(font.Value)));
-            Assert.That(atlasAsset.height, Is.EqualTo(TmpFontBuilder.AtlasHeight(font.Value)));
-            Assert.That(atlasAsset.filterMode, Is.EqualTo(FilterMode.Point));
+            // and the atlas in the asset is the one the decode rebuilds, pixel for pixel
+            Assert.That(atlas.width, Is.EqualTo(TmpFontBuilder.AtlasWidth(font.Value)));
+            Assert.That(atlas.height, Is.EqualTo(TmpFontBuilder.AtlasHeight(font.Value)));
+            Assert.That(atlas.filterMode, Is.EqualTo(FilterMode.Point));
 
             var rebuilt = TmpFontBuilder.BuildAtlas(font.Value, "rebuilt");
-            Assert.That(rebuilt.width, Is.EqualTo(atlasAsset.width));
-            Assert.That(rebuilt.height, Is.EqualTo(atlasAsset.height));
-
             var expectedPixels = rebuilt.GetPixels32();
-            var actualPixels = atlasAsset.GetPixels32();
+            var actualPixels = atlas.GetPixels32();
+            Assert.That(actualPixels.Length, Is.EqualTo(expectedPixels.Length));
             int differing = 0;
             for (int i = 0; i < expectedPixels.Length; i++)
                 if (expectedPixels[i].a != actualPixels[i].a) differing++;

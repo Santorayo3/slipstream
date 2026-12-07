@@ -257,10 +257,11 @@ namespace Slipstream.Editor
         }
 
         /// <summary>
-        /// Bakes one .FNT two ways: a TextMeshPro bitmap font asset that carries the glyph metrics and
-        /// ships (no atlas inside, so no pixels travel with it), and the glyph atlas as its own generated
-        /// texture, which only a scene field references - so the build strip removes it and the player
-        /// rebuilds it from the user's entry on first run.  See docs/asset-pipeline.md section 6.
+        /// Bakes one .FNT as a complete TextMeshPro bitmap font asset: the glyph metrics *and* the atlas,
+        /// so it can be put on any TMP text in the Editor like a normal font and shows real text there.
+        /// The atlas is a sub-asset, so the single GUID derived from "&lt;id&gt;#font" covers both halves.
+        /// The build strip then removes the whole asset - the same rule as for a mesh or a sprite - and
+        /// the player rebuilds both halves from the user's entry (docs/asset-pipeline.md section 6).
         /// </summary>
         public static bool BakeFont(ContentStore store, ContentId id, BakeReport report)
         {
@@ -279,18 +280,10 @@ namespace Slipstream.Editor
                 return false;
             }
 
-            var font = parsed.Value;
-            var atlas = TmpFontBuilder.BuildAtlas(font, id.FileName + " atlas");
-            string atlasPath = ContentPaths.BakedPath("Fonts", id.Value + ".atlas.asset");
-            if (!WriteAsset(atlas, atlasPath, id.Value, id.Value + "#fontatlas", "font-atlases", report))
-            {
-                report.Fonts++;
-                return false;
-            }
-
-            var asset = TmpFontBuilder.Build(font, id.FileName);
+            UnityEngine.Texture2D atlas;
+            var asset = TmpFontBuilder.BuildComplete(parsed.Value, id.FileName, out atlas);
             string path = ContentPaths.BakedPath("Fonts", id.Value + ".asset");
-            if (!WriteFontAsset(asset, path, id.Value, id.Value + "#font", report))
+            if (!WriteFontAsset(asset, atlas, path, id.Value, id.Value + "#font", report))
             {
                 report.Fonts++;
                 return false;
@@ -301,10 +294,12 @@ namespace Slipstream.Editor
         }
 
         /// <summary>
-        /// Writes a TMP font asset with its material as the only sub-asset.  The atlas is deliberately not
-        /// part of it: the asset must stay free of pixels so it can ship while the atlas does not.
+        /// Writes a TMP font asset with its atlas and its material as sub-assets.  The atlas joins the
+        /// asset only after it exists: Unity nulls a runtime texture reference when the ScriptableObject
+        /// is first written, so the reference is set once the sub-asset is there.
         /// </summary>
-        static bool WriteFontAsset(TMPro.TMP_FontAsset font, string path, string id, string key, BakeReport report)
+        static bool WriteFontAsset(TMPro.TMP_FontAsset font, UnityEngine.Texture2D atlas, string path,
+                                   string id, string key, BakeReport report)
         {
             if (font == null)
             {
@@ -313,16 +308,24 @@ namespace Slipstream.Editor
             }
 
             var material = font.material;
+            font.atlasTextures = new UnityEngine.Texture2D[1];
             AssetDatabase.DeleteAsset(path);
             AssetDatabase.CreateAsset(font, path);
+            if (atlas != null)
+            {
+                atlas.name = font.name + " Atlas";
+                AssetDatabase.AddObjectToAsset(atlas, path);
+            }
             if (material != null)
             {
                 material.name = font.name + " Material";
                 AssetDatabase.AddObjectToAsset(material, path);
                 font.material = material;
-                EditorUtility.SetDirty(font);
-                AssetDatabase.SaveAssets();
             }
+            TmpFontBuilder.AssignAtlas(font, atlas);
+            EditorUtility.SetDirty(font);
+            if (material != null) EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssets();
             if (!WriteMetaGuid(path, ContentId.GuidFor(key), report)) return false;
 
             report.Entries.Add(new BakeEntry(id, "fonts", path, key));

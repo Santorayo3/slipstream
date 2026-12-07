@@ -177,6 +177,26 @@ namespace Slipstream.Game
         }
 
         /// <summary>
+        /// The asset the bake writes, and the one a scene puts on a `TMP_Text` like any other font: the
+        /// metrics of <see cref="Build"/> plus the atlas of <see cref="BuildAtlas"/>.  Nothing about it is
+        /// special inside the Editor - it previews, lays out and re-colours like a normal TMP font asset.
+        /// The build strip removes it whole (it lives under the baked root) and the player rebuilds both
+        /// halves from the user's `.FNT` through the same two calls.
+        /// </summary>
+        public static TMP_FontAsset BuildComplete(FontFile font, string name, out Texture2D atlas)
+        {
+            atlas = null;
+            if (font == null) return null;
+
+            var asset = Build(font, name);
+            if (asset == null) return null;
+
+            atlas = BuildAtlas(font, asset.name + " Atlas");
+            AssignAtlas(asset, atlas);
+            return asset;
+        }
+
+        /// <summary>
         /// Hands the atlas to the font asset and the asset's material - the runtime half of the pipeline,
         /// and the only part a player runs (the metrics it uses were baked or built here).
         /// </summary>

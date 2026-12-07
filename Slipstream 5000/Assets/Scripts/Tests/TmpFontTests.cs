@@ -1,6 +1,6 @@
 // The TMP half of the font pipeline: the font asset built from a decoded .FNT carries exactly the
-// decode's metrics; the atlas rebuilt from the entry is the atlas the bake wrote (AssetPipelineTests);
-// and the hydrator hands a rebuilt atlas to a shipped font asset and the .ST string to the text.
+// decode's metrics; the atlas it rebuilds is the atlas the bake wrote (AssetPipelineTests); and the
+// hydrator adds the .ST string - plus, in a player, the whole font, because the strip removed it.
 using System.IO;
 using NUnit.Framework;
 using Slipstream.Content;
@@ -65,10 +65,8 @@ namespace Slipstream.Tests
                     Assert.That(character.glyph.metrics.height, Is.EqualTo(font.Height));
                 }
 
-                // metrics only: the atlas is assigned later, by whoever has the pixels
-                Assert.That(asset.atlasTextures, Is.Not.Null);
-                foreach (var texture in asset.atlasTextures) Assert.That(texture, Is.Null);
-                Assert.That(GeneratedAssets.IsMetricsOnlyFont(asset), Is.True);
+                // metrics only: Build leaves the pixels to the caller (BuildComplete is the bake's entry)
+                Assert.That(asset.atlasTexture, Is.Null);
             }
             finally
             {
@@ -142,14 +140,12 @@ namespace Slipstream.Tests
             var atlas = TmpFontBuilder.BuildAtlas(font, "menufont atlas");
             try
             {
-                Assert.That(GeneratedAssets.IsMetricsOnlyFont(asset), Is.True);
+                Assert.That(asset.atlasTexture, Is.Null, "TmpFontBuilder.Build leaves the pixels to its caller");
 
                 TmpFontBuilder.AssignAtlas(asset, atlas);
 
                 Assert.That(asset.atlasTextures[0], Is.SameAs(atlas));
-                Assert.That(asset.material.mainTexture, Is.SameAs(atlas), "the material samples the rebuilt atlas");
-                Assert.That(GeneratedAssets.IsMetricsOnlyFont(asset), Is.False,
-                            "once a texture is in it, the asset is no longer metrics-only");
+                Assert.That(asset.material.mainTexture, Is.SameAs(atlas), "the material samples the atlas");
             }
             finally
             {
@@ -163,13 +159,45 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void TheHydratorAssignsTheAtlasAndTheStringTableText()
+        public void BuildCompleteIsTheAssetASceneCanUseLikeAnyFont()
+        {
+            var font = MenuFont();
+            Texture2D atlas;
+            var asset = TmpFontBuilder.BuildComplete(font, "menufont", out atlas);
+            try
+            {
+                Assert.That(asset, Is.Not.Null);
+                Assert.That(atlas, Is.Not.Null);
+                Assert.That(asset.atlasTexture, Is.SameAs(atlas), "the asset carries its atlas, so TMP can draw with it");
+                Assert.That(asset.material.mainTexture, Is.SameAs(atlas));
+                Assert.That(asset.atlasPopulationMode, Is.EqualTo(AtlasPopulationMode.Static));
+                Assert.That(asset.atlasTexture.width, Is.EqualTo(TmpFontBuilder.AtlasWidth(font)));
+                Assert.That(asset.atlasTexture.height, Is.EqualTo(TmpFontBuilder.AtlasHeight(font)));
+            }
+            finally
+            {
+                if (asset != null)
+                {
+                    Object.DestroyImmediate(asset.material);
+                    Object.DestroyImmediate(asset);
+                }
+                Object.DestroyImmediate(atlas);
+            }
+        }
+
+        [Test]
+        public void TheHydratorOnlyFillsTheStringWhenTheSceneHasAFont()
         {
             if (!OpenContent()) Assert.Ignore("no content source (res/game)");
 
+            // the Editor's situation: the scene holds the complete baked font, so the hydrator must not
+            // touch it - assigning it like a normal font is the whole point
+            var font = MenuFont();
+            var baked = TmpFontBuilder.BuildComplete(font, "menufont", out var bakedAtlas);
             var host = new GameObject("text", typeof(RectTransform), typeof(TextMeshProUGUI));
             host.SetActive(false);                       // no OnEnable: the test drives the load itself
             var tmp = host.GetComponent<TextMeshProUGUI>();
+            tmp.font = baked;
             var hydrator = host.AddComponent<TmpFontHydrator>();
             hydrator.Configure("menufont.fnt", null);
             hydrator.ConfigureStringTable("mainmenu.st0", "OPT1");
@@ -178,70 +206,68 @@ namespace Slipstream.Tests
                 hydrator.LoadAsync().GetAwaiter().GetResult();
 
                 Assert.That(tmp.text, Is.EqualTo("One Player"), "the .ST tag's English string");
-                Assert.That(tmp.font, Is.Not.Null, "the hydrator built the font asset (nothing was baked here)");
-                Assert.That(tmp.font.atlasTexture, Is.Not.Null, "the atlas was rebuilt and assigned");
-                Assert.That(tmp.font.atlasTexture.width, Is.EqualTo(TmpFontBuilder.AtlasWidth(MenuFont())));
-                Assert.That(tmp.font.atlasTexture.height, Is.EqualTo(TmpFontBuilder.AtlasHeight(MenuFont())));
+                Assert.That(tmp.font, Is.SameAs(baked), "the baked font is left exactly as the scene has it");
+                Assert.That(tmp.font.atlasTexture, Is.SameAs(bakedAtlas));
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+                if (baked != null)
+                {
+                    Object.DestroyImmediate(baked.material);
+                    Object.DestroyImmediate(baked);
+                }
+                Object.DestroyImmediate(bakedAtlas);
+            }
+        }
+
+        [Test]
+        public void TheHydratorBuildsTheFontWhenTheStripTookIt()
+        {
+            if (!OpenContent()) Assert.Ignore("no content source (res/game)");
+
+            // the player's situation: the strip removed the font asset with the folder rule, so TMP_Text
+            // arrives with no font and the hydrator rebuilds table *and* atlas from the user's .FNT
+            var font = MenuFont();
+            var host = new GameObject("text", typeof(RectTransform), typeof(TextMeshProUGUI));
+            host.SetActive(false);
+            var tmp = host.GetComponent<TextMeshProUGUI>();
+            var hydrator = host.AddComponent<TmpFontHydrator>();
+            hydrator.Configure("menufont.fnt", null);
+            hydrator.ConfigureStringTable("mainmenu.st0", "OPT1");
+            try
+            {
+                // with no font in the scene TMP substitutes its own default, which is the signal the
+                // hydrator looks for - the stripped player's state
+                Assert.That(tmp.font == null || tmp.font == TMP_Settings.defaultFontAsset, Is.True,
+                            "nothing is baked in this scene, like a stripped player");
+
+                hydrator.LoadAsync().GetAwaiter().GetResult();
+
+                Assert.That(tmp.text, Is.EqualTo("One Player"), "the .ST tag's string survives the strip");
+                Assert.That(tmp.font, Is.Not.Null, "the hydrator built the font from the entry");
+                Assert.That(tmp.font, Is.Not.SameAs(TMP_Settings.defaultFontAsset), "and not TMP's default");
+                Assert.That(tmp.font.atlasTexture, Is.Not.Null);
+                Assert.That(tmp.font.atlasTexture.width, Is.EqualTo(TmpFontBuilder.AtlasWidth(font)));
+                Assert.That(tmp.font.atlasTexture.height, Is.EqualTo(TmpFontBuilder.AtlasHeight(font)));
                 Assert.That(tmp.font.atlasTexture.filterMode, Is.EqualTo(FilterMode.Point));
                 Assert.That(tmp.font.material.mainTexture, Is.SameAs(tmp.font.atlasTexture));
 
                 TMP_Character o;
                 Assert.That(tmp.font.characterLookupTable.TryGetValue('O', out o), Is.True);
-                Assert.That(o.glyph.metrics.horizontalAdvance, Is.EqualTo(11), "the table's advance for 'O'");
-            }
-            finally
-            {
-                Object.DestroyImmediate(host);
-            }
-        }
-
-        [Test]
-        public void TheShippedMetricsFontKeepsItsTableAndGetsTheRebuiltAtlas()
-        {
-            if (!OpenContent()) Assert.Ignore("no content source (res/game)");
-
-            // the player's situation after the strip: the metrics-only font asset survives, its atlas
-            // does not, so the hydrator must rebuild the pixels and leave the shipped metrics alone
-            var font = MenuFont();
-            var shipped = TmpFontBuilder.Build(font, "menufont");
-            var host = new GameObject("text", typeof(RectTransform), typeof(TextMeshProUGUI));
-            host.SetActive(false);
-            var tmp = host.GetComponent<TextMeshProUGUI>();
-            var hydrator = host.AddComponent<TmpFontHydrator>();
-            hydrator.Configure("menufont.fnt", "One Player");
-            hydrator.BakedFontAsset = shipped;
-            hydrator.BakedAtlas = null;
-            try
-            {
-                hydrator.LoadAsync().GetAwaiter().GetResult();
-
-                Assert.That(tmp.font, Is.Not.Null);
-                Assert.That(tmp.font, Is.Not.SameAs(shipped), "the text draws with a runtime copy");
-                Assert.That(tmp.font.material, Is.Not.SameAs(shipped.material), "and its own material");
-                Assert.That(tmp.font.atlasTexture, Is.Not.Null, "the atlas was rebuilt from the entry");
-                Assert.That(tmp.font.atlasTexture.width, Is.EqualTo(TmpFontBuilder.AtlasWidth(font)));
-                Assert.That(tmp.font.atlasTexture.height, Is.EqualTo(TmpFontBuilder.AtlasHeight(font)));
-
-                TMP_Character o;
-                Assert.That(tmp.font.characterLookupTable.TryGetValue('O', out o), Is.True);
-                Assert.That(o.glyph.glyphRect, Is.EqualTo(TmpFontBuilder.AtlasRect(font, 'O')),
-                            "the shipped rect still names the rebuilt cell");
+                Assert.That(o.glyph.glyphRect, Is.EqualTo(TmpFontBuilder.AtlasRect(font, 'O')));
                 Assert.That(o.glyph.metrics.horizontalAdvance, Is.EqualTo(font.Advance('O')));
 
-                Assert.That(GeneratedAssets.IsMetricsOnlyFont(shipped), Is.True,
-                            "the baked asset must stay metrics-only; an Editor save would bake the pixels into it");
-                foreach (var texture in shipped.atlasTextures) Assert.That(texture, Is.Null);
+                // ForceRuntimePath is the same path in the Editor, on a text that does have a font
+                hydrator.ForceRuntimePath = true;
+                hydrator.LoadAsync().GetAwaiter().GetResult();
+                Assert.That(tmp.font, Is.Not.Null);
+                Assert.That(tmp.font.atlasTexture, Is.Not.Null);
             }
             finally
             {
                 Object.DestroyImmediate(host);
-                if (shipped != null)
-                {
-                    Object.DestroyImmediate(shipped.material);
-                    Object.DestroyImmediate(shipped);
-                }
             }
         }
     }
 }
-

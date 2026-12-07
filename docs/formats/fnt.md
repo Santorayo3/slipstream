@@ -143,12 +143,13 @@ record, not just the file.
 ## Next
 
 `.FNT` is what the `.ST` text needed, and it is in place: `TmpFontBuilder` turns the decode into a
-TextMeshPro *bitmap* font asset (one glyph per character code, the cell as the rect, the table's
-advance, an `Alpha8` atlas on a fixed 16-cell grid with a transparent border per cell), the bake writes
-the metrics and the atlas as two files under `Assets/Generated/Fonts/`, and `TmpFontHydrator` puts it
-on a `TextMeshProUGUI` with its string read from a `.ST` tag.  The build strip removes the atlas and keeps the metrics, so the player
-rebuilds the pixels from the user's entry at first run (`docs/asset-pipeline.md` sections 4-6).  The
-next decoder is `.GDV` for the cutscenes ([../video.md](../video.md)).
+complete TextMeshPro *bitmap* font asset (one glyph per character code, the cell as the rect, the
+table's advance, an `Alpha8` atlas on a fixed 16-cell grid with a transparent border per cell, the atlas
+as a sub-asset), so `Assets/Generated/Fonts/<id>.asset` goes on a `TextMeshProUGUI` like any imported
+font - it previews, lays out and takes every TMP setting in the Editor.  `TmpFontHydrator` adds the
+`.ST` string, and the build strip removes the font with the same rule as the sprite, so the player
+rebuilds table and atlas from the user's entry at first run (`docs/asset-pipeline.md` sections 4-6).
+The next decoder is `.GDV` for the cutscenes ([../video.md](../video.md)).
 
 One detail worth keeping: the `8-bit` index is used as a *coverage mask* (zero or not), not as a
 palette lookup.  The original blitter writes one colour per string, so no glyph carries two; if a

@@ -416,13 +416,11 @@ reference the strip removes.  `ContentRuntime` is the static facade that turns t
 open `ContentStore` (and remembers `LastProblem` when it cannot); nothing else in the game opens a
 file from the user's copy.
 
-One baked asset survives the strip: a TextMeshPro font asset that holds **no pixels** (no atlas
-texture, no texture in its material).  Its glyph rects and advances are metric data, not artwork, and
-they are what a runtime-rebuilt atlas has to line up with - so it ships, its atlas does not, and
-`TmpFontHydrator` rebuilds the pixels from the user's `.FNT` on first run.  The exception is a single
-predicate (`GeneratedAssets.IsMetricsOnlyFont`), used by the stripper and by the build-report rule
-(`BuildAudit.IsAllowedBakedAsset`) so the two cannot drift; see [asset-pipeline.md](./asset-pipeline.md)
-sections 4-6.
+One baked asset type is worth a sentence here because it looks like an exception and is not: a baked
+font asset (glyph table, atlas, material in one file) is stripped by the same folder rule as a mesh,
+so the player holds the id and `TmpFontHydrator` rebuilds the font from the user's `.FNT`.  Nothing
+ships from `Assets/Generated/`, and `BuildAudit` has no special case; see
+[asset-pipeline.md](./asset-pipeline.md) sections 4-6.
 
 ## 7. The build audit
 
@@ -434,7 +432,7 @@ was found.  The EditMode test asserts the list is empty, and a second test prove
 | `tracked-extension` | `git ls-files` (fallback: a walk that skips `res/`, `re/`, `build*/`, `Library/`, ...) contains no `.RES .EXE .GDV .SHP .SPR .SMP .PAL .TRD .TRC .TRK .CAM .ANN .FNT .ART .HMP .ZON .BNK .ST0/.ST1/.ST2`.  `.MAT` is **not** in the list: Unity uses it for materials, so an original `.MAT` is caught by its content instead |
 | `asset-signature` | every file under `Assets/` except C# and Markdown source contains none of the original signatures, searched **case-sensitively as the archive stores them**: `SOFTWAREREFINERY`, `REFINERY.SMP`, `MINEDROP.SMP`, `BLASTER .SMP`, `CAN.TRD`, `CAN.TRC`, `NORWAY.TRD`, `MATHS   .BIN`.  A scene's lowercase `"can.trd"` id is *not* a signature - it is the intended way to name the content |
 | `asset-archive` | every non-source file under `Assets/` that `ResArchive.Detect` accepts as a `.RES` (the trailer/directory shape), so a renamed archive is caught |
-| `build-report` | when `BuildReport.GetLatestReport()` exists: no packed asset has an original extension, none comes from an original-content folder, **none comes from `Assets/Generated/`** (a baked mesh, material, sprite or prefab the strip missed; a metrics-only TMP font asset is the one allowed exception), and none is rooted outside the project (`Path.IsPathRooted` or a `..` segment) |
+| `build-report` | when `BuildReport.GetLatestReport()` exists: no packed asset has an original extension, none comes from an original-content folder, **none comes from `Assets/Generated/`** (a baked mesh, material, sprite, prefab or font the strip missed), and none is rooted outside the project (`Path.IsPathRooted` or a `..` segment) |
 | `tracked-generated` | `git ls-files` contains nothing under `Assets/Generated/`: the baked assets are a local derivative of the user's copy, never a repository file |
 | `player-data` | for every `*_Data` directory under `build/` and `Slipstream 5000/Builds`: the same signature and `asset-archive` tests as `Assets/` |
 
@@ -457,7 +455,7 @@ removing it restored a clean audit (no findings, `player data scanned`).
 | suite | runner | covers |
 |---|---|---|
 | [tools/contenttests](../tools/contenttests) | `dotnet test`, no Unity | every reader against the real archives, the rejection cases, the ISO reader on a synthesised image, the manifest round trip, the cache's second run and repair, the registry, the deterministic GUID, the `.PAL` decoder against the game's palette buffer, the `.SHP` decode against the game's own mesh copy and the `.MAT` decode against its runtime table, the `.SPR` decode against the game's own framebuffer, the `.ST` string tables (chain, tag sets, CP437), the `.FNT` fonts (all 18 cells, the "One Player" glyph-offset sequence, the letter shapes), and the baked-asset path prefix and role GUIDs (83 tests) |
-| `Slipstream.Tests` (EditMode) | `unity command test run` | the build audit both ways, the registry over the real `SLIPCD.RES`, a cache extraction into a temp root, MATHS.BIN through `GameplayTables`, the track readers, the ship mesh and its palette LUT, the asset pipeline - baked GUIDs, bake/rehydrate parity for mesh, sprite and font, strip (25 tests) |
+| `Slipstream.Tests` (EditMode) | `unity command test run` | the build audit both ways, the registry over the real `SLIPCD.RES`, a cache extraction into a temp root, MATHS.BIN through `GameplayTables`, the track readers, the ship mesh and its palette LUT, the asset pipeline - baked GUIDs, bake/rehydrate parity for mesh, sprite and font, strip (26 tests) |
 | [tools/simtests](../tools/simtests) | `dotnet test` | unchanged; the proof that `Sim` is engine-free (28 tests) |
 
 The strong proofs are inherited from the formats docs and must keep holding:

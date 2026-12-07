@@ -18,45 +18,17 @@ namespace Slipstream.Editor
 {
     public static class GeneratedAssets
     {
-        /// <summary>
-        /// True when the object is a generated asset that must not reach the player.  A TextMeshPro font
-        /// asset is the one exception, and only in its *metrics* form: it carries the glyph rects and
-        /// advances (so a shipped atlas still lines up) but must hold no atlas texture and no texture in
-        /// its material - the pixels are what the pipeline keeps out of the build.  See
-        /// docs/asset-pipeline.md section 5.
-        /// </summary>
+        /// <summary>True when the object is an asset under <see cref="ContentPaths.BakedRoot"/>.</summary>
         public static bool IsGenerated(UnityEngine.Object value)
         {
             if (value == null) return false;
-            string path = AssetDatabase.GetAssetPath(value);
-            if (!ContentPaths.IsBakedAssetPath(path)) return false;
-            return !IsMetricsOnlyFont(value);
-        }
-
-        /// <summary>
-        /// A TMP font asset that carries no pixels: no atlas texture, and a material with no main texture.
-        /// This is the form the bake writes for the build; everything else under the baked root goes.
-        /// </summary>
-        public static bool IsMetricsOnlyFont(UnityEngine.Object value)
-        {
-            var font = value as TMPro.TMP_FontAsset;
-            if (font == null) return false;
-
-            if (font.atlasTextures != null)
-                foreach (var texture in font.atlasTextures)
-                    if (texture != null) return false;
-
-            var material = font.material;
-            if (material != null && material.mainTexture != null) return false;
-            return true;
+            return ContentPaths.IsBakedAssetPath(AssetDatabase.GetAssetPath(value));
         }
 
         /// <summary>
         /// Nulls every serialised reference to a baked asset in <paramref name="scene"/>.  The rule is the
         /// folder prefix, not a list of component types, so it covers meshes and materials today and
-        /// sprites and audio the day their bakes exist - plus the one named exception: a TextMeshPro font
-        /// asset with no pixels in it (metrics only) stays, because that is what a shipped atlas is
-        /// rebuilt against (<see cref="GeneratedAssets.IsMetricsOnlyFont"/>).
+        /// sprites, fonts and audio the day their bakes exist.
         /// </summary>
         public static int StripScene(Scene scene)
         {

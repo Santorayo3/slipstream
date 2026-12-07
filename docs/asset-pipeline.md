@@ -69,8 +69,7 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Palettes/<id>.asset` | 256×1 point-sampled palette texture | `PaletteFile.ToEightBitImage()` |
 | `Materials/<paletteId>/<materialId>/<Name>.mat` | `PaletteLit` material with the LUT and `_PaletteIndex` | `MaterialFile` record → `ShpMeshBuilder.NearestPaletteIndex` |
 | `Sprites/<id>.asset` | RGBA32 `Texture2D`, point-sampled, rows flipped to Unity's origin | `SpriteFile.ToRgb` through the sprite's own palette or a fallback `.PAL` |
-| `Fonts/<id>.asset` | static bitmap `TMP_FontAsset`: one glyph per character (rect, metrics, the `.FNT` table's advance), material, **no atlas** | `TmpFontBuilder.Build` over `FontFile` |
-| `Fonts/<id>.atlas.asset` | `Alpha8` glyph atlas, a fixed 16-cell-per-row grid, each cell inside a transparent one-texel border, point-sampled | `TmpFontBuilder.BuildAtlas` over `FontFile` |
+| `Fonts/<id>.asset` | a complete TextMeshPro **bitmap** font asset: one glyph per character (rect, metrics, the `.FNT` table's advance), the material, and the glyph atlas as a sub-asset | `TmpFontBuilder.BuildComplete` over `FontFile` |
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
@@ -78,15 +77,14 @@ One bake of the current data writes **280 meshes, 10 palettes, 40 materials, 143
 screens and 18 fonts** (the 320×200 images that carry their own palette: `BESTBACK`, `CONNECT`,
 `GREMLOGO`, `MAINMENU`, `TITLE`; any other `.SPR` bakes through `ContentBaker.BakeSprite`).  A mesh
 that no prefab uses is still a `Mesh` asset you can drop on a `MeshFilter`; only the prefabs come with
-the material slots already wired.  Each font is two files, keyed `<id>#font` (metrics) and
-`<id>#fontatlas` (pixels), so `bake.json` names both GUIDs and a missing half is reported by name.
+the material slots already wired.
 
-The font is the one asset that is deliberately split in two, and the split *is* the design: the font
-asset carries the metrics (rects, advances, line height) and never a texture, so it is allowed to
-ship, while the atlas is a separate texture file that only a scene field references, so the strip
-takes it out of the player.  On first run `TmpFontHydrator` rebuilds the atlas from the user's `.FNT`
-and hands it to a **runtime copy** of the shipped metrics — the shipped rects name cells of the fixed
-atlas grid, so they still land on the rebuilt pixels (section 6).
+A baked font is **one asset, usable as a font**: glyph table, atlas and material together under
+`GuidFor("<id>#font")`, so it goes on a `TMP_Text` in the Editor exactly like a `.ttf` import - it
+previews in the scene view, lays the text out and follows every TMP setting (size, alignment, wrapping,
+colour).  That is the whole point: the screens are authored, not regenerated.  The strip then removes
+it like any other baked asset, so the player ships the id and `TmpFontHydrator` rebuilds table and
+atlas from the user's `.FNT` (section 6).  Nothing about the split is visible while authoring.
 
 A material is palette-specific (the `_PaletteIndex` is resolved against one `.PAL`), which is why the
 palette is part of its path and of its GUID key.  `bake.json` is what drift detection compares
@@ -122,13 +120,10 @@ Why this hook and not the alternatives:
 * rewriting the authored scenes on disk and restoring them in `IPostprocessBuildWithReport` risks the
   authoring data when the Editor dies mid-build.
 
-The rule is a folder prefix rather than a per-type hook, so it covers meshes and materials today and
-sprites, fonts and audio the day their bakes exist, without touching the stripper.  There is exactly
-**one named exception**, in `GeneratedAssets.IsGenerated`: a `TMP_FontAsset` that holds no pixels —
-no atlas texture, and a material with no main texture — is not stripped.  That is the shipped
-metrics-only font of section 4; anything else under the baked root, the font atlas included, is still
-nulled.  `BuildAudit.IsAllowedBakedAsset` applies the same predicate to the build report, so the audit
-and the stripper cannot disagree about what a "font" is.
+The rule is a folder prefix rather than a per-type hook, so it covers meshes, materials, sprites,
+fonts and audio without touching the stripper — **no exception**: a baked font asset goes like a baked
+mesh, and `BuildAudit` therefore needs no special case either.  What the strip leaves behind is the
+content id on every hydrator, which is what the player rebuilds from.
 
 ## 6. Rehydration at runtime
 
@@ -173,53 +168,67 @@ Two consequences that the first stripped player build made concrete:
   rebuild.  The border is not cosmetic: TMP's bitmap shader declares no `_Padding` property, so
   `ShaderUtilities.GetPadding` returns 1 and TMP draws (and samples) each rect one pixel wider on
   every side; without the border that pixel is the next cell's first column and neighbouring glyphs
-  bleed into each other.  `TmpFontHydrator` sits next to the `TextMeshProUGUI`, holds the id
-  (`menufont.fnt`), the baked metrics asset, the baked atlas, and — optionally — a `.ST` entry plus tag,
-  so the string comes from the localised table instead of being copied into the scene (`mainmenu.st0` /
-  `OPT1` is "One Player").  The load never mutates a baked asset: it clones the metrics, gives the clone
-  its own material, rebuilds the atlas from the user's entry when the baked one is gone, and assigns
-  that.  In the Editor the baked atlas is present, so the same component shows real text with no content
-  source open; `ForceRuntimePath` runs the shipping path in the Editor, and the probe recorded
-  `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on menufont.fnt (runtime)`.  The load ends with a
-  forced mesh and canvas rebuild, because outside play mode nothing else repaints the label after it.
+  bleed into each other.  `TmpFontBuilder.BuildComplete` is the bake's entry point: it returns that
+  asset *with* its atlas, so a scene assigns it to a `TextMeshProUGUI` like any other font.
+  `TmpFontHydrator` then does two small things: it reads the string from a `.ST` tag when one is set
+  (`mainmenu.st0` / `OPT1` is "One Player"), and — because the strip removed the font — it rebuilds the
+  whole asset from the user's `.FNT` with the same `BuildComplete` call, so bake and runtime cannot
+  drift.  Its "no font here" test is not `font == null`: TMP substitutes `TMP_Settings.defaultFontAsset`
+  for a text with no font, so a stripped player sees *that* asset and the hydrator compares against it.
+  `ForceRuntimePath` runs the shipping path in the Editor; the probe recorded
+  `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`.
 
-### Seeing each of the three levels yourself
+### Authoring a screen
 
-The pipeline has three states and each one is one action away.  All of them need a content source
-(`Slipstream > Extract original content…` sets `ContentSettings.sourcePath`; the `.ST` string and the
-`.FNT` bytes come from the user's copy, never from the scene):
+The pipeline is meant to disappear while you work:
+
+* open `Assets/Scenes/31_UiPreview.unity` — the menu labels are ordinary `TextMeshProUGUI` components
+  with the baked font in **Font Asset**, real text in the box, and they look right in the scene view,
+  in the game view and in the Inspector's preview, with no play mode and no content source;
+* put the baked font (`Assets/Generated/Fonts/menufont.fnt.asset`, or any of the 18) on **any** TMP
+  text you like and type: the glyphs are the game's, sized by `faceInfo.pointSize` = the `.FNT` cell
+  height, and every TMP feature (colour, alignment, wrapping, spacing) behaves normally;
+* `Slipstream > Bake original content` re-runs the decoders if the source data changes; nothing else
+  needs regenerating.
+
+The string is the only part that comes from the archive.  `SceneBuilder` writes the English caption
+into the component as **preview text** (read from the extracted cache at scene-build time) so the scene
+is never blank, and the `.ST` lookup at load replaces it — that is how the localised build ends up with
+the user's language while the Editor still shows a correct layout.
+
+### Seeing each level yourself
 
 | level | how | what it proves |
 |---|---|---|
-| **Editor, baked atlas** | open `Assets/Scenes/31_UiPreview.unity`; the labels fill in on their own | the bake is complete and the scene is authorable - move the label, change its colour, resize the canvas |
-| **Play Mode, rebuilt atlas** | tick **Runtime Path** on a label's `TmpFontHydrator`, then enter Play Mode (or call `Reload()` from code); the console logs the atlas size | the player's path: pixels come from the `.FNT`, the metrics from the scene, and neither the baked atlas nor the baked texture is touched |
-| **a stripped player** | `unity command build run --target StandaloneWindows64 --output-path <…>\build\Slipstream.exe --confirm true`, then run it with `SLIP_CONTENT_SOURCE=<repo>\res\game` | the strip: the scene ships ids, the atlas is rebuilt on first run, `BuildAudit` stays clean |
+| **Editor** | open `Assets/Scenes/31_UiPreview.unity` | the normal authoring state: baked font on the text, text in the box, real glyphs |
+| **ruling out the baked asset** | tick **Runtime Path** on a label's `TmpFontHydrator` and enter Play Mode (or call `Reload()`); the console logs the atlas size | the shipping path in the Editor: the font is rebuilt from your `.FNT` and looks identical |
+| **a stripped player** | `unity command build run --target StandaloneWindows64 --output-path <…>\build\Slipstream.exe --confirm true`, then run it with `SLIP_CONTENT_SOURCE=<repo>\res\game` | the strip: the scene ships the id and the text, and the font is rebuilt on first run |
 
 Two traps worth knowing, both hit while building this:
 
-* **never assign the baked font asset to `TMP_Text.font` by hand.**  It is metrics-only by design, so
-  TMP has no atlas to sample and draws solid blocks; the hydrator is what turns it into a drawable font
-  (a runtime copy with an atlas).  An assigned-by-hand reference would also be nulled by the strip, so
-  the label would be blank in the player even after the Editor looked fine.
-* **the two font files are not one asset.**  `Assets/Generated/Fonts/menufont.fnt.asset` is the metrics
-  (what the scene references and what ships), `menufont.fnt.atlas.asset` is the pixels (what the strip
-  removes).  Selecting the atlas shows the glyph grid; selecting the font asset shows a glyph table and
-  no texture, which is the intended state, not a broken bake.
+* **TMP falls back silently.**  With no font asset, a `TMP_Text` shows `TMP_Settings.defaultFontAsset`
+  (LiberationSans SDF) rather than nothing — so "no font" looks like "wrong font", not like an empty
+  label.  That is also why the hydrator tests for the default rather than for null.
+* **the atlas must be padded.**  TMP's bitmap shader has no `_Padding` property and
+  `ShaderUtilities.GetPadding` returns 1, so TMP samples every rect one pixel wider on each side; the
+  cells are laid out with a one-texel transparent border for that reason (a tight atlas makes
+  neighbouring glyphs bleed, which showed up as a stray mark after the last letter).
 
 ## 7. Audit and tests
 
 | check | kind | what it pins |
 |---|---|---|
-| build report | audit | no packed asset under `Assets/Generated/` but a **metrics-only** TMP font asset (measured: **693 packed assets, 0 generated** across six scenes before the font pipeline; the packed UI scene now holds the font table in 20 KB and no atlas texture) |
+| build report | audit | no packed asset comes from `Assets/Generated/` — including the fonts (measured: **693 packed assets, 0 generated** across six scenes; the packed UI scene holds only the hydrator's ids and its preview text) |
 | `tracked-generated` | audit | nothing under `Assets/Generated/` is tracked by git |
 | bake → strip → rehydrate parity, mesh | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 866 / 9) |
 | bake → strip → rehydrate parity, sprite | EditMode test | the baked texture and `SpriteTexture.Build` over the same entry are pixel-for-pixel equal, and its GUID is `GuidFor("<id>#sprite")` |
-| bake → strip → rehydrate parity, font | EditMode test | the baked `TMP_FontAsset` and `TmpFontBuilder.Build` over the same entry agree on **every glyph rect and advance**, the asset holds no atlas texture and its material no texture, the separate atlas matches `TmpFontBuilder.BuildAtlas` **pixel for pixel**, and the two GUIDs are `GuidFor("<id>#font")` / `GuidFor("<id>#fontatlas")` |
-| the shipped metrics | EditMode test | with only the metrics asset present (the player's state), the hydrator rebuilds the atlas, the text draws from a runtime copy with its own material, and `'O'` still has rect `AtlasRect` and advance 11 — the baked asset stays metrics-only |
+| bake → strip → rehydrate parity, font | EditMode test | the baked `TMP_FontAsset` carries the decode's **every glyph rect and advance**, has its atlas as a sub-asset under `GuidFor("<id>#font")`, its material samples it, its padding is TMP's 1, the atlas equals `TmpFontBuilder.BuildAtlas` **pixel for pixel**, and `GeneratedAssets.IsGenerated` says the asset is stripped |
+| the shipping path | EditMode test | with no font in the scene (the stripped player's state, where TMP substitutes its default), the hydrator rebuilds table *and* atlas from the entry, `'O'` lands on `AtlasRect` with advance 11, and the string still comes from the `.ST` tag |
+| the authoring path | EditMode test | with the complete baked font on the text, the hydrator leaves that asset in place — same object, same atlas — and only fills the string |
 | text on the Canvas | EditMode test | the hydrator reads `mainmenu.st0`/`OPT1` into "One Player", assigns a 320×120 point-filtered atlas, and the font's advance for `O` is the table's 11 |
 | atlas padding | EditMode test | every cell is the `.FNT` box (pixel for pixel) inside a transparent one-texel border - the border is the 1 px TMP samples past each rect, so a neighbour can never bleed in |
-| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `RawImage` texture and the **font atlas**, keeps the **metrics-only font asset**, and keeps a runtime-created material |
-| player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 RawImage texture (own palette)`; the font path logs `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on menufont.fnt (runtime)` |
+| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `RawImage` texture, the **baked font and its material**, and keeps a runtime-created material |
+| player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 RawImage texture (own palette)`; the font path logs `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`, and the packed UI scene holds `menufont.fnt`, `One Player` and `mainmenu.st0` and no font asset |
 | fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent tests skip with their reason, like the `MATHS.BIN` oracle tests |
 
 The parity tests are the load-bearing ones: they are the state equivalent of "it still looks the
