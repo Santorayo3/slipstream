@@ -1,7 +1,7 @@
-# The Unity reimplementation â€” the plan
+# The Unity reimplementation — the plan
 
-Status: **decisions taken 2026-12-07** â€” one-player v1, corner/bottom cockpit anchoring, native
-resolution by default with a 320Ã—200 option, and the simpler ID-registry content path.  Step 0 is
+Status: **decisions taken 2026-12-07** — one-player v1, corner/bottom cockpit anchoring, native
+resolution by default with a 320×200 option, and the simpler ID-registry content path.  Step 0 is
 next.  This document starts where [PLAN.md](../PLAN.md) ends: steps 1-7 are done, the oracle
 exists, and the question is no longer *whether* the state can be made identical but *how* the
 Unity game is built around it.
@@ -17,7 +17,7 @@ session and update it at the end.
 The rewrite is a **new implementation of the rules**, not the translated C compiled into a player.
 `build32\slipstrm32.exe` remains the reference oracle; it is never shipped.
 
-**Tier A â€” must be byte-identical for the same inputs and the same clock tape**
+**Tier A — must be byte-identical for the same inputs and the same clock tape**
 
 * craft and opponent state per step: 16.16 position/velocity, heading and angular rate,
   engine/throttle, control surfaces, damage, contacts, the slot, the entity record, the driver
@@ -27,7 +27,7 @@ The rewrite is a **new implementation of the rules**, not the translated C compi
   per-frame delta from a 70 Hz PIT tick and `FUN_00012F2C` derives `[0x12D70]`), so the delta
   sequence is Tier A.
 
-**Tier B â€” free to diverge**
+**Tier B — free to diverge**
 
 Rendering (resolution, aspect, HDR, shaders, effects), UI (uGUI/TMP, layout, fonts), audio
 (synthesis, mixing, 3D), input *mapping*, and the presentation of the framebuffer.
@@ -54,13 +54,13 @@ one-player game is at parity.
 
 ```
 res/game (user-owned)                       Unity Editor (authoring)                player build
-       â”‚                                            â”‚                                    â”‚
-       â–¼                                            â–¼                                    â–¼
- Slipstream.Content  â”€â”€ plain data â”€â”€â–º  ScriptedImporters (local package)      Hydration components
+       │                                            │                                    │
+       ▼                                            ▼                                    ▼
+ Slipstream.Content  ── plain data ──►  ScriptedImporters (local package)      Hydration components
  (Unity-free decoders)                  + editor-only AssetReferences           + runtime providers
-       â”‚                                            â”‚                                    â”‚
-       â–¼                                            â–¼                                    â–¼
- Slipstream.Sim  â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â–º  Play Mode / headless simrun  â—„â”€â”€â”€â”€  Slipstream.Game
+       │                                            │                                    │
+       ▼                                            ▼                                    ▼
+ Slipstream.Sim  ──────────────────────►  Play Mode / headless simrun  ◄────  Slipstream.Game
  (Unity-free rules)      SimulationState stream   (dotnet, no Unity)            (MonoBehaviours)
 ```
 
@@ -122,7 +122,7 @@ would therefore be a **different game**, even if it looks the same.
   value back.  A render frame may observe 0, 1 or 2 new states.
 
 `SimulationState` version 2 must therefore carry the clock, the frame delta, the delta scale and
-the PRNG state (see Â§8), not only `game_clock`.
+the PRNG state (see §8), not only `game_clock`.
 
 ---
 
@@ -144,7 +144,7 @@ Addressables is useful but not sufficient:
 * a **custom `ResourceProvider`** can return a `Mesh`/`Texture2D`/`Material`/`AudioClip` that was
   created at runtime.  That is the piece that lets the player hydrate from the user's files.
 
-**Decision (2026-12-07): default to the simpler mechanism â€” a plain ID registry plus hydration
+**Decision (2026-12-07): default to the simpler mechanism — a plain ID registry plus hydration
 components, with editor-only `AssetReference` fields for authoring.**  It is the smallest amount
 of machinery that provably keeps the original assets out of the build, and it is easy to test with
 the build audit.  Addressables is kept as an optional later layer for async loading, ref-counting
@@ -204,7 +204,7 @@ is absent or stale:
 3. extract only the entries the v1 game needs (ten tracks and their `.TRD/.TRC/.TRK/.CAM/.MAT/
    .PAL`, the `.SHP/.SPR/.PAL/.FNT` sets, `.SMP`, and **`MATHS.BIN`**), writing a manifest with
    name, offset, length and SHA-256.  `MATHS.BIN` is **required**: it is the sin/asin/atan table
-   set the gameplay uses (see Â§10).  It is in the CD archive; the maximum/standard/minimum
+   set the gameplay uses (see §10).  It is in the CD archive; the maximum/standard/minimum
    **install** archives do not contain it, so an installed folder alone is not enough;
 4. decode once into a cache (`meshes/`, `textures/`, `audio/`) so a second launch does not re-parse
    the 58 MB archive; the cache is versioned and invalidated by the source hash;
@@ -238,14 +238,14 @@ active input handler; uGUI and TextMesh Pro are installed.
   * `Slipstream/GouraudLit`: per-vertex diffuse from one directional light plus ambient, no
     specular, no shadows, vertex colour output; supports flat (face normal, duplicated vertices)
     and Gouraud (averaged vertex normals) modes per material.
-  * `Slipstream/PaletteLit`: samples a 256Ã—1 palette LUT with the vertex/texture index, so a
+  * `Slipstream/PaletteLit`: samples a 256×1 palette LUT with the vertex/texture index, so a
     palette swap (fade, damage flash, track palette) is one texture update.
   * The lighting formula, light direction and ambient are taken from the original's renderer code
     and checked against machine state, not tuned by eye.  Perspective-correct versus affine
     texture mapping is a presentation option (Tier B), not a correctness claim.
 * **Textures**: `FilterMode.Point`, no mipmaps, no anisotropy, `wrapMode = Clamp`; palette-indexed
   textures stay indexed until the shader samples the LUT.
-* **Cockpit and HUD**: uGUI canvas (Screen Space â€“ Overlay) with TMP.  The original bitmap fonts
+* **Cockpit and HUD**: uGUI canvas (Screen Space – Overlay) with TMP.  The original bitmap fonts
   can be rendered by a custom bitmap-text graphic if pixel fidelity matters; TMP is the default
   for menus and layout.  Gauges, the weapon bar, the lap/timer text and the track map are UI
   elements driven by simulation state, not by screen-space hacks in the sim.
@@ -262,24 +262,24 @@ active input handler; uGUI and TextMesh Pro are installed.
 ## 5. Display: native by default, 60 fps, any aspect
 
 **Decision D2: render at display refresh (60 Hz baseline), simulate at 70 Hz, interpolate.**
-**Default render resolution is native; 320Ã—200 is an option, not the default.**
+**Default render resolution is native; 320×200 is an option, not the default.**
 
 * **Native resolution** is the default.  **Dynamic resolution** is the performance fallback:
-  render the 3D world to a `RenderTexture` whose size is `screen size Ã— scale` (a manual resize
+  render the 3D world to a `RenderTexture` whose size is `screen size × scale` (a manual resize
   with hysteresis; `ScalableBufferManager` is used only if the target platform scales the RT
   reliably), then a full-screen blit.  UI is drawn by an overlay canvas at native resolution, so
   text stays crisp.
-* **320Ã—200 is a separate aesthetic mode, never a performance setting.**  It is for a player who
+* **320×200 is a separate aesthetic mode, never a performance setting.**  It is for a player who
   wants the original look: point filtering, no AA, the original pixel aspect, and the HUD/cockpit
   authored to look right at that size.  It is never selected automatically.  The content pipeline
-  and the cockpit layout are designed so the same scene reads correctly at native and at 320Ã—200.
+  and the cockpit layout are designed so the same scene reads correctly at native and at 320×200.
 * A `DynamicResolutionController` watches frame time (a rolling median, not a single spike),
-  moves the scale in steps (0.5 â€¦ 1.0, maybe 0.4 â€¦ 1.0 at 4K), and has a floor and hysteresis so it
+  moves the scale in steps (0.5 … 1.0, maybe 0.4 … 1.0 at 4K), and has a floor and hysteresis so it
   does not oscillate.  The resolution menu offers **Native** (default), **Dynamic** (performance
-  fallback) and **320Ã—200** (aesthetic).
-* **Aspect policy**: the original is 320Ã—200 displayed at 4:3 (1.6 pixel aspect).  For 4:3 â€¦ 21:9
+  fallback) and **320×200** (aesthetic).
+* **Aspect policy**: the original is 320×200 displayed at 4:3 (1.6 pixel aspect).  For 4:3 … 21:9
   use **Hor+**: a constant vertical FOV, extra width appears.  Beyond 21:9 letterbox.  UI uses a
-  `CanvasScaler` in `Expand` mode with a 1920Ã—1080 reference and safe-area anchors; HUD elements
+  `CanvasScaler` in `Expand` mode with a 1920×1080 reference and safe-area anchors; HUD elements
   do not stretch, they anchor.
 * **Cockpit**: do **not** stretch the 4:3 cockpit bitmap.  Anchor cockpit elements to the screen
   **corners and bottom**: gauges and the weapon bar stay on the bottom edge, the speed/lap/timer
@@ -291,7 +291,7 @@ active input handler; uGUI and TextMesh Pro are installed.
 * **Performance budget**: the scene is low-poly, one directional light, no shadows, no
   post-processing by default.  The expensive items are the mirror camera and the content
   decoding at load; the simulation itself is cheap integer math.  Targets: 60 fps at 1080p on the
-  reference machine at render scale 1.0, â‰¤ 16.6 ms frame, no per-frame allocations in the sim or
+  reference machine at render scale 1.0, ≤ 16.6 ms frame, no per-frame allocations in the sim or
   the HUD.
 
 ---
@@ -330,7 +330,7 @@ Each step is one or more sessions and has an exit criterion that can be checked 
 picture.  The order is deliberate: the contract, the content layer and the vertical slice come
 before the breadth work, because they prove the pipeline end to end.
 
-### Step 0 â€” Freeze the gameplay contract and close the oracle gaps for v1
+### Step 0 — Freeze the gameplay contract and close the oracle gaps for v1
 
 **Why.** "Identical" is only meaningful against a complete reference.  The current union covered
 1 505 of 3 829 bodies (39.3 %) when this plan was written; the garage, championship, eight tracks
@@ -387,7 +387,7 @@ expected steps.
 The rest of Step 0 is **done** (same day):
 
 * **`MATHS.BIN` and the integer trig are frozen** - [docs/formats/constants.md](formats/constants.md)
-  Â§1-2.  The three tables are `floor()` of a documented formula (all 20 483 entries verified, and
+  §1-2.  The three tables are `floor()` of a documented formula (all 20 483 entries verified, and
   the whole 40 972-byte file rebuilt byte for byte), the five wrappers and the two `floor(sqrt)`
   helpers are ported as [IntegerMath.cs](../../Slipstream%205000/Assets/Slipstream/Sim/IntegerMath.cs)
   over hydrated tables
@@ -433,7 +433,7 @@ before Step 6.  Everything the simulation itself needs - the three modes, the ga
 the constants and the trig - has a parity run and a written contract.
 
 
-### Step 1 â€” Unity skeleton, headless runner, CI
+### Step 1 — Unity skeleton, headless runner, CI
 
 **Why.** The sim must be developable and testable without the Editor, and the Editor must not
 become the only place where the game runs.
@@ -446,7 +446,7 @@ become the only place where the game runs.
 * Move `SimulationState` into `Slipstream.Sim`; keep the `tools/simstub` link working.
 * `tools/simrun` (plain .NET): reads a tape + content cache, runs the sim, writes `.simrec`.
   `dotnet test` for the clock, fixed-point helpers, the integer sqrt and the snapshot writer.
-* `SimulationRunner` MonoBehaviour: ticks â†’ steps â†’ snapshot ring â†’ interpolation.
+* `SimulationRunner` MonoBehaviour: ticks → steps → snapshot ring → interpolation.
 * Input System actions asset and `InputRouter`; one sample per tick.
 * Scenes `00_Boot`, `10_FrontEnd`, `20_Race`, `90_ContentSetup`; a bootstrap that survives scene
   loads.  Build them from an editor script checked into `Slipstream.Editor` and drive the work
@@ -479,8 +479,9 @@ that a compile error.
 * **`tools/simrun`** (plain .NET): `--check <tape>` re-derives every step's derived values from the
   tape (691/691 in the reference tape), `--verify <tape> <simrec>` replays the model against a
   recorded stream, and `<tape> <out.simrec>` writes a state stream.
-* **`tools/simtests`** (`dotnet test`, 28 tests) runs the clock, the tape, the integer square roots and the state writer with no Unity
-  assemblies at all - which is also the proof that the Sim layer is engine-free.
+* **`tools/simtests`** (`dotnet test`, 28 tests) runs the clock, the tape, the integer square roots
+  and the state writer with no Unity assemblies at all - which is also the proof that the Sim layer
+  is engine-free.
 * **`SimulationRunner`** drives one original frame per step from a real-time accumulator, keeps an
   eight-frame ring for interpolation and can never feed the render state back (D1);
   **`InputRouter`** builds its action map in code and takes exactly one sample per step;
@@ -505,7 +506,7 @@ from `simrun` and from the oracle" - is **not met yet and cannot be**: it needs 
 is reproduced exactly (697/697) and the delta fields obey the rules; the memory-image fields are
 still zero.  That is the gate to close when the first real rule lands.
 
-### Step 2 â€” Content pipeline: extraction, decoders, hydration, build audit
+### Step 2 — Content pipeline: extraction, decoders, hydration, build audit
 
 **Why.** This is the largest unknown and it gates every visual.  It must be spiked before the
 world work, not after.
@@ -517,7 +518,7 @@ world work, not after.
 * Decode the **Tier A** data first: `.TRD`/`.TRC` (already documented in
   [track.md](formats/track.md)), the driver/entity record layouts
   ([records.md](formats/records.md)), and **`MATHS.BIN`** (the sin/asin/atan tables the gameplay
-  calls; see Â§10).
+  calls; see §10).
 * Decode the **Tier B** formats with the oracle watching the loaders: `.SHP` (meshes), `.MAT`
   (materials), `.SPR`/`.ST0`/`.ST1`/`.ST2`/`.ART` (sprites/backdrops), `.PAL` (palettes), `.TRK`
   (scenery), `.CAM` (camera path), `.FNT` (fonts), `.SMP` (PCM).  Each gets a byte map in
@@ -532,7 +533,7 @@ world work, not after.
 * First-run extraction + cache + progress UI, including the source picker: a folder, a mounted
   CD, or an ISO 9660 image (a minimal root-directory reader is enough to find `SLIPCD.RES`; the
   user can also mount/copy the CD).
-* Build audit test (Â§3.5).
+* Build audit test (§3.5).
 * A track/ship viewer Editor window that loads a track from the archive and renders it with the
   hydration components, so the decoders can be debugged visually while the state stays the
   evidence.
@@ -547,10 +548,10 @@ program.  Schedule the decoders against the oracle's loader functions, and accep
 presentation assets (`.TRK` scenery, `.CAM`, `.ANN`) may ship as "not decoded" in v1 if the
 geometry already looks right without them.
 
-### Step 3 â€” Track, entities, and the vertical slice
+### Step 3 — Track, entities, and the vertical slice
 
-**Why.** One complete race on one track proves the whole stack: content â†’ sim â†’ presentation â†’
-input â†’ audio.
+**Why.** One complete race on one track proves the whole stack: content → sim → presentation →
+input → audio.
 
 **Work.**
 
@@ -573,7 +574,7 @@ right time; the HUD values come from the snapshot, not from a parallel calculati
 **Risk.** Medium.  The first place where fixed-point interpolation and presentation disagree;
 keep interpolation out of the state.
 
-### Step 4 â€” Race completeness
+### Step 4 — Race completeness
 
 **Work.**
 
@@ -595,7 +596,7 @@ at every sample; the results table's times/ranks match.
 **Risk.** Medium.  The AI is the largest single body of rules; if a rule is unobserved, it gets a
 fixture and a written note, not a guess.
 
-### Step 5 â€” Front end, garage, profiles, save
+### Step 5 — Front end, garage, profiles, save
 
 **Work.**
 
@@ -616,7 +617,7 @@ the oracle; a new player can go from first launch to a race and back without a c
 **Risk.** Medium.  The garage and configuration screens are broad; the oracle coverage from step 0
 is the safety net.
 
-### Step 6 â€” Presentation pass
+### Step 6 — Presentation pass
 
 **Work.**
 
@@ -625,9 +626,9 @@ is the safety net.
 * Ship models, track scenery, sprites, explosions, the cockpit, the HUD art, the mirror, the track
   map, the damage gauges.
 * Palette fades/flashes; the intro/attract visuals.
-* Audio: `.SMP` â†’ `AudioClip`, a mixer (SFX/UI), voice limits, 3D panning; music is deferred.
+* Audio: `.SMP` → `AudioClip`, a mixer (SFX/UI), voice limits, 3D panning; music is deferred.
 * Dynamic resolution, aspect policy, cockpit layout, pixel-perfect option, the 60 fps budget.
-* An `authentic` visual mode (320Ã—200 render, point filtering, no AA) and a `native` mode.
+* An `authentic` visual mode (320×200 render, point filtering, no AA) and a `native` mode.
 
 **Exit criterion.** A visual review at 4:3, 16:9 and 21:9: the craft, track and cockpit are
 recognisable and coherent at every aspect; the game holds 60 fps at 1080p with dynamic resolution
@@ -637,7 +638,7 @@ on the reference machine; the HUD never overlaps the safe area.
 **Risk.** Medium.  Visual fidelity is not state parity; do not let a lighting tweak change a
 simulation value.
 
-### Step 7 â€” Packaging, performance, release
+### Step 7 — Packaging, performance, release
 
 **Work.**
 
@@ -707,9 +708,9 @@ If those three are green, the rest is breadth rather than risk.
 
 | date | decision |
 |---|---|
-| 2026-12-07 | **v1 scope is one player only** â€” Practice, Single Race, Championship, garage, all ten tracks.  Two-player/network/replay/MIDI are out of scope for now. |
+| 2026-12-07 | **v1 scope is one player only** — Practice, Single Race, Championship, garage, all ten tracks.  Two-player/network/replay/MIDI are out of scope for now. |
 | 2026-12-07 | **Cockpit layout**: anchor elements to the screen corners and bottom; the 3D view fills the middle; no stretching of the 4:3 cockpit. |
-| 2026-12-07 | **Resolution**: native by default; dynamic resolution as the performance fallback; 320Ã—200 as a purely aesthetic option, never selected automatically. |
+| 2026-12-07 | **Resolution**: native by default; dynamic resolution as the performance fallback; 320×200 as a purely aesthetic option, never selected automatically. |
 | 2026-12-07 | **Content mechanism**: the simpler ID registry + hydration components first; Addressables is an optional later async layer, not a prerequisite. |
 | 2026-12-07 | **Release validation**: *accept any release that parses and contains the required entry set* (including `MATHS.BIN`), with a known-good hash list as an advisory warning (see below).  This is the recommended policy and is recorded as the default; it can be tightened later without changing the readers. |
 
@@ -725,7 +726,7 @@ different install size may lay them out differently, and the program prefers `SL
   or localisations that contain the same data in a slightly different archive.
 * **"Accept any release that parses and has the required entry set"** means the game parses the
   archive, checks the directory, decrypts the names and verifies that the entries v1 needs are
-  present â€” including `MATHS.BIN`.  It records the archive's SHA-256 and prints a warning if it is
+  present — including `MATHS.BIN`.  It records the archive's SHA-256 and prints a warning if it is
   not on the known-good list, but a missing **required** entry is a hard refusal with a named
   error.  If a release supplies `MATHS.BIN` as a loose file next to the archive, the content setup
   can accept it too.
@@ -744,7 +745,7 @@ contains one **CD archive** and several **install archives**:
 
 | archive | bytes | entries | role |
 |---|---:|---:|---|
-| `SLIPCD.RES` | 58 778 788 | 2 448 | **the CD archive** â€” complete, has `MATHS.BIN` |
+| `SLIPCD.RES` | 58 778 788 | 2 448 | **the CD archive** — complete, has `MATHS.BIN` |
 | `SLIPMAX.RES` | 58 737 788 | 2 447 | Maximum/stream archive, no `MATHS.BIN` |
 | `SLIPSTRM.RES` | 58 737 788 | 2 447 | Same entry set/size as `SLIPMAX.RES` |
 | `SLIPMED.RES` | 14 531 362 | 1 491 | Standard install |
@@ -757,7 +758,7 @@ decode as
 
 | table | offset | entries | samples | identity |
 |---|---:|---:|---|---|
-| T1 | 0x0006 | 8 193 | 0, 6 269, 11 585, 16 384 at 0Â°, 22.5Â°, 45Â°, 90Â° | **sin** over 0..90Â°, scale 16 384 |
+| T1 | 0x0006 | 8 193 | 0, 6 269, 11 585, 16 384 at 0°, 22.5°, 45°, 90° | **sin** over 0..90°, scale 16 384 |
 | T2 | 0x4008 | 8 193 | 0, 2 635, 5 461, 16 384 at 0, 0.25, 0.5, 1.0 | **asin** over 0..1, scale 16 384 |
 | T3 | 0x800A | 4 096 | 0, 2 555, 4 836, 8 190 at 0, 0.25, 0.5, 1.0 | **atan** over 0..1, scale 16 384 |
 
@@ -777,17 +778,17 @@ For the port this means:
   CD files on disk.  An original CD as an ISO, a mounted CD, or a copied folder is the same case
   for us;
 * the math **functions** are in the executable; `MATHS.BIN` is the table data they index.  This is
-  not a "CD-only feature" â€” it is the same game, with the tables stored in the CD archive.  A
+  not a "CD-only feature" — it is the same game, with the tables stored in the CD archive.  A
   player who has only an installed copy needs the CD/ISO (or the loose table file) once, and the
   extraction cache keeps it from then on;
 * the tables are **content, not code**: they are either regenerated by a documented algorithm
   whose every entry is verified against the user's `MATHS.BIN`, or hydrated from that file at
-  runtime â€” they are never committed or embedded in the build.  The port uses the exact values
+  runtime — they are never committed or embedded in the build.  The port uses the exact values
   and the wrappers' quadrant/mirror arithmetic, not a libm approximation.  This is also why the
   x87 audit is small: the trig is table-based, and the only real FPU arithmetic outside the
   control-word setup is the two integer square-root helpers (`FUN_000233BD`/`FUN_00023452`);
 * the FPU flag `[0x21190]` (set by `FUN_00021255`, read by `FUN_0002124F`) is the capability flag
   used by those sqrt helpers and copied into the multiplayer session packet
   (`FUN_00059AE3`); it does not select the trig tables;
-* the CD music is not a separate set of files in these archives â€” the `.HMP`/`.SMP` entry names
+* the CD music is not a separate set of files in these archives — the `.HMP`/`.SMP` entry names
   and sizes are identical on both sides (music is deferred anyway).
