@@ -1394,6 +1394,21 @@ $env:SLIP_PRESS='400000:1c:100000,600000:39:100000,800000:1c:100000'
 .\slipstrm32.exe ..\re\import\slipstrm.img --polls 50000000 --dump-mem 3f8b5dc:11f0:mat_table_dump.bin
 ```
 
+`.SPR` - the entry in RAM, the pixel reads, and the frame the tests compare against (run these from
+`build32` with `SLIP_RES='..\res\game'`, or from the repository root with `re\import\slipstrm.img`):
+
+```powershell
+# the entry is copied verbatim: GREMLOGO.SPR at 0x835B30 at the end of the attract run
+.\slipstrm32.exe ..\re\import\slipstrm.img --polls 50000000 --dump-mem 835b30:fd0c:gremlogo.spr.bin
+# who reads the pixels (pc=0x32941 is the rep movsb that copies them)
+$env:GUEST_WATCH_READ='835b40:8'; .\slipstrm32.exe ..\re\import\slipstrm.img --polls 50000000
+# the logo on screen: mode 13h at 0xA0000, 64000 bytes, byte-identical to the decoded pixels
+.\slipstrm32.exe ..\re\import\slipstrm.img --polls 1000000 --dump-mem a0000:fa00:gremlogo_frame.bin
+```
+
+Note the two dumps go through different runs on purpose: the 50 M-poll run has the entry in RAM,
+the 1 M-poll run ends with the logo still on screen.
+
 What building them corrected or proved:
 
 * the header word `+0x10` is **not** the end of the faces (although it always equals it): it starts the

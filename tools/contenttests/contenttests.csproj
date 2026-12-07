@@ -21,6 +21,7 @@
     <Compile Include="PaletteTests.cs" />
     <Compile Include="ShpTests.cs" />
     <Compile Include="MaterialTests.cs" />
+    <Compile Include="SpriteTests.cs" />
     <Compile Include="RecordTests.cs" />
     <Compile Include="Iso9660Tests.cs" />
     <Compile Include="CacheTests.cs" />
@@ -34,6 +35,7 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\PaletteFile.cs" Link="Content\PaletteFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\MaterialFile.cs" Link="Content\MaterialFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\SpriteFile.cs" Link="Content\SpriteFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\RaceRecords.cs" Link="Content\RaceRecords.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\Iso9660.cs" Link="Content\Iso9660.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentSource.cs" Link="Content\ContentSource.cs" />
