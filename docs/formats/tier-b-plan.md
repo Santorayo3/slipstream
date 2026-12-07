@@ -50,13 +50,12 @@ palettes against all three buffers.  `PaletteFile` in `Slipstream.Content`.
 ## Next: `.SHP` - the ship and scenery meshes (280 entries, 0xD6..0x4770) - **started, [shp.md](./shp.md)**
 
 Measured so far: the entry is loaded **verbatim** into guest RAM (a `RACER0` attract race puts it at
-`0x8BF430`, 15 563 of 15 772 bytes untouched), the loader patches `+0x04` and a leading `u16` in
-each `0x24`/`0x2C`-strided record (a material index, `+0x2F`/`+0x30`), and rewrites the 16-character
-material names at the tail.  The header words the code reads are tabulated in
-[shp.md](./shp.md#what-is-measured); the record structure is **not** written down yet because the
-stride alternates and the two files do not share an obvious layout from `+0x18`.  The next
-experiment is the whole-entry read watch (`GUEST_WATCH_READ=8bf430:3d9c`) grouped by `pc` and
-offset, which is what the header table above came from.
+`0x8BF430`, 15 563 of 15 772 bytes untouched), the loader patches `+0x04` and each face's material
+index (+0x2F/0x30, restored after the draw) and rewrites the 16-character material names; the header
+words the code reads are tabulated, the face table (`+0x14`), its 200 records and the drawer's stride
+formula are **proved by an exact walk** to the header's `+0x10` word, and the name table (`+0x18`,
+`u16 count` + `{char[16]; u16}` records) is decoded.  What is still open is the vertex semantics
+(which bytes are x/y/z, the fourth word, the scale) - see the next step in [shp.md](./shp.md).
 
 **Known shape**: 280 entries, sizes from `0xD6` (`R3FRG01`) to `0x4770` (`LIBERTX`); the race ships
 are `RACER0` (0x3D9C), `RACER3` (0x3F3A), ...; fragments are `R*FRG*`.  The head of a small one:
