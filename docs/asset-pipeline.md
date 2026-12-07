@@ -69,14 +69,20 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Palettes/<id>.asset` | 256×1 point-sampled palette texture | `PaletteFile.ToEightBitImage()` |
 | `Materials/<paletteId>/<materialId>/<Name>.mat` | `PaletteLit` material with the LUT and `_PaletteIndex` | `MaterialFile` record → `ShpMeshBuilder.NearestPaletteIndex` |
 | `Sprites/<id>.asset` | RGBA32 `Texture2D`, point-sampled, rows flipped to Unity's origin | `SpriteFile.ToRgb` through the sprite's own palette or a fallback `.PAL` |
+| `Fonts/<id>.asset` | `BakedFont` (cell size, character range, the advance of every glyph) with the glyph atlas as a **sub-asset** | `BakedFont.FromFont` over `FontFile` |
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
-One bake of the current data writes **280 meshes, 10 palettes, 40 materials, 143 ship prefabs and 5
-screens** (the 320×200 images that carry their own palette: `BESTBACK`, `CONNECT`, `GREMLOGO`,
-`MAINMENU`, `TITLE`; any other `.SPR` bakes through `ContentBaker.BakeSprite`).  A mesh that no prefab
-uses is still a `Mesh` asset you can drop on a `MeshFilter`; only the prefabs come with the material
-slots already wired.
+One bake of the current data writes **280 meshes, 10 palettes, 40 materials, 143 ship prefabs, 5
+screens and 18 fonts** (the 320×200 images that carry their own palette: `BESTBACK`, `CONNECT`,
+`GREMLOGO`, `MAINMENU`, `TITLE`; any other `.SPR` bakes through `ContentBaker.BakeSprite`).  A mesh
+that no prefab uses is still a `Mesh` asset you can drop on a `MeshFilter`; only the prefabs come with
+the material slots already wired.
+
+The font is the one asset that carries a sub-asset, and deliberately: a text graphic needs both the
+metrics (to lay out) and the atlas (to draw), and a scene must hold **one** reference so the strip
+cannot remove half of a font.  `AssetDatabase.AddObjectToAsset` puts the texture inside the `.asset`,
+so the single GUID derived from `<id>#font` covers both.
 
 A material is palette-specific (the `_PaletteIndex` is resolved against one `.PAL`), which is why the
 palette is part of its path and of its GUID key.  `bake.json` is what drift detection compares
@@ -142,6 +148,15 @@ Two consequences that the first stripped player build made concrete:
   `Sprites/gremlogo.spr.asset`, plus a `SpriteHydrator` carrying the id.  In the Editor that is an
   ordinary Canvas you can move and resize; the strip nulls the texture and the hydrator rebuilds it
   (`SpriteRenderer` works the same way - the component checks for either).
+* **Text is a graphic, not Text/TMP.**  `BitmapText` is a `MaskableGraphic` that emits one quad per
+  glyph: the cell from `BakedFont.cellWidth/cellHeight`, the pen advanced by the `.FNT` table's own
+  advance per character, the UV from the atlas grid, the colour from the graphic's tint.  It holds the
+  id (`menufont.fnt`), the baked `BakedFont` and - optionally - a `.ST` entry plus tag, so the string is
+  read from the localised table instead of being copied into the scene (`mainmenu.st0` / `OPT1` is
+  "One Player").  In the Editor it lays out from the baked metrics with no content source open; the
+  strip nulls the `BakedFont` and the player rebuilds the identical object from the user's `.FNT`
+  through `BakedFont.FromFont`, the same call the bake makes.  `ForceRuntimePath` exercises that path
+  in the Editor; the probe recorded `BitmapText: MENUFONT.FNT -> 288x104 atlas (123 glyphs)`.
 
 ## 7. Audit and tests
 
@@ -151,8 +166,10 @@ Two consequences that the first stripped player build made concrete:
 | `tracked-generated` | audit | nothing under `Assets/Generated/` is tracked by git |
 | bake → strip → rehydrate parity, mesh | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 866 / 9) |
 | bake → strip → rehydrate parity, sprite | EditMode test | the baked texture and `SpriteTexture.Build` over the same entry are pixel-for-pixel equal, and its GUID is `GuidFor("<id>#sprite")` |
-| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material **and** the baked `RawImage` texture, and keeps a runtime-created material |
-| player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 RawImage texture (own palette)` |
+| bake → strip → rehydrate parity, font | EditMode test | the baked `BakedFont` and `BakedFont.FromFont` over the same entry agree on cell size, range, **every advance** and every atlas pixel; the asset holds exactly two objects (font + atlas) under `GuidFor("<id>#font")` |
+| text layout | EditMode test | "One Player" in `MENUFONT` makes ten quads, each one cell wide, the pen advancing by the table's advance (11 for `O`), and the UV is the atlas grid cell of that character |
+| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `RawImage` texture **and** the baked font, and keeps a runtime-created material |
+| player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 RawImage texture (own palette)`; the font path logs `BitmapText: MENUFONT.FNT -> 288x104 atlas (123 glyphs)` |
 | fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent tests skip with their reason, like the `MATHS.BIN` oracle tests |
 
 The parity tests are the load-bearing ones: they are the state equivalent of "it still looks the
@@ -171,7 +188,9 @@ because every reference is derived from an id (section 3).
 2. **sprites and UI** — `SpriteFile` + `SpriteTexture` + `SpriteHydrator`, a real `Canvas` with a
    `RawImage` in `31_UiPreview.unity` (done for `.SPR`); the `.ST0`/`.ST1`/`.ST2`/`.ART` screens need
    their decoders first;
-3. **fonts** — `.FNT` → a TMP font asset; `Text` authored normally;
+3. **fonts** — `.FNT` → `BitmapText` (one quad per glyph, the `.ST` tag read at runtime), baked as a
+   `BakedFont` with its atlas as a sub-asset (done); a TMP variant stays optional, since a TMP font from
+   these glyphs would add a dependency for no fidelity the quad mesh does not already have;
 4. **cutscenes** — `.GDV` decoded at runtime into a `RenderTexture`, with the replacement order of
    [video.md](./video.md) so a licensed upscale or an own clip drops in without a code change;
 5. **scenery** — `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.

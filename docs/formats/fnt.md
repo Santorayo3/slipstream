@@ -142,6 +142,7 @@ record, not just the file.
 
 ## Next
 
-`.FNT` is what the `.ST` text needs: the next step is a `BitmapText` uGUI graphic (one texture per
-font, quads per glyph) so a real menu can be authored in the Editor and stripped in the build like the
-sprites (`docs/asset-pipeline.md`), then `.GDV` for the cutscenes.
+`.FNT` is what the `.ST` text needed, and it is in place: `BakedFont` (metrics + atlas) is baked into
+`Assets/Generated/Fonts/`, `BitmapText` draws one quad per glyph and reads its string from a `.ST` tag,
+and the build strip removes the baked font exactly like the sprite (`docs/asset-pipeline.md`).  The next
+decoder is `.GDV` for the cutscenes ([../video.md](../video.md)).

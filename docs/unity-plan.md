@@ -669,15 +669,19 @@ Editor.**
   (and `FUN_00032b94` is the same routine with the colour patched into its own code), and a
   `GUEST_WATCH_READ` over `MENUFONT` at the main menu logs the record offsets of **"One Player"** in
   order, 234 bytes per glyph.  `FontFile` is engine-free; `FontTests` pins the archive's 18 cells, that
-  offset sequence, the letter shapes and the rejections.  A `BitmapText` graphic is what makes it
-  visible next.
+  offset sequence, the letter shapes and the rejections.
+* **Text on a Canvas** - `BakedFont` (cell size, range, every advance, glyph atlas as a sub-asset) is
+  baked into `Assets/Generated/Fonts/` and `BitmapText` (a `MaskableGraphic`, one quad per glyph) draws
+  with it; the string comes from a `.ST` tag (`mainmenu.st0` / `OPT1` = "One Player").  The strip nulls
+  the `BakedFont` and the player rebuilds the same object from the user's `.FNT` - the probe logged
+  `BitmapText: MENUFONT.FNT -> 288x104 atlas (123 glyphs)`, and the fixture shows both menu entries.
 * **Suites**: `tools/contenttests` 83, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
-  recompile` clean, EditMode 19/19, PlayMode 1/1, and a player build whose data the audit still
-  proves contains no original bytes.
+  recompile` clean, EditMode 22/22, PlayMode 1/1, and a player build whose data the audit still
+  proves contains no original bytes (`1464 files scanned, player data scanned`).
 
-What is left: fonts on the Canvas (the `BitmapText` graphic), `.SMP` (audio), `.GDV` (the cutscenes),
-then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN` scenery, plus `.ART`'s part table, the track half of the
-viewer, and the same bake/strip for fonts and audio as their decoders land.
+What is left: `.SMP` (audio), `.GDV` (the cutscenes), then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN`
+scenery, plus `.ART`'s part table, the track half of the viewer, and the same bake/strip for audio as
+its decoder lands.
 
 ### Step 3 — Track, entities, and the vertical slice
 

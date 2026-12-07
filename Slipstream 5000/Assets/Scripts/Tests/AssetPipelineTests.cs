@@ -132,6 +132,20 @@ namespace Slipstream.Tests
 
             var notGenerated = new Material(Shader.Find("Unlit/Color")) { name = "not generated" };
 
+            // a second generated asset, the shape of a baked .FNT (a BakedFont under Generated/)
+            string probeFontPath = ProbeFolder + "/probe.font.asset";
+            var probeFontAsset = ScriptableObject.CreateInstance<BakedFont>();
+            probeFontAsset.name = "strip font";
+            probeFontAsset.cellWidth = 7;
+            probeFontAsset.cellHeight = 8;
+            probeFontAsset.rows = 1;
+            probeFontAsset.firstChar = 32;
+            probeFontAsset.glyphCount = 1;
+            probeFontAsset.advances = new ushort[] { 7 };
+            AssetDatabase.CreateAsset(probeFontAsset, probeFontPath);
+            AssetDatabase.ImportAsset(probeFontPath);
+            var probeFont = AssetDatabase.LoadAssetAtPath<BakedFont>(probeFontPath);
+
             // a preview scene: the strip is exercised without touching the scene the user has open
             var scene = EditorSceneManager.NewPreviewScene();
             try
@@ -152,23 +166,35 @@ namespace Slipstream.Tests
                 var spriteHydrator = host.AddComponent<SpriteHydrator>();
                 spriteHydrator.Configure("gremlogo.spr");
 
-                Assert.That(GeneratedAssets.CountContentIds(scene), Is.EqualTo(2));
+                var label = new GameObject("label", typeof(RectTransform), typeof(BitmapText));
+                label.SetActive(false);
+                label.transform.SetParent(host.transform, false);
+                var graphic = label.GetComponent<BitmapText>();
+                graphic.Configure("menufont.fnt", "One Player");
+                graphic.BakedFontAsset = probeFont;
+
+                Assert.That(GeneratedAssets.CountContentIds(scene), Is.EqualTo(2),
+                            "two hydrators; the text graphic is a Graphic and carries its own id string");
 
                 int stripped = GeneratedAssets.StripScene(scene);
 
-                Assert.That(stripped, Is.EqualTo(2), "the generated material and the generated texture are removed");
+                Assert.That(stripped, Is.EqualTo(3),
+                            "the generated material, the generated sprite texture and the font atlas are removed");
                 Assert.That(renderer.sharedMaterials[0], Is.Null, "the baked material is gone from the build copy");
                 Assert.That(renderer.sharedMaterials[1], Is.SameAs(notGenerated), "a runtime material is not touched");
                 Assert.That(rawImage.texture, Is.Null, "an Image/RawImage loses its baked sprite the same way");
+                Assert.That(graphic.BakedFontAsset, Is.Null, "the text graphic loses its baked font the same way");
                 Assert.That(hydrator.AssetId, Is.EqualTo("racer0.shp"),
                             "the id is what the player rehydrates from, so the strip must keep it");
                 Assert.That(spriteHydrator.AssetId, Is.EqualTo("gremlogo.spr"));
+                Assert.That(graphic.FontId, Is.EqualTo("menufont.fnt"));
             }
             finally
             {
                 EditorSceneManager.ClosePreviewScene(scene);
                 AssetDatabase.DeleteAsset(probePath);
                 AssetDatabase.DeleteAsset(probeTexturePath);
+                AssetDatabase.DeleteAsset(probeFontPath);
                 Object.DestroyImmediate(notGenerated);
             }
         }
@@ -208,6 +234,47 @@ namespace Slipstream.Tests
                     expected[i].b != actual[i].b || expected[i].a != actual[i].a) differing++;
             Assert.That(differing, Is.EqualTo(0), "the baked texture and the runtime texture must be identical");
 
+            Object.DestroyImmediate(runtime);
+        }
+
+        [Test]
+        public void TheBakedFontEqualsTheRuntimeBuild()
+        {
+            const string bakedFontPath = "Assets/Generated/Fonts/menufont.fnt.asset";
+            var baked = AssetDatabase.LoadAssetAtPath<BakedFont>(bakedFontPath);
+            if (baked == null)
+                Assert.Ignore("no baked fonts - run Slipstream > Bake original content first");
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            Assert.That(AssetDatabase.AssetPathToGUID(bakedFontPath),
+                        Is.EqualTo(ContentId.GuidFor("menufont.fnt#font").ToString("N")),
+                        "the baked font's GUID comes from its id and role - one reference strips metrics and atlas");
+            Assert.That(AssetDatabase.LoadAllAssetsAtPath(bakedFontPath).Length, Is.EqualTo(2),
+                        "the font and its atlas are one asset with the texture as a sub-asset");
+
+            var read = ContentRuntime.Store.Read(ContentId.Parse("menufont.fnt"));
+            Assert.That(read.Ok);
+            var font = FontFile.Parse(read.Value, "MENUFONT.FNT");
+            Assert.That(font.Ok, font.Problem?.ToString());
+
+            var runtime = BakedFont.FromFont(font.Value, "runtime");
+            Assert.That(baked.cellWidth, Is.EqualTo(runtime.cellWidth));
+            Assert.That(baked.cellHeight, Is.EqualTo(runtime.cellHeight));
+            Assert.That(baked.firstChar, Is.EqualTo(runtime.firstChar));
+            Assert.That(baked.glyphCount, Is.EqualTo(runtime.glyphCount));
+            Assert.That(baked.advances, Is.EqualTo(runtime.advances), "every advance must match the .FNT table");
+            Assert.That(baked.atlas.width, Is.EqualTo(runtime.atlas.width));
+            Assert.That(baked.atlas.height, Is.EqualTo(runtime.atlas.height));
+
+            var expected = runtime.atlas.GetPixels32();
+            var actual = baked.atlas.GetPixels32();
+            int differing = 0;
+            for (int i = 0; i < expected.Length; i++)
+                if (expected[i].a != actual[i].a) differing++;
+            Assert.That(differing, Is.EqualTo(0), "the baked atlas and the runtime atlas must be identical");
+
+            Object.DestroyImmediate(runtime.atlas);
             Object.DestroyImmediate(runtime);
         }
 

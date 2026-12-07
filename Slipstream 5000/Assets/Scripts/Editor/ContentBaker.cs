@@ -30,6 +30,7 @@ namespace Slipstream.Editor
         public int Materials;
         public int Prefabs;
         public int Sprites;
+        public int Fonts;
 
         public bool Ok => Problems.Count == 0;
 
@@ -41,7 +42,7 @@ namespace Slipstream.Editor
                 text.Append("bake: ").Append(Ok ? "ok" : "failed")
                     .Append(" (").Append(Meshes).Append(" meshes, ").Append(Palettes).Append(" palettes, ")
                     .Append(Materials).Append(" materials, ").Append(Prefabs).Append(" prefabs, ")
-                    .Append(Sprites).Append(" sprites)");
+                    .Append(Sprites).Append(" sprites, ").Append(Fonts).Append(" fonts)");
                 foreach (string problem in Problems) text.Append("\n  ").Append(problem);
                 return text.ToString();
             }
@@ -133,7 +134,7 @@ namespace Slipstream.Editor
             paletteIds.Sort();
             meshIds.Sort();
 
-            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Sprites" })
+            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Sprites", "Fonts" })
                 EnsureFolder(ContentPaths.BakedPath(folder));
 
             var palettes = new Dictionary<ContentId, PaletteFile>();
@@ -216,6 +217,9 @@ namespace Slipstream.Editor
                 if (store.Registry.Contains(spriteContentId)) BakeSprite(store, spriteContentId, null, report);
             }
 
+            foreach (ContentId id in store.Registry.Ids)
+                if (HasExtension(id, ".fnt")) BakeFont(store, id, report);
+
             if (report.Ok) WriteBakeManifest(store, report);
             return report;
         }
@@ -249,6 +253,63 @@ namespace Slipstream.Editor
             string path = ContentPaths.BakedPath("Sprites", id.Value + ".asset");
             if (!WriteAsset(texture, path, id.Value, id.Value + "#sprite", "sprites", report)) return false;
             report.Sprites++;
+            return true;
+        }
+
+        /// <summary>Bakes one .FNT as the atlas plus metrics a <see cref="BitmapText"/> points at.</summary>
+        public static bool BakeFont(ContentStore store, ContentId id, BakeReport report)
+        {
+            byte[] bytes;
+            ContentProblem problem;
+            if (!store.TryRead(id, out bytes, out problem))
+            {
+                report.Problems.Add(id.Value + ": " + problem);
+                return false;
+            }
+
+            var parsed = FontFile.Parse(bytes, id.FileName);
+            if (!parsed.Ok)
+            {
+                report.Problems.Add(id.Value + ": " + parsed.Problem);
+                return false;
+            }
+
+            var baked = BakedFont.FromFont(parsed.Value, id.FileName);
+            string path = ContentPaths.BakedPath("Fonts", id.Value + ".asset");
+            if (!WriteFontAsset(baked, path, id.Value, id.Value + "#font", report)) return false;
+            report.Fonts++;
+            return true;
+        }
+
+        /// <summary>
+        /// Writes the font as one asset with its texture as a sub-asset: a scene then holds a single
+        /// reference, so the strip removes the metrics and the atlas together.
+        /// </summary>
+        static bool WriteFontAsset(BakedFont font, string path, string id, string key, BakeReport report)
+        {
+            if (font == null)
+            {
+                report.Problems.Add(path + ": nothing to write");
+                return false;
+            }
+
+            var texture = font.atlas;
+            // the atlas is a runtime object until it joins the asset: Unity nulls that reference when the
+            // ScriptableObject is first written, so the field is set once the sub-asset exists
+            font.atlas = null;
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(font, path);
+            if (texture != null)
+            {
+                texture.name = font.name + " atlas";
+                AssetDatabase.AddObjectToAsset(texture, path);
+                font.atlas = texture;
+                EditorUtility.SetDirty(font);
+                AssetDatabase.SaveAssets();
+            }
+            if (!WriteMetaGuid(path, ContentId.GuidFor(key), report)) return false;
+
+            report.Entries.Add(new BakeEntry(id, "fonts", path, key));
             return true;
         }
 

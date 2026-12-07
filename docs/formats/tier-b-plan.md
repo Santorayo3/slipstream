@@ -105,9 +105,10 @@ LSB-first, transposed, inverted) were all wrong because the glyphs are **8-bit i
 pixel, `0` = transparent**, and the "4-byte field" at `+8` is really `first`, `last` and the table
 offset.  The letters come out as letters under that one reading and no other.
 
-**What is left**: the `BitmapText` uGUI graphic (or a TMP font generated from the glyphs) that makes
-the decoded text visible in a scene - the reader and the proof are in
-[fnt.md](./fnt.md) and `FontFile.cs`.
+**What is left**: nothing in the decode.  `BakedFont` bakes the metrics and the atlas, `BitmapText`
+(a `MaskableGraphic`) draws one quad per glyph from them and reads its string from a `.ST` tag, and the
+build strip removes the baked font like the sprite - see [fnt.md](./fnt.md),
+[fnt.md#next](./fnt.md#next) and `docs/asset-pipeline.md` section 6.
 
 ## `.SMP` - sound samples (980 entries, 0x1A6E8 for `REFINERY.SMP`)
 

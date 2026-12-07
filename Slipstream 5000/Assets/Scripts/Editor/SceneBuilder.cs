@@ -156,6 +156,29 @@ namespace Slipstream.Editor
 
             screen.GetComponent<SpriteHydrator>().Configure("gremlogo.spr");
 
+            // the menu text: MENUFONT's glyphs, the string looked up in MAINMENU.ST0 by tag - the two
+            // decoders together, authored like any uGUI text and stripped like the sprite
+            var lines = new[] { "OPT1", "OPT2" };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var label = new GameObject("Menu " + lines[i], typeof(RectTransform), typeof(CanvasRenderer),
+                                           typeof(BitmapText));
+                label.transform.SetParent(canvasObject.transform, false);
+                var labelRect = (RectTransform)label.transform;
+                labelRect.anchorMin = new Vector2(0f, 1f);
+                labelRect.anchorMax = new Vector2(0f, 1f);
+                labelRect.pivot = new Vector2(0f, 1f);
+                labelRect.anchoredPosition = new Vector2(96f, -40f - i * 16f);
+                labelRect.sizeDelta = new Vector2(160f, 13f);
+
+                var graphic = label.GetComponent<BitmapText>();
+                graphic.color = new Color(1f, 0.9f, 0.6f, 1f);
+                graphic.Configure("menufont.fnt", null);
+                graphic.ConfigureStringTable("mainmenu.st0", lines[i]);
+                graphic.BakedFontAsset = AssetDatabase.LoadAssetAtPath<BakedFont>(
+                    ContentPaths.BakedPath("Fonts", "menufont.fnt.asset"));
+            }
+
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, UiPreviewScene);
             Debug.Log("Slipstream: UI preview written to " + UiPreviewScene +
