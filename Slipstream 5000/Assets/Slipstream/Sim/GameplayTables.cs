@@ -47,20 +47,38 @@ namespace Slipstream.Sim
         /// <summary>Reads MATHS.BIN. Throws when the bytes are not that file.</summary>
         public static GameplayTables FromMathsBin(byte[] bytes)
         {
+            GameplayTables tables;
+            string error;
+            if (!TryFromMathsBin(bytes, out tables, out error)) throw new InvalidDataException(error);
+            return tables;
+        }
+
+        /// <summary>
+        /// Reads MATHS.BIN without throwing, for the content layer: the table layout is verified here
+        /// and nowhere else, so a user-supplied file gets one named reason instead of an exception.
+        /// </summary>
+        public static bool TryFromMathsBin(byte[] bytes, out GameplayTables tables, out string error)
+        {
+            tables = null;
             if (bytes == null) throw new ArgumentNullException(nameof(bytes));
             if (bytes.Length < HeaderBytes + 2)
-                throw new InvalidDataException("MATHS.BIN is too short: " + bytes.Length + " bytes");
+            {
+                error = "MATHS.BIN is too short: " + bytes.Length + " bytes";
+                return false;
+            }
 
             int t1 = U16(bytes, 0), t2 = U16(bytes, 2), t3 = U16(bytes, 4);
-            CheckTable("T1 (sin)", bytes.Length, t1, SinEntries);
-            CheckTable("T2 (asin)", bytes.Length, t2, AsinEntries);
-            CheckTable("T3 (atan)", bytes.Length, t3, AtanEntries);
+            if (!CheckTable("T1 (sin)", bytes.Length, t1, SinEntries, out error)) return false;
+            if (!CheckTable("T2 (asin)", bytes.Length, t2, AsinEntries, out error)) return false;
+            if (!CheckTable("T3 (atan)", bytes.Length, t3, AtanEntries, out error)) return false;
 
             var t = new GameplayTables();
             for (int i = 0; i < SinEntries; i++) t.Sin[i] = U16(bytes, t1 + 2 * i);
             for (int i = 0; i < AsinEntries; i++) t.Asin[i] = U16(bytes, t2 + 2 * i);
             for (int i = 0; i < AtanEntries; i++) t.Atan[i] = U16(bytes, t3 + 2 * i);
-            return t;
+            tables = t;
+            error = null;
+            return true;
         }
 
         /// <summary>Reads MATHS.BIN from disk (the extracted archive entry).</summary>
@@ -119,14 +137,22 @@ namespace Slipstream.Sim
             return -1;
         }
 
-        static void CheckTable(string name, int fileLength, int offset, int entries)
+        static bool CheckTable(string name, int fileLength, int offset, int entries, out string error)
         {
             if (offset < HeaderBytes || (offset & 1) != 0)
-                throw new InvalidDataException(name + " offset 0x" + offset.ToString("x") + " is not a table offset");
+            {
+                error = name + " offset 0x" + offset.ToString("x") + " is not a table offset";
+                return false;
+            }
             long end = (long)offset + 2L * entries;
             if (end > fileLength)
-                throw new InvalidDataException(name + " at 0x" + offset.ToString("x") + " needs " +
-                                               (2 * entries) + " bytes, file has " + fileLength);
+            {
+                error = name + " at 0x" + offset.ToString("x") + " needs " + (2 * entries) +
+                        " bytes, file has " + fileLength;
+                return false;
+            }
+            error = null;
+            return true;
         }
 
         static ushort U16(byte[] b, int o)

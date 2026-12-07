@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The content layer's host suite.  It links the Unity project's own Slipstream.Content sources
+       (never a copy) and has no Unity assemblies at all, so a UnityEngine reference leaking into the
+       content layer breaks this build first.  It reads the real archive from res/game (git-ignored)
+       when it is present; the rejection cases and the ISO reader use synthesised files. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>9.0</LangVersion>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="TestContent.cs" />
+    <Compile Include="SyntheticContent.cs" />
+    <Compile Include="ResArchiveTests.cs" />
+    <Compile Include="TrackTests.cs" />
+    <Compile Include="RecordTests.cs" />
+    <Compile Include="Iso9660Tests.cs" />
+    <Compile Include="CacheTests.cs" />
+    <Compile Include="RegistryTests.cs" />
+
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentError.cs" Link="Content\ContentError.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentId.cs" Link="Content\ContentId.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentFormats.cs" Link="Content\ContentFormats.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ResArchive.cs" Link="Content\ResArchive.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\TrackData.cs" Link="Content\TrackData.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\RaceRecords.cs" Link="Content\RaceRecords.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\Iso9660.cs" Link="Content\Iso9660.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentSource.cs" Link="Content\ContentSource.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentRequirements.cs" Link="Content\ContentRequirements.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentManifest.cs" Link="Content\ContentManifest.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentCache.cs" Link="Content\ContentCache.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentRegistry.cs" Link="Content\ContentRegistry.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Content\ContentStore.cs" Link="Content\ContentStore.cs" />
+
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\GameplayTables.cs" Link="Sim\GameplayTables.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

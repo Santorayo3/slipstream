@@ -13,7 +13,7 @@ on:
 
 jobs:
   host:
-    name: Host tests (clock, tape, constants)
+    name: Host tests (clock, tape, constants, content readers)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +25,7 @@ jobs:
       - name: Restore
         run: |
           dotnet restore tools/simtests/simtests.csproj
+          dotnet restore tools/contenttests/contenttests.csproj
           dotnet restore tools/simrun/simrun.csproj
           dotnet restore tools/gameplaytests/gameplaytests.csproj
           dotnet restore tools/simstub/simstub.csproj
@@ -36,6 +37,11 @@ jobs:
 
       - name: Clock and tape tests
         run: dotnet test tools/simtests/simtests.csproj -c Release --no-restore
+
+      - name: Content reader tests
+        # The real-archive tests skip themselves when res\game is absent, which it is in a clean
+        # checkout; the rejection cases, the ISO reader and the cache run on synthesised files.
+        run: dotnet test tools/contenttests/contenttests.csproj -c Release --no-restore
 
       - name: Frozen constants tests
         # The MATHS.BIN comparison skips itself when build32\maths.bin is absent, which it is in a
