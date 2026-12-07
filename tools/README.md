@@ -889,6 +889,64 @@ the race one lap.  Measured on the translation build (real Single Race, no keys 
 starts moving at poll 54 525 953 - `69.123 16.563 54.733`, `70.018 16.984 68.317`,
 `74.530 17.259 77.185` - where without the poke it never moves at all.
 
+### Plan step 2: the results screen, reached (measured, 2026-12)
+
+The chain from a finished race to the standings is now complete and measured.  The race is entered
+through the real Single Race handler (`0x55bc4 CALL 0x5a7f8`), with the player's record handed to
+the game's own controller (`[0x50254]=1`) and one lap (`[0x5440e]=1`), so it finishes for real:
+`+0x0d` finished = 1, lap 5 057 ms, total = best 109 050 ms, `+0x20` counter 2, rank 9, slot
+`0x0836`, and `FUN_0005a461` runs once at `0x591e6`.
+
+What follows the race is where it used to stop:
+
+```
+000591d9  ESI=[0x592d0]; EAX=word[0x592d6]; CALL 0x5a461 ; normal end
+000591eb  word[0x592d4]=0                                ; (the quit path 0x591ce sets it 1 instead)
+000591f4  … teardown: sprites, sound, 4b41f, 5300b, 2865e, 1718e, 1695d, 43de3, 4f342,
+                       5bff4, 4a27d, 42a86, 59808 …
+0005928b  MOV AX,[0x592d4]; RET                          ; FUN_0005a7f8 hands that back
+00055bc9  CALL 0x20104; OR AX,AX; JNZ 0x55bff            ; non-zero = no results
+00055bdf  CALL 0x5a820                                   ; *** the results screen ***
+```
+
+**Why it stalled there.**  `FUN_0004b41f` (called from the teardown at `0x5922a`) ends in
+
+```
+0004b459  CALL 0x000114bc
+0004b45e  OR EAX,EAX
+0004b460  JNZ 0x0004b459          ; spin until it returns 0
+```
+
+and `FUN_000114bc` returns 0 only when `[0x70840]` or `[0x54084]` is 0; otherwise it calls
+`FUN_00063804`, which walks 32 far pointers per block (`0x70d28 + 0xc0*arg + 6*i`) and counts the
+objects whose `word GS:[obj+0x30]` has bit 7 set - i.e. it waits for 32 **voices/objects to go
+idle**.  In this harness they never do (sound output is not modelled), so the wait spins forever:
+**632 772** iterations of `FUN_000114bc` in 42 M polls, identically on both builds.  That is a model
+gap, not a translation bug - the oracle spins too.
+
+**The release.**  `[0x54084]` arms that wait, and clearing it once makes `FUN_000114bc` return
+immediately.  With
+
+```
+SLIP_POKE=3200000:50254:2:1,3200000:5440e:2:1,9400000:54084:4:0
+```
+
+the teardown completes (`4b41f` 1, `114bc` 1 instead of 632 772, `5bff4` 1, `59808` 1) and the
+results screen runs (`5a820` 1).  The screen is ***Race Results - Arizona***, the ten racers in
+rank order with their times, the player (*Cobra*) 9th at **1'48"98**, and the buttons `Replay` /
+`Continue`.
+
+So step 2's target - race-over **and** the results - is reached.  Two honest caveats, both recorded
+in [PLAN.md](../../PLAN.md): the craft is flown by the game's controller rather than by input (the
+keyboard cannot produce thrust yet, see the section above), and the wait for voices has to be
+released by the poke because the harness does not model sound completion.
+
+**At parity.**  The same command line on `--oracle` gives the same counters (`586f2` 1387, `5a461` 1,
+`4b41f` 1, `114bc` 1, `5bff4` 1, `59808` 1, `5a820` 1), the same ports (21 889 227 / 594 403) and
+a **byte-identical framebuffer** - both dumps hash to
+`1a83c062ed615634c40a99b0796a3e54230175ca235206bb0d371d132d8b0154` - so the standings table, the
+rank order and the times it prints come out of the original code and our translation the same way.
+
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
 
 The 16-bit project settled this question and the answer carries over unchanged: **ground truth is
