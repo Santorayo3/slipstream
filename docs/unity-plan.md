@@ -655,13 +655,20 @@ Editor.**
   `0xA0000` equals `GREMLOGO.SPR`'s pixel block **64 000 of 64 000 bytes**.  `SpriteTexture` +
   `SpriteHydrator` put it on a `RawImage`/`SpriteRenderer`, and `SpriteTests` replays the arithmetic,
   the framebuffer comparison and the rejections.
-* **Suites**: `tools/contenttests` 70, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
+* **`.ST0`/`.ST1`/`.ST2` localisation** - [formats/st.md](formats/st.md).  They are text, not screens:
+  52 screens each in English/French/German as a chain of `char tag[4]`, `u16 length` and
+  NUL-terminated **CP437** text closed by `FF FF FF FF`.  The chain is exact in all 156 entries, the
+  three languages of a screen carry identical tag keys (a language switch is a lookup), and the French
+  `MOD1` pins the code page: `90 63 72 61 6e 20 64 69 76 69 82` decodes to `Écran divisé`.
+  `StringTableFile` + `Cp437` (a built-in table - only the host can register the code-page provider)
+  are engine-free; `.FNT` is what the strings still need to be drawn.
+* **Suites**: `tools/contenttests` 79, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
   recompile` clean, EditMode 19/19, PlayMode 1/1, and a player build whose data the audit still
   proves contains no original bytes.
 
-What is left: the remaining Tier B formats (`.SPR`/`.ST0`-`.ST2`/`.ART`, `.FNT`, `.SMP`, then `.TRC`,
-and `.TRK`/`.CAM`/`.ANN` last), the track half of the viewer, and the same bake/strip for sprites, UI
-and fonts as their decoders land.
+What is left: `.FNT` (fonts - the next decoder, needed to draw the `.ST` strings), `.SMP` (audio), then
+`.TRC` geometry and `.TRK`/`.CAM`/`.ANN` scenery, plus `.ART`'s part table, the track half of the
+viewer, and the same bake/strip for fonts and audio as their decoders land.
 
 ### Step 3 — Track, entities, and the vertical slice
 

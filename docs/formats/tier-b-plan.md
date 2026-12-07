@@ -34,7 +34,8 @@ A screenshot is orientation ("this is the ship model screen"); it is never the a
 
 ## Order, and why
 
-`.PAL` (done) → `.SHP` (done) → `.MAT` (done) → `.SPR` (done) / `.ST0` / `.ST1` / `.ST2` / `.ART` (screens and
+`.PAL` (done) → `.SHP` (done) → `.MAT` (done) → `.SPR` (done) / `.ST0` / `.ST1` / `.ST2` (done - the
+localised UI strings, [st.md](./st.md)) / `.ART` (screens and
 billboards) → `.FNT` (fonts, needed for any text) → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
 `.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
 ship as "not decoded" in v1).
@@ -64,26 +65,31 @@ Decoded: `u16 count`, `u16 version` (1) and `count` 46-byte records - name (16),
 entries (R, `(R + clamp(G-R)) - (2^shift - 1)`, the factors, the uppercased name, the texture, B) and
 the table dumped from a NORWAY attract race matches the decode field for field.
 
-## `.SPR`, `.ST0`, `.ST1`, `.ST2`, `.ART` - sprites, backdrops, artwork - **`.SPR` done, [spr.md](./spr.md)**
+## `.SPR`, `.ST0`, `.ST1`, `.ST2`, `.ART` - sprites, backdrops, artwork - **`.SPR` done ([spr.md](./spr.md)), `.ST` done ([st.md](./st.md))**
 
 **Known**: `.SPR` 886 entries, 0xD6..0x34A4F - **decoded**: a 16-byte header (width, height, six more
 words), `width*height` **uncompressed** palette indices and, in 58 files, an embedded palette.  There
 is no RLE; the earlier "expect RLE" guess was wrong.  Proved against the framebuffer byte for byte
-(64 000 of 64 000 at poll 1 000 000) - [spr.md](./spr.md).  Still open in this group:
-`.ST0/.ST1/.ST2`, 52 each in IFF-like `EZ03`/`EZ04` chunks (`COLPREV.ST0` starts
-`45 5a 30 33 1b 00 "Thanks a whole bunch Crys." 00 "EZ04"...`); `.ART` 11 (`RACER0.ART` starts
-`12 00 00 00` then 16.16-like rectangles).
+(64 000 of 64 000 at poll 1 000 000) - [spr.md](./spr.md).
 
-**What to find**: for `.ST0`/`.ST1`/`.ST2` the `EZ` chunk sizes and the screen mode they unlock, and
-for `.ART` the rectangle list.
+`.ST0`/`.ST1`/`.ST2` are **not screens**: they are the localised UI string tables (English, French,
+German), a chain of `char tag[4]`, `u16 length` and NUL-terminated CP437 text closed by `FF FF FF FF`
+- [st.md](./st.md).  The plan's "52 each in IFF-like `EZ03`/`EZ04` chunks" was the 4-character key of
+the first chunk in `COLPREV.ST0`, not a chunk format.
+
+Still open in this group: `.ART`, 11 entries - a **part table**, not artwork: a header with six `i32`
+bounds and the entry length, then `.SHP` names with three `i32` offsets each (`DRONE.ART` lists
+`Drone.ShP` and `DrFrg00`..`DrFrg53`).  The record framing is not settled (see [st.md](./st.md)).
+
+**What to find**: for `.ART` the record framing and where the assembly is spawned; for `.ST` nothing -
+it is complete.
 
 **Acceptance**: the expanded index buffer equals the framebuffer the game blits, byte for byte.
 That is a *pixel-index* comparison, not a PNG comparison - the PNG is for the human.  (`SPR` meets
 it: [spr.md](./spr.md) section "What is proved".)
 
-**Artifact**: [spr.md](./spr.md) + `SpriteFile.cs` (done); then one page for the `EZ` chunk family,
-`BackdropFile.cs`, `ArtFile.cs`, `SpriteHydrator` producing a `Texture2D` with `FilterMode.Point`
-and a palette-LUT material.
+**Artifact**: [spr.md](./spr.md) + `SpriteFile.cs` and [st.md](./st.md) + `StringTableFile.cs` (done);
+then `ArtFile.cs` when the part table is settled, and `.FNT` for the glyphs the `.ST` text needs.
 
 ## `.FNT` - fonts (18 entries, 0x1EC2 for `SMALL.FNT`)
 
