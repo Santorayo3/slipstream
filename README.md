@@ -8,6 +8,7 @@ Refinery / Gremlin Interactive, 1995) into Unity.
 | path | contents |
 |------|----------|
 | [PLAN.md](PLAN.md) | **what must be true before the Unity reimplementation starts** — the agreed seven-step plan, the fidelity contract (gameplay exact, presentation free) and the exit criteria |
+| [docs/unity-plan.md](docs/unity-plan.md) | **the Unity reimplementation plan** — the four assemblies, the content layer (original files in the Editor, never in the build), the 70 Hz simulation / 60 fps render split, and the eight implementation steps with exit criteria |
 | `Slipstream 5000/` | the Unity project (6000.3.23f1) |
 | `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, â€¦ |
 | `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness â€” see [tools/README.md](tools/README.md) |

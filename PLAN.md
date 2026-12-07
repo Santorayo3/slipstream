@@ -4,6 +4,9 @@ Status: **agreed 2026-12-06**.  Seven steps, executed one per session (or more, 
 turns out bigger than it looks).  Each step has an exit criterion, an artifact and a risk
 note, so a later session can start from the table and not from memory.
 
+The reimplementation that follows this plan — the Unity architecture, the content layer and the
+implementation steps — is in [docs/unity-plan.md](docs/unity-plan.md).
+
 This document exists because the port is now good enough to *ask* the question.  It is a
 working plan: at the start of a session read the status table and the step you are on; at the
 end, update the status and add a row to the log at the bottom, and commit the artifact the

@@ -1,4 +1,4 @@
-// The simulation-state contract, version 1 - the C# end of the wire format that
+// The simulation-state contract, version 2 - the C# end of the wire format that
 // tools/recomp32/simstate.h defines and the harness writes with SLIP_SIM_SNAPSHOT.
 // The byte map and the semantics are in docs/sim-contract.md.
 //
@@ -38,12 +38,12 @@ namespace Slipstream.Sim
         public const int EntityCount = 20;
         public const int EntityStride = 0xae;
         public const int EntityBytes = EntityCount * EntityStride;    // 3480
-        public const int RecordSize = 0x10e4;                         // 4324
+        public const int RecordSize = 0x1100;                         // 4352
 
         public uint Step;
         public ulong Polls;          // context: the harness clock
         public uint Pc;              // context: the guest pc at the capture
-        public ulong GameClock;      // the guest's 64-bit time accumulator at 0x12e3a
+        public ulong GameClock;      // the 64-bit accumulator at 0x12e54:0x12e58 (hi:lo)
         public uint Phase;           // [0x543f0] race mode (0 = front end, 0x11/0x12/0x13)
         public ushort Track;         // [0x543fc]
         public ushort Laps;          // [0x5440e]
@@ -56,6 +56,12 @@ namespace Slipstream.Sim
         public int AxisRoll;         // [0x54424]
         public byte[] DriverRecords = new byte[DriverBytes];
         public byte[] EntityRecords = new byte[EntityBytes];
+        public uint FrameDelta;      // [0x12d6c] delta ms of this frame
+        public uint DeltaScale;      // [0x12d70] ((delta >> 2) << 16) / 1000
+        public uint InverseDelta;    // [0x12d68] 1000 / delta
+        public ushort RngA;          // [0x24254]
+        public ushort RngB;          // [0x24256]
+        public ushort RngC;          // [0x24258]
 
         public static readonly SimField[] Fields =
         {
@@ -75,6 +81,12 @@ namespace Slipstream.Sim
             new SimField(SimKind.I32,   1,          0x038, SimFlags.None,    "axis_roll"),
             new SimField(SimKind.Bytes, DriverBytes, 0x040, SimFlags.None,   "driver_records"),
             new SimField(SimKind.Bytes, EntityBytes, 0x34c, SimFlags.None,   "entity_records"),
+            new SimField(SimKind.U32,   1,          0x10e4, SimFlags.None,   "frame_delta"),
+            new SimField(SimKind.U32,   1,          0x10e8, SimFlags.None,   "delta_scale"),
+            new SimField(SimKind.U32,   1,          0x10ec, SimFlags.None,   "inverse_delta"),
+            new SimField(SimKind.U16,   1,          0x10f0, SimFlags.None,   "rng_a"),
+            new SimField(SimKind.U16,   1,          0x10f2, SimFlags.None,   "rng_b"),
+            new SimField(SimKind.U16,   1,          0x10f4, SimFlags.None,   "rng_c"),
         };
     }
 
@@ -82,7 +94,7 @@ namespace Slipstream.Sim
     public static class SnapshotWriter
     {
         public const string Magic = "SLIPSIM";
-        public const uint Version = 1;
+        public const uint Version = 2;
 
         public static void WriteHeader(Stream s)
         {
@@ -127,6 +139,12 @@ namespace Slipstream.Sim
             Put(rec, 0x038, st.AxisRoll);
             Buffer.BlockCopy(st.DriverRecords, 0, rec, 0x040, SimulationState.DriverBytes);
             Buffer.BlockCopy(st.EntityRecords, 0, rec, 0x34c, SimulationState.EntityBytes);
+            Put(rec, 0x10e4, st.FrameDelta);
+            Put(rec, 0x10e8, st.DeltaScale);
+            Put(rec, 0x10ec, st.InverseDelta);
+            Put(rec, 0x10f0, st.RngA);
+            Put(rec, 0x10f2, st.RngB);
+            Put(rec, 0x10f4, st.RngC);
             s.Write(rec, 0, rec.Length);
         }
 

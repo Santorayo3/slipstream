@@ -1,8 +1,13 @@
-/* The simulation-state contract, version 1.
+/* The simulation-state contract, version 2.
  *
  * Shared by the two ends: the harness writes it (SLIP_SIM_SNAPSHOT, runtime32.c) and simdiff
  * reads it.  The byte map, the field list and the semantics are in docs/sim-contract.md; this
  * header is only the wire format both sides compile against.
+ *
+ * v2 fixes v1's game_clock, which read eight bytes of the ISR's own code at 0x12E3A.  The
+ * clock is the 64-bit accumulator at 0x12E54/0x12E58 (hi:lo).  v2 also adds the frame delta,
+ * the delta scale and the PRNG state, because the original's physics is time-based and its
+ * random draws are part of the simulation.
  *
  *   header   8  magic "SLIPSIM\0"
  *            4  u32 version
@@ -25,7 +30,7 @@
 
 #define SIM_MAGIC       "SLIPSIM"   /* 8 bytes on the wire, including the NUL */
 #define SIM_MAGIC_LEN   8
-#define SIM_VERSION     1u
+#define SIM_VERSION     2u
 #define SIM_HDR_SIZE    0x18u
 
 /* field kinds */
@@ -40,7 +45,7 @@ enum {
 #define SIM_OFF_STEP        0x000
 #define SIM_OFF_POLLS       0x008
 #define SIM_OFF_PC          0x010
-#define SIM_OFF_GAME_CLOCK  0x018
+#define SIM_OFF_GAME_CLOCK  0x018    /* (u64) 0x12E54:0x12E58, hi:lo - not the ISR at 0x12E3A */
 #define SIM_OFF_PHASE       0x020
 #define SIM_OFF_TRACK       0x024
 #define SIM_OFF_LAPS        0x026
@@ -62,7 +67,16 @@ enum {
 #define SIM_ENTITY_BYTES    (SIM_ENTITY_COUNT * SIM_ENTITY_STRIDE)   /* 3480 */
 #define SIM_OFF_ENTITIES_RAW 0x34c
 
-#define SIM_RECORD_SIZE     (SIM_OFF_ENTITIES_RAW + SIM_ENTITY_BYTES) /* 0x10e4 */
+/* v2: the time base and the random source.  These live after the raw record arrays so the
+ * v1 offsets (and the raw arrays) do not move. */
+#define SIM_OFF_FRAME_DELTA   0x10e4   /* u32  [0x12D6C]  delta ms of this frame */
+#define SIM_OFF_DELTA_SCALE   0x10e8   /* u32  [0x12D70]  ((delta >> 2) << 16) / 1000 */
+#define SIM_OFF_INVERSE_DELTA 0x10ec   /* u32  [0x12D68]  1000 / delta */
+#define SIM_OFF_RNG_A         0x10f0   /* u16  [0x24254] */
+#define SIM_OFF_RNG_B         0x10f2   /* u16  [0x24256] */
+#define SIM_OFF_RNG_C         0x10f4   /* u16  [0x24258] */
+
+#define SIM_RECORD_SIZE     0x1100u
 
 typedef struct {
     uint16_t    kind;

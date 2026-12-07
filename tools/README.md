@@ -192,6 +192,7 @@ ground truth, an interpretation of it is not.
 | `ghidra/scripts/DumpInsn32.java` | complete p-code of an address range with register names (x87/INT debugging) |
 | `recomp32/recomp32.h` | the machine contract the generated C is written against |
 | `recomp32/runtime32.c` | headless runtime: flat ram, registers, ports, DOS/DPMI entry points, x87 helpers, the state-parity harness |
+| `recomp32/simstate.h`, `recomp32/tape.h` | the wire formats: the simulation-state contract (v2) and the input/time tape (v1) |
 | `recomp32/dos32.c` | DOS/DPMI/BIOS service models: file I/O, descriptors, memory blocks, the PSP and its environment |
 | `recomp32/i386.c` | the 386 interpreter: it runs the driver modules the program loads at run time *and*, with `--oracle`, the whole program - the differential oracle (see below) |
 | `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model (the handshake the sound driver performs) |
@@ -383,6 +384,8 @@ SLIP_ENTRY_SET=build32\es.txt                 # write every body start entered, 
                                              #   at exit (see "Coverage", below)
 SLIP_SIM_SNAPSHOT=build32\s.simrec:1000000    # write the simulation-state stream (record every
                                              #   N polls; docs/sim-contract.md)
+SLIP_TAPE=build32\s.tape:1000000             # write the input/time tape alongside it (the same
+                                             #   cadence; delta + key/mouse events + key table)
 SLIP_TRACE_POLL=125090:125110                # the poll-site address of every poll in a range
 SLIP_TRACE_REP=1                             # every REP charge (elements, bytes, polls, hint)
 SLIP_TRACE_FAR=1                             # every far transfer the interpreter takes

@@ -25,6 +25,7 @@
 #include "sb16.h"
 #include "slipstrm_recomp.h"
 #include "simstate.h"
+#include "tape.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +44,9 @@ static unsigned long long g_polls;
 static unsigned long long g_max_polls;
 static unsigned long long g_entries;
 static unsigned long long g_max_entries;
+
+/* defined with the tape writer; the input delivery calls it before the section is reached */
+static void tape_event(uint8_t kind, uint8_t code, int16_t x, int16_t y, uint16_t buttons);
 static unsigned long long g_int_calls[256];
 static unsigned long long g_io_in, g_io_out;
 /* Which ports the guest actually touches: the machine work is driven by this table, and a
@@ -596,6 +600,8 @@ static void machine_key(uint8_t scan)
     uint32_t rm = dos32_rm_vector(0x15);
     int consumed = 0;
     g_keys_served++;
+    tape_event((scan & 0x80) ? TAPE_EV_KEY_BREAK : TAPE_EV_KEY_MAKE,
+               (uint8_t)(scan & 0x7f), 0, 0, 0);
     if (getenv("SLIP_TRACE_KEY"))
         fprintf(stderr, "key: scan %02x at poll %llu -> real-mode INT 15h %08x\n",
                 scan, g_polls, rm);
@@ -712,6 +718,7 @@ static void machine_mouse(int event, int dx, int dy)
     uint16_t mask = 0;
     uint32_t handler;
     g_mouse_served++;
+    tape_event(TAPE_EV_MOUSE, 0, (int16_t)dx, (int16_t)dy, (uint16_t)event);
     if (dx || dy) dos32_mouse_move(dx, dy);
     if (event & 2) dos32_mouse_buttons(1);
     if (event & 4) dos32_mouse_buttons(0);
@@ -1489,8 +1496,9 @@ void host_set_clock(unsigned long long polls, unsigned long long vt_us)
     g_vt_us = vt_us;
 }
 
-/* defined with the snapshot block below; host_poll() is above it */
+/* defined with the snapshot/tape blocks below; host_poll() is above them */
 static void simstate_tick(void);
+static void tape_tick(void);
 
 void host_poll(void)
 {
@@ -1526,6 +1534,7 @@ void host_poll(void)
     ai_tick();
     slots_tick();
     simstate_tick();
+    tape_tick();
     /* DOS termination never returns: the emitted code keeps running after the INT, which
      * on real DOS cannot happen.  Stop at the next poll so the run ends where the program
      * ends instead of executing whatever follows the INT. */
@@ -1745,6 +1754,12 @@ static const sim_field g_sim_fields[] = {
     { SIM_I32,   1,                  SIM_OFF_AXIS_ROLL,   0,                "axis_roll" },
     { SIM_BYTES, SIM_DRIVER_BYTES,   SIM_OFF_DRIVERS_RAW, 0,                "driver_records" },
     { SIM_BYTES, SIM_ENTITY_BYTES,   SIM_OFF_ENTITIES_RAW, 0,               "entity_records" },
+    { SIM_U32,   1,                  SIM_OFF_FRAME_DELTA,  0,                "frame_delta" },
+    { SIM_U32,   1,                  SIM_OFF_DELTA_SCALE,  0,                "delta_scale" },
+    { SIM_U32,   1,                  SIM_OFF_INVERSE_DELTA,0,                "inverse_delta" },
+    { SIM_U16,   1,                  SIM_OFF_RNG_A,        0,                "rng_a" },
+    { SIM_U16,   1,                  SIM_OFF_RNG_B,        0,                "rng_b" },
+    { SIM_U16,   1,                  SIM_OFF_RNG_C,        0,                "rng_c" },
 };
 #define SIM_FIELD_COUNT ((int)(sizeof g_sim_fields / sizeof g_sim_fields[0]))
 
@@ -1754,7 +1769,6 @@ static unsigned long long g_sim_next, g_sim_step;
 
 static void sim_w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static void sim_w64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
-static uint64_t gm64(uint32_t a) { uint64_t v; memcpy(&v, g_mem + (a & (GUEST_RAM_SIZE - 1)), 8); return v; }
 
 static void simstate_init(void)
 {
@@ -1804,7 +1818,8 @@ static void simstate_record(void)
     sim_w32(rec + SIM_OFF_STEP, (uint32_t)g_sim_step++);
     sim_w64(rec + SIM_OFF_POLLS, (uint64_t)g_polls);
     sim_w32(rec + SIM_OFF_PC, g_pc_hint);
-    sim_w64(rec + SIM_OFF_GAME_CLOCK, gm64(0x12e3a));
+    /* v2: the accumulator the ISR at 0x12E3A advances, not the ISR's own bytes. */
+    sim_w64(rec + SIM_OFF_GAME_CLOCK, ((uint64_t)gm32(0x12e54) << 32) | (uint64_t)gm32(0x12e58));
     sim_w32(rec + SIM_OFF_PHASE, gm32(0x543f0));
     memcpy(rec + SIM_OFF_TRACK, g_mem + 0x543fc, 2);
     memcpy(rec + SIM_OFF_LAPS, g_mem + 0x5440e, 2);
@@ -1819,6 +1834,12 @@ static void simstate_record(void)
     ents = gm32(0x26628);
     if (ents >= 0x10000 && (uint64_t)ents + SIM_ENTITY_BYTES <= GUEST_RAM_SIZE)
         memcpy(rec + SIM_OFF_ENTITIES_RAW, g_mem + ents, SIM_ENTITY_BYTES);
+    sim_w32(rec + SIM_OFF_FRAME_DELTA, gm32(0x12d6c));
+    sim_w32(rec + SIM_OFF_DELTA_SCALE, gm32(0x12d70));
+    sim_w32(rec + SIM_OFF_INVERSE_DELTA, gm32(0x12d68));
+    memcpy(rec + SIM_OFF_RNG_A, g_mem + 0x24254, 2);
+    memcpy(rec + SIM_OFF_RNG_B, g_mem + 0x24256, 2);
+    memcpy(rec + SIM_OFF_RNG_C, g_mem + 0x24258, 2);
     fwrite(rec, 1, sizeof rec, g_sim_fp);
 }
 
@@ -1836,6 +1857,114 @@ static void simstate_close(void)
     fclose(g_sim_fp);
     g_sim_fp = NULL;
     fprintf(stderr, "sim: %llu record(s) written\n", g_sim_step);
+}
+
+/* ---- the input/time tape (SLIP_TAPE, tape.h) -----------------------------------------
+ * The snapshot says what the machine held; the tape says what it was fed.  Both are
+ * captured at the same cadence, so record k of the tape belongs to record k of the
+ * snapshot.  The event list holds the scan codes and mouse events delivered in that step;
+ * the key table and the mouse state are the sampled result, kept for diagnosis. */
+static FILE    *g_tape_fp;
+static uint32_t g_tape_every = 0x10000;
+static unsigned long long g_tape_next, g_tape_step;
+static struct { uint8_t kind, code; int16_t x, y; uint16_t buttons; } g_tape_ev[TAPE_MAX_EVENTS];
+static unsigned g_tape_ev_n;
+static unsigned long long g_tape_dropped;
+
+static void tape_event(uint8_t kind, uint8_t code, int16_t x, int16_t y, uint16_t buttons)
+{
+    if (!g_tape_fp) return;
+    if (g_tape_ev_n >= TAPE_MAX_EVENTS) { g_tape_dropped++; return; }
+    g_tape_ev[g_tape_ev_n].kind = kind;
+    g_tape_ev[g_tape_ev_n].code = code;
+    g_tape_ev[g_tape_ev_n].x = x;
+    g_tape_ev[g_tape_ev_n].y = y;
+    g_tape_ev[g_tape_ev_n].buttons = buttons;
+    g_tape_ev_n++;
+}
+
+static void tape_init(void)
+{
+    char path[512];
+    const char *spec = getenv("SLIP_TAPE");
+    uint32_t hdr[TAPE_HDR_SIZE / 4];
+    if (!spec || !*spec) return;
+    snprintf(path, sizeof path, "%s", spec);
+    g_tape_every = g_sim_fp ? g_sim_every : 0x10000;
+    {   /* the optional ":N" cadence; a drive letter's colon is never last */
+        char *c = strrchr(path, ':');
+        if (c && c[1]) {
+            char *end;
+            unsigned long v = strtoul(c + 1, &end, 0);
+            if (end && !*end && v) { g_tape_every = (uint32_t)v; *c = 0; }
+        }
+    }
+    g_tape_fp = fopen(path, "wb");
+    if (!g_tape_fp) { fprintf(stderr, "tape: cannot write %s\n", path); return; }
+    memset(hdr, 0, sizeof hdr);
+    memcpy(hdr, TAPE_MAGIC, TAPE_MAGIC_LEN);
+    hdr[2] = TAPE_VERSION;
+    hdr[3] = TAPE_RECORD_SIZE;
+    hdr[4] = TAPE_KEY_BYTES;
+    hdr[5] = TAPE_MAX_EVENTS;
+    fwrite(hdr, 1, sizeof hdr, g_tape_fp);
+    g_tape_next = g_polls + g_tape_every;
+    fprintf(stderr, "tape: %s, every %u polls, record %u bytes\n",
+            path, g_tape_every, (unsigned)TAPE_RECORD_SIZE);
+}
+
+static void tape_record(void)
+{
+    static uint8_t rec[TAPE_RECORD_SIZE];
+    uint32_t kt;
+    int mb = 0, mx = 0, my = 0;
+    uint16_t mb16, ec;
+    int16_t x16, y16;
+    unsigned i;
+    memset(rec, 0, sizeof rec);
+    sim_w32(rec + TAPE_OFF_STEP, (uint32_t)g_tape_step++);
+    sim_w32(rec + TAPE_OFF_POLLS, (uint32_t)g_polls);
+    sim_w32(rec + TAPE_OFF_DELTA, gm32(0x12d6c));
+    sim_w32(rec + TAPE_OFF_DELTA_SCALE, gm32(0x12d70));
+    sim_w32(rec + TAPE_OFF_INVERSE_DELTA, gm32(0x12d68));
+    dos32_mouse_state(&mb, &mx, &my);
+    mb16 = (uint16_t)mb; x16 = (int16_t)mx; y16 = (int16_t)my;
+    memcpy(rec + TAPE_OFF_MOUSE_BUTTONS, &mb16, 2);
+    memcpy(rec + TAPE_OFF_MOUSE_X, &x16, 2);
+    memcpy(rec + TAPE_OFF_MOUSE_Y, &y16, 2);
+    ec = (uint16_t)g_tape_ev_n;
+    memcpy(rec + TAPE_OFF_EVENT_COUNT, &ec, 2);
+    for (i = 0; i < g_tape_ev_n; i++) {
+        uint8_t *e = rec + TAPE_OFF_EVENTS + i * TAPE_EVENT_SIZE;
+        e[0] = g_tape_ev[i].kind;
+        e[1] = g_tape_ev[i].code;
+        memcpy(e + 2, &g_tape_ev[i].x, 2);
+        memcpy(e + 4, &g_tape_ev[i].y, 2);
+        memcpy(e + 6, &g_tape_ev[i].buttons, 2);
+    }
+    kt = gm32(0x1fc0c);
+    if (kt >= 0x10000 && (uint64_t)kt + TAPE_KEY_BYTES <= GUEST_RAM_SIZE)
+        memcpy(rec + TAPE_OFF_KEY_TABLE, g_mem + kt, TAPE_KEY_BYTES);
+    fwrite(rec, 1, sizeof rec, g_tape_fp);
+    g_tape_ev_n = 0;
+}
+
+static void tape_tick(void)
+{
+    if (!g_tape_fp || g_polls < g_tape_next) return;
+    g_tape_next = g_polls + g_tape_every;
+    tape_record();
+}
+
+static void tape_close(void)
+{
+    if (!g_tape_fp) return;
+    if (g_tape_dropped)
+        fprintf(stderr, "tape: %llu event(s) dropped (max %d per step)\n",
+                g_tape_dropped, TAPE_MAX_EVENTS);
+    fclose(g_tape_fp);
+    g_tape_fp = NULL;
+    fprintf(stderr, "tape: %llu record(s) written\n", g_tape_step);
 }
 
 static void count_init(void)
@@ -2021,6 +2150,7 @@ static void report(void)
     oracle_body_report();
     entry_set_write();
     simstate_close();
+    tape_close();
     if (g_dumps_n) dump_now("exit");
 }
 
@@ -2110,6 +2240,7 @@ int main(int argc, char **argv)
     count_init();                            /* SLIP_COUNT: per-address entry counters */
     entry_set_init();                        /* SLIP_ENTRY_SET: the coverage bitmap */
     simstate_init();                         /* SLIP_SIM_SNAPSHOT: the state contract */
+    tape_init();                             /* SLIP_TAPE: the input/time tape */
     mouse_init();                            /* SLIP_MOUSE: scheduled mouse events */
     auto_init();                             /* SLIP_AUTO: the closed-loop keyboard driver */
     {
