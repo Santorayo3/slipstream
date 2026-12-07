@@ -1,0 +1,70 @@
+name: CI
+
+# The host half runs everywhere: the tools are plain .NET and link the Unity project's own Sim
+# sources, so they prove the simulation layer has no UnityEngine dependency.  The Editor half
+# (EditMode/PlayMode tests and a standalone build) needs a licensed Editor, so it only runs when
+# the repository sets the UNITY_CI variable; see docs/unity-plan.md, Step 1.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  host:
+    name: Host tests (clock, tape, constants)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: |
+          dotnet restore tools/simtests/simtests.csproj
+          dotnet restore tools/simrun/simrun.csproj
+          dotnet restore tools/gameplaytests/gameplaytests.csproj
+          dotnet restore tools/simstub/simstub.csproj
+
+      - name: Build the tools
+        run: |
+          dotnet build tools/simrun/simrun.csproj -c Release --no-restore
+          dotnet build tools/gameplaytests/gameplaytests.csproj -c Release --no-restore
+
+      - name: Clock and tape tests
+        run: dotnet test tools/simtests/simtests.csproj -c Release --no-restore
+
+      - name: Frozen constants tests
+        # The MATHS.BIN comparison skips itself when build32\maths.bin is absent, which it is in a
+        # clean checkout: the generator, the wrappers, the whole-file rebuild and the doc readback
+        # still run.
+        run: dotnet run --project tools/gameplaytests/gameplaytests.csproj -c Release --no-build
+
+      - name: The state writer still produces the contract's worked example
+        run: dotnet run --project tools/simstub/simstub.csproj -c Release -- simstub.simrec
+
+  unity:
+    name: Unity EditMode tests
+    runs-on: ubuntu-latest
+    if: vars.UNITY_CI == 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: "Slipstream 5000/Library"
+          key: Library-${{ hashFiles('Slipstream 5000/Packages/**') }}
+          restore-keys: Library-
+
+      - uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: Slipstream 5000
+          testMode: EditMode
+          artifactsPath: test-results

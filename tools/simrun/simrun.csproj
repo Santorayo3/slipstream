@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The headless runner (docs/unity-plan.md Step 1).  It links the Unity project's own Sim
+       files, so the code that ships and the code that is proven here are one source. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>simrun</AssemblyName>
+    <RootNamespace>SimRun</RootNamespace>
+    <LangVersion>9.0</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="SimRecFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationClock.cs" Link="Sim\SimulationClock.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimFrame.cs" Link="Sim\SimFrame.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\Tape\TapeFile.cs" Link="Sim\TapeFile.cs" />
+  </ItemGroup>
+
+</Project>

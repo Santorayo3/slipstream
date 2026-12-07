@@ -1315,6 +1315,29 @@ do give `0x11`, `0x12` and `0x13` - measured: Practice at `(60,38)` → `[0x543F
 `es_practice` run races at parity with **no countdown** (`0x57A79` is never entered).  See
 [docs/formats/constants.md](../../docs/formats/constants.md) §9a.
 
+### Step 1: the Unity skeleton, the headless runner and the time base (2026-12-07)
+
+The assemblies, the scenes and the CI are described in [docs/unity-plan.md](../../docs/unity-plan.md);
+what belongs here is how the simulation time base was pinned down, because it came out of the
+harness and the tape:
+
+* **The clock is two words, not a float.**  The retrace ISR (`FUN_00012E3A`) adds `0x49240000` to
+  the low dword at `0x12E58` and `14 + carry` to the millisecond dword at `0x12E54`; the frame rule
+  (`FUN_00012E7C`) subtracts, clamps to `[14, 1000]` and derives `delta_scale` and `inverse_delta`.
+  Replaying that model over a 10-second front-end tape reproduces **all 704 recorded accumulators**
+  and all 697 running deltas - `dotnet run --project tools/simrun -- --verify build32\fe.tape build32\fe.simrec`.
+* **The tape is enough to check the model without the emulator.**  `tools/simrun --check <tape>`
+  re-derives every step's `delta_scale` and `inverse_delta` from the delta alone; the reference tape
+  gives 691/691 and the expected histogram (14 ms x343, 15 x131, 28 x70, 29 x87, 42 x8, 43 x44,
+  57 x7, 58 x1).
+* **The capture cadence is not the frame cadence.**  A snapshot step covers 4 or 5 retraces while
+  the game's own frame is 1-4, so only 459 of the 697 deltas can be read as "the frame that ended at
+  this capture" - that is a property of the harness cadence, not of the model, and the tool reports
+  it rather than failing on it.
+* `tools/simtests` (`dotnet test`, 18 tests) carries the clock and tape assertions and links the
+  Unity project's `Sim` sources with **no Unity assemblies**, so a `UnityEngine` reference in the
+  simulation layer breaks the build here first.
+
 
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
 

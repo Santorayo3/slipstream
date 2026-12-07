@@ -463,6 +463,43 @@ become the only place where the game runs.
 **Risk.** Low.  The one trap is letting a `UnityEngine` type leak into the sim; the asmdef makes
 that a compile error.
 
+**Progress (2026-12-07).** The skeleton exists and `unity recompile` is **clean**:
+
+* **Four assemblies** - `Slipstream.Sim` and `Slipstream.Content` both set `noEngineReferences`
+  (the sim cannot see UnityEngine, and that is a compile error, not a habit), `Slipstream.Game`
+  references them plus `Unity.InputSystem`, `Slipstream.Editor` is Editor-only.  `Slipstream.Tests`
+  is the EditMode suite.  `SimulationState` moved under `Slipstream.Sim` and the tools still link
+  the same files, so the code that ships and the code that is proven are one source.
+* **The time base is frozen and proven** - [docs/formats/clock.md](formats/clock.md) and
+  [SimulationClock.cs](../../Slipstream%205000/Assets/Slipstream/Sim/SimulationClock.cs).  The ISR
+  model (`lo += 0x49240000`, `ms += 14 + carry`) reproduces **697 of 697** clock accumulators of a
+  10-second front-end run exactly, both dwords, and all 697 recorded frame deltas obey
+  `delta_scale = ((delta >> 2) << 16) / 1000` and `1000 / delta`.  The 14/15 and 28/29 sequences are
+  unit tests; the accumulator's first real value `0x1C92480000` is the anchor.
+* **`tools/simrun`** (plain .NET): `--check <tape>` re-derives every step's derived values from the
+  tape (691/691 in the reference tape), `--verify <tape> <simrec>` replays the model against a
+  recorded stream, and `<tape> <out.simrec>` writes a state stream.
+* **`tools/simtests`** (`dotnet test`, 18 tests) runs the clock and tape assertions with no Unity
+  assemblies at all - which is also the proof that the Sim layer is engine-free.
+* **`SimulationRunner`** drives one original frame per step from a real-time accumulator, keeps an
+  eight-frame ring for interpolation and can never feed the render state back (D1);
+  **`InputRouter`** builds its action map in code and takes exactly one sample per step;
+  **`GameBootstrap`** survives scene loads.  The four scenes (`00_Boot`, `10_FrontEnd`, `20_Race`,
+  `90_ContentSetup`) are **generated** by [SceneBuilder.cs](../../Slipstream%205000/Assets/Slipstream/Editor/SceneBuilder.cs)
+  through `unity command script eval 'Slipstream.Editor.SceneBuilder.BuildAll();'` - no YAML was
+  hand-edited - and registered in the build settings.
+* **CI** - [.github/workflows/ci.yml](../../.github/workflows/ci.yml): the host job runs
+  `dotnet test tools/simtests` + `tools/gameplaytests` + the `simstub` writer on every push; the
+  Unity EditMode job is gated on a repository variable because it needs a licensed Editor.
+
+**Exit criterion status.** The clock test is **met** (14/15 and 28/29, and the accumulator matches
+the recorded values exactly); `unity recompile` is **met**; the EditMode suite passes.  The last
+clause - "a 10-second tape of the front end and of a parked race produces identical `.simrec` files
+from `simrun` and from the oracle" - is **not met yet and cannot be**: it needs the rule layer
+(Steps 3-4).  What is met today is its time half, `simrun --verify`: the clock field of the stream
+is reproduced exactly (697/697) and the delta fields obey the rules; the memory-image fields are
+still zero.  That is the gate to close when the first real rule lands.
+
 ### Step 2 — Content pipeline: extraction, decoders, hydration, build audit
 
 **Why.** This is the largest unknown and it gates every visual.  It must be spiked before the

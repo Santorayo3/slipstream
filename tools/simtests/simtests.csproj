@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The clock and tape tests, host-side so CI can run them without an Editor.  They link the
+       Unity project's own Sim sources (never a copy), which is also what proves the Sim assembly
+       has no UnityEngine dependency: this project has no Unity assemblies at all. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>9.0</LangVersion>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="ClockTests.cs" />
+    <Compile Include="TapeTests.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationClock.cs" Link="Sim\SimulationClock.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimFrame.cs" Link="Sim\SimFrame.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\Tape\TapeFile.cs" Link="Sim\TapeFile.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>
