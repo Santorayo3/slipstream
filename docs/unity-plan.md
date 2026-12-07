@@ -408,9 +408,11 @@ The rest of Step 0 is **done** (same day):
   state machine** (`0x57A79`, never entered before), **all ten tracks** and **all three modes**
   (Practice `0x11` with no countdown, Single Race `0x12`, Championship `0x13`) are now run and at
   parity; the union is **1591 of 3829 bodies (41.6 %)**.  The ten Choose Track rows were
-  the puzzle: the confirm at `0x5B1AD` requires the row under the mouse to *equal* `[0x54008]`, the
-  config integer the boot code writes back as **`allowedtrack`** (default `1`, and `SLIPSTRM.CFG`
-  has no such entry), so with the shipped data only row 1 can ever be confirmed.  Opening the gate
+  the puzzle: the confirm at `0x5B1AD` requires the row under the mouse to *equal* `[0x54008]`,
+  which holds `1` while the list is up (the same address the boot path uses for the `AllowedTrack`
+  config entry, but it is a shared scratch word - adding `AllowedTrack=5` to `CONFIG.INI` does not
+  change what the list sees), so with the shipped configuration only row 1 can ever be confirmed.
+  Opening the gate
   with the harness input `SLIP_POKE=1b00000:0x54008:4:<row>` (both builds, so parity stands) makes
   the ten rows return `6,1,7,8,4,9,5,2,3,10` - a permutation, so every v1 track is loaded and
   raced.  The table, the gate and the geometry are in
@@ -423,6 +425,12 @@ The rest of Step 0 is **done** (same day):
   opens onto a panel titled *Sound* whose four rows toggle (that panel is covered), but the screen
   shows one panel at a time and no tab or arrow control was found.  Those stay v1.1 with the
   deviation recorded, as this step's risk note allows.
+
+**Step 0 status: done, with those two recorded deviations.**  Both are carried forward by name: the
+championship *series* has to be cracked before Step 5 (it needs the rule behind the `0x4B41F` wait,
+and the evidence so far is in [tools/README.md](../tools/README.md)), and the Configuration panels
+before Step 6.  Everything the simulation itself needs - the three modes, the garage, all ten tracks,
+the constants and the trig - has a parity run and a written contract.
 
 
 ### Step 1 — Unity skeleton, headless runner, CI
