@@ -51,20 +51,23 @@ namespace Slipstream.Content
         /// The first 16 bytes of SHA-256("slipstream:" + Value) as a version-5 style GUID.  Same id,
         /// same GUID, on every machine and every run.
         /// </summary>
-        public Guid Guid
+        public Guid Guid => GuidFor(Value);
+
+        /// <summary>
+        /// A deterministic GUID for any stable key - an id, or an id plus a role such as
+        /// <c>"norway.pal#cars.mat#RedMetal"</c> for one baked material.  Same key, same GUID.
+        /// </summary>
+        public static Guid GuidFor(string key)
         {
-            get
-            {
-                if (IsEmpty) return Guid.Empty;
-                byte[] hash;
-                using (var sha = SHA256.Create())
-                    hash = sha.ComputeHash(Encoding.UTF8.GetBytes("slipstream:" + Value));
-                var b = new byte[16];
-                Array.Copy(hash, b, 16);
-                b[6] = (byte)((b[6] & 0x0F) | 0x50);
-                b[8] = (byte)((b[8] & 0x3F) | 0x80);
-                return new Guid(b);
-            }
+            if (string.IsNullOrEmpty(key)) return Guid.Empty;
+            byte[] hash;
+            using (var sha = SHA256.Create())
+                hash = sha.ComputeHash(Encoding.UTF8.GetBytes("slipstream:" + key));
+            var b = new byte[16];
+            Array.Copy(hash, b, 16);
+            b[6] = (byte)((b[6] & 0x0F) | 0x50);
+            b[8] = (byte)((b[8] & 0x3F) | 0x80);
+            return new Guid(b);
         }
 
         /// <summary>Builds the id from an archive entry's raw name and extension.</summary>

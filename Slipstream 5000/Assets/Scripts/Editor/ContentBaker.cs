@@ -1,0 +1,400 @@
+// The bake step of docs/asset-pipeline.md section 4: turn the extracted cache into real Mesh, Texture2D,
+// Material and prefab assets under Assets/Generated/, so a scene references them like any Unity asset.
+//
+// Two rules hold the design together:
+//   * every asset gets the *deterministic* GUID derived from its content id, so a scene committed with
+//     the reference reconnects on every machine and after every re-bake;
+//   * the geometry comes from ShpMeshBuilder - the same call the runtime hydrator makes - so the Editor
+//     mesh and the player mesh cannot drift.  AssetPipelineTests compares the two.
+//
+//   Slipstream > Bake original content…      (menu)
+//   Slipstream.Editor.ContentBaker.BakeAll() (script / CLI, returns a BakeReport)
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Slipstream.Content;
+using Slipstream.Game;
+using UnityEditor;
+using UnityEngine;
+
+namespace Slipstream.Editor
+{
+    public sealed class BakeReport
+    {
+        public readonly List<string> Problems = new List<string>();
+        public readonly List<BakeEntry> Entries = new List<BakeEntry>();
+
+        public int Meshes;
+        public int Palettes;
+        public int Materials;
+        public int Prefabs;
+
+        public bool Ok => Problems.Count == 0;
+
+        public string Summary
+        {
+            get
+            {
+                var text = new StringBuilder();
+                text.Append("bake: ").Append(Ok ? "ok" : "failed")
+                    .Append(" (").Append(Meshes).Append(" meshes, ").Append(Palettes).Append(" palettes, ")
+                    .Append(Materials).Append(" materials, ").Append(Prefabs).Append(" prefabs)");
+                foreach (string problem in Problems) text.Append("\n  ").Append(problem);
+                return text.ToString();
+            }
+        }
+    }
+
+    /// <summary>One written asset: the content id it belongs to, what it is, where it went, and its GUID key.</summary>
+    public readonly struct BakeEntry
+    {
+        public BakeEntry(string id, string kind, string path, string key)
+        {
+            Id = id;
+            Kind = kind;
+            Path = path;
+            Key = key;
+        }
+
+        public string Id { get; }
+        public string Kind { get; }
+        public string Path { get; }
+        public string Key { get; }
+    }
+
+    public static class ContentBaker
+    {
+        /// <summary>The .MAT library a ship's material names resolve against.</summary>
+        public const string ShipMaterialLibrary = "cars.mat";
+
+        /// <summary>The palette a baked ship is shaded with (the LUT is per track, so this is a choice).</summary>
+        public const string ShipPalette = "norway.pal";
+
+        [MenuItem("Slipstream/Bake original content")]
+        public static void BakeFromMenu()
+        {
+            var report = BakeAll();
+            if (report.Ok) Debug.Log(report.Summary);
+            else Debug.LogError(report.Summary);
+        }
+
+        /// <summary>
+        /// Bakes every .SHP mesh and every .PAL LUT, plus a prefab and its materials for the race ships.
+        /// Needs the extracted cache (Slipstream > Extract original content…) and never reads res/game.
+        /// <paramref name="sourcePath"/> is for tools and tests: it overrides the settings for this call
+        /// only and is not saved, so a machine path never lands in the committed settings asset.
+        /// </summary>
+        public static BakeReport BakeAll(string materialId = ShipMaterialLibrary, string paletteId = ShipPalette,
+                                         string sourcePath = null)
+        {
+            var report = new BakeReport();
+
+            var settings = ContentSetup.GetOrCreateSettings();
+            string previousSource = settings.SourcePath;
+            string previousCache = settings.CacheRootOverride;
+            if (!string.IsNullOrEmpty(sourcePath)) settings.SetPaths(sourcePath, previousCache);
+
+            ContentResult<ContentStore> opened;
+            try
+            {
+                opened = ContentRuntime.Initialize(settings);
+            }
+            finally
+            {
+                settings.SetPaths(previousSource, previousCache);
+            }
+
+            if (!opened.Ok)
+            {
+                report.Problems.Add("no content source: " + opened.Problem);
+                return report;
+            }
+
+            var store = ContentRuntime.Store;
+            var paletteIds = new List<ContentId>();
+            var meshIds = new List<ContentId>();
+            foreach (ContentId id in store.Registry.Ids)
+            {
+                if (HasExtension(id, ".pal")) paletteIds.Add(id);
+                else if (HasExtension(id, ".shp")) meshIds.Add(id);
+            }
+            paletteIds.Sort();
+            meshIds.Sort();
+
+            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs" })
+                EnsureFolder(ContentPaths.BakedPath(folder));
+
+            var palettes = new Dictionary<ContentId, PaletteFile>();
+            var luts = new Dictionary<ContentId, Texture2D>();
+            foreach (ContentId id in paletteIds)
+            {
+                var palette = ReadPalette(store, id, report);
+                if (palette == null) continue;
+
+                palettes[id] = palette;
+                var texture = ShpMeshBuilder.PaletteTexture(palette, id.FileName + " palette");
+                string path = ContentPaths.BakedPath("Palettes", id.Value + ".asset");
+                if (WriteAsset(texture, path, id.Value, id.Value + "#palette", "palettes", report)) report.Palettes++;
+                var lut = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                if (lut != null) luts[id] = lut;
+            }
+
+            ContentId materialContentId, paletteContentId;
+            ContentId.TryParse(materialId, out materialContentId);
+            ContentId.TryParse(paletteId, out paletteContentId);
+
+            MaterialFile materials = store.Registry.Contains(materialContentId)
+                ? ReadMaterials(store, materialContentId, report)
+                : null;
+            PaletteFile shipPalette;
+            palettes.TryGetValue(paletteContentId, out shipPalette);
+            Texture2D shipLut;
+            luts.TryGetValue(paletteContentId, out shipLut);
+
+            var materialSlots = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (ContentId id in meshIds)
+            {
+                byte[] bytes;
+                ContentProblem problem;
+                if (!store.TryRead(id, out bytes, out problem))
+                {
+                    report.Problems.Add(id.Value + ": " + problem);
+                    continue;
+                }
+
+                var shape = ShpFile.Parse(bytes, id.FileName);
+                if (!shape.Ok)
+                {
+                    report.Problems.Add(id.Value + ": " + shape.Problem);
+                    continue;
+                }
+
+                var built = ShpMeshBuilder.Build(shape.Value, materials, shipPalette, id.FileName);
+                var mesh = built.Mesh;
+                mesh.name = id.FileName;
+                string meshPath = ContentPaths.BakedPath("Meshes", id.Value + ".asset");
+                if (WriteAsset(mesh, meshPath, id.Value, id.Value, "meshes", report)) report.Meshes++;
+
+                if (!IsRaceShip(id)) continue;
+
+                var meshAsset = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+                var slots = new Material[built.Groups.Count];
+                for (int i = 0; i < built.Groups.Count; i++)
+                {
+                    var group = built.Groups[i];
+                    string key = paletteId + "#" + materialId + "#" + group.Name;
+                    Material material;
+                    if (!materialSlots.TryGetValue(key, out material))
+                    {
+                        material = BakeMaterial(paletteContentId, materialContentId, group.Name, group.PaletteIndex,
+                                                shipLut, report);
+                        materialSlots[key] = material;
+                    }
+                    slots[i] = material;
+                }
+
+                BakePrefab(id, meshAsset, slots, materialId, paletteId, report);
+            }
+
+            if (report.Ok) WriteBakeManifest(store, report);
+            return report;
+        }
+
+        static bool IsRaceShip(ContentId id) =>
+            id.Name.StartsWith("RACER", StringComparison.OrdinalIgnoreCase);
+
+        static bool HasExtension(ContentId id, string extension) =>
+            string.Equals(id.Extension, extension, StringComparison.OrdinalIgnoreCase);
+
+        static PaletteFile ReadPalette(ContentStore store, ContentId id, BakeReport report)
+        {
+            byte[] bytes;
+            ContentProblem problem;
+            if (!store.TryRead(id, out bytes, out problem))
+            {
+                report.Problems.Add(id.Value + ": " + problem);
+                return null;
+            }
+
+            var parsed = PaletteFile.ParseTrackPalette(bytes, id.FileName);
+            if (!parsed.Ok) parsed = PaletteFile.Parse(bytes, id.FileName);
+            if (!parsed.Ok)
+            {
+                report.Problems.Add(id.Value + ": " + parsed.Problem);
+                return null;
+            }
+            return parsed.Value;
+        }
+
+        static MaterialFile ReadMaterials(ContentStore store, ContentId id, BakeReport report)
+        {
+            byte[] bytes;
+            ContentProblem problem;
+            if (!store.TryRead(id, out bytes, out problem))
+            {
+                report.Problems.Add(id.Value + ": " + problem);
+                return null;
+            }
+
+            var parsed = MaterialFile.Parse(bytes, id.FileName);
+            if (!parsed.Ok)
+            {
+                report.Problems.Add(id.Value + ": " + parsed.Problem);
+                return null;
+            }
+            return parsed.Value;
+        }
+
+        static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
+                                     Texture2D lut, BakeReport report)
+        {
+            var shader = Shader.Find("Slipstream/PaletteLit");
+            if (shader == null)
+            {
+                report.Problems.Add("the Slipstream/PaletteLit shader is missing");
+                return null;
+            }
+
+            var material = new Material(shader) { name = name };
+            if (lut != null) material.SetTexture("_MainTex", lut);
+            material.SetFloat("_PaletteIndex", paletteIndex);
+
+            string folder = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value);
+            EnsureFolder(folder);
+            string path = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
+                                                 SanitizeFileName(name) + ".mat");
+            string key = paletteId.Value + "#" + materialId.Value + "#" + name;
+            if (WriteAsset(material, path, key, key, "materials", report)) report.Materials++;
+            return AssetDatabase.LoadAssetAtPath<Material>(path);
+        }
+
+        static void BakePrefab(ContentId id, Mesh mesh, Material[] slots, string materialId, string paletteId,
+                               BakeReport report)
+        {
+            var host = new GameObject(id.FileName);
+            try
+            {
+                var filter = host.AddComponent<MeshFilter>();
+                filter.sharedMesh = mesh;
+
+                var renderer = host.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = slots;
+
+                var hydrator = host.AddComponent<ShipMeshHydrator>();
+                hydrator.Configure(id.Value, materialId, paletteId);
+
+                string path = ContentPaths.BakedPath("Prefabs", id.Value + ".prefab");
+                AssetDatabase.DeleteAsset(path);
+                PrefabUtility.SaveAsPrefabAsset(host, path);
+                string key = id.Value + "#prefab";
+                if (WriteMetaGuid(path, ContentId.GuidFor(key), report))
+                {
+                    report.Prefabs++;
+                    report.Entries.Add(new BakeEntry(id.Value, "prefabs", path, key));
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        /// <summary>Writes (or replaces) one asset and gives it the GUID derived from <paramref name="key"/>.</summary>
+        static bool WriteAsset(UnityEngine.Object asset, string path, string id, string key, string kind,
+                               BakeReport report)
+        {
+            if (asset == null)
+            {
+                report.Problems.Add(path + ": nothing to write");
+                return false;
+            }
+
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(asset, path);
+            if (!WriteMetaGuid(path, ContentId.GuidFor(key), report)) return false;
+
+            report.Entries.Add(new BakeEntry(id, kind, path, key));
+            return true;
+        }
+
+        /// <summary>
+        /// Rewrites the <c>guid:</c> line of the asset's .meta, then reimports.  Unity's freshly invented
+        /// GUID is replaced, so a reference committed from another machine resolves on this one.
+        /// </summary>
+        static bool WriteMetaGuid(string assetPath, Guid guid, BakeReport report)
+        {
+            string meta = AssetDatabase.GetTextMetaFilePathFromAssetPath(assetPath);
+            if (string.IsNullOrEmpty(meta) || !File.Exists(meta))
+            {
+                report.Problems.Add(assetPath + ": no .meta file was written");
+                return false;
+            }
+
+            string[] lines = File.ReadAllLines(meta);
+            bool replaced = false;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (!lines[i].StartsWith("guid:", StringComparison.Ordinal)) continue;
+                lines[i] = "guid: " + guid.ToString("N");
+                replaced = true;
+                break;
+            }
+            if (!replaced)
+            {
+                report.Problems.Add(assetPath + ": the .meta has no guid line");
+                return false;
+            }
+
+            // .meta files are LF; writing CRLF would churn the whole file on every bake
+            File.WriteAllText(meta, string.Join("\n", lines) + "\n");
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+            return true;
+        }
+
+        static void EnsureFolder(string path)
+        {
+            if (string.IsNullOrEmpty(path) || AssetDatabase.IsValidFolder(path)) return;
+            int slash = path.LastIndexOf('/');
+            string parent = slash > 0 ? path.Substring(0, slash) : "Assets";
+            EnsureFolder(parent);
+            AssetDatabase.CreateFolder(parent, path.Substring(slash + 1));
+        }
+
+        static string SanitizeFileName(string name)
+        {
+            var text = new StringBuilder(name.Length);
+            foreach (char c in name)
+                text.Append(Array.IndexOf(Path.GetInvalidFileNameChars(), c) >= 0 ? '_' : c);
+            string trimmed = text.ToString().Trim();
+            return trimmed.Length == 0 ? "material" : trimmed;
+        }
+
+        /// <summary>
+        /// The manifest the bake leaves next to the assets: which id produced which asset with which GUID
+        /// key, plus the archive hash it was baked from - what drift detection and the report compare.
+        /// </summary>
+        static void WriteBakeManifest(ContentStore store, BakeReport report)
+        {
+            string hash = store.Manifest != null ? store.Manifest.ArchiveSha256 : "";
+            var text = new StringBuilder();
+            text.Append("{\n  \"format\": 1,\n  \"archiveSha256\": \"").Append(Escape(hash)).Append("\",\n");
+            text.Append("  \"entries\": [");
+            for (int i = 0; i < report.Entries.Count; i++)
+            {
+                var entry = report.Entries[i];
+                text.Append(i == 0 ? "\n" : ",\n");
+                text.Append("    {\"id\": \"").Append(Escape(entry.Id))
+                    .Append("\", \"kind\": \"").Append(Escape(entry.Kind))
+                    .Append("\", \"path\": \"").Append(Escape(entry.Path))
+                    .Append("\", \"key\": \"").Append(Escape(entry.Key)).Append("\"}");
+            }
+            text.Append("\n  ]\n}\n");
+            File.WriteAllText(ContentPaths.BakedPath("bake.json"), text.ToString());
+        }
+
+        static string Escape(string value) =>
+            string.IsNullOrEmpty(value) ? "" : value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    }
+}

@@ -14,9 +14,13 @@ Slipstream 5000/[Bb]uilds/
 Slipstream 5000/[Ll]ogs/
 Slipstream 5000/[Uu]ser[Ss]ettings/
 
+# Baked copies of the original data (docs/asset-pipeline.md): produced on this machine from the user's
+# own copy by "Slipstream > Bake original content", never committed, never shipped.
+Slipstream 5000/Assets/Generated/
+Slipstream 5000/Assets/Generated.meta
+
 /res/
 *.log
-
 # Decompilation output: rebuild with tools/ghidra/run-ghidra-32bit.ps1
 /re/
 

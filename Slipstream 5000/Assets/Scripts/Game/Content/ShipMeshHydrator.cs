@@ -28,9 +28,19 @@ namespace Slipstream.Game
         [Tooltip("The content settings the preview opens the source with (paths only).")]
         [SerializeField] ContentSettings settings;
 
+        [Tooltip("Rehydrate from the archive even when a baked asset is present, i.e. the shipping path.")]
+        [SerializeField] bool runtimePath;
+
         public Mesh BuiltMesh { get; private set; }
         public IReadOnlyList<ShpMeshGroup> Groups { get; private set; }
         public ContentProblem LastProblem { get; private set; }
+
+        /// <summary>Forces the shipping path in the Editor - used by AssetPipelineTests and the viewer.</summary>
+        public bool ForceRuntimePath
+        {
+            get => runtimePath;
+            set => runtimePath = value;
+        }
 
         void Reset()
         {
@@ -39,6 +49,15 @@ namespace Slipstream.Game
 
         protected override void OnEnable()
         {
+#if UNITY_EDITOR
+            // A baked mesh means the Editor is authoring a real asset (docs/asset-pipeline.md section 6).
+            // The player has none - the build strip nulls it - so it always takes the runtime path.
+            if (!runtimePath)
+            {
+                var baked = GetComponent<MeshFilter>();
+                if (baked != null && baked.sharedMesh != null) return;
+            }
+#endif
             ContentPreview.EnsureStarted(settings);
             base.OnEnable();
         }

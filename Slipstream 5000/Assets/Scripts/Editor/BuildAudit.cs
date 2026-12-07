@@ -154,7 +154,21 @@ namespace Slipstream.Editor
                 if (HasOriginalExtension(extension))
                     findings.Add(new BuildAuditFinding("tracked-extension", file,
                         "a repository file with the original package's '" + extension + "' extension is tracked"));
+                if (IsBakedAssetFile(file))
+                    findings.Add(new BuildAuditFinding("tracked-generated", file,
+                        "a baked asset under " + ContentPaths.BakedRoot + " is tracked; it is a local derivative"));
             }
+        }
+
+        /// <summary>
+        /// True for a repository path inside the baked-asset tree (either slash, any project segment).
+        /// </summary>
+        public static bool IsBakedAssetFile(string repositoryRelativePath)
+        {
+            if (string.IsNullOrEmpty(repositoryRelativePath)) return false;
+            string path = repositoryRelativePath.Replace('\\', '/');
+            int index = path.IndexOf("/" + ContentPaths.BakedRoot + "/", StringComparison.OrdinalIgnoreCase);
+            return index >= 0;
         }
 
         static void CheckBuildReport(List<BuildAuditFinding> findings)
@@ -176,6 +190,9 @@ namespace Slipstream.Editor
                         path.IndexOf("/OriginalContent/", StringComparison.OrdinalIgnoreCase) >= 0)
                         findings.Add(new BuildAuditFinding("build-report", path,
                             "the build packed an asset from an original-content folder"));
+                    if (ContentPaths.IsBakedAssetPath(path))
+                        findings.Add(new BuildAuditFinding("build-report", path,
+                            "the build packed a baked asset; the strip did not remove it from the scene"));
                     if (Path.IsPathRooted(path) || path.Contains(".."))
                         findings.Add(new BuildAuditFinding("build-report", path,
                             "the build packed an asset from outside the project"));

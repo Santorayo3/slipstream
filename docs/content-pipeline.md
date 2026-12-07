@@ -442,14 +442,14 @@ content rule, then deletes both in `finally` and requires the audit to be clean 
 player-data half was verified the same way by hand: copying `SLIPMIN.RES` into
 `build/Slipstream_Data/planted.bin` produced
 `player-data-archive: ...\planted.bin - the file parses as a .RES archive with 2 entries`, and
-removing it restored "clean (347 files scanned, player data scanned)".
+removing it restored a clean audit (no findings, `player data scanned`).
 
 ## 8. Tests
 
 | suite | runner | covers |
 |---|---|---|
-| [tools/contenttests](../tools/contenttests) | `dotnet test`, no Unity | every reader against the real archives, the rejection cases, the ISO reader on a synthesised image, the manifest round trip, the cache's second run and repair, the registry, the deterministic GUID, the `.PAL` decoder against the game's palette buffer, the `.SHP` decode against the game's own mesh copy and the `.MAT` decode against its runtime table (68 tests) |
-| `Slipstream.Tests` (EditMode) | `unity command test run` | the build audit both ways, the registry over the real `SLIPCD.RES`, a cache extraction into a temp root, MATHS.BIN through `GameplayTables`, the track readers, the ship mesh and its palette LUT (14 tests) |
+| [tools/contenttests](../tools/contenttests) | `dotnet test`, no Unity | every reader against the real archives, the rejection cases, the ISO reader on a synthesised image, the manifest round trip, the cache's second run and repair, the registry, the deterministic GUID, the `.PAL` decoder against the game's palette buffer, the `.SHP` decode against the game's own mesh copy and the `.MAT` decode against its runtime table, and the baked-asset path prefix and role GUIDs (70 tests) |
+| `Slipstream.Tests` (EditMode) | `unity command test run` | the build audit both ways, the registry over the real `SLIPCD.RES`, a cache extraction into a temp root, MATHS.BIN through `GameplayTables`, the track readers, the ship mesh and its palette LUT, and the asset pipeline - baked GUID, bake/rehydrate parity, strip (18 tests) |
 | [tools/simtests](../tools/simtests) | `dotnet test` | unchanged; the proof that `Sim` is engine-free (28 tests) |
 
 The strong proofs are inherited from the formats docs and must keep holding:

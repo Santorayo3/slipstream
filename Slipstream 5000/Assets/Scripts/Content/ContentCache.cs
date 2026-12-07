@@ -79,6 +79,36 @@ namespace Slipstream.Content
         }
 
         public static string SourceOverride() => Environment.GetEnvironmentVariable(SourceVariable);
+
+        // ---- the baked-asset layer (docs/asset-pipeline.md) -------------------------------------
+
+        /// <summary>
+        /// The one project-relative folder baked assets may live in.  The baker writes there, the build
+        /// strip treats every reference under it as generated, and the audit refuses to ship or track it -
+        /// three independent users of one constant.
+        /// </summary>
+        public const string BakedRoot = "Assets/Generated";
+
+        /// <summary>True for a project-relative asset path inside <see cref="BakedRoot"/> (either slash).</summary>
+        public static bool IsBakedAssetPath(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath)) return false;
+            string path = assetPath.Replace('\\', '/');
+            return path.StartsWith(BakedRoot + "/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>A path under the baked root, e.g. <c>BakedPath("Meshes", "racer0.shp.asset")</c>.</summary>
+        public static string BakedPath(params string[] parts)
+        {
+            if (parts == null || parts.Length == 0) return BakedRoot;
+            var text = new StringBuilder(BakedRoot);
+            foreach (string part in parts)
+            {
+                if (string.IsNullOrEmpty(part)) continue;
+                text.Append('/').Append(part.Replace('\\', '/').Trim('/'));
+            }
+            return text.ToString();
+        }
     }
 
     public sealed class ContentCache

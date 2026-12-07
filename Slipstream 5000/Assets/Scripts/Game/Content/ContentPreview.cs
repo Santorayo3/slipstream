@@ -25,6 +25,11 @@ namespace Slipstream.Game
             if (resolved == null)
                 resolved = Resources.Load<ContentSettings>("ContentSettings");
 #endif
+            // SLIP_CONTENT_SOURCE points a headless run (or a test) at the user's copy without a settings
+            // asset in the build; ContentSettings falls back to that variable itself, so an empty
+            // instance is enough.
+            if (resolved == null && !string.IsNullOrEmpty(ContentPaths.SourceOverride()))
+                resolved = ScriptableObject.CreateInstance<ContentSettings>();
             if (resolved == null)
             {
                 Debug.LogError("Slipstream content: no content settings are available (" + SettingsAssetPath + ")");

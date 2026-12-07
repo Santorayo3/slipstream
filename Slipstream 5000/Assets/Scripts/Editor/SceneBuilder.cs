@@ -72,15 +72,38 @@ namespace Slipstream.Editor
             directional.intensity = 1f;
             light.transform.rotation = Quaternion.Euler(35f, -35f, 0f);
 
-            var ship = new GameObject("Racer0");
-            var hydrator = ship.AddComponent<ShipMeshHydrator>();
-            var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(
-                "Assets/Scripts/Content/ContentSettings.asset");
-            hydrator.Configure("racer0.shp", "cars.mat", "norway.pal", settings);
+            var ship = BuildShipObject();
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, ShipPreviewScene);
-            Debug.Log("Slipstream: ship preview written to " + ShipPreviewScene);
+            Debug.Log("Slipstream: ship preview written to " + ShipPreviewScene + " (" + ship.name +
+                      (ship.GetComponent<MeshFilter>() != null && ship.GetComponent<MeshFilter>().sharedMesh != null
+                           ? " with the baked mesh"
+                           : " - no baked mesh, run Slipstream > Bake original content") + ")");
+        }
+
+        /// <summary>
+        /// The ship object of the preview scene.  When the baked prefab exists it is instantiated, so the
+        /// scene holds the real Mesh and Materials and can be authored like any Unity scene
+        /// (docs/asset-pipeline.md); otherwise a bare hydrator object is created and the runtime path
+        /// builds the mesh when the scene opens.
+        /// </summary>
+        public static GameObject BuildShipObject()
+        {
+            const string prefabPath = "Assets/Generated/Prefabs/racer0.shp.prefab";
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab != null)
+            {
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                instance.name = "Racer0";
+                return instance;
+            }
+
+            var ship = new GameObject("Racer0");
+            var hydrator = ship.AddComponent<ShipMeshHydrator>();
+            var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(ContentSetup.SettingsPath);
+            hydrator.Configure("racer0.shp", "cars.mat", "norway.pal", settings);
+            return ship;
         }
 
         static void Build(string path, string rootName, bool withBootstrap)

@@ -56,6 +56,46 @@ namespace ContentTests
             Assert.False(ContentId.TryParse("", out _));
         }
 
+        /// <summary>
+        /// A baked asset gets the GUID of its id plus a role key (docs/asset-pipeline.md section 3): the
+        /// id alone names the mesh, "#palette" the LUT, "palette#library#name" one material.  Distinct
+        /// keys must never collide, and every key must be reproducible from the text alone.
+        /// </summary>
+        [Fact]
+        public void RoleKeysDeriveDistinctDeterministicGuids()
+        {
+            var mesh = ContentId.Parse("racer0.shp");
+
+            Assert.Equal(mesh.Guid, ContentId.GuidFor("racer0.shp"));
+            Assert.NotEqual(mesh.Guid, ContentId.GuidFor("racer0.shp#palette"));
+            Assert.NotEqual(mesh.Guid, ContentId.GuidFor("racer0.shp#prefab"));
+            Assert.NotEqual(ContentId.GuidFor("norway.pal#cars.mat#RedMetal"),
+                            ContentId.GuidFor("norway.pal#cars.mat#Flat Red"));
+            Assert.Equal(ContentId.GuidFor("norway.pal#cars.mat#RedMetal"),
+                         ContentId.GuidFor("norway.pal#cars.mat#RedMetal"));
+            Assert.Equal(Guid.Empty, ContentId.GuidFor(null));
+        }
+
+        /// <summary>The one path prefix the baker, the build strip and the audit agree on.</summary>
+        [Fact]
+        public void BakedAssetPathsAreRecognisedByOneRule()
+        {
+            Assert.True(ContentPaths.IsBakedAssetPath("Assets/Generated/Meshes/racer0.shp.asset"));
+            Assert.True(ContentPaths.IsBakedAssetPath(@"Assets\Generated\Prefabs\racer0.shp.prefab"));
+            Assert.True(ContentPaths.IsBakedAssetPath("assets/generated/materials/x.mat"));
+
+            Assert.False(ContentPaths.IsBakedAssetPath("Assets/Generated"));
+            Assert.False(ContentPaths.IsBakedAssetPath("Assets/GeneratedExtra/Meshes/racer0.shp.asset"));
+            Assert.False(ContentPaths.IsBakedAssetPath("Assets/Scenes/30_ShipPreview.unity"));
+            Assert.False(ContentPaths.IsBakedAssetPath(""));
+            Assert.False(ContentPaths.IsBakedAssetPath(null));
+
+            Assert.Equal("Assets/Generated/Meshes/racer0.shp.asset",
+                         ContentPaths.BakedPath("Meshes", "racer0.shp.asset"));
+            Assert.Equal("Assets/Generated", ContentPaths.BakedPath());
+            Assert.Equal("Assets/Generated/a/b.mat", ContentPaths.BakedPath("a", "/b.mat/"));
+        }
+
         [Fact]
         public void MissingIdsAreReportedByName()
         {

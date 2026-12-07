@@ -6,8 +6,10 @@ prefab you drop into a scene.  At the same time the player may not contain a sin
 original data ([unity-plan.md](./unity-plan.md) §3.4) and the build audit is a test, not a promise
 (§3.5).  This document is how both hold at once.
 
-Status: **design agreed 2026-12-07, ships piloted**; the sprite/UI/font/scenery bakes arrive with
-their decoders ([tier-b-plan.md](./formats/tier-b-plan.md)).
+Status: **ships verified end to end 2026-12-07** - baked, stripped (689 packed assets, 0 from
+`Assets/Generated/`), and rehydrated in a player build (`RACER0.SHP -> 866 vertices, 9 material
+slots`, the same palette indices as the Editor).  The sprite/UI/font/scenery bakes arrive with their
+decoders ([tier-b-plan.md](./formats/tier-b-plan.md)).
 
 ## 1. The rule that shapes everything
 
@@ -68,6 +70,11 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
+One bake of the current data writes **280 meshes, 10 palettes, 40 materials and a prefab for each
+mesh of the ship family** (the ten race ships plus their part and skin variants - `RACER0A`,
+`RACER0SD`, `RACER1J0`, … - 143 in all).  A mesh that no prefab uses is still a `Mesh` asset you can
+drop on a `MeshFilter`; only the prefabs come with the material slots already wired.
+
 A material is palette-specific (the `_PaletteIndex` is resolved against one `.PAL`), which is why the
 palette is part of its path and of its GUID key.  `bake.json` is what drift detection compares
 against and what `BakeReport` reports on.
@@ -107,20 +114,37 @@ the same component has nothing to do and the scene shows the real ship — which
 whole arrangement.
 
 * **Play Mode** uses the baked assets by default (fast, no extraction).  A `RuntimePath` toggle on the
-  hydrator forces the shipping path so it can be exercised without building.
+  hydrator (serialised `runtimePath`, settable from code) forces the shipping path so it can be
+  exercised without building.
 * **In the player** the reference is null and the hydrator fills it from `ContentRuntime`.
 * A missing source, a bad id or a decode failure is reported with its name on the component and in the
   console; the baked asset is *not* a fallback in the player, because in the player there is none.
+
+Two consequences that the first stripped player build made concrete:
+
+* **The palette shader must be in the build on its own.** Materials are created at runtime with
+  `Shader.Find("Slipstream/PaletteLit")`, and the baked materials that used to reference the shader are
+  stripped — so Unity would drop it.  It therefore lives in
+  `Assets/Scripts/Game/Rendering/Resources/PaletteLit.shader`: a `Resources` asset is always included,
+  which is cheaper than touching `Project Settings > Graphics > Always Included Shaders` (that save
+  rewrites `GraphicsSettings.asset`'s `serializedVersion`).  The first strip-then-run reported
+  `ShipMeshHydrator: the Slipstream/PaletteLit shader is missing`; after the move the same build logs
+  the full `RACER0.SHP -> 866 vertices, 9 material slots`.
+* **A player without a settings asset still needs a source.** Nothing ships a `ContentSettings`
+  (`Resources.Load` finds none) until the first-run setup exists, so `ContentPreview` falls back to an
+  in-memory settings object when `SLIP_CONTENT_SOURCE` is set.  That is how the player probe (section
+  7) opens the user's folder.
 
 ## 7. Audit and tests
 
 | check | kind | what it pins |
 |---|---|---|
-| `player-data-generated` / build report | audit | the build packed nothing under `Assets/Generated/` |
+| build report | audit | the build packed nothing under `Assets/Generated/` (measured: **689 packed assets, 0 generated**) |
 | `tracked-generated` | audit | nothing under `Assets/Generated/` is tracked by git |
 | bake → strip → rehydrate parity | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 866 / 9) |
-| strip leaves the ids | EditMode test | a stripped scene still names every content id and references no generated asset |
-| fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent test skips with its reason, like the `MATHS.BIN` oracle tests |
+| strip leaves the ids | EditMode test | a stripped scene still names every content id and references no generated asset, and a non-generated material survives |
+| player rehydration | manual probe, recorded | a build whose only scene is the stripped ship preview logs `RACER0.SHP -> 866 vertices, 9 material slots (REDMETAL x119 @119, …)` from `Player.log` |
+| fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent tests skip with their reason, like the `MATHS.BIN` oracle tests |
 
 The parity test is the load-bearing one: it is the state equivalent of "the model still looks the
 same", and it is the only thing that may be called evidence here.

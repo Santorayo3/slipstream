@@ -53,6 +53,9 @@ namespace Slipstream.Content
 
         public ContentRegistry Registry => _cache.Registry;
 
+        /// <summary>The extraction manifest: source kind, archive hash and the entry list (the baker records it).</summary>
+        public ContentManifest Manifest => _cache.Manifest;
+
         public string ExtractedPath(ContentId id) => _cache.EntryPath(id);
 
         public ContentResult<byte[]> Read(ContentId id)
