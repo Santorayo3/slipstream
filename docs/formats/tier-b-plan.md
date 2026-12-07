@@ -34,11 +34,10 @@ A screenshot is orientation ("this is the ship model screen"); it is never the a
 
 ## Order, and why
 
-`.PAL` (done) → `.SHP` (the ship meshes, the single most valuable decode) → `.MAT` (materials, needed to
-shade a `.SHP`) → `.SPR` / `.ST0` / `.ST1` / `.ST2` / `.ART` (screens and billboards) → `.FNT` (fonts,
-needed for any text) → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` / `.ANN` (scenery, camera,
-annotations - the riskiest and the least necessary; the plan allows them to ship as "not decoded" in
-v1).
+`.PAL` (done) → `.SHP` (done) → `.MAT` (done) → `.SPR` / `.ST0` / `.ST1` / `.ST2` / `.ART` (screens and
+billboards) → `.FNT` (fonts, needed for any text) → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
+`.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
+ship as "not decoded" in v1).
 
 ## `.PAL` - the palette (768 bytes, trivial? - measured 748) - **done, [pal.md](./pal.md)**
 
@@ -47,70 +46,23 @@ entries beyond it are a code constant (image `0x54308`).  Proved against the gam
 buffers at `0x2B2B4`/`0x2B5B4` in an attract race: **0 differing bytes**; the test compares all ten
 palettes against all three buffers.  `PaletteFile` in `Slipstream.Content`.
 
-## Next: `.SHP` - the ship and scenery meshes (280 entries, 0xD6..0x4770) - **started, [shp.md](./shp.md)**
+## `.SHP` - the ship and scenery meshes (280 entries, 0xD6..0x4770) - **done, [shp.md](./shp.md)**
 
-Measured so far: the entry is loaded **verbatim** into guest RAM (a `RACER0` attract race puts it at
-`0x8BF430`, 15 563 of 15 772 bytes untouched), the loader patches `+0x04` and each face's material
-index (restored after the draw) and rewrites the 16-character material names; the header words the
-code reads are tabulated, and the face table (`+0x14`) is **proved on all ten race ships** - every
-face walked with the drawer's stride formula lands exactly on the header's `+0x10` word.  The name
-table (`+0x18`, `u16 count` + `{char[16]; u16}` records) is decoded.  What is still open is the
-vertex semantics (which bytes are x/y/z, the rest, the scale), which lives in the `0x718xxx`
-per-part renderer - see the next step in [shp.md](./shp.md).
+Decoded: the entry is loaded **verbatim** into guest RAM (a `RACER0` attract race puts it at
+`0x8BF430`), the face table (`+0x14`) walks with the drawer's stride formula (`12 + n*w`, `w = 2 (+6
+bit 14) (+4 bit 15)`, `n = flags & 0x3FFF`) to the header's `+0x10` word on every file, and that word
+starts the **vertex pool**: a `u16` count and six-byte `i16 x,y,z` positions in 1/64 world units.  The
+`+0x20` words are the pool's bounds times `2^(+0x02)` on all 280 entries, and in a running race the
+renderer reads the count (pc `0x26242`) and every vertex with the six-byte stride (pc `0x1DD7C`).  The
+name table (`+0x18`) is `u16 count` + `{char[16]; u16}` records.  `ShpMeshBuilder` +
+`ShipMeshHydrator` turn it into a Unity `Mesh` with one submesh per material name.
 
-**Known shape**: 280 entries, sizes from `0xD6` (`R3FRG01`) to `0x4770` (`LIBERTX`); the race ships
-are `RACER0` (0x3D9C), `RACER3` (0x3F3A), ...; fragments are `R*FRG*`.  The head of a small one:
+## `.MAT` - materials (23 entries, 0x146..0x1538) - **done, [mat.md](./mat.md)**
 
-```
-HAWPALM1.SHP 0xEE:
-  0c 00 01 00 00 00 ff ff | ee 00 00 00 | 00 00 00 00 | a8 00 00 00 | 52 00 00 00 | da 00 00 00 |
-  98 57 00 00 | de ca ff ff | 56 3d 00 00 | 38 ad ff ff | 8a 3e 00 00 | ...
-```
-
-Two readings are open and the loader settles them: either a `u16` count at `+0x00` (0x0C) with the
-entry size at `+0x08` followed by `i32` triples, or a section table.  The values `0x5798`,
-`0xFFFFCA DE` (−12 322) and `0x3D56` (15 702) look like 16.16 coordinates in the same world scale as
-the track slots (0.34, −0.19, 0.24), which is the hypothesis to test first.
-
-**What to find**: the mesh loader (`FUN_*` reached from the ship spawn / the model preview) and the
-vertex/polygon buffers it fills.  A `GUEST_WATCH` on the `.SHP` buffer names the writes; the
-destination arrays are large and separate (vertices vs faces), which is why the dump addresses must
-come from the loader and not from a guess.
-
-**Dump**: the vertex array and the face array the loader fills for `RACER0.SHP`, on the ship-select
-screen (or `SLIP_POKE`d into the preview), plus the entry bytes.
-
-**Acceptance**: the decoded vertex count, face count and every vertex/face value equal the dump.
-The first reference dump is written as an OBJ from the dump (not from the decode), then the decoder
-must reproduce it byte for byte after formatting.
-
-**Artifact**: `docs/formats/shp.md`, `ShpMesh.cs` (+ `ShpMesh.ToObj` for the reference dump),
-`ShipHydrator`/`MeshHydrator` in `Slipstream.Game`, the ship in a scene through the ID registry, and
-a test that decodes `RACER0.SHP` and compares against the dump.
-
-## `.MAT` - materials (23 entries, 0x146..0x1538)
-
-**Known**: the head is a name list with pink-ish records:
-
-```
-CAN.MAT  3c 00 01 00 | "Dummy       " | fa fa 00 01 01 00 00 00 00 00 00 40 | ... | "Front Panel "
-GLOBE.MAT 07 00 01 00 | "Dummy       " | ...
-```
-
-`0x3C` (60) and `0x07` are plausible material counts; the strings are fixed-width names.  The bytes
-between them are colours/shading parameters the renderer multiplies - the loader and the renderer's
-material table decide which.
-
-**What to find**: the material loader and the structure the renderer reads per face (colour index,
-shading mode, texture flag).  `SLIP_ENTRY_SET` on a race tells you whether the track's `.MAT` is the
-one in use.
-
-**Dump**: the material array after a track load (`GUEST_WATCH` on the `.MAT` destination).
-
-**Acceptance**: name-by-name and field-by-field equality with the dump.
-
-**Artifact**: `docs/formats/mat.md`, `MaterialFile.cs`, a `PaletteLit`/`GouraudLit` mapping from the
-decoded parameters to the shader's material properties.
+Decoded: `u16 count`, `u16 version` (1) and `count` 46-byte records - name (16), RGB, three flags, four
+2.14 factors, a shift, and an `.SPR` texture name.  The loader `FUN_00018D0F` builds 0x54-byte runtime
+entries (R, `(R + clamp(G-R)) - (2^shift - 1)`, the factors, the uppercased name, the texture, B) and
+the table dumped from a NORWAY attract race matches the decode field for field.
 
 ## `.SPR`, `.ST0`, `.ST1`, `.ST2`, `.ART` - sprites, backdrops, artwork
 

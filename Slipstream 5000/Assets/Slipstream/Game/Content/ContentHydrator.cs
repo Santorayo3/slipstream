@@ -26,6 +26,9 @@ namespace Slipstream.Game
 
         public string AssetId => assetId;
 
+        /// <summary>Sets the content id from code (the scene builder, the wizard and tests use it).</summary>
+        public void SetAssetId(string id) => assetId = id ?? "";
+
         protected virtual void OnEnable()
         {
             var loading = LoadContentAsync();

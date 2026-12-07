@@ -4,7 +4,6 @@ using Slipstream.Game;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-
 namespace Slipstream.Editor
 {
     /// <summary>
@@ -19,6 +18,7 @@ namespace Slipstream.Editor
         public const string BootScene = Folder + "/00_Boot.unity";
         public const string FrontEndScene = Folder + "/10_FrontEnd.unity";
         public const string RaceScene = Folder + "/20_Race.unity";
+        public const string ShipPreviewScene = Folder + "/30_ShipPreview.unity";
         public const string ContentSetupScene = Folder + "/90_ContentSetup.unity";
 
         [MenuItem("Slipstream/Rebuild scenes")]
@@ -29,6 +29,7 @@ namespace Slipstream.Editor
             Build(BootScene, "Boot", withBootstrap: true);
             Build(FrontEndScene, "FrontEnd", withBootstrap: true);
             Build(RaceScene, "Race", withBootstrap: true);
+            BuildShipPreview();
             Build(ContentSetupScene, "ContentSetup", withBootstrap: true);
 
             EditorBuildSettings.scenes = new List<EditorBuildSettingsScene>
@@ -36,12 +37,50 @@ namespace Slipstream.Editor
                 new EditorBuildSettingsScene(BootScene, true),
                 new EditorBuildSettingsScene(FrontEndScene, true),
                 new EditorBuildSettingsScene(RaceScene, true),
+                new EditorBuildSettingsScene(ShipPreviewScene, true),
                 new EditorBuildSettingsScene(ContentSetupScene, true),
             }.ToArray();
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("Slipstream: 4 scenes rebuilt under " + Folder);
+            Debug.Log("Slipstream: 5 scenes rebuilt under " + Folder);
+        }
+
+        /// <summary>
+        /// The ship preview: RACER0.SHP through its CARS.MAT materials and NORWAY.PAL LUT (docs/
+        /// unity-plan.md, Step 2).  The scene carries ids only; the bytes come from the user's files.
+        /// </summary>
+        [MenuItem("Slipstream/Rebuild ship preview scene")]
+        public static void BuildShipPreview()
+        {
+            Directory.CreateDirectory(Folder);
+            UnityEngine.SceneManagement.Scene scene =
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var camera = new GameObject("Main Camera");
+            var cam = camera.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.05f, 0.05f, 0.09f);
+            cam.fieldOfView = 45f;
+            camera.tag = "MainCamera";
+            camera.transform.position = new Vector3(95f, 55f, 135f);
+            camera.transform.LookAt(new Vector3(0f, 0f, 0f));
+
+            var light = new GameObject("Key light");
+            var directional = light.AddComponent<Light>();
+            directional.type = LightType.Directional;
+            directional.intensity = 1f;
+            light.transform.rotation = Quaternion.Euler(35f, -35f, 0f);
+
+            var ship = new GameObject("Racer0");
+            var hydrator = ship.AddComponent<ShipMeshHydrator>();
+            var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(
+                "Assets/Slipstream/Content/ContentSettings.asset");
+            hydrator.Configure("racer0.shp", "cars.mat", "norway.pal", settings);
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, ShipPreviewScene);
+            Debug.Log("Slipstream: ship preview written to " + ShipPreviewScene);
         }
 
         static void Build(string path, string rootName, bool withBootstrap)
