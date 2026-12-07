@@ -1,4 +1,4 @@
-﻿# Addresses the running program proved to be code and the analysis left without an
+# Addresses the running program proved to be code and the analysis left without an
 # instruction: one hex address per line, read by EmitC32.java.  Each one clears whatever
 # the analysis put there and decodes from that address, so the translation is total over
 # the code the program actually runs.  A gap shows itself as
@@ -210,3 +210,29 @@
 # reports: guest: body fell off the end at 0x00035f0b (polls=45274102).  The real fix is to give
 # the orphan run at 0x35ED0 a body extent that reaches the real function end - what FixOrphans.java
 # does in the 16-bit pipeline (run-ghidra-16bit.ps1); the 32-bit model does not run it yet.
+
+# 0x5D24B: the entity handler the Single Race start-lights install.  The trigger code at
+# 0x5CBF0..0x5D248 creates an entity with EDI = 0x5D24B as its +0x38 handler and
+# EDX = 0x5C316 as its +0x3C data (the AI creator does the same with 0x42BD5/0x42B99),
+# and FUN_00026CC5 calls the new handler immediately - so the race run stops with
+#     guest: call to 0x0005d24b, which is not inside any translated function (ret=0x26d27)
+# on both builds (`--oracle` too: it is the harness refusing, not a translation
+# difference).  The analysis left it as data because the only reference is that MOV
+# immediate; the bytes are real code (`66 3D 04 01` = CMP AX,0x104, then the 0x106/0x107
+# dispatch).  The region is contiguous code up to the RET at 0x5D5D5, and the five
+# sibling handlers there are what a Championship / other event code points at with the
+# same idea, so they are named too instead of costing an emit cycle each.  (The fourth starts at 0x5D4C6 with PUSHAD, not at the MOV two bytes in.)
+5d24b
+5d33a
+5d453
+5d4c6
+
+
+# 0x5C3BF / 0x5C741 / 0x5CB03: the rest of the start-light module`s handler set, named by the
+# Single Race run once 0x5D24B was in.  All three are pointed at as entity handlers by a
+# `MOV EDI,imm` (0x5D63A is the model table`s +0x28 callback and names 0x5C3BF; 0x5C6C7,
+# 0x5C968 and 0x5CA4D name the other two) and all three start on real code (`PUSHAD` or
+# `66 3D 04 01` = CMP AX,0x104).
+5c3bf
+5c741
+5cb03
