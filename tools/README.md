@@ -782,6 +782,41 @@ projects the craft onto the route polyline and steers at a point `look` metres f
 taken at 3.8 m/s where "steer at the next slot centre" overshot and circled.
 
 
+### Why the player's craft does not move in a real Single Race (measured, 2026-12)
+
+The attract race above flies the player's craft; a *real* Single Race does not.  What is measured
+so far, all on the translation build (`--polls 0x6000000` = 100 663 296):
+
+* the race is running: mode `0x12`, 10 records, the player is record 0 (type 0, handle `0x6CC` =
+  entity 10), `[0x5440E] = 6`, `[0x5440C] = -1`, and `SLIP_COUNT` shows the loop
+  `586f2` 864 / `5a4ec` 863 and the per-record drive `512d9` 863, `51b0a` 8599, `51ec4` 8662,
+  `271c3` 16905 - i.e. ~10 record drives per frame, the same shape as the attract race.
+* the *entity* never integrates.  Entity layout, from the dumps and `FUN_00026a97`: `+0x14/+0x18/
+  +0x1c` position (16.16), `+0x2c` **speed** (dword; the integrator returns at once when it is 0),
+  `+0x54/+0x56/+0x58` previous direction, `+0x5a/+0x5c/+0x5e` direction, `+0xae` stride.
+  `GUEST_WATCH=<base>+0x6cc+0x14:0x1c` (i.e. `8c39d0:1c`) over the whole race shows the position written **once**, at
+  the spawn (poll 34 964 678, `69.5056 16.6824 52.4620`), and the speed written **864 times, always
+  zero**, all from one instruction inside `fn_000271c3`.
+* in the attract race the *same* instruction writes `0x41d40`, `0x41cf8`, `0x41dc8`, `0x41f60` - the
+  craft accelerating to 4.12 m/s.  So the code runs in both flows and the difference is data, not
+  coverage.
+* the table base is per-load: `[0x26628]` = `0x008C32F0` in the menu flow, `0x03FA2004` in the
+  attract flow.  `FUN_00026f95` returns `[0x26628] + SI + 0x60`, so the entity of handle `H` is at
+  `[0x26628] + H`; `FUN_0002723a` is a **memcpy** of 0x12 bytes from `[0x26628] + SI + 0x48` into
+  `0x27254` (it is not a lookup and returns nothing).
+* the only structural differences found in the entity so far are the live velocity triple
+  `+0x20/+0x24/+0x28`, the position, and the churn word `+0x02` - which the watch shows toggling
+  1/2/3 every frame (`0x2227b`, `0x26a75`, `0x26c15`), so it is not a "held" flag.
+* record `+0x2c`/`+0x30` read `2`/`6` in the attract race and `0`/`0` here; the attract values are
+  written at race start (poll 54 133 517) by `pc=0x520d7`, inside the scripted front end - they are
+  demo bookkeeping, not equipment ids.
+
+**Tool note that made this possible:** `GUEST_WATCH`/`GUEST_WATCH_READ` print `caller=`, which is
+the *host* instruction that performed the access.  [build32/slipstrm32.map](../build32/slipstrm32.map)
+(reserved by `/MAP`, `/OPT:NOICF /OPT:NOREF /DYNAMICBASE:NO`) resolves it: take the greatest
+`_fn_XXXXXXXX` whose address is `<=` the caller.  That names the generated body for any access
+without guessing from the guest pc, which is only a stale "current pc".
+
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
 
 The 16-bit project settled this question and the answer carries over unchanged: **ground truth is
