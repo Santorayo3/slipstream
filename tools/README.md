@@ -817,6 +817,78 @@ the *host* instruction that performed the access.  [build32/slipstrm32.map](../b
 `_fn_XXXXXXXX` whose address is `<=` the caller.  That names the generated body for any access
 without guessing from the guest pc, which is only a stale "current pc".
 
+### The attract race: what it is, and exactly what starts it (measured, 2026-12)
+
+There is no separate demo module.  `FUN_000557b6` (the only caller is `FUN_0005bb6e`) is the **main
+front-end loop**, and the auto-piloted race is one branch of it:
+
+```
+000557d1  CALL 0x2425a / 0x20bf3 / 0x21255     ; per-iteration housekeeping
+000557e5  CMP dword[0x54004],0                 ; "skip the menus" flag
+000557ec  JNZ 0x5581a                          ; -> straight to the race prologue
+000557fd  CALL 0x4cd6b                         ; *** the race-type menu ***
+00055802  CMP EAX,-1
+00055805  JNZ 0x55912                          ; a mode was chosen -> jump table at 0x5591b
+                                               ; A -1 FALLS THROUGH into the prologue:
+0005581a  AX=[0x5440e]; [0x55919]=AX           ; save the lap count
+00055826  word[0x5440e]=1                      ; force ONE lap
+0005582f  dword[0x54410]=1
+00055839  dword[0x54414]=1
+00055843  word[0x50254]=1                      ; player 1 is on AI
+0005584c  dword[0x543f0]=0x12                  ; Single Race
+00055856  dword[0x543f4]=0                     ; one player
+00055860  EAX=9; CALL 0x242c0; INC EAX; CMP AX,[0x543fc]; JZ repeat; [0x543fc]=AX
+0005587a  same for [0x543f8]                   ; random, always != the current value
+00055894  word[0x543fa]=0
+0005589d  word[0x54444]=word[0x54440]          ; the record count
+000558b7  CALL 0x58448                         ; build the race (vehicle/track record)
+000558d1  CALL 0x5a7f8                         ; *** run it ***
+000558d9  if AX==0 -> JMP 0x55843              ; repeat the same race
+000558e5  [0x5440e]=[0x55919]                  ; restore, clear all four flags, back to the menu
+```
+
+**The trigger is a 30-second idle timeout on the race-type menu.**  The menu is the list widget
+`FUN_0004cf09`, which starts a timer and decrements it by the frame delta:
+
+```
+0004cf0f  MOV dword[0x4d376],0x7530            ; 30 000 ms
+0004d224  SUB dword[0x4d376],EAX               ; EAX = frame delta from FUN_00012f03
+0004d22a  JNS 0x4d237                          ; time left -> keep going
+0004d22c  MOV word[0x4d430],0xffff             ; expired -> result = -1
+```
+
+so leaving the race-type menu alone for 30 s returns `-1`, and `FUN_0004cd6b` passes that on
+(`CMP EAX,-1; JZ 0x4cef8`), which is the fall-through above.  Two other ways in exist and are not
+timeouts: `[0x54004] != 0` skips the menu entirely (it is set at `0x107a9` by the scripted front
+end, from the token at `0x70328`), and `[0x53fd0] != 0` skips the race-type menu and forces
+`[0x543f0]=0x12` at `0x4cd85`.
+
+Consequences worth knowing: the lap count is forced to 1, so **one lap finishes that race** and the
+race-over tail runs - which is what the step-1 "lap" was.  The racer and track indices are random
+(`CALL 0x242c0`, 1..9, never the current value), so two runs are not the same race unless the RNG
+stream matches.  And `[0x50254]` is set *only* here, which is why `FUN_000512d9` returning
+`FUN_0005135e`'s triple is indistinguishable from a scripted demo: it is the same switch.
+
+**To see it in DOSBox:** leave the race-type menu (Training / Einzelrennen / Meisterschaft) alone
+for 30 seconds.  The machine flies a one-lap Single Race and returns to the menu.
+
+### SLIP_POKE: reaching state the harness cannot script
+
+`SLIP_POKE=<poll>:<addr>:<len>:<value>[, ...]` writes `len` bytes (1..4) of `value`, little-endian,
+into guest RAM once, the first time the poll count reaches `poll`; `SLIP_TRACE_POKE=1` prints each
+write.  It is applied to **both** builds from the same command line, so a parity run stays a parity
+run, and it is how the race-over/results state machine is reached while the player's craft still
+cannot be driven with the keyboard:
+
+```
+SLIP_POKE=3200000:50254:2:1,3200000:5440e:2:1
+```
+
+turns the player's record over to `FUN_0005135e` (the same controller the opponents use) and makes
+the race one lap.  Measured on the translation build (real Single Race, no keys held): entity 10
+starts moving at poll 54 525 953 - `69.123 16.563 54.733`, `70.018 16.984 68.317`,
+`74.530 17.259 77.185` - where without the poke it never moves at all.
+
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
 
 The 16-bit project settled this question and the answer carries over unchanged: **ground truth is

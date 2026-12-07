@@ -635,6 +635,50 @@ static void press_tick(void)
     }
 }
 
+/* SLIP_POKE=<poll>:<addr>:<len>:<value>[, ...] writes `len` bytes of `value` (little endian,
+ * len 1..4) into guest RAM once, when the poll count first reaches `poll`.  It is a *harness
+ * input*, applied to both builds from the same command line, so a parity run stays a parity
+ * run.  It exists to reach state the front end only produces by a route the harness cannot
+ * script - the attract race's autopilot switch [0x50254] is the case that matters, because
+ * with it set FUN_000512D9 hands FUN_0005135E's triple to the physics for the player's record
+ * too, and a Single Race can then finish and show the results. */
+#define MAX_POKES 8
+static struct { unsigned long long at; uint32_t addr; unsigned len, value; int done; } g_poke[MAX_POKES];
+static int g_pokes;
+
+static void poke_init(void)
+{
+    const char *s = getenv("SLIP_POKE");
+    while (s && *s && g_pokes < MAX_POKES) {
+        unsigned long at = 0, addr = 0, len = 0, value = 0;
+        int n = 0;
+        if (sscanf(s, "%lx:%lx:%lx:%lx%n", &at, &addr, &len, &value, &n) < 4 || !n) break;
+        if (len == 0 || len > 4) break;
+        g_poke[g_pokes].at = at;
+        g_poke[g_pokes].addr = (uint32_t)addr;
+        g_poke[g_pokes].len = len;
+        g_poke[g_pokes].value = (unsigned)value;
+        g_poke[g_pokes].done = 0;
+        g_pokes++;
+        s += n;
+        while (*s == ',' || *s == ' ') s++;
+    }
+    if (s && *s) fprintf(stderr, "poke: SLIP_POKE list truncated at %d pokes\n", g_pokes);
+}
+
+static void poke_tick(void)
+{
+    for (int i = 0; i < g_pokes; i++) {
+        if (g_poke[i].done || g_polls < g_poke[i].at) continue;
+        g_poke[i].done = 1;
+        for (unsigned k = 0; k < g_poke[i].len; k++)
+            MEMW8(g_poke[i].addr + k, (uint8_t)(g_poke[i].value >> (8 * k)));
+        if (getenv("SLIP_TRACE_POKE"))
+            fprintf(stderr, "poke: %08x (%u) <- %08x at poll %llu\n",
+                    g_poke[i].addr, g_poke[i].len, g_poke[i].value, g_polls);
+    }
+}
+
 /* SLIP_MOUSE=<poll>:<event>:<dx>:<dy>[, ...]  - event 1 = movement, 2 = left button down,
  * 4 = left button up (the driver's event-mask bits).  The driver moves the cursor, then
  * calls the handler the program installed with INT 33h 000Ch with AX = the event, which is
@@ -1466,6 +1510,7 @@ void host_poll(void)
         else { int irq = intr_ack(); if (irq >= 0) deliver_vector((uint8_t)(0x08 + irq), irq); }
     }
     press_tick();
+    poke_tick();
     mouse_tick();
     auto_tick();
     ai_tick();
@@ -1891,6 +1936,7 @@ int main(int argc, char **argv)
     g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
     g_no_irq = getenv("SLIP_NO_IRQ") != 0;   /* A/B: the same build without interrupts */
     press_init();                            /* SLIP_PRESS: scheduled key presses */
+    poke_init();                             /* SLIP_POKE: scheduled guest-memory writes */
     count_init();                            /* SLIP_COUNT: per-address entry counters */
     mouse_init();                            /* SLIP_MOUSE: scheduled mouse events */
     auto_init();                             /* SLIP_AUTO: the closed-loop keyboard driver */
