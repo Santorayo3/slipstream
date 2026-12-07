@@ -256,7 +256,12 @@ namespace Slipstream.Editor
             return true;
         }
 
-        /// <summary>Bakes one .FNT as the atlas plus metrics a <see cref="BitmapText"/> points at.</summary>
+        /// <summary>
+        /// Bakes one .FNT two ways: a TextMeshPro bitmap font asset that carries the glyph metrics and
+        /// ships (no atlas inside, so no pixels travel with it), and the glyph atlas as its own generated
+        /// texture, which only a scene field references - so the build strip removes it and the player
+        /// rebuilds it from the user's entry on first run.  See docs/asset-pipeline.md section 6.
+        /// </summary>
         public static bool BakeFont(ContentStore store, ContentId id, BakeReport report)
         {
             byte[] bytes;
@@ -274,18 +279,32 @@ namespace Slipstream.Editor
                 return false;
             }
 
-            var baked = BakedFont.FromFont(parsed.Value, id.FileName);
+            var font = parsed.Value;
+            var atlas = TmpFontBuilder.BuildAtlas(font, id.FileName + " atlas");
+            string atlasPath = ContentPaths.BakedPath("Fonts", id.Value + ".atlas.asset");
+            if (!WriteAsset(atlas, atlasPath, id.Value, id.Value + "#fontatlas", "font-atlases", report))
+            {
+                report.Fonts++;
+                return false;
+            }
+
+            var asset = TmpFontBuilder.Build(font, id.FileName);
             string path = ContentPaths.BakedPath("Fonts", id.Value + ".asset");
-            if (!WriteFontAsset(baked, path, id.Value, id.Value + "#font", report)) return false;
+            if (!WriteFontAsset(asset, path, id.Value, id.Value + "#font", report))
+            {
+                report.Fonts++;
+                return false;
+            }
+
             report.Fonts++;
             return true;
         }
 
         /// <summary>
-        /// Writes the font as one asset with its texture as a sub-asset: a scene then holds a single
-        /// reference, so the strip removes the metrics and the atlas together.
+        /// Writes a TMP font asset with its material as the only sub-asset.  The atlas is deliberately not
+        /// part of it: the asset must stay free of pixels so it can ship while the atlas does not.
         /// </summary>
-        static bool WriteFontAsset(BakedFont font, string path, string id, string key, BakeReport report)
+        static bool WriteFontAsset(TMPro.TMP_FontAsset font, string path, string id, string key, BakeReport report)
         {
             if (font == null)
             {
@@ -293,17 +312,14 @@ namespace Slipstream.Editor
                 return false;
             }
 
-            var texture = font.atlas;
-            // the atlas is a runtime object until it joins the asset: Unity nulls that reference when the
-            // ScriptableObject is first written, so the field is set once the sub-asset exists
-            font.atlas = null;
+            var material = font.material;
             AssetDatabase.DeleteAsset(path);
             AssetDatabase.CreateAsset(font, path);
-            if (texture != null)
+            if (material != null)
             {
-                texture.name = font.name + " atlas";
-                AssetDatabase.AddObjectToAsset(texture, path);
-                font.atlas = texture;
+                material.name = font.name + " Material";
+                AssetDatabase.AddObjectToAsset(material, path);
+                font.material = material;
                 EditorUtility.SetDirty(font);
                 AssetDatabase.SaveAssets();
             }

@@ -156,27 +156,41 @@ namespace Slipstream.Editor
 
             screen.GetComponent<SpriteHydrator>().Configure("gremlogo.spr");
 
-            // the menu text: MENUFONT's glyphs, the string looked up in MAINMENU.ST0 by tag - the two
-            // decoders together, authored like any uGUI text and stripped like the sprite
+            // the menu text: MENUFONT's glyphs as a TMP bitmap font asset, the string looked up in
+            // MAINMENU.ST0 by tag - the two decoders together, authored like any TMP text and stripped
+            // down to the font metrics (the atlas goes, the player rebuilds it)
             var lines = new[] { "OPT1", "OPT2" };
+            var bakedFont = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(
+                ContentPaths.BakedPath("Fonts", "menufont.fnt.asset"));
+            var bakedAtlas = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                ContentPaths.BakedPath("Fonts", "menufont.fnt.atlas.asset"));
             for (int i = 0; i < lines.Length; i++)
             {
-                var label = new GameObject("Menu " + lines[i], typeof(RectTransform), typeof(CanvasRenderer),
-                                           typeof(BitmapText));
+                var label = new GameObject("Menu " + lines[i], typeof(RectTransform),
+                                           typeof(TMPro.TextMeshProUGUI), typeof(TmpFontHydrator));
                 label.transform.SetParent(canvasObject.transform, false);
                 var labelRect = (RectTransform)label.transform;
                 labelRect.anchorMin = new Vector2(0f, 1f);
                 labelRect.anchorMax = new Vector2(0f, 1f);
                 labelRect.pivot = new Vector2(0f, 1f);
-                labelRect.anchoredPosition = new Vector2(96f, -40f - i * 16f);
-                labelRect.sizeDelta = new Vector2(160f, 13f);
+                labelRect.anchoredPosition = new Vector2(16f, -160f - i * 20f);
+                labelRect.sizeDelta = new Vector2(200f, 18f);
 
-                var graphic = label.GetComponent<BitmapText>();
-                graphic.color = new Color(1f, 0.9f, 0.6f, 1f);
-                graphic.Configure("menufont.fnt", null);
-                graphic.ConfigureStringTable("mainmenu.st0", lines[i]);
-                graphic.BakedFontAsset = AssetDatabase.LoadAssetAtPath<BakedFont>(
-                    ContentPaths.BakedPath("Fonts", "menufont.fnt.asset"));
+                var tmp = label.GetComponent<TMPro.TextMeshProUGUI>();
+                tmp.fontSize = bakedFont != null ? bakedFont.faceInfo.pointSize : 13f;
+                tmp.enableAutoSizing = false;
+                tmp.alignment = TMPro.TextAlignmentOptions.TopLeft;
+                tmp.overflowMode = TMPro.TextOverflowModes.Overflow;
+                tmp.raycastTarget = false;
+                tmp.color = new Color(1f, 0.9f, 0.6f, 1f);
+
+                // the text's font is assigned at load from a runtime copy of this asset: the baked one
+                // has no atlas, so TMP would reject it, and the asset must stay metrics-only on disk
+                var hydrator = label.GetComponent<TmpFontHydrator>();
+                hydrator.Configure("menufont.fnt", null);
+                hydrator.ConfigureStringTable("mainmenu.st0", lines[i]);
+                hydrator.BakedFontAsset = bakedFont;
+                hydrator.BakedAtlas = bakedAtlas;
             }
 
             EditorSceneManager.MarkSceneDirty(scene);

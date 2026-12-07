@@ -105,10 +105,10 @@ LSB-first, transposed, inverted) were all wrong because the glyphs are **8-bit i
 pixel, `0` = transparent**, and the "4-byte field" at `+8` is really `first`, `last` and the table
 offset.  The letters come out as letters under that one reading and no other.
 
-**What is left**: nothing in the decode.  `BakedFont` bakes the metrics and the atlas, `BitmapText`
-(a `MaskableGraphic`) draws one quad per glyph from them and reads its string from a `.ST` tag, and the
-build strip removes the baked font like the sprite - see [fnt.md](./fnt.md),
-[fnt.md#next](./fnt.md#next) and `docs/asset-pipeline.md` section 6.
+**What is left**: nothing in the decode.  `TmpFontBuilder` turns the decode into a TextMeshPro bitmap
+font asset (metrics) plus its atlas, `TmpFontHydrator` draws it on a `TextMeshProUGUI` with its string
+read from a `.ST` tag, and the build strip removes the atlas while keeping the metrics - see
+[fnt.md](./fnt.md), [fnt.md#next](./fnt.md#next) and `docs/asset-pipeline.md` sections 4-6.
 
 ## `.SMP` - sound samples (980 entries, 0x1A6E8 for `REFINERY.SMP`)
 

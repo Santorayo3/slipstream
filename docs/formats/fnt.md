@@ -142,7 +142,29 @@ record, not just the file.
 
 ## Next
 
-`.FNT` is what the `.ST` text needed, and it is in place: `BakedFont` (metrics + atlas) is baked into
-`Assets/Generated/Fonts/`, `BitmapText` draws one quad per glyph and reads its string from a `.ST` tag,
-and the build strip removes the baked font exactly like the sprite (`docs/asset-pipeline.md`).  The next
-decoder is `.GDV` for the cutscenes ([../video.md](../video.md)).
+`.FNT` is what the `.ST` text needed, and it is in place: `TmpFontBuilder` turns the decode into a
+TextMeshPro *bitmap* font asset (one glyph per character code, the cell as the rect, the table's
+advance, an `Alpha8` atlas on a fixed 16-cell grid with a transparent border per cell), the bake writes
+the metrics and the atlas as two files under `Assets/Generated/Fonts/`, and `TmpFontHydrator` puts it
+on a `TextMeshProUGUI` with its string read from a `.ST` tag.  The build strip removes the atlas and keeps the metrics, so the player
+rebuilds the pixels from the user's entry at first run (`docs/asset-pipeline.md` sections 4-6).  The
+next decoder is `.GDV` for the cutscenes ([../video.md](../video.md)).
+
+One detail worth keeping: the `8-bit` index is used as a *coverage mask* (zero or not), not as a
+palette lookup.  The original blitter writes one colour per string, so no glyph carries two; if a
+future screen needs per-pixel glyph colours, the atlas becomes a `FontFile`-indexed texture and the
+shader a palette lookup, and the rects stay exactly as they are.
+
+The second detail is TMP's, and it bit the first render: the bitmap shader declares no `_Padding`
+property, so `ShaderUtilities.GetPadding` returns **1** and TMP draws - and samples - every glyph
+rect one pixel wider on every side.  An atlas of tightly packed cells therefore samples the
+neighbour's first column (the visible symptom was a stray mark after the last letter).  The cells are
+laid out with a one-texel transparent border for that reason, and `TmpFontTests` pins both the border
+and the cell contents.
+
+The code has one unsupported step, stated here because it is the kind of thing that breaks on a TMP
+upgrade: `m_GlyphTable`, `m_CharacterTable`, `m_AtlasWidth`, `m_AtlasHeight`, `m_AtlasPadding`,
+`m_AtlasRenderMode` and `m_Version` are `internal`, so `TmpFontBuilder` fills them by reflection, and
+`m_Version` must be `"1.1.0"` or TMP takes its legacy upgrade path (which needs a font file and NREs
+without one).  Everything else - `atlasTextures`, `faceInfo`, `material`, `ReadFontAssetDefinition` -
+is public API, and `TmpFontTests` proves the result on the real archive.

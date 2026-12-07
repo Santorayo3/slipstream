@@ -6,7 +6,8 @@
         "Slipstream.Content",
         "Slipstream.Game",
         "Unity.InputSystem",
-        "UnityEngine.UI"
+        "UnityEngine.UI",
+        "Unity.TextMeshPro"
     ],
     "includePlatforms": [
         "Editor"
@@ -20,3 +21,4 @@
     "versionDefines": [],
     "noEngineReferences": false
 }
+

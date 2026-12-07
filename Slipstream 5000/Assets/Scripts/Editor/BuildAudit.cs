@@ -171,6 +171,22 @@ namespace Slipstream.Editor
             return index >= 0;
         }
 
+        /// <summary>
+        /// The one baked asset a build may contain: a TextMeshPro font asset with no pixels in it.  It
+        /// carries glyph rects and advances so a rebuilt atlas still lines up; its atlas and its material's
+        /// texture are what the strip removes.  Everything else under the baked root is still a finding -
+        /// the audit's rule is "no pixels, no geometry, no materials from the original data", and a
+        /// metrics-only font asset is the narrowest exception that makes a TMP pipeline work
+        /// (docs/asset-pipeline.md section 5).
+        /// </summary>
+        public static bool IsAllowedBakedAsset(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath)) return false;
+            if (!ContentPaths.IsBakedAssetPath(assetPath)) return false;
+            return GeneratedAssets.IsMetricsOnlyFont(
+                UnityEditor.AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(assetPath));
+        }
+
         static void CheckBuildReport(List<BuildAuditFinding> findings)
         {
             BuildReport report = BuildReport.GetLatestReport();
@@ -190,7 +206,7 @@ namespace Slipstream.Editor
                         path.IndexOf("/OriginalContent/", StringComparison.OrdinalIgnoreCase) >= 0)
                         findings.Add(new BuildAuditFinding("build-report", path,
                             "the build packed an asset from an original-content folder"));
-                    if (ContentPaths.IsBakedAssetPath(path))
+                    if (ContentPaths.IsBakedAssetPath(path) && !IsAllowedBakedAsset(path))
                         findings.Add(new BuildAuditFinding("build-report", path,
                             "the build packed a baked asset; the strip did not remove it from the scene"));
                     if (Path.IsPathRooted(path) || path.Contains(".."))

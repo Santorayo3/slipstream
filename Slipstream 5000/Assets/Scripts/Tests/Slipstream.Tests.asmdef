@@ -7,6 +7,7 @@
         "Slipstream.Game",
         "Slipstream.Editor",
         "UnityEngine.UI",
+        "Unity.TextMeshPro",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],
@@ -26,3 +27,4 @@
     "versionDefines": [],
     "noEngineReferences": false
 }
+
