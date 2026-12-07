@@ -1348,10 +1348,11 @@ checked against the real archives and what doing it corrected:
 
 * **`.RES`** - `tools/contenttests` reads `res\game\SLIPCD.RES` (58 778 788 bytes, directory
   `0x37FD8DC`, 2 448 entries) and holds every entry to the file: the payload is flat and ends at the
-  directory, sampled entries are byte-identical to an independent seek+read, and the only `.BIN`
-  entry (`MATHS   `, 40 972 bytes at `0xDD1806`) equals `GameplayTables.Generate().ToMathsBin()` byte
-  for byte.  Sixteen deliberate corruptions (trailer, count, gap, last entry, name, key, extension,
-  duplicate, type, size) each come back with their own error code and a message naming the entry.
+  directory, every one of the ten tracks' `.TRD`/`.TRC` and sampled other entries are byte-identical
+  to an independent seek+read, and the only `.BIN` entry (`MATHS   `, 40 972 bytes at `0xDD1806`)
+  equals `GameplayTables.Generate().ToMathsBin()` byte for byte.  Sixteen deliberate corruptions
+  (trailer, count, gap, last entry, name, key, extension, duplicate, type, size) each come back with
+  their own error code and a message naming the entry.
 * **`.TRD`/`.TRC`** - the C# walk reproduces the NORWAY route that was recorded out of the running
   game's memory (`067a,1f1e,...,069c`, 59 slots) and CAN ends at `0x10CE`.  Two byte-map corrections
   came out of doing it: the slot type runs to 31 (not 5), and HAWAII's `.TRC` header word is
@@ -1370,7 +1371,7 @@ checked against the real archives and what doing it corrected:
   `player-data-archive: ... - the file parses as a .RES archive with 2 entries`.
 
 ```powershell
-dotnet test tools\contenttests                                   # 51 reader/cache/registry tests
+dotnet test tools\contenttests                                   # 52 reader/cache/registry tests
 unity command test run --project-path "<proj>" --mode EditMode   # 12 tests, 5 of them content
 unity command script eval --file <file> --project-path "<proj>"  # Slipstream.Editor.BuildAudit.Run()
 ```

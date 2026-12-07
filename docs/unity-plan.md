@@ -590,7 +590,7 @@ is a plain `ContentId` -> entry map with an async-shaped store, not Addressables
   the built player's data scanned) and it *fires*: a copied `SLIPMIN.RES` in `Assets/` is caught by
   its extension, the same bytes renamed to `disguised.bin` by the structural `.RES` test, and a copy
   in `build/Slipstream_Data` as `player-data-archive`.
-* **Tests** - `tools/contenttests` (`dotnet test`, 51 tests, no Unity assemblies - which is also the
+* **Tests** - `tools/contenttests` (`dotnet test`, 52 tests, no Unity assemblies - which is also the
   proof that `Content` is engine-free), the EditMode suite (12 tests, 5 of them content and the
   audit), and the unchanged `tools/simtests` (28) and `tools/gameplaytests` (17).  CI runs the host
   suite.

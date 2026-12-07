@@ -119,6 +119,39 @@ namespace ContentTests
         }
 
         [Fact]
+        public void EveryTrackEntryReadsBackByteIdentically()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            using (var archive = ResArchive.Open(path).Value)
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                foreach (string track in ContentRequirements.TrackNames)
+                {
+                    foreach (string extension in new[] { ".TRD", ".TRC" })
+                    {
+                        var id = ContentId.FromEntry(track, extension);
+                        var entry = archive.Find(id).Value;
+                        var read = archive.Read(entry);
+                        Assert.True(read.Ok, read.Problem?.ToString());
+
+                        var independent = new byte[entry.Size];
+                        file.Seek(entry.Offset, SeekOrigin.Begin);
+                        int got = 0;
+                        while (got < independent.Length)
+                        {
+                            int n = file.Read(independent, got, independent.Length - got);
+                            Assert.True(n > 0, entry.FileName + " is truncated");
+                            got += n;
+                        }
+                        Assert.Equal(independent, read.Value);
+                    }
+                }
+            }
+        }
+
+        [Fact]
         public void SizeWordThatDoesNotMatchIsNamed()
         {
             var bytes = SyntheticContent.Trd();
