@@ -1371,7 +1371,7 @@ checked against the real archives and what doing it corrected:
   `player-data-archive: ... - the file parses as a .RES archive with 2 entries`.
 
 ```powershell
-dotnet test tools\contenttests                                   # 52 reader/cache/registry tests
+dotnet test tools\contenttests                                   # 61 reader/cache/registry tests
 unity command test run --project-path "<proj>" --mode EditMode   # 12 tests, 5 of them content
 unity command script eval --file <file> --project-path "<proj>"  # Slipstream.Editor.BuildAudit.Run()
 ```
