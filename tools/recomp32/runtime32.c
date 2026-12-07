@@ -715,10 +715,16 @@ static void machine_mouse(int event, int dx, int dy)
     if (event & 2) dos32_mouse_buttons(1);
     if (event & 4) dos32_mouse_buttons(0);
     handler = dos32_mouse_handler(&mask);
-    if (getenv("SLIP_TRACE_MOUSE"))
-        fprintf(stderr, "mouse: event %d at poll %llu -> handler %08x mask %04x"
-                " (buttons %d) %s\n", event, g_polls, handler, mask, 0,
+    if (getenv("SLIP_TRACE_MOUSE")) {
+        /* the client reads the position with INT 33h 0003h; printing the driver's own
+         * position is what makes a script's geometry checkable (a click that misses is a
+         * delta problem, and this is the only place the absolute position is known) */
+        int mb, mx, my;
+        dos32_mouse_state(&mb, &mx, &my);
+        fprintf(stderr, "mouse: event %d at poll %llu at (%d,%d) -> handler %08x mask %04x"
+                " (buttons %d) %s\n", event, g_polls, mx, my, handler, mask, mb,
                 (handler && (mask & event)) ? "delivering" : "no handler");
+    }
     if (!handler || !(mask & event)) return;
     /* The driver *is* the machine here, so it owns the interrupted context: it calls the
      * client's event handler from its own interrupt service routine, which saves the whole

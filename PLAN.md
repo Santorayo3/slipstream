@@ -93,7 +93,7 @@ two thirds of the program has never run in any parity-checked execution.
 | 2 | reach race-over and the results | the largest never-executed state machine (rank, best lap, phase) | medium | **done** |
 | 3 | explain the opponents' stop at poll 134.2 M | an unexplained state is an unexplained rule; we would reimplement it by accident | low | **done** |
 | 3b | input -> response, measured (not a lap) | the input chain is the only unproven link, and the thrust rule is still unexplained | medium | **done** |
-| 4 | a second track | validates the track *format*, not one dataset | medium | open |
+| 4 | a second track | validates the track *format*, not one dataset | medium | **done** |
 | 5 | coverage per **gameplay** module | turns "32 % of bodies" into "which rules are unobserved" | low | open |
 | 6 | write the data formats down | this is the artifact Unity actually consumes | medium | open |
 | 7 | the simulation-state contract | without it the oracle cannot drive a C# build at all | low | open |
@@ -289,6 +289,33 @@ track data explained in the format notes of step 6 with a second dataset as evid
 **Risk.** Medium: if the track is selected by a menu we have not decoded, this may uncover
 another menu state machine.
 
+**Result (measured 2026-12).** Detail, the two headers and the byte layouts are in
+[tools/README.md](tools/README.md#tracks-one-format-two-datasets-measured-plan-step-4-2026-12).
+
+* **Selection is a number.**  The Choose Track screen (ten rows) stores the row's field `+4` into
+  `[0x543FC]` at `0x5A1EF`; the id is *not* the row index - the first row (Arizona) is id **6** -
+  and the attract race randomises it (`EAX=9; CALL 0x242C0; INC EAX` at `0x55860`), which is how
+  id **4** got loaded in every idle run so far.
+* **Track 6** (Arizona from the menu): array `0x947C50`/boxes `0x94AAD8` installed at poll
+  31 841 829, header `2e66 000a 087a 1eb2 1ef6 0018 00c0 006c 0086 0022`, finish pair
+  `0x087A`/`0x1EB2`; the craft spawns at the `last` slot; Practice, so the 14 opponent entities
+  are parked; **parity 201 of 201** hash points (`--mem-hash 0x40000` to 52 428 800 polls, exit
+  `ram=13cd140dac76a613 all=b4db622ff21f4894`).
+* **Track 4** (the attract race's pick): header `2faa 000a 067a 069c 1f40 0012 02aa 015c 01c6
+  0022`, finish pair `0x067A`/`0x069C`, the already-committed **59-slot closed** route; nine AI
+  opponents fly and finish it; parity from step 1 (576 points, 0 differences).
+* **The format is the same on both, byte for byte**: a header (size, `0x000A`, first, last, pool
+  end = highest slot + `0x22`, three loader words, and `0x12 = 0x22`), `0x22`-byte slot records
+  (type, box offset, three *neighbour + its box* pairs, origin x/y/z as 16.16) and box records
+  (validity word at `+4`, six signed 1/1024-unit bounds at `+8..+0x13` = x lo/hi, y lo/hi,
+  z lo/hi).  Only the values differ.
+* **Honest limit**: the greedy route walk (`SLIP_DUMP_SLOTS`) dead-ends on track 6 at `0x10CE`,
+  a leaf reached by the side lane at `0x1068`; that is the harness's "furthest along" policy, not
+  the track data, and a driver for this track needs a better one (step 5).
+
+**Result artifact.** [tools/README.md](tools/README.md) section *Tracks: one format, two datasets
+measured*, with both header dumps, the record layouts and the reproduce commands.
+
 ---
 
 ### Step 5 - Coverage per gameplay module (the gate)
@@ -415,3 +442,4 @@ and the track view is *not* a target, only the state they are drawn from.
 | 2026-12-06 | plan | agreed; steps 1-7 opened |
 | 2026-12-06 | 1 | **done.** `[0x54466]` reaches 2 in one run (Single Race, 150 994 944 polls, no fall-off/bad call/fault); lap 74 785 ms, best lap set from it, total time advances, `+0x0D` finished = 1. Same run on `--oracle` `--mem-hash 0x40000`: 576 points, 0 real differences. Route committed as [tools/recomp32/routes/course-1.slots](tools/recomp32/routes/course-1.slots) (59 slots, closed) and produced by the new `SLIP_DUMP_SLOTS`. Four readings changed the picture: the driver records start at `0x54446` (the list at `0x54444` has a u16 count first), the simulation is **time-based** (frame delta from a 70 Hz PIT counter, open question answered above), the player's craft is entity 10 (found through the record's handle at `+0x1A`), and the arrows drive a *sticky* analogue stick at `[0x54420]`/`[0x54422]` while Space quits the race. Details: [tools/README.md](tools/README.md#a-lap-completed-and-the-four-readings-that-unblocked-the-driver-measured-2026-12). **Correction (later, measured):** that lap was flown by the game's own autopilot - the press script idles the front end into the attract race, whose prologue writes `[0x543F0]=0x12` at `0x5584C` (watch: `pc=0x55843`) and sets `[0x50254]=1`, `[0x5440E]=1`, `[0x54410]=[0x54414]=1`, so `FUN_000512D9` feeds `FUN_0005135E`'s triple to the physics instead of the stick at `[0x54420]`; with no driver at all entity 10 flies the circuit. The lap, the race loop, the finish rule, the best-lap bookkeeping and the parity claim all hold; "the craft accelerates by itself" does not (retracted in the README). Driving the craft from real input is unproven and is now part of step 2. |
 | 2026-12-07 | 3b | **done.** Input -> response measured in a real Practice race (mode `0x11` written by the menu path at `pc=0x25C09`; `[0x50254]` stays **0**, so *not* the attract race). The thrust rule is named: the vehicle update saves the control word at `[0x51EBE]` (`0x51B75`), tests **bit 0** at `0x51BB6` and writes `dword [entity+0x6C]` at `0x51D6B`; keyboard bit 0 is the key bound at profile `+0xA` = **`0x39` Space** (alt `0x38` -> bit 1 = trigger/shot, ctrl `0x1D` -> bit 2 = `FUN_00051248` weapon select), and the AI sets bit 0 unconditionally at `0x513A2`. Measured per key (A/B, one key each): Space -> power `0x22EF6`, speed 1.09, +27 units; `4B/4D` -> `[0x54420]` ramps to ±0x4000 (yaw); `48/50` -> `[0x54422]` (pitch); Alt -> two `0x5C481` projectiles per press; Ctrl -> `0x51248` once per press, no projectile; Enter/Esc do nothing in a race. Two old claims retracted: the stick self-centres on release (measured decay) and Space does not quit (`0x58D3A` reads the button bitmap `[0x1FC0C]`). Countdown `[0x54408]` gates throttle and attitude (bits 0/1 and both axes; measured: power stays 0 until the frame after it reaches 0). Contacts write record `+0x2A`/`+0x2E` from `FUN_00052035`. Parity: the Space+left+right+Alt+Ctrl script is **201 of 201** hash points identical (`--mem-hash 0x40000 --polls 0x3200000`, exit `ram=24b167535e282a07 all=58e5a9fbec66ccfe`). Details and the probe command lines: [tools/README.md](tools/README.md#controls-and-input-the-chain-measured-plan-step-3b-2026-12). |
+| 2026-12-07 | 4 | **done.** Two tracks through the same loader. Selection is `[0x543FC]` = the Choose Track row's field `+4` (`0x5A1EF`); the id is not the row index (first row = id 6) and the attract race randomises it 1..9 (`0x55860`), which is where id 4 came from. **Track 6**: array `0x947C50`/boxes `0x94AAD8` at poll 31 841 829, header `2e66 000a 087a 1eb2 1ef6 0018 00c0 006c 0086 0022`, finish pair `087A`/`1EB2`, craft spawns at `last`, Practice (opponents parked), **parity 201/201** (`--mem-hash 0x40000` to 52 428 800 polls, exit `ram=13cd140dac76a613 all=b4db622ff21f4894`). **Track 4**: header `2faa 000a 067a 069c 1f40 0012 02aa 015c 01c6 0022`, finish pair `067A`/`069C`, the committed 59-slot closed route, nine AI opponents fly and finish it, parity from step 1 (576 points). The format is identical on both: header (size, 0x000A, first, last, pool end = highest slot + 0x22, three loader words, `0x12` = 0x22), `0x22`-byte slot records (type, box offset, three neighbour+box pairs, 16.16 origin) and box records (validity at +4, six signed 1/1024 bounds at +8..+13). The greedy route walk dead-ends on track 6 at `0x10CE` (side lane at `0x1068`) - a harness policy limit, noted for step 5. Also added the mouse position to `SLIP_TRACE_MOUSE` so a script's click geometry is checkable. Details: [tools/README.md](tools/README.md#tracks-one-format-two-datasets-measured-plan-step-4-2026-12). |

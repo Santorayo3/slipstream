@@ -459,12 +459,13 @@ offsets were re-derived, see *A lap completed* for the current ones):
 Measured writes (translation build, `GUEST_WATCH=54466:a`): poll 32 114 912 initialises the record
 (`0x54466 <- 0`, `0x5446E <- 0x1EB2`); poll **39 614 179** writes `0x5446E <- 0x087A` and
 `0x54466 <- 1`; from there the `INC` at 0x5A62F increments the counter on every further last->first
-transition.  (Those slot offsets are from a Practice run of the *old* image; the current track's
-first and last slots are `0x067A`/`0x069C` - the offsets depend on what the resource loader put in
-the array.)  A second lap had never been produced at the time: the autopilot flew the chain in order
+transition.  Those two offsets are the **track's** finish pair, not the loader's placement: they
+are `0x087A`/`0x1EB2` on track id 6 and `0x067A`/`0x069C` on track id 4 (see *Tracks: one format,
+two datasets measured*).  A second lap had never been produced at the time: the autopilot flew the
+chain in order
 and could not get through the doorway between slots `0x1068` and `0x1234` on every attempt.  That is
 now closed - see *A lap completed, and the four readings that unblocked the driver* below, which
-also records that the door was not the geometry but the entity index, the sticky stick and Space.
+also records that the door was not the geometry but the entity index, the axis ramp and Space.
 
 **The opponent cars are frozen because the session is Practice.**  The race type is `[0x543F0]`.
 The menu texts in `res/game/SLIPCD.RES` name the one-player modes and the menu code at `0x4CEAC`
@@ -780,6 +781,82 @@ projects the craft onto the route polyline and steers at a point `look` metres f
 (`route_carrot()` in `runtime32.c`), which starts a corner early enough that the `0x1E5E` fork is
 taken at 3.8 m/s where "steer at the next slot centre" overshot and circled.
 
+
+### Tracks: one format, two datasets measured (plan step 4, 2026-12)
+
+The front end's **Choose Track** screen (drawn by `FUN_00059E90`/`FUN_00059F89` from the list at
+`0x5A25C`) lists **ten** tracks - Arizona, Chicago, Amazon, London, Norway, Egypt, France, Hawaii,
+Tokyo, New York - and the row's field `+4` is what the screen stores into `[0x543FC]` when it
+confirms (`0x5A1EF`).  Everything downstream (the globe loader, the palette table, the resource
+loader, the race build) reads that id, so a track is selected by a **number, not by a name and
+not by the row it is drawn in**: the first row is id **6** in this release, and the attract race
+- which randomises the id (`EAX=9; CALL 0x242C0; INC EAX` at `0x55860`) - landed on id **4** in
+every run so far.  Two ids therefore give two datasets for the same loader:
+
+| | track **6** (chosen from the menu) | track **4** (the attract race's pick) |
+|---|---|---|
+| `[0x543FC]` | 6 | 4 |
+| race type `[0x543F0]` | `0x11` (Practice) | `0x12` (Single Race, autopiloted) |
+| slot array / box table | `0x947C50` / `0x94AAD8` | `0x8A5DD8` / `0x8A8DA4` |
+| array header (first 10 words) | `2e66 000a 087a 1eb2 1ef6 0018 00c0 006c 0086 0022` | `2faa 000a 067a 069c 1f40 0012 02aa 015c 01c6 0022` |
+| finish pair `+4`/`+6` | first `0x087A`, last `0x1EB2` | first `0x067A`, last `0x069C` |
+| slot pool end `+8` | `0x1EF6` (= highest slot + `0x22`) | `0x1F40` (= highest slot + `0x22`) |
+| the two finish slots | `087A` type 2 box `6543` n=[`0858` `1EB2` 0] origin (69.228,16.747,67.003); `1EB2` type 0 box `6120` n=[`087A` `1ED4` 0] origin (68.788,16.684,57.563) | `067A` type 1 box `50CA` n=[`069C` `1F1E` 0] origin (34.080,1.865,75.775); `069C` type 2 box `52B0` n=[`0658` `067A` `06BE`] origin (39.988,2.939,75.746) |
+| route | 75 slots on the greedy walk, dead end at `0x10CE` (a side lane off `0x1068`) | 59 slots, **closed** - [routes/course-1.slots](recomp32/routes/course-1.slots) |
+| craft | spawns at the `last` slot (`+0x28` = `0x1EB2`), drives with Space | spawns, the autopilot flies it |
+| opponents | 14 `0x42BD5` entities, **parked** (speed 0 - Practice) | nine AI opponents fly the 51-slot line and finish (step 3) |
+| parity | **201 of 201** hash points (`--mem-hash 0x40000` to 52 428 800 polls, exit `ram=13cd140dac76a613 all=b4db622ff21f4894`) | 576 points, 0 differences (step 1) |
+
+**The slot array** (`[0x33D40]`; boxes `[0x33D44]`) is a header followed by fixed-size records:
+
+```
+header  +0   word  size of the array in bytes            (0x2E66 / 0x2FAA)
+        +2   word  0x000A in both datasets
+        +4   word  first finish slot offset              (0x087A / 0x067A)
+        +6   word  last finish slot offset               (0x1EB2 / 0x069C)
+        +8   word  slot pool end (highest slot + 0x22)   (0x1EF6 / 0x1F40)
+        +A..+10     three words written by the loader    (0x18,0xC0,0x6C / 0x12,0x2AA,0x15C) - meaning not established
+        +12  word  0x0022 = the slot record size (both)
+slot    +0   word  type 0..5 (the box geometry's kind, not the race logic)
+        +2   word  box offset into [0x33D44]
+        +4   word  neighbour 1 offset (0 = none)   +6 word its box offset
+        +8   word  neighbour 2                     +A word its box offset
+        +C   word  neighbour 3                     +E word its box offset
+        +12/+16/1A  dword  origin x/y/z, 16.16 world units
+        +1E..+21    padding (0x22 bytes per slot)
+box     +4   word  validity (non-zero = the six bounds are meaningful)
+        +8   word  x low      +A  x high
+        +C   y low            +E  y high
+        +10  z low            +12  z high          (signed, 1/1024 world units)
+```
+
+Both datasets obey that layout byte for byte; the six contiguous box words are exactly what
+`SLIP_AUTO_SLOTS` reads (the dump walk printed the same six numbers under interleaved names).
+
+**How to reproduce each dataset.**
+
+```powershell
+# track 6 - click the first Choose Track row (the click itself is the last mouse event)
+$env:SLIP_PRESS='400000:1c:100000,600000:39:100000,800000:1c:100000,e00000:1c:100000,1100000:1c:100000'
+$env:SLIP_MOUSE='c90000:1:-100:-67,cb0000:2:0:0,cd0000:4:0:0,1300000:1:-15:62,1310000:2:0:0,' +
+  '1320000:4:0:0,1580000:1:225:78,1590000:2:0:0,15a0000:4:0:0,1700000:1:-120:-73,' +
+  '1710000:2:0:0,1720000:4:0:0,1800000:1:108:55,1810000:2:0:0,1820000:4:0:0,' +
+  '1b00000:1:-8:-122,1b10000:2:0:0,1b20000:4:0:0'
+# track 4 - no mouse: Enter, Space, Enter on the front end idles into the attract race
+```
+
+`SLIP_DUMP_SLOTS=0x2400000:track6.slots` (track 6, the array is installed at poll 31 841 829) or
+`SLIP_DUMP_SLOTS=0x2800000:idle.slots` (track 4, at 41.9 M) writes the route each walk finds.
+
+**What the second dataset proves, and what it does not.**  The loader builds each track's slot
+graph, box table and spawn from that track's own data - the header, the record size and the box
+layout are identical while every value differs - which is the format step 6 has to write down.
+It also shows that the *route* the walk derives is a heuristic: on track 6 the greedy walk goes
+75 slots and dead-ends at `0x10CE`, a leaf whose only neighbour is the slot it came from
+(`0x108A`), because at `0x1068` it took the side lane instead of the main line - `0x1068` names
+`0x108A`, `0x1234` and `0x12BC` as neighbours, and the walk preferred `0x108A`'s origin.  That
+is a limitation of `slots_dump`, not of the track data, and it is why a driver on this track would
+need a better policy than "furthest along the current direction".
 
 ### Why the player's craft does not move in a real Single Race (measured, 2026-12)
 
@@ -1832,7 +1909,9 @@ Measured, not assumed: `SLIP_PRESS=<poll>:<scan>[:<hold>]` schedules presses in 
 `SLIP_TRACE_KEY=1` prints what the delivery found, and watching the table byte shows the make
 writing `3` to `0x34AD` for Ctrl (`0x3490+0x1D`) and the break clearing it.  `INT 33h` is
 modelled as well (present, two buttons, position, delta, event mask, handler at 000Ch,
-`SLIP_MOUSE=<poll>:<event>:<dx>:<dy>` to script events, `SLIP_TRACE_MOUSE=1` to trace); the
+`SLIP_MOUSE=<poll>:<event>:<dx>:<dy>` to script events, `SLIP_TRACE_MOUSE=1` to trace - it prints
+the driver's **absolute position** with every event, which is what makes a script's click geometry
+checkable: the screen coordinates in the scripts above are exactly the numbers it prints); the
 program installs its handler at `0x1FED6` and the mouse buttons map to its pseudo-key 0x80.
 
 Three findings on this path are worth keeping:
