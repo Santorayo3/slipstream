@@ -94,7 +94,7 @@ two thirds of the program has never run in any parity-checked execution.
 | 3 | explain the opponents' stop at poll 134.2 M | an unexplained state is an unexplained rule; we would reimplement it by accident | low | **done** |
 | 3b | input -> response, measured (not a lap) | the input chain is the only unproven link, and the thrust rule is still unexplained | medium | **done** |
 | 4 | a second track | validates the track *format*, not one dataset | medium | **done** |
-| 5 | coverage per **gameplay** module | turns "32 % of bodies" into "which rules are unobserved" | low | open |
+| 5 | coverage per **gameplay** module | turns "32 % of bodies" into "which rules are unobserved" | low | **done** |
 | 6 | write the data formats down | this is the artifact Unity actually consumes | medium | open |
 | 7 | the simulation-state contract | without it the oracle cannot drive a C# build at all | low | open |
 
@@ -335,6 +335,37 @@ or each remaining one is explicitly listed with a reason.
 
 **Risk.** Low.
 
+**Result (measured 2026-12).**  Done as a harness switch instead of a post-processing pass:
+`SLIP_ENTRY_SET=<path>` marks every body start entered (`guest_entry()`) and writes the marked
+addresses at exit, aligned with the 3 829 bodies of `build32\oracle_tables.c`.
+
+* **Ten runs, union 1 505 of 3 829 bodies (39.3 %).**  boot 284, five-`Enter` front end 1 087,
+  track-6 Practice race 1 273, attract lap 1 325, a real Single Race 1 388, that race plus the
+  teardown release -> the standings 1 413, and the four other main-menu entries 498/528/498/529.
+* **Every documented gameplay entry point is entered**: list widget and race-type menu, front-end
+  loop, race runner, lap/finish rule, normal end, standings, AI, vehicle update, drive dispatch,
+  weapon select, contacts, mask/axis ramps, course and route, entity accessor, retrace, frame
+  delta, dispatch.  Two exceptions, both written up: `0x55bc4` is a mid-body address (its body
+  `0x55adf` is entered), and the front-end screen family `0x4e000-0x4efff` (69 bodies, sole caller
+  `0x4d485`) is never opened.
+* **A real Single Race is now reachable by script** - One Player (60,33), the race-type row at
+  (60,55) for mode `0x12`, vehicle, Accept, Arizona, Start Race - and the row under the pointer is
+  what selects the mode: 33 -> `0x11`, 55 -> `0x12`, 73 -> `0x13`.
+* **The standings screen was a model gap, not a missing input**: two runs (301 989 888 and
+  805 306 368 polls) reached the normal end at poll 156 567 264 and then entered nothing, because
+  the teardown waits for 32 sound voices the harness never completes; clearing `[0x54084]` after
+  the finish enters `0x5a820` once.
+* **The gate is not met.**  2 324 bodies remain, listed per module with a reason in
+  [tools/README.md](tools/README.md) section *Coverage: which bodies the runs reach*: the
+  front-end screens no script opens (302), the garage's turbo/weapon systems and the second player
+  (199), the two-player race, championship series and replay (218), eight unvisited tracks (127),
+  the other sound configurations and the joystick (264), runtime paths and unused stubs (542), and
+  the entity/sprite/input/helper variants (632).
+
+**Result artifact.** [tools/README.md](tools/README.md) section *Coverage: which bodies the runs
+reach, per module*, with the ten runs, the module table, and the click script for a real Single
+Race.
+
 ---
 
 ### Step 6 - Write the data formats down
@@ -443,3 +474,4 @@ and the track view is *not* a target, only the state they are drawn from.
 | 2026-12-06 | 1 | **done.** `[0x54466]` reaches 2 in one run (Single Race, 150 994 944 polls, no fall-off/bad call/fault); lap 74 785 ms, best lap set from it, total time advances, `+0x0D` finished = 1. Same run on `--oracle` `--mem-hash 0x40000`: 576 points, 0 real differences. Route committed as [tools/recomp32/routes/course-1.slots](tools/recomp32/routes/course-1.slots) (59 slots, closed) and produced by the new `SLIP_DUMP_SLOTS`. Four readings changed the picture: the driver records start at `0x54446` (the list at `0x54444` has a u16 count first), the simulation is **time-based** (frame delta from a 70 Hz PIT counter, open question answered above), the player's craft is entity 10 (found through the record's handle at `+0x1A`), and the arrows drive a *sticky* analogue stick at `[0x54420]`/`[0x54422]` while Space quits the race. Details: [tools/README.md](tools/README.md#a-lap-completed-and-the-four-readings-that-unblocked-the-driver-measured-2026-12). **Correction (later, measured):** that lap was flown by the game's own autopilot - the press script idles the front end into the attract race, whose prologue writes `[0x543F0]=0x12` at `0x5584C` (watch: `pc=0x55843`) and sets `[0x50254]=1`, `[0x5440E]=1`, `[0x54410]=[0x54414]=1`, so `FUN_000512D9` feeds `FUN_0005135E`'s triple to the physics instead of the stick at `[0x54420]`; with no driver at all entity 10 flies the circuit. The lap, the race loop, the finish rule, the best-lap bookkeeping and the parity claim all hold; "the craft accelerates by itself" does not (retracted in the README). Driving the craft from real input is unproven and is now part of step 2. |
 | 2026-12-07 | 3b | **done.** Input -> response measured in a real Practice race (mode `0x11` written by the menu path at `pc=0x25C09`; `[0x50254]` stays **0**, so *not* the attract race). The thrust rule is named: the vehicle update saves the control word at `[0x51EBE]` (`0x51B75`), tests **bit 0** at `0x51BB6` and writes `dword [entity+0x6C]` at `0x51D6B`; keyboard bit 0 is the key bound at profile `+0xA` = **`0x39` Space** (alt `0x38` -> bit 1 = trigger/shot, ctrl `0x1D` -> bit 2 = `FUN_00051248` weapon select), and the AI sets bit 0 unconditionally at `0x513A2`. Measured per key (A/B, one key each): Space -> power `0x22EF6`, speed 1.09, +27 units; `4B/4D` -> `[0x54420]` ramps to ±0x4000 (yaw); `48/50` -> `[0x54422]` (pitch); Alt -> two `0x5C481` projectiles per press; Ctrl -> `0x51248` once per press, no projectile; Enter/Esc do nothing in a race. Two old claims retracted: the stick self-centres on release (measured decay) and Space does not quit (`0x58D3A` reads the button bitmap `[0x1FC0C]`). Countdown `[0x54408]` gates throttle and attitude (bits 0/1 and both axes; measured: power stays 0 until the frame after it reaches 0). Contacts write record `+0x2A`/`+0x2E` from `FUN_00052035`. Parity: the Space+left+right+Alt+Ctrl script is **201 of 201** hash points identical (`--mem-hash 0x40000 --polls 0x3200000`, exit `ram=24b167535e282a07 all=58e5a9fbec66ccfe`). Details and the probe command lines: [tools/README.md](tools/README.md#controls-and-input-the-chain-measured-plan-step-3b-2026-12). |
 | 2026-12-07 | 4 | **done.** Two tracks through the same loader. Selection is `[0x543FC]` = the Choose Track row's field `+4` (`0x5A1EF`); the id is not the row index (first row = id 6) and the attract race randomises it 1..9 (`0x55860`), which is where id 4 came from. **Track 6**: array `0x947C50`/boxes `0x94AAD8` at poll 31 841 829, header `2e66 000a 087a 1eb2 1ef6 0018 00c0 006c 0086 0022`, finish pair `087A`/`1EB2`, craft spawns at `last`, Practice (opponents parked), **parity 201/201** (`--mem-hash 0x40000` to 52 428 800 polls, exit `ram=13cd140dac76a613 all=b4db622ff21f4894`). **Track 4**: header `2faa 000a 067a 069c 1f40 0012 02aa 015c 01c6 0022`, finish pair `067A`/`069C`, the committed 59-slot closed route, nine AI opponents fly and finish it, parity from step 1 (576 points). The format is identical on both: header (size, 0x000A, first, last, pool end = highest slot + 0x22, three loader words, `0x12` = 0x22), `0x22`-byte slot records (type, box offset, three neighbour+box pairs, 16.16 origin) and box records (validity at +4, six signed 1/1024 bounds at +8..+13). The greedy route walk dead-ends on track 6 at `0x10CE` (side lane at `0x1068`) - a harness policy limit, noted for step 5. Also added the mouse position to `SLIP_TRACE_MOUSE` so a script's click geometry is checkable. Details: [tools/README.md](tools/README.md#tracks-one-format-two-datasets-measured-plan-step-4-2026-12). |
+| 2026-12-07 | 5 | **done, gate not met.** New harness switch `SLIP_ENTRY_SET=<path>`: a 1 MiB bitmap marked in `guest_entry()`, written at exit as the ascending list of body starts entered, aligned with the 3 829 bodies of `build32\oracle_tables.c`. Ten runs (boot, five-`Enter` front end, the track-6 Practice race of step 3b, the attract lap, a **real Single Race** through the menus, that race plus the teardown release -> the standings, and the four other main-menu entries) union to **1 505 of 3 829 bodies = 39.3 %**. Per module: startup 267/531, runtime helpers 38/45, input 107/228, entity/records 294/527, timer/video/sound wrappers 62/135, course 147/274, string/maths/resource 134/372, front end 124/426, vehicle 64/263, race family 52/270, dispatch/runtime 216/758. Every documented gameplay entry point is entered (two notes: `0x55bc4` is a mid-body address, and the front-end screen family `0x4e000-0x4efff`, 69 bodies with sole caller `0x4d485`, is never opened). Two findings: a **real Single Race is now scriptable** - One Player (60,33), the race-type list's row under the pointer picks the mode ((60,55) -> `[0x543f0]=0x12`, (60,73) -> `0x13`), vehicle, Accept, Arizona, Start Race - and the **standings screen was a model gap, not an input gap**: two runs (301 989 888 and 805 306 368 polls) reached the normal end at poll 156 567 264 and entered nothing afterwards because the teardown waits for 32 sound voices; clearing `[0x54084]` after the finish enters `0x5a820` once. The 2 324 unentered bodies are listed per module with a reason (unopened screens 302, garage/weapons and second player 199, two-player race + championship + replay 218, eight unvisited tracks 127, other sound configs and joystick 264, runtime paths and unused stubs 542, entity/sprite/input/helper variants 632). Details and the click script: [tools/README.md](tools/README.md#coverage-which-bodies-the-runs-reach-per-module-plan-step-5-2026-12). |

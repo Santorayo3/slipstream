@@ -376,6 +376,8 @@ SLIP_AUTO_TURN=3.15                          # ... release the throttle above th
 SLIP_AUTO_LOG=1                              # ... print every decision
 SLIP_AI_LOG=1                                # the opponents' 16.16 positions every SLIP_AI_EVERY polls
 SLIP_COUNT=42a9a,586f2                       # how often those body starts are entered (both builds)
+SLIP_ENTRY_SET=build32\es.txt                 # write every body start entered, one hex line each,
+                                             #   at exit (see "Coverage", below)
 SLIP_TRACE_POLL=125090:125110                # the poll-site address of every poll in a range
 SLIP_TRACE_REP=1                             # every REP charge (elements, bytes, polls, hint)
 SLIP_TRACE_FAR=1                             # every far transfer the interpreter takes
@@ -1067,6 +1069,114 @@ released by the poke because the harness does not model sound completion.
 a **byte-identical framebuffer** - both dumps hash to
 `1a83c062ed615634c40a99b0796a3e54230175ca235206bb0d371d132d8b0154` - so the standings table, the
 rank order and the times it prints come out of the original code and our translation the same way.
+
+### Coverage: which bodies the runs reach, per module (plan step 5, 2026-12)
+
+Step 5 asks a mechanical question - of the 3 829 translated bodies, which ones has a run actually
+entered, module by module - and the harness now answers it: `SLIP_ENTRY_SET=<path>` marks the address
+in a 1 MiB bitmap (one bit per address) for every body start entered (`guest_entry()`), and
+`report()` writes the marked
+addresses at exit as one 8-digit hex line each, ascending, plus a count on stderr.  The list is
+aligned with `build32\oracle_tables.c` (`g_oracle_bodies[]`, 3 829 entries), which is also what
+`--bodies-report` counts against, so the two agree by construction.
+
+Ten runs, each with its own file; the union of the ten lists is the coverage set:
+
+| run | what it is | bodies |
+|---|---|---|
+| `es_boot` | the boot run, no input | 284 |
+| `es_menu` | five `Enter`s: credits, main menu, race type, SELECT YOUR VEHICLE | 1 087 |
+| `es_race6` | the step-3b track-6 Practice race, Space/arrows/Alt/Ctrl held | 1 273 |
+| `es_attract` | the 30-second idle timeout: the auto-piloted one-lap attract race | 1 325 |
+| `es_singlerace` | a **real Single Race** through the menus (below), AI on the player, one lap, 805 306 368 polls | 1 388 |
+| `es_results3` | the same, 161 480 704 polls, plus the teardown-release poke -> **the standings** | 1 413 |
+| `es_menu55`, `es_menu73`, `es_menu92`, `es_menu109` | the other four main-menu entries clicked and then abandoned (Two Players / Saved Game / Configuration / Best Drivers) | 498 / 528 / 498 / 529 |
+
+Union: **1 505 of 3 829 bodies (39.3 %)**, 2 324 not entered.  The module boundaries below are the
+regions the docs' own entry points delimit; a page at a boundary can hold a helper of its neighbour.
+
+| module | range | entered / bodies | |
+|---|---|---|---|
+| startup: DOS/DPMI, archive, sound-card init | `0x10000-0x1b000` | 267 / 531 | 50.3 % |
+| runtime helpers: string, memory, maths glue | `0x1b000-0x1ce38` | 38 / 45 | 84.4 % |
+| input: keyboard hook, BIOS buffer, INT 33h, cursor, axes | `0x1ce38-0x21000` | 107 / 228 | 46.9 % |
+| entity, driver record, allocator, sprite records | `0x21000-0x2c000` | 294 / 527 | 55.8 % |
+| timer, retrace, mode 13h, DAC, blits, sound wrappers | `0x2c000-0x33000` | 62 / 135 | 45.9 % |
+| course: slot graph, boxes, route walk, lap counting | `0x33000-0x39000` | 147 / 274 | 53.6 % |
+| strings, maths, resource and file helpers | `0x39000-0x41da2` | 134 / 372 | 36.0 % |
+| front end: menus, lists, config, driver records | `0x41da2-0x4d500` | 124 / 426 | 29.1 % |
+| vehicle: physics, weapons, AI controller | `0x4d500-0x54500` | 64 / 263 | 24.3 % |
+| race: front-end race family, start, over, standings | `0x54500-0x5b48b` | 52 / 270 | 19.3 % |
+| dispatch stubs, Watcom runtime, x87/INT helpers | `0x5b48b-0x70000` | 216 / 758 | 28.5 % |
+
+**Every documented gameplay entry point is in the set** - `0x4cf09`/`0x4cd6b` (list widget, race-type
+menu), `0x557b6` (front-end loop), `0x5a7f8`/`0x5a4ec`/`0x5a461`/`0x5a820` (race runner, lap and
+finish rule, normal end, standings), `0x51363`/`0x51b0a`/`0x512d9`/`0x51248`/`0x52035` (AI, vehicle
+update, drive dispatch, weapon select, contacts), `0x59904`/`0x59a05` (mask and axis ramps),
+`0x344db`/`0x384ed`/`0x38524`/`0x3a99b`/`0x354ea` (course and route), `0x26f95` (entity accessor),
+`0x2cb82` (retrace), `0x12f03` (frame delta), `0x5bb6e` (dispatch) - with two exceptions:
+
+* `0x55bc4` is *not* a body start: it lies inside body `0x55adf`, which is entered, so the Single
+  Race handler itself is covered.
+* the front-end screen family at `0x4e000-0x4efff` (**69 bodies, none entered**, sole caller
+  `0x4d485`, e.g. `0x4e4a8`, `0x4e751`) is a screen the script never opens.
+
+**The standings screen was missing for a model reason, not an input reason.**  Two runs of 301 989 888
+and 805 306 368 polls reached the normal end (`0x5a461`, `[0x592d4]=0` written at `pc=0x5a476`, poll
+156 567 264) and then entered no new body at all: the teardown waits for 32 sound voices to go idle
+(`FUN_000114bc` -> `FUN_00063804`, the section on step 2 above), and sound output is not modelled, so
+it spins.  Clearing `[0x54084]` (`9600000:54084:4:0`, i.e. after the finish) releases it and the same
+run enters `0x5a820` once - the standings table.
+
+**A real Single Race through the menus** (needed for the two runs above; the click geometry is the
+part that has to be exact):
+
+```
+SLIP_PRESS=400000:1c:100000,600000:39:100000,800000:1c:100000,e00000:1c:100000,
+           1100000:1c:100000,1600000:1c:100000,1d00000:1c:100000,2200000:1c:100000
+SLIP_MOUSE=c90000:1:-100:-67,cb0000:2:0:0,cd0000:4:0:0,           # One Player (60,33)
+           d00000:1:0:22,                                        # -> (60,55) = **Single Race**
+           e00000:2:0:0,e40000:4:0:0,                            # Enter confirms the race type
+           1500000:1:-15:40,1510000:2:0:0,1520000:4:0:0,        # the blue vehicle (45,95)
+           1a00000:1:213:60,1a10000:2:0:0,1a20000:4:0:0,        # Accept on the Cobra card (258,155)
+           1c00000:1:-25:-122,1c10000:2:0:0,1c20000:4:0:0,      # Arizona (233,33)
+           2100000:1:-173:143,2110000:2:0:0,2120000:4:0:0       # Start Race (60,176)
+SLIP_POKE=3200000:50254:2:1,3200000:5440e:2:1[,9600000:54084:4:0]
+```
+
+The race-type list is the same list widget as the main menu: the entry under the pointer is taken, so
+the *pointer* picks the row and `Enter` confirms it.  Measured on the same script: (60,33) -> the mode
+word `[0x543f0]` = `0x11` (Training/Practice), (60,55) -> `0x12` (Single Race), (60,73) -> `0x13`
+(Championship); the write itself is at poll 15 049 277.
+
+**Where the other 2 324 bodies are, and why** (the gate of step 5 is *not* met; here is the list):
+
+* **Front end, 302 bodies** (`0x41da2-0x4d500` and the `0x4e000` family): the screens the script
+  never opens.  The main menu is 5 rows - One Player (60,33), Two Players (60,55), Saved Game
+  (60,73), Configuration (60,92), Best Drivers (60,109) - and the four runs that click the other four
+  rows reach only ~500 bodies each because the screens they open need input the script does not
+  give.  The garage screen (Weapons / Turbo / Systems / Start Race) was entered only through
+  *Start Race*, so the three sub-screens are cold, and so are the `View` description panel and the
+  ten-track list's other eight rows.
+* **Vehicle, 199 bodies**: the turbo and weapon systems (never bought - the profile shows `CASH:
+  $750` and `EMPTY` slots), the second player's craft, the per-vehicle damage/control models.
+* **Race, 218 bodies**: the two-player race (mode `0x12` with two players, `[0x54440]=2`/`0xa`), the
+  championship series (mode `0x13`), the replay button on the standings, and the race-family screens
+  at `0x55xxx` that no scripted path selected.
+* **Course, 127 bodies**: eight of the ten tracks were never loaded (only ids 4 and 6), so their
+  route/side-lane branches are cold; the route walk takes one branch per junction.
+* **Startup, 264 bodies**: the sound configurations other than SB16 + AdLib (no card, GUS, the
+  `CONFIG.INI` branches), joystick calibration and the VESA modes.
+* **Runtime and stubs, 542 bodies**: Watcom runtime paths the game never takes (`printf`, the
+  `exit` variants, float conversions) and the 15 600 dispatch stubs (`0x5bb6e`), of which only the
+  ones the taken paths use are executed.
+* **Input, 121 bodies, entity, 233, video/sound, 73, helpers, 238**: the joystick and second-player
+  bindings, the INT 33h subfunctions other than 0000/0003/000B, the opponent records' sprite and
+  sound variants, and the maths/resource helpers only reachable from the cold screens above.
+
+What would move the number cheapest, in order: the four main-menu screens with a click script that
+finishes them (Configuration and Best Drivers are pure menu paths), the garage's three sub-screens,
+the other eight track rows (each is a click at `x=233`, `y=33+16.5*i`), and a Championship race.
 
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
 

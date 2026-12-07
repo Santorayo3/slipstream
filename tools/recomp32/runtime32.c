@@ -1677,6 +1677,43 @@ static int g_trace_regs;
 static struct { uint32_t a; unsigned long long n; } g_count[COUNT_MAX];
 static int g_countn;
 
+/* SLIP_ENTRY_SET=<path>: write the *set* of body starts the run entered, one per line,
+ * ascending.  That is the coverage question the per-function counters cannot answer for
+ * 3 833 bodies: which of the translated bodies an execution never touched.  A bitmap over
+ * the image's address space (1 MiB, one bit an address) is cheap enough to mark on every
+ * entry, and the file is written once at exit so several runs can be unioned. */
+#define ENTRY_SET_BITS (1u << 20)
+static uint8_t  g_entry_set[ENTRY_SET_BITS / 8];
+static int      g_entry_set_on;
+static unsigned g_entry_set_n;
+
+static void entry_set_init(void)
+{
+    const char *p = getenv("SLIP_ENTRY_SET");
+    g_entry_set_on = (p && *p) ? 1 : 0;
+}
+
+static inline void entry_set_mark(uint32_t addr)
+{
+    if (addr >= ENTRY_SET_BITS) return;
+    uint8_t *b = &g_entry_set[addr >> 3];
+    uint8_t bit = (uint8_t)(1u << (addr & 7));
+    if (!(*b & bit)) { *b |= bit; g_entry_set_n++; }
+}
+
+static void entry_set_write(void)
+{
+    const char *p = getenv("SLIP_ENTRY_SET");
+    FILE *f;
+    if (!g_entry_set_on || !p || !*p) return;
+    f = fopen(p, "wb");
+    if (!f) { fprintf(stderr, "entry-set: cannot write %s\n", p); return; }
+    for (uint32_t a = 0; a < ENTRY_SET_BITS; a++)
+        if (g_entry_set[a >> 3] & (1u << (a & 7))) fprintf(f, "%08x\n", a);
+    fclose(f);
+    fprintf(stderr, "entry-set: %u body start(s) entered -> %s\n", g_entry_set_n, p);
+}
+
 static void count_init(void)
 {
     const char *s = getenv("SLIP_COUNT");
@@ -1697,6 +1734,7 @@ static void count_init(void)
 void guest_entry(uint32_t addr)
 {
     g_entries++;
+    if (g_entry_set_on) entry_set_mark(addr);
     for (int i = 0; i < g_countn; i++)
         if (g_count[i].a == addr) g_count[i].n++;
     g_pc_hint = addr;
@@ -1857,6 +1895,7 @@ static void report(void)
     }
     if (g_hash_on) hash_report("exit");
     oracle_body_report();
+    entry_set_write();
     if (g_dumps_n) dump_now("exit");
 }
 
@@ -1944,6 +1983,7 @@ int main(int argc, char **argv)
     press_init();                            /* SLIP_PRESS: scheduled key presses */
     poke_init();                             /* SLIP_POKE: scheduled guest-memory writes */
     count_init();                            /* SLIP_COUNT: per-address entry counters */
+    entry_set_init();                        /* SLIP_ENTRY_SET: the coverage bitmap */
     mouse_init();                            /* SLIP_MOUSE: scheduled mouse events */
     auto_init();                             /* SLIP_AUTO: the closed-loop keyboard driver */
     {
