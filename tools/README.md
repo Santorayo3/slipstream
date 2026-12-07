@@ -1371,10 +1371,44 @@ checked against the real archives and what doing it corrected:
   `player-data-archive: ... - the file parses as a .RES archive with 2 entries`.
 
 ```powershell
-dotnet test tools\contenttests                                   # 61 reader/cache/registry tests
-unity command test run --project-path "<proj>" --mode EditMode   # 12 tests, 5 of them content
+dotnet test tools\contenttests                                   # 68 reader/cache/registry tests
+unity command test run --project-path "<proj>" --mode EditMode   # 14 tests, 5 of them content
 unity command script eval --file <file> --project-path "<proj>"  # Slipstream.Editor.BuildAudit.Run()
 ```
+
+#### Step 2, second slice: `.SHP` and `.MAT` (2026-12-07)
+
+The two asset decoders are described in [docs/formats/shp.md](../../docs/formats/shp.md) and
+[docs/formats/mat.md](../../docs/formats/mat.md).  The reference dumps the tests compare against are
+made like this (all three files stay in `build32/`, which is git-ignored):
+
+```powershell
+cd build32
+$env:SLIP_RES='..\res\game'
+$env:SLIP_PRESS='400000:1c:100000,600000:39:100000,800000:1c:100000'
+# every mesh the attract race loaded (RACER0 at 0x8BF430 among them)
+.\slipstrm32.exe ..\re\import\slipstrm.img --polls 50000000 --dump-mem 8b0000:300000:ship_mesh_dump.bin
+# NORWAY.MAT exactly as the DOS read left it (0x8A4634 in this run), and the runtime material table
+.\slipstrm32.exe ..\re\import\slipstrm.img --polls 50000000 --dump-mem 8a4634:900:norway_mat_dump.bin
+.\slipstrm32.exe ..\re\import\slipstrm.img --polls 50000000 --dump-mem 3f8b5dc:11f0:mat_table_dump.bin
+```
+
+What building them corrected or proved:
+
+* the header word `+0x10` is **not** the end of the faces (although it always equals it): it starts the
+  vertex pool, a `u16` count and six-byte `i16 x,y,z` positions in 1/64 world units;
+* the `+0x20` words are the pool's bounds times `2^(+0x02)` - measured on all 280 entries, 1 680 of
+  1 681 fields exact (one `TOKBR` field is clamped to `-32767`);
+* the face record's `+0x02..+0x06` is the face normal and the per-vertex records carry a normal (bit
+  14) and/or a texture coordinate (bit 15) after the pool index;
+* the geometry pass is **not** `FUN_00026020`/`FUN_0001E240` (that is only the stride); the drawing
+  path is `FUN_00025D80` -> `FUN_00026242`, which reads the pool count and hands the pool and the
+  six-byte stride to `FUN_0001DCF7`.  Watching the whole `.SHP` entry shows no vertex reads for a ship
+  that is off screen and 33 828 of them for the one that is drawn - knowing which mesh is *drawn* is
+  half of the experiment;
+* `.MAT` is a two-word header (count, version 1) and 46-byte records; the loader builds 0x54-byte
+  entries whose `+0x14` is `(R + clamp(G-R, 0..0x70)) - (2^shift - 1)`, which is why a naive "the table
+  is the file widened" reading disagrees on 26 of 50 NORWAY materials.
 
 
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
