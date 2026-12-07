@@ -44,9 +44,9 @@ jobs:
         run: dotnet test tools/contenttests/contenttests.csproj -c Release --no-restore
 
       - name: Frozen constants tests
-        # The MATHS.BIN comparison skips itself when build32\maths.bin is absent, which it is in a
-        # clean checkout: the generator, the wrappers, the whole-file rebuild and the doc readback
-        # still run.
+        # The two oracle comparisons (the shipped MATHS.BIN) skip themselves when build32\maths.bin
+        # is absent, which it is in a clean checkout; the parser rejects, the table properties, the
+        # trig wrappers and the doc readback run either way (against the generated tables).
         run: dotnet run --project tools/gameplaytests/gameplaytests.csproj -c Release --no-build
 
       - name: The state writer still produces the contract's worked example

@@ -25,7 +25,7 @@ namespace GameplayTests
 {
     static class Program
     {
-        static int _passed, _failed;
+        static int _passed, _failed, _skipped;
         static string _root;
 
         static int Main(string[] args)
@@ -53,7 +53,7 @@ namespace GameplayTests
 
             Console.WriteLine();
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                "gameplaytests: {0} passed, {1} failed", _passed, _failed));
+                "gameplaytests: {0} passed, {1} failed, {2} skipped", _passed, _failed, _skipped));
             return _failed == 0 ? 0 : 1;
         }
 
@@ -69,6 +69,7 @@ namespace GameplayTests
             }
             catch (SkipException e)
             {
+                _skipped++;
                 Console.WriteLine("SKIP " + name + " - " + e.Message);
             }
             catch (Exception e)
@@ -98,19 +99,32 @@ namespace GameplayTests
             return Directory.GetCurrentDirectory();
         }
 
+        // The oracle: the shipped MATHS.BIN. Tests that need it skip in a clean checkout.
         static GameplayTables Tables()
         {
+            return GameplayTables.FromFile(MathsPath());
+        }
+
+        // Behaviour tests (table properties, the trig wrappers) need *a* table set, not the
+        // original bytes: maths/generator-matches-file is what ties Generate() to the oracle.
+        static GameplayTables BehaviourTables()
+        {
+            var path = MathsPathOrNull();
+            return File.Exists(path) ? GameplayTables.FromFile(path) : GameplayTables.Generate();
+        }
+
+        static string MathsPathOrNull()
+        {
             var path = Environment.GetEnvironmentVariable("SLIP_MATHS_BIN");
-            if (string.IsNullOrEmpty(path)) path = Path.Combine(_root, "build32", "maths.bin");
-            if (!File.Exists(path))
-                throw new SkipException("no MATHS.BIN at " + path + " (extract it: tools\\formats\\res-read.ps1 -Res res\\game\\SLIPCD.RES -Extract MATHS -Out build32\\maths.bin)");
-            return GameplayTables.FromFile(path);
+            return string.IsNullOrEmpty(path) ? Path.Combine(_root, "build32", "maths.bin") : path;
         }
 
         static string MathsPath()
         {
-            var path = Environment.GetEnvironmentVariable("SLIP_MATHS_BIN");
-            return string.IsNullOrEmpty(path) ? Path.Combine(_root, "build32", "maths.bin") : path;
+            var path = MathsPathOrNull();
+            if (!File.Exists(path))
+                throw new SkipException("no MATHS.BIN at " + path + " (extract it: tools\\formats\\res-read.ps1 -Res res\\game\\SLIPCD.RES -Extract MATHS -Out build32\\maths.bin)");
+            return path;
         }
 
         // ---------------------------------------------------------------- MATHS.BIN
@@ -146,7 +160,8 @@ namespace GameplayTests
 
         static void HeaderAndRejects()
         {
-            var bytes = File.ReadAllBytes(MathsPath());
+            // The parser is the subject here, so the file it is fed can be the generated one.
+            var bytes = GameplayTables.Generate().ToMathsBin();
             Check(bytes.Length == GameplayTables.FileBytes, "file is " + bytes.Length + " bytes");
             Check(U16(bytes, 0) == GameplayTables.SinOffset, "T1 header word " + U16(bytes, 0).ToString("x"));
             Check(U16(bytes, 2) == GameplayTables.AsinOffset, "T2 header word " + U16(bytes, 2).ToString("x"));
@@ -176,7 +191,7 @@ namespace GameplayTests
 
         static void TableSamples()
         {
-            var t = Tables();
+            var t = BehaviourTables();
             // degrees -> T1 index: i = angle / 90 * 8192
             Check(t.Sin[0] == 0, "sin(0) " + t.Sin[0]);
             Check(t.Sin[2048] == 6269, "sin(22.5) " + t.Sin[2048]);
@@ -197,7 +212,7 @@ namespace GameplayTests
 
         static void TableMonotonic()
         {
-            var t = Tables();
+            var t = BehaviourTables();
             for (int i = 1; i < t.Sin.Length; i++)
                 Check(t.Sin[i] >= t.Sin[i - 1], "sin drops at " + i);
             for (int i = 1; i < t.Asin.Length; i++)
@@ -210,7 +225,7 @@ namespace GameplayTests
 
         static void SinCosDefinition()
         {
-            var m = new IntegerMath(Tables());
+            var m = new IntegerMath(BehaviourTables());
             for (int a = -32768; a <= 32767; a += 7)
             {
                 double rad = 2.0 * Math.PI * a / 65536.0;
@@ -223,7 +238,7 @@ namespace GameplayTests
 
         static void SinCosExact()
         {
-            var m = new IntegerMath(Tables());
+            var m = new IntegerMath(BehaviourTables());
             Check(m.Sin(0) == 0, "sin(0)");
             Check(m.Sin((short)0x2000) == 11585, "sin(45)");
             Check(m.Sin((short)0x4000) == 16384, "sin(90)");
@@ -238,7 +253,7 @@ namespace GameplayTests
 
         static void TanValues()
         {
-            var m = new IntegerMath(Tables());
+            var m = new IntegerMath(BehaviourTables());
             Check(m.Tan(0) == 0, "tan(0)");
             Check(m.Tan((short)0x2000) == 0x4000, "tan(45)");
             // (sin(22.5) << 14) / cos(22.5), both straight from T1
@@ -248,7 +263,7 @@ namespace GameplayTests
 
         static void AsinValues()
         {
-            var m = new IntegerMath(Tables());
+            var m = new IntegerMath(BehaviourTables());
             Check(m.Asin(0) == 0, "asin(0)");
             Check(m.Asin(8192) == 5461, "asin(0.5) " + m.Asin(8192));
             Check(m.Asin(16384) == 16384, "asin(1) " + m.Asin(16384));
@@ -264,7 +279,7 @@ namespace GameplayTests
 
         static void AsinBranchContinuity()
         {
-            var m = new IntegerMath(Tables());
+            var m = new IntegerMath(BehaviourTables());
             // The direct table stops above 0x2d42; the sqrt ladder takes over.  Its sqrt is an
             // integer floor, so the branch can step by up to ~1.4 output units plus the table's
             // own floor - a jump of 3 or 4 is the quantisation, a jump of tens would be a bug.
@@ -277,7 +292,7 @@ namespace GameplayTests
 
         static void Asin2Signs()
         {
-            var m = new IntegerMath(Tables());
+            var m = new IntegerMath(BehaviourTables());
             // With |a| at or below the direct limit, asin2 is the table value of a.
             Check(m.Asin2(0x1000, 0x1000) == m.AsinTable(0x1000), "asin2 small a, b>0");
             // b < 0 folds the result into the other half-turn.
@@ -293,7 +308,7 @@ namespace GameplayTests
 
         static void Atan2Quadrants()
         {
-            var m = new IntegerMath(Tables());
+            var m = new IntegerMath(BehaviourTables());
             Check(m.Atan2(0, 16384) == 0, "atan2(0, 1)");
             Check(m.Atan2(16384, 16384) == -0x2000, "atan2(1, 1) = -45deg");
             Check(m.Atan2(-16384, 16384) == 0x2000, "atan2(-1, 1) = +45deg");
@@ -306,7 +321,7 @@ namespace GameplayTests
 
         static void Atan2Definition()
         {
-            var m = new IntegerMath(Tables());
+            var m = new IntegerMath(BehaviourTables());
             for (int b = -16000; b <= 16000; b += 449)
             {
                 for (int a = -16000; a <= 16000; a += 557)
