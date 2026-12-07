@@ -109,54 +109,40 @@ Consecutive records are `0x24` bytes apart in most of the frame but `0x2C` apart
 the stride from the flags word:
 
 ```c
-word = u16[record + 0];
-if ((word & 0xC000) == 0) { ...different path, no variable part... }
-w = 2;
-if (word & 0x4000) w += 6;          /* 8 bytes per vertex */
-if (word & 0x8000) w += 4;          /* 6 or 12 bytes per vertex */
+w = 2;                              /* the base, whether or not a format bit is set */
+if (word & 0x4000) w += 6;          /* 8-byte vertices */
+if (word & 0x8000) w += 4;          /* 6-byte vertices, 12 with both bits */
 n = word & 0x3FFF;                  /* the vertex count */
 stride = 12 + n * w;                /* the 12-byte header, then the vertices */
 ```
 
-**Proved by the file itself**: walking `RACER0`'s 200 records from `0x54` with that formula ends
-exactly on `0x24C4`, which is the header's `+0x10` word - not one byte off.  The flag words in the
-file are all `0x4003..0x400E` (three to fourteen vertices at 8 bytes each), so a face is a convex
-polygon of 3..14 vertices:
+**Proved by the file itself**: walking every record of all ten race ships with that formula ends
+exactly on each file's header `+0x10` word - not one byte off on any of them:
 
 ```
-face table   +0x14 -> u16 count, records from +0x16             (RACER0: 200 at 0x54, ends at 0x24C4 = [+0x10])
-face record  +0x00  u16  flags: bits 0..13 = vertex count, bit 14 = 8-byte vertices,
-                             bit 15 = 4 extra bytes per vertex (0xC000 = 12-byte vertices)
+RACER0 200 faces -> 0x24c4   RACER1 122 -> 0x161c   RACER2 184 -> 0x218c   RACER3 211 -> 0x2644
+RACER4 152 -> 0x1b40         RACER5 161 -> 0x1f16   RACER6 179 -> 0x21f0   RACER7 162 -> 0x1bac
+RACER8 134 -> 0x188c         RACER9 186 -> 0x220a
+```
+
+(The first version of this page had `w = 0` when neither format bit was set, which left `RACER1` 0x68
+bytes short and made five ships read a nonsense flags word part-way.  The emitted code has `w = 2`
+unconditionally - the `(word & 0xC000) == 0` branch only skips the two additions.)
+
+The flag words seen are `0x4003..0x400E` (3..14 vertices at 8 bytes each), so a face is a convex
+polygon; `HAWPALM1` uses `0x8004`/`0x8006` (6-byte vertices):
+
+```
+face table   +0x14 -> u16 count, records from +0x16             (RACER0: 200 at 0x54, ends 0x24C4 = [+0x10])
+face record  +0x00  u16  flags: bits 0..13 = vertex count, bit 14 = +6 bytes/vertex,
+                             bit 15 = +4 bytes/vertex (base 2)
              +0x02  u16  ?
              +0x04  u16  ?
              +0x06  u16  ?
-             +0x08  u16  material index (0xFF = none; the renderer adds 0x2F/0x30 while drawing)
+             +0x08  u16  material index (0xFF = none; the renderer rewrites it while drawing)
              +0x0A  u16  ?
-             +0x0C  n * w bytes of vertex data (8 bytes each on every face of RACER0)
+             +0x0C  n * w bytes of vertex data
 ```
-
-### Where the formula is still incomplete (measured 2026-12-07)
-
-`tools/contenttests` walks all ten ships and prints the result; four of them are exact and six are
-not, which is the open work:
-
-```
-RACER0: 200 faces, ends 0x24c4 (unaccounted 0), names at 0x3cf8, 9 names
-RACER1: 122 faces, ends 0x15b4 (unaccounted 104), names at 0x24b4, 5 names
-RACER2: 184 faces, ends 0x218c (unaccounted 0), names at 0x37a4, 11 names
-RACER3: not walked - face 81 at 0xc48 reads flags that need 126240 bytes
-RACER4: not walked - face 71 at 0xc70
-RACER5: not walked - face 138 at 0x1a14
-RACER6: 179 faces, ends 0x21f0 (unaccounted 0), names at 0x3778, 12 names
-RACER7: not walked - face 91 at 0xdb0
-RACER8: 134 faces, ends 0x188c (unaccounted 0), names at 0x28e6, 6 names
-RACER9: not walked - face 13 at 0x1e0
-```
-
-`RACER1` finishing 104 bytes short and the others reading a nonsense flag word both say the same
-thing: one more record form exists (a block the formula does not add, 0x68 bytes on `RACER1`, or a
-face kind with its own layout).  The reader therefore refuses a file it cannot walk instead of
-guessing, and exposes `UnaccountedBytes` for the ones it can.
 
 The remaining header words `+0x0C` (`0x2A06`), `+0x00` (`12`) and the 10 bytes of the record header
 are not decoded yet; the vertex fields are read by the projector (`FUN_0001A024`, `0x1A083`), which
@@ -181,24 +167,26 @@ HAWPALM1 @0xDA:  01 00 "HAWTREE2        "
 
 ## The next step (what will settle the rest)
 
-Four of the ten ships walk exactly; `RACER1` finishes 0x68 bytes short and five others read a
-nonsense flag word part-way.  So the missing piece is **one more record form**: a block the stride
-formula does not add, or a face kind with its own header.  Finding it is the first task:
+The header, both tables and every face of every race ship are proved.  What is missing is the
+**vertex semantics**: which of the vertex bytes are x, y, z, what the rest is, and the scale.
 
-* walk `RACER1` from `0x54` and look at the 0x68 bytes after the last face the formula accepts - its
-  first words and whether they look like another record (flags/material/vertices);
-* for `RACER3` (fails at face 81, `0xc48`), dump the walk's last good record and the bytes after it;
-  the wrong flags word will be either the tail of the previous record or a new kind.
+The walker (`FUN_00026167`) only reads a face's flags (`+0x00`) and material (`+0x08`); it never
+reads the vertex bytes individually, and a read watch over a face's vertex range logs nothing even
+while the ship is drawn - so the part is transformed wholesale (a `REP MOVSD`-style copy into a work
+buffer, which the harness reports as writes to the destination).  That is where the next session
+starts: watch the *destinations* of the copy (or read the `0x718xxx` chain that calls the walker)
+rather than the mesh.
 
-Then the **vertex semantics**: which of the eight bytes are x, y, z, what the fourth word is, and the
-scale - read from `FUN_0001A024` / `0x1A083` (the projector the walker calls) and confirmed by the
-symmetric bounds at `+0x20` of `RACER0` (`±3596`, `±1055`, `±5361`, 1/64 units).
+`FUN_0001A024` is *not* the projector either: it looks up a material name and writes it into the
+record (the `+0x2F`/`0x30` rewrite), which is why the walker restores the index afterwards.
 
-Check it against state, not a picture:
+Check the result against state, not a picture:
 
 * watch the *vertex* reads (`GUEST_WATCH_READ` on the entry while one frame runs) and confirm the
-  offsets are the ones the decode names;
-* the vertices must reproduce those bounds after the scale is applied.
+  offsets are the ones the decode names - and if that logs nothing (as it does today), watch the
+  *work buffer* the copy writes instead;
+* the vertices must reproduce the symmetric bounds at `+0x20` of `RACER0` (`±3596`, `±1055`,
+  `±5361`, 1/64 units) after the scale is applied.
 
 Other open header words: `+0x00` (12), `+0x0C` (`0x2A06`), and the face record's `+0x02..+0x06`,
 `+0x0A`.

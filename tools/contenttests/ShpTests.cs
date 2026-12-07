@@ -71,7 +71,7 @@ namespace ContentTests
         }
 
         [Fact]
-        public void MeshWalkIsExactWhereTheLayoutIsUnderstood()
+        public void EveryShipMeshWalksExactlyToItsHeaderWord()
         {
             string archive = TestContent.Archive();
             if (TestContent.Skipped(archive)) return;
@@ -82,27 +82,18 @@ namespace ContentTests
                 "RACER5", "RACER6", "RACER7", "RACER8", "RACER9",
             };
 
-            // RACER0 and RACER2 are walked exactly today; the others tell us where the rule is still
-            // incomplete, and that is recorded rather than hidden.  When the missing rule is found,
-            // this test changes on purpose.
-            var exact = new List<string>();
             foreach (string ship in ships)
             {
                 var mesh = ShpFile.Parse(Mesh(ship), ship + ".SHP");
-                if (!mesh.Ok)
-                {
-                    Console.WriteLine(ship + ": not walked - " + mesh.Problem.Message);
-                    continue;
-                }
+                Assert.True(mesh.Ok, ship + ": " + mesh.Problem);
+                Assert.True(mesh.Value.Faces.Count > 10, ship + " has only " + mesh.Value.Faces.Count + " faces");
+                Assert.Equal(0, mesh.Value.UnaccountedBytes);
+                Assert.True(mesh.Value.FaceEnd <= mesh.Value.NameTableOffset);
                 Console.WriteLine(ship + ": " + mesh.Value.Faces.Count + " faces, ends 0x" +
-                                  mesh.Value.FaceEnd.ToString("x") + " (unaccounted " + mesh.Value.UnaccountedBytes +
-                                  "), names at 0x" + mesh.Value.NameTableOffset.ToString("x") + ", " +
+                                  mesh.Value.FaceEnd.ToString("x") + " (exact), names at 0x" +
+                                  mesh.Value.NameTableOffset.ToString("x") + ", " +
                                   mesh.Value.MaterialNames.Count + " names");
-                if (mesh.Value.UnaccountedBytes == 0) exact.Add(ship);
             }
-
-            Assert.Contains("RACER0", exact);
-            Assert.Contains("RACER2", exact);
         }
 
         [Fact]

@@ -51,11 +51,12 @@ palettes against all three buffers.  `PaletteFile` in `Slipstream.Content`.
 
 Measured so far: the entry is loaded **verbatim** into guest RAM (a `RACER0` attract race puts it at
 `0x8BF430`, 15 563 of 15 772 bytes untouched), the loader patches `+0x04` and each face's material
-index (+0x2F/0x30, restored after the draw) and rewrites the 16-character material names; the header
-words the code reads are tabulated, the face table (`+0x14`), its 200 records and the drawer's stride
-formula are **proved by an exact walk** to the header's `+0x10` word, and the name table (`+0x18`,
-`u16 count` + `{char[16]; u16}` records) is decoded.  What is still open is the vertex semantics
-(which bytes are x/y/z, the fourth word, the scale) - see the next step in [shp.md](./shp.md).
+index (restored after the draw) and rewrites the 16-character material names; the header words the
+code reads are tabulated, and the face table (`+0x14`) is **proved on all ten race ships** - every
+face walked with the drawer's stride formula lands exactly on the header's `+0x10` word.  The name
+table (`+0x18`, `u16 count` + `{char[16]; u16}` records) is decoded.  What is still open is the
+vertex semantics (which bytes are x/y/z, the rest, the scale), which lives in the `0x718xxx`
+per-part renderer - see the next step in [shp.md](./shp.md).
 
 **Known shape**: 280 entries, sizes from `0xD6` (`R3FRG01`) to `0x4770` (`LIBERTX`); the race ships
 are `RACER0` (0x3D9C), `RACER3` (0x3F3A), ...; fragments are `R*FRG*`.  The head of a small one:

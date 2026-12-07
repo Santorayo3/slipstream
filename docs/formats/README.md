@@ -19,7 +19,7 @@ against the running game.  Method, for every format:
 | [the time base](./clock.md) | [SimulationClock.cs](../../Slipstream%205000/Assets/Slipstream/Sim/SimulationClock.cs) + `tools/simrun --verify` | the ISR model reproduces **697 of 697** recorded clock accumulators exactly, and all 697 recorded frame deltas obey the scale/inverse rules; `tools/simrun --check` re-derives them from the tape |
 | `.TRK`, `.CAM`, `.MAT`, `.ANN`, `.SMP`, `.SPR`, `.SHP`, ... | - | **not decoded yet**: sizes and headers are in the catalogue below, the payloads are Tier B - the plan for them is [tier-b-plan.md](./tier-b-plan.md) |
 | `.PAL` | decoded - see the row above | |
-| [`.SHP` mesh](./shp.md) | header, face table and stride proved | a `RACER0` attract race loads the entry verbatim at `0x8BF430`; walking its 200 faces from `0x54` with the drawer's stride formula (`12 + n*8`, `n = flags & 0x3FFF`) ends exactly on the header's `+0x10` word (`0x24C4`); the name table at `+0x18` is `u16 count` + `{char[16]; u16}` records |
+| [`.SHP` mesh](./shp.md) | header, face table and stride proved | a `RACER0` attract race loads the entry verbatim at `0x8BF430`; walking every face of **all ten race ships** with the drawer's stride formula (`12 + n*w`, `w = 2 (+6 bit 14) (+4 bit 15)`, `n = flags & 0x3FFF`) ends exactly on each file's header `+0x10` word; the name table at `+0x18` is `u16 count` + `{char[16]; u16}` records |
 
 The `.RES` container and the track/record formats are **Tier A** (gameplay); the models, textures,
 sprites and sound banks are **Tier B** (assets) and are only catalogued here - see

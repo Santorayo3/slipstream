@@ -20,7 +20,7 @@ namespace Slipstream.Content
         /// <summary>The whole flags word: bits 0..13 vertex count, bit 14 8-byte vertices, bit 15 +4 bytes.</summary>
         public int Flags { get; }
         public int VertexCount { get; }
-        /// <summary>Bytes per vertex: 8 for the 0x4000 form, 6 for 0x8000, 12 for 0xC000.</summary>
+        /// <summary>Bytes per vertex: 8 with 0x4000, 6 with 0x8000, 12 with both, 2 with neither.</summary>
         public int VertexStride { get; }
         /// <summary>Material index, at record +0x08.  0xFF means none; the renderer adds 0x2F/0x30.</summary>
         public int MaterialIndex { get; }
@@ -134,13 +134,11 @@ namespace Slipstream.Content
                         "face " + i + " starts at 0x" + p.ToString("x") + ", past the entry or the name table", label);
 
                 int flags = U16(bytes, p);
-                int width = 0;
-                if ((flags & 0xC000) != 0)
-                {
-                    width = 2;
-                    if ((flags & 0x4000) != 0) width += 6;
-                    if ((flags & 0x8000) != 0) width += 4;
-                }
+                // FUN_0001E240: w starts at 2 (so a 6-byte vertex even with no format bit), then
+                // +6 for 0x4000 and +4 for 0x8000; the vertex count is the low fourteen bits.
+                int width = 2;
+                if ((flags & 0x4000) != 0) width += 6;
+                if ((flags & 0x8000) != 0) width += 4;
                 int vertexCount = flags & 0x3FFF;
                 int stride = 12 + vertexCount * width;
                 if (p + stride > nameTable)
