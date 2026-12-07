@@ -10,8 +10,8 @@ The Tier B plan expected images here (`.ST0` alongside `.SPR` as "screens and bi
 | `.ST2` | German |
 
 52 screens each (`MAINMENU`, `GARAGE`, `CONTROLS`, `VIEWCAR`, `2PLAYER`, the ten track cards
-`NORMENU`-style triplets `*IN1`/`*INT`/`*PREV`, the results and pause screens, …), 156 entries,
-1161 + 468 strings, 93 KB in total.
+`NORMENU`-style triplets `*IN1`/`*INT`/`*PREV`, the results and pause screens, …), 156 entries, **1161 strings**,
+93 KB in total.
 
 Status: **decoded and proved 2026-12-07**.
 
