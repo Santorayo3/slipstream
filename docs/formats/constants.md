@@ -348,12 +348,13 @@ The confirm (`0x5B1AD`) is gated on a word that has nothing to do with the row g
 
 `FUN_00049A23` returns `[0x54008]`, or `[0x493E6]` (its saved-AX scratch) when that word is zero; it
 is only consulted while `[0x543F4]` is zero, which the race setup writes, so the gate applies to the
-single-player front end.
-`[0x54008]` is the config integer the boot path reads with a **default of `1`** (`0x285BC`, format
-`%i`, validated `1…10`) and writes back under the key `allowedtrack` (`0x70228`).  `SLIPSTRM.CFG`
-carries no `allowedtrack` entry, so the shipped configuration leaves it at `1` and **only row 1 can
-be confirmed**; nothing else in the program writes that word.  The exit value is the chosen row
-mapped through the byte table at `0x54E0F` (`byte[0x54E0F + row]`, rows 1…10; row 0 yields 0):
+single-player front end.  While the list is on screen `[0x54008]` holds **1**, so only row 1 can be
+confirmed.  `[0x54008]` is also the address the boot path (`0x104FC`) uses for the `%i` config entry
+it validates against `1…10` and writes back under the key `allowedtrack` (`0x70228`) — "the allowed
+track" — but it is a shared scratch word: it reads 0 at other points of the same run (measured at
+35.6 M polls) and putting `AllowedTrack=5` in `CONFIG.INI`, in either spelling, does not change what
+the list sees, so the front end overwrites it.  The exit value is the chosen row mapped through the
+byte table at `0x54E0F` (`byte[0x54E0F + row]`, rows 1…10; row 0 yields 0):
 
 | row | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -365,7 +366,36 @@ port itself has no such gate once the track is chosen outside the menu.
 
 ---
 
-## 11. The constants block
+## 11. `CONFIG.INI` — the parameter-file keys
+
+`CONFIG.INI` is the installer-written parameter file (`SourcePath` is read from it and the game
+refuses to start without it: *"ERROR: The file CONFIG.INI is missing. Please run INSTALL."*).  The
+parser's own key and message strings sit together at `0x70000…0x70600`, which is where this list
+comes from — each key is scanned with a `%*s %*i …` format and range-checked:
+
+| key | check (from the message next to it) |
+|---|---|
+| `SoundCard`, `SoundPort`, `SoundIRQ`, `SoundDMA` | install values (measured: `0xE015`, `0x220`, `7`, `1`) |
+| `MusicCard`, `MusicPort` | install values (measured: `0xA002`, `0x388`) |
+| `SourcePath` | where `SLIPCD.RES` is looked for |
+| `DriversInRace` | `2<=DriversInRace<=10` |
+| `AllowedTrack` | `2<=AllowedTrack<=10` |
+| `Track` | `0<=Track<=10` |
+| `ChampStart` | `0<=ChampStart<=10` |
+| `MainMenu` | `0<=MainMenu<=6` |
+| `Driver`, `CarNumber` | `0<=Driver<=10`, *"Invalid car number"* |
+| `CollideCubes`, `NoTitles`, `CarTestWeap`, `SoundFiles`, `IgnoreMouse`, `Aimove`, `Framerate`, `RollingDemoSpeed` | debug/test switches, no range message |
+| `Yaw`, `Pitch` | *"Yaw scale out of range"*, *"Pitch scale out of range"* |
+
+The shipped `CONFIG.INI` (230 bytes) carries only `Language`, `SourcePath`, `DestinationPath`,
+`Installation`, `CDTransferRate`, `SoundCard/SoundPort/SoundIRQ/SoundDMA` and `MusicCard/MusicPort`;
+**none** of the gameplay or debug keys are present, so in every reference run they keep their code
+defaults.  `Track`, `ChampStart`, `MainMenu` and `DriversInRace` are the interesting ones for the
+port: they are the game's own "start here" switches.
+
+---
+
+## 12. The constants block
 
 Read back by `tools/gameplaytests` (`constants/doc-readback`): every public `const` of
 [GameplayConstants.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayConstants.cs) and

@@ -1202,6 +1202,7 @@ runs, the parity is `--mem-hash 0x40000` on the translation and on `--oracle`:
 | `es_config` | **Configuration** (60,92) -> the Sound panel -> its four rows -> Ok | 33.5 M | 500 | 129 of 129, `ram=`/`all=` identical |
 | `es_garage2` | the race script, then the garage: Weapons -> Left Pod -> a weapon -> Ok -> Turbo -> a turbine -> Systems -> a unit -> **Start Race** | 66.1 M | 1 263 | 169 of 169, `ram=`/`all=` identical |
 | `es_champ2` | race type **Championship** (60,73) -> vehicle -> track -> Start Race | 134.2 M | 1 004 | 225 of 225, `ram=`/`all=` identical |
+| `es_champr` | the single-race script with `SLIP_POKE` forcing `[0x543F0] = [0x543EF] = 0x13` before the load - the championship **race** without the series | 58.7 M | 1 243 | 225 of 225, `ram=`/`all=` identical |
 | `es_track0` | the race script with Choose Track row 1 (returns track 6) | 58.7 M | 1 243 | 225 of 225, `ram=`/`all=` identical |
 | `es_track1`..`es_track9` | the same script with rows 2..10, `SLIP_POKE` opening the confirm gate | 58.7 M | 1 247 - 1 294 each | 225 of 225, `ram=`/`all=` identical |
 | union of the eleven runs above and the step-5 ten | | | **1 591 of 3 829 (41.6 %)** | |
@@ -1233,15 +1234,17 @@ filled at run time, all with `x 182..313` and `y 25+17*i .. 39+17*i` for row `i=
 0x5B1BB  mov  [0x5B358], ax                ; the exit path maps it through the table below
 ```
 
-`FUN_00049A23` returns `[0x54008]` (or `[0x493E6]` when that word is 0).  `[0x54008]` reads as **1**
-in every run: the boot path loads it through `0x285BC` (format `%i`, with `1` supplied as the
-fallback) and validates the result against `1..10`, and it writes it back under the key at
-`0x70228`, **`allowedtrack`**.  With `[0x543F4]` zero - which the race setup writes, so the gate is
-live in the single-player front end - the confirm therefore requires the row under the mouse to
-*equal* `allowedtrack`.  `SLIPSTRM.CFG` contains no `allowedtrack` string, so the fallback `1`
-applies and the equality gate admits **row 1 only** - which is exactly the "only the first row
-advances" behaviour, and it is a property of the shipped data, not of the translation (nothing else
-in the program writes that word).  The exit value is `byte[0x54E0F + row]`:
+`FUN_00049A23` returns `[0x54008]` (or `[0x493E6]` when that word is 0).  With `[0x543F4]` zero -
+which the race setup writes, so the gate is live in the single-player front end - the confirm
+therefore requires the row under the mouse to *equal* `[0x54008]`, and while the track list is on
+screen that word holds **1**, so only row 1 confirms.  `[0x54008]` is also the address the boot path
+(`0x104FC`) uses for the `%i` config entry it validates against `1..10` and writes back under the
+key `allowedtrack` (`0x70228`), i.e. "the allowed track" - but it is a shared scratch word rather
+than a dedicated flag: it reads 0 at other points of the same run (measured at 35.6 M polls), and
+adding `AllowedTrack=5` to `CONFIG.INI` (either spelling) does **not** change the value the list
+sees, so the front end overwrites it.  That is why the runs open the gate with `SLIP_POKE` instead
+of a config file, and why both builds behave identically - it is a property of the program, not of
+the translation.  The exit value is `byte[0x54E0F + row]`:
 
 | row | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1253,14 +1256,20 @@ parity points) and click row `r` at `(233, 32 + 17*(r-1))`.
 
 **What is still not reached** (and therefore not claimed):
 
-* **the Championship race.**  The mode reaches a cutscene ("TV CAMERA", a radio line) and does not
-  reach the race loop `0x586F2` in 134.2 M polls.  The scene dispatcher is `FUN_0005816E`: it calls
-  `0x58261` and `0x248A5`, then switches on the scene object's state word at `[obj+0x10]` over the
-  cases `0..6`; the run parks in one of them.  Both builds park at the *same* pc in the 58.7 M-poll
-  run, `0x6382B` - the loop at `0x63823..0x6382E`, which walks an entry table (`count * 0xC0`, far
-  pointers from the 6-byte records at `0x70D28`, then a word at `sel+0x30`) and increments its own
-  counter without ever leaving - so it is not a translation divergence.  The front end and the
-  dispatcher bodies are covered; the race is not.
+* **the Championship series.**  The cutscene plays and the **countdown runs** (`0x57A79`, 17 entries
+  in a 40 M-poll run), and then the run hangs: the countdown's part at `0x57F91` calls
+  `FUN_0004B41F`, which spins on `while (FUN_000114BC() == 0)`.  That pump returns 0 unless
+  `[0x70840] != 0` *and* `[0x54084] != 0` *and* `FUN_00063804([0x79650])` counts at least one *busy*
+  slot; `FUN_00063804` walks the 32 far pointers at `0x70D28` (selector `0x427`, 0x6C-byte records,
+  a status word at `+0x30`) and counts those with bit 15 set.  At the stall `[0x70840] = 1`,
+  `[0x54084] = 0xE015` (the sound-card type), `[0x79650] = 0` and the count is **0** - nothing is
+  busy, so it spins forever (400 M polls, ~95 s of game time, do not move it).  The wait is enabled
+  by `[0x4AEB9]`, set to 1 at `0x4B386`; the single race never calls `0x4B41F` at all, which is why
+  it is unaffected.  Both builds park at the same pc with identical state, so this is the program,
+  not the translation - but which slot is supposed to go busy, and why, is unresolved.
+  *What this does not block:* the championship **race** (mode `0x13`) itself, which is reachable by
+  forcing the mode word before the load (the `es_champr` run below, at parity).  What is still
+  uncovered is the series around it - rounds, standings, the field of drivers.
 * **the Configuration screen's other three panels.**  Configuration opens straight onto a panel
   titled **Sound** - four toggle rows (Sound Effects `On`, Engine Sounds `Quiet`, Speech `On`,
   Music `Quiet`) and `Ok` - and the four rows are where the picture puts them (the row bands are
@@ -1284,7 +1293,8 @@ and are not compared).
 | main menu, Best Drivers | `es_bestdrv` | 33.5 M | 527 | 129 | yes |
 | Configuration + its Sound panel | `es_config` | 33.5 M | 500 | 129 | yes |
 | garage: Weapons / Turbo / Systems + Start Race | `es_garage2` | 66.1 M | 1 263 | 169 | yes |
-| Championship front end + cutscene | `es_champ2` | 134.2 M | 1 004 | 225 | yes |
+| Championship front end + cutscene + countdown | `es_champ2` | 134.2 M | 1 004 | 225 | yes |
+| the championship **race** (mode `0x13`) | `es_champr` | 58.7 M | 1 243 | 225 | yes |
 | the race itself (all ten tracks) | `es_track0`..`es_track9` | 58.7 M each | 1 243 - 1 294 | 155 - 225 | yes |
 | race results | `es_results3` | 134.2 M | 1 413 | the step-5 table above | yes |
 

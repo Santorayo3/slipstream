@@ -414,11 +414,14 @@ The rest of Step 0 is **done** (same day):
   the ten rows return `6,1,7,8,4,9,5,2,3,10` - a permutation, so every v1 track is loaded and
   raced.  The table, the gate and the geometry are in
   [tools/README.md](../tools/README.md) "Step 0: the v1 gaps".  **Not closed**: the Championship
-  sits in a cutscene (`FUN_0005816E`'s scene-state switch over `[scene+0x10]`, cases 0-6) and never
-  reaches the race loop, and the Configuration screen's Controls / Detailed / Difficulty panels were
-  never reached - Configuration opens onto a panel titled *Sound* whose four rows toggle (that panel
-  is covered), but the screen shows one panel at a time and no tab or arrow control was found.
-  Those stay v1.1 with the deviation recorded, as this step's risk note allows.
+  cutscene and countdown play (the countdown `0x57A79` runs) and then the run spins forever in
+  `FUN_0004B41F` - `while (FUN_000114BC() == 0)`, a pump that wants one of the 32 slots at `0x70D28`
+  to go busy and never gets one - so the *series* (rounds, standings, the field) is uncovered; the
+  championship **race** itself is covered by forcing the mode word (`es_champr`, at parity).  The
+  Configuration screen's Controls / Detailed / Difficulty panels were never reached - Configuration
+  opens onto a panel titled *Sound* whose four rows toggle (that panel is covered), but the screen
+  shows one panel at a time and no tab or arrow control was found.  Those stay v1.1 with the
+  deviation recorded, as this step's risk note allows.
 
 
 ### Step 1 — Unity skeleton, headless runner, CI
