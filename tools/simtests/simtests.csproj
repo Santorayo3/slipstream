@@ -15,10 +15,14 @@
   <ItemGroup>
     <Compile Include="ClockTests.cs" />
     <Compile Include="TapeTests.cs" />
+    <Compile Include="MathTests.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationClock.cs" Link="Sim\SimulationClock.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimFrame.cs" Link="Sim\SimFrame.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\Tape\TapeFile.cs" Link="Sim\TapeFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\IntegerMath.cs" Link="Sim\IntegerMath.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\GameplayTables.cs" Link="Sim\GameplayTables.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Slipstream\Sim\GameplayConstants.cs" Link="Sim\GameplayConstants.cs" />
   </ItemGroup>
 
   <ItemGroup>
