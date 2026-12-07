@@ -36,7 +36,7 @@ A screenshot is orientation ("this is the ship model screen"); it is never the a
 
 `.PAL` (done) → `.SHP` (done) → `.MAT` (done) → `.SPR` (done) / `.ST0` / `.ST1` / `.ST2` (done - the
 localised UI strings, [st.md](./st.md)) / `.ART` (screens and
-billboards) → `.FNT` (fonts, needed for any text) → `.GDV` (the cutscenes, [../video.md](../video.md))
+billboards) → `.FNT` (done - [fnt.md](./fnt.md)) → `.GDV` (the cutscenes, [../video.md](../video.md))
 → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
 `.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
 ship as "not decoded" in v1).
@@ -92,42 +92,22 @@ it: [spr.md](./spr.md) section "What is proved".)
 **Artifact**: [spr.md](./spr.md) + `SpriteFile.cs` and [st.md](./st.md) + `StringTableFile.cs` (done);
 then `ArtFile.cs` when the part table is settled, and `.FNT` for the glyphs the `.ST` text needs.
 
-## `.FNT` - fonts (18 entries, 0x1EC2 for `SMALL.FNT`)
+## `.FNT` - fonts (18 entries) - **done, [fnt.md](./fnt.md)**
 
-**Known (measured 2026-12-07, 18 of 18 entries)**: the container is understood, the glyph bit packing
-is not.
+Decoded 2026-12-07.  The container was measured first (`"FONT"`, cell width, cell height, the
+per-character table, then the glyphs, `length = 0x0E + 4N + N·w·h` exact on all 18), and the packing
+was then settled by the blitter rather than by guesswork: `FUN_00032a14` reads `+4` (bytes per row),
+`+6` (rows), `+8`/`+9` (the character codes) and `+0x0A` (the table), takes
+`entry = table + 4·(c - first)` = `{ record offset, advance }` and copies the non-zero bytes of
+`w·h` consecutive ones.  `GUEST_WATCH_READ` over `MENUFONT` at the main menu logs those very record
+offsets, in the order of **"One Player"**, 234 bytes per glyph - the earlier readings (MSB-first-as-ink,
+LSB-first, transposed, inverted) were all wrong because the glyphs are **8-bit indexed, one byte per
+pixel, `0` = transparent**, and the "4-byte field" at `+8` is really `first`, `last` and the table
+offset.  The letters come out as letters under that one reading and no other.
 
-| offset | size | meaning |
-|---|---|---|
-| `+0x00` | 4 | `"FONT"` |
-| `+0x04` | `u16` | glyph **height** in rows (6 … 30) |
-| `+0x06` | `u16` | glyph **stride** in bytes per row (6 … 15) |
-| `+0x08` | 4 | varies per file, looks like a heap pointer baked in at load time (`0x000E7A20`, `0x000E9A18`, …) |
-| `+0x0C` | `N` × 4 | per glyph: `u16 width`, `u16 offset` (absolute file offset) |
-| `+0x0C + 4N` | 2 | two bytes before the glyph block, value varies |
-| first offset | `N × height × stride` | the glyph bitmaps |
-
-The arithmetic is exact on every entry: `firstOffset = 0x0C + 4N + 2` and
-`length = firstOffset + N × height × stride` hold for all 18 fonts (`SMALLEST` 6×6×91, `SMALL` 7×8×131,
-`SPD` 30×15×12, `MENUFONT` 18×13×123, `TIME` 23×7×91, `TEAMFONT` 10×8×59, …), and each glyph's
-`offset` is `firstOffset + i × height × stride`.  Glyph 0 is the space (offset = `firstOffset`,
-`width 0`, zeroed bitmap) in every font that has one.
-
-**Open**: which bit is ink and how the bits map to the glyph box.  `SMALLEST`'s `'!'` (glyph 1,
-`width 4`) is six rows of `8d 00 00 00 00 00`; reading MSB-first as 1 = ink puts ink outside the
-declared width, and every other reading tried so far (LSB-first, transposed, inverted) is equally
-inconsistent with `'#'` (glyph 3) and `'%'` (glyph 5).  The next step is the one the plan already
-names: `GUEST_WATCH_READ` on a glyph byte while the menu draws a string, which names the blitter and
-therefore the packing.
-
-**What to find**: the text drawing routine and its glyph table.  A watchpoint on the font buffer plus
-the glyph blits of one menu string gives the record layout.
-
-**Acceptance**: for a known string, the sequence of glyph blits (positions and source offsets) equals
-what the decode predicts.
-
-**Artifact**: `docs/formats/fnt.md`, `FontFile.cs`, a `BitmapText` uGUI graphic (or a TMP font
-generated from the decoded glyphs).
+**What is left**: the `BitmapText` uGUI graphic (or a TMP font generated from the glyphs) that makes
+the decoded text visible in a scene - the reader and the proof are in
+[fnt.md](./fnt.md) and `FontFile.cs`.
 
 ## `.SMP` - sound samples (980 entries, 0x1A6E8 for `REFINERY.SMP`)
 

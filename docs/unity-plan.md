@@ -662,12 +662,21 @@ Editor.**
   `MOD1` pins the code page: `90 63 72 61 6e 20 64 69 76 69 82` decodes to `Écran divisé`.
   `StringTableFile` + `Cp437` (a built-in table - only the host can register the code-page provider)
   are engine-free; `.FNT` is what the strings still need to be drawn.
-* **Suites**: `tools/contenttests` 79, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
+* **`.FNT` fonts** - [formats/fnt.md](formats/fnt.md).  `"FONT"`, a cell width and height, the first
+  and last character code, a per-character table of `{record offset, advance}` and the glyphs as
+  `w*h` bytes with one **8-bit palette index per pixel** (`0` transparent) - not 1-bit masks, which is
+  what made every earlier packing guess fail.  The blitter `FUN_00032a14` reads exactly those fields
+  (and `FUN_00032b94` is the same routine with the colour patched into its own code), and a
+  `GUEST_WATCH_READ` over `MENUFONT` at the main menu logs the record offsets of **"One Player"** in
+  order, 234 bytes per glyph.  `FontFile` is engine-free; `FontTests` pins the archive's 18 cells, that
+  offset sequence, the letter shapes and the rejections.  A `BitmapText` graphic is what makes it
+  visible next.
+* **Suites**: `tools/contenttests` 83, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
   recompile` clean, EditMode 19/19, PlayMode 1/1, and a player build whose data the audit still
   proves contains no original bytes.
 
-What is left: `.FNT` (fonts - the next decoder, needed to draw the `.ST` strings), `.SMP` (audio), then
-`.TRC` geometry and `.TRK`/`.CAM`/`.ANN` scenery, plus `.ART`'s part table, the track half of the
+What is left: fonts on the Canvas (the `BitmapText` graphic), `.SMP` (audio), `.GDV` (the cutscenes),
+then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN` scenery, plus `.ART`'s part table, the track half of the
 viewer, and the same bake/strip for fonts and audio as their decoders land.
 
 ### Step 3 — Track, entities, and the vertical slice

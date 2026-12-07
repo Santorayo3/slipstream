@@ -22,6 +22,7 @@
     <Compile Include="ShpTests.cs" />
     <Compile Include="MaterialTests.cs" />
     <Compile Include="SpriteTests.cs" />
+    <Compile Include="FontTests.cs" />
     <Compile Include="StringTableTests.cs" />
     <Compile Include="RecordTests.cs" />
     <Compile Include="Iso9660Tests.cs" />
@@ -37,6 +38,7 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\MaterialFile.cs" Link="Content\MaterialFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\SpriteFile.cs" Link="Content\SpriteFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\FontFile.cs" Link="Content\FontFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\StringTableFile.cs" Link="Content\StringTableFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\Cp437.cs" Link="Content\Cp437.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\RaceRecords.cs" Link="Content\RaceRecords.cs" />
