@@ -93,8 +93,31 @@ then `ArtFile.cs` when the part table is settled, and `.FNT` for the glyphs the 
 
 ## `.FNT` - fonts (18 entries, 0x1EC2 for `SMALL.FNT`)
 
-**Known**: `"FONT"` magic, then `07 00 08 00 18 9a 0e 00` and a table of per-character records
-(`06 00 52 02 06 00 8a 02 07 00 ...` - a width word and an offset/handle word, by the shape of it).
+**Known (measured 2026-12-07, 18 of 18 entries)**: the container is understood, the glyph bit packing
+is not.
+
+| offset | size | meaning |
+|---|---|---|
+| `+0x00` | 4 | `"FONT"` |
+| `+0x04` | `u16` | glyph **height** in rows (6 … 30) |
+| `+0x06` | `u16` | glyph **stride** in bytes per row (6 … 15) |
+| `+0x08` | 4 | varies per file, looks like a heap pointer baked in at load time (`0x000E7A20`, `0x000E9A18`, …) |
+| `+0x0C` | `N` × 4 | per glyph: `u16 width`, `u16 offset` (absolute file offset) |
+| `+0x0C + 4N` | 2 | two bytes before the glyph block, value varies |
+| first offset | `N × height × stride` | the glyph bitmaps |
+
+The arithmetic is exact on every entry: `firstOffset = 0x0C + 4N + 2` and
+`length = firstOffset + N × height × stride` hold for all 18 fonts (`SMALLEST` 6×6×91, `SMALL` 7×8×131,
+`SPD` 30×15×12, `MENUFONT` 18×13×123, `TIME` 23×7×91, `TEAMFONT` 10×8×59, …), and each glyph's
+`offset` is `firstOffset + i × height × stride`.  Glyph 0 is the space (offset = `firstOffset`,
+`width 0`, zeroed bitmap) in every font that has one.
+
+**Open**: which bit is ink and how the bits map to the glyph box.  `SMALLEST`'s `'!'` (glyph 1,
+`width 4`) is six rows of `8d 00 00 00 00 00`; reading MSB-first as 1 = ink puts ink outside the
+declared width, and every other reading tried so far (LSB-first, transposed, inverted) is equally
+inconsistent with `'#'` (glyph 3) and `'%'` (glyph 5).  The next step is the one the plan already
+names: `GUEST_WATCH_READ` on a glyph byte while the menu draws a string, which names the blitter and
+therefore the packing.
 
 **What to find**: the text drawing routine and its glyph table.  A watchpoint on the font buffer plus
 the glyph blits of one menu string gives the record layout.
