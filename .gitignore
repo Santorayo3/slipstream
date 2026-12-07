@@ -27,6 +27,9 @@ Slipstream 5000/[Uu]ser[Ss]ettings/
 # Unity plugin needs (tools/recomp32/build32.ps1 -VcVars ...vcvars64.bat -Out build64)
 /build64/
 
+# Unity player output (unity build ... --output build\Slipstream.exe)
+/build/
+
 # Memory Profiler generated files
 # MemoryCaptures can get excessive in size
 # They also could contain extremely sensitive data

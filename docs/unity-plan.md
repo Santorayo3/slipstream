@@ -491,9 +491,14 @@ that a compile error.
 * **CI** - [.github/workflows/ci.yml](../../.github/workflows/ci.yml): the host job runs
   `dotnet test tools/simtests` + `tools/gameplaytests` + the `simstub` writer on every push; the
   Unity EditMode job is gated on a repository variable because it needs a licensed Editor.
+* **It builds and it runs.**  `unity build ... --target StandaloneWindows64` produces
+  `build\Slipstream.exe` (the licensing chatter in the Editor log is the only error line), the
+  EditMode suite passes 4/4 and the PlayMode suite 1/1 - the latter drives the runner through a
+  real play loop and checks it steps whole frames rather than render frames.
 
 **Exit criterion status.** The clock test is **met** (14/15 and 28/29, and the accumulator matches
-the recorded values exactly); `unity recompile` is **met**; the EditMode suite passes.  The last
+the recorded values exactly); `unity recompile` is **met**; the EditMode (4) and PlayMode (1) suites
+pass and a standalone player builds.  The last
 clause - "a 10-second tape of the front end and of a parked race produces identical `.simrec` files
 from `simrun` and from the oracle" - is **not met yet and cannot be**: it needs the rule layer
 (Steps 3-4).  What is met today is its time half, `simrun --verify`: the clock field of the stream
