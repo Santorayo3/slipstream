@@ -1365,7 +1365,7 @@ checked against the real archives and what doing it corrected:
   A second run is a no-op (manifest text and timestamp unchanged), a truncated entry is repaired, and
   a missing `MATHS.BIN` fails with its name before anything is written.
 * **The audit** - `Slipstream.Editor.BuildAudit` scans the tracked files, `Assets/`, the last
-  `BuildReport` and every `*_Data` player directory.  It is clean on this repository (324 files,
+  `BuildReport` and every `*_Data` player directory.  It is clean on this repository (348 files,
   player data included) and it names a planted `SLIPMIN.RES` in `Assets/`, a *renamed* copy by its
   structure, and one planted in `build/Slipstream_Data` as
   `player-data-archive: ... - the file parses as a .RES archive with 2 entries`.

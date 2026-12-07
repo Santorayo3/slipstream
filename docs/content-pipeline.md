@@ -436,7 +436,7 @@ content rule, then deletes both in `finally` and requires the audit to be clean 
 player-data half was verified the same way by hand: copying `SLIPMIN.RES` into
 `build/Slipstream_Data/planted.bin` produced
 `player-data-archive: ...\planted.bin - the file parses as a .RES archive with 2 entries`, and
-removing it restored "clean (324 files scanned, player data scanned)".
+removing it restored "clean (348 files scanned, player data scanned)".
 
 ## 8. Tests
 

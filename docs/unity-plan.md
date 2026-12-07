@@ -593,7 +593,7 @@ is a plain `ContentId` -> entry map with an async-shaped store, not Addressables
   **string** (no `AssetReference`: Addressables is not installed, and a string cannot create a
   dependency).
 * **Build audit** - [BuildAudit.cs](../../Slipstream%205000/Assets/Slipstream/Editor/BuildAudit.cs),
-  an EditMode test that fails on the offending path.  It is clean on this repository (324 files and
+  an EditMode test that fails on the offending path.  It is clean on this repository (348 files and
   the built player's data scanned) and it *fires*: a copied `SLIPMIN.RES` in `Assets/` is caught by
   its extension, the same bytes renamed to `disguised.bin` by the structural `.RES` test, and a copy
   in `build/Slipstream_Data` as `player-data-archive`.
