@@ -75,7 +75,7 @@ Four assemblies, and the dependency arrows only point one way:
 
 `Slipstream.Sim` and `Slipstream.Content` are compiled **twice**: by Unity (asmdef with
 `noEngineReferences`) and by a plain .NET project in `tools/simrun`.  That is how the parity
-harness runs headless on CI without the Editor.  The existing
+harness runs headless from a plain .NET process, without the Editor.  The existing
 [SimulationState.cs](../Slipstream%205000/Assets/Slipstream/Sim/SimulationState.cs) is the first
 piece of this and already proves the pattern: `tools/simstub` links the very same file.
 
@@ -433,7 +433,7 @@ before Step 6.  Everything the simulation itself needs - the three modes, the ga
 the constants and the trig - has a parity run and a written contract.
 
 
-### Step 1 — Unity skeleton, headless runner, CI
+### Step 1 — Unity skeleton, headless runner
 
 **Why.** The sim must be developable and testable without the Editor, and the Editor must not
 become the only place where the game runs.
@@ -452,14 +452,16 @@ become the only place where the game runs.
   loads.  Build them from an editor script checked into `Slipstream.Editor` and drive the work
   through the `unity` CLI (`open`, `recompile`, `test`, `build`, `command script eval`); do not
   hand-edit scene or prefab YAML.
-* CI: `dotnet test` + a small `simdiff` matrix on every commit; Unity EditMode/PlayMode tests via
-  `unity test` nightly (the Editor is slow to boot).
+* ~~CI: `dotnet test` + a small `simdiff` matrix on every commit; Unity EditMode/PlayMode tests via
+  `unity test` nightly (the Editor is slow to boot).~~  Dropped on 2026-12-07: the suites are run
+  locally before every commit (see the Step 1 progress note below); a hosted runner has neither
+  `res/`, `build32/` nor a licensed Editor, so it could only check a weaker subset.
 
 **Exit criterion.** A 70 Hz clock test reproduces the original's 14/15 ms delta sequence; a
 10-second tape of the front end and of a parked race produces identical `.simrec` files from
 `simrun` and from the oracle; `unity recompile` is clean.
 
-**Artifact.** Assemblies, simrun, CI, scenes.
+**Artifact.** Assemblies, simrun, scenes.
 **Risk.** Low.  The one trap is letting a `UnityEngine` type leak into the sim; the asmdef makes
 that a compile error.
 
@@ -489,9 +491,14 @@ that a compile error.
   `90_ContentSetup`) are **generated** by [SceneBuilder.cs](../../Slipstream%205000/Assets/Slipstream/Editor/SceneBuilder.cs)
   through `unity command script eval 'Slipstream.Editor.SceneBuilder.BuildAll();'` - no YAML was
   hand-edited - and registered in the build settings.
-* **CI** - [.github/workflows/ci.yml](../../.github/workflows/ci.yml): the host job runs
-  `dotnet test tools/simtests` + `tools/gameplaytests` + the `simstub` writer on every push; the
-  Unity EditMode job is gated on a repository variable because it needs a licensed Editor.
+* **No CI** (deliberate, 2026-12-07).  A GitHub Actions workflow existed from Step 1 and was
+  removed: it could only run the host half of the suites, without `res/`, `build32/` or an Editor,
+  so it was strictly weaker than the local gate below and its skips hid a broken step for weeks.
+  **The gate is local**, run before every commit:
+  `dotnet test tools/simtests` (28), `dotnet test tools/contenttests` (61),
+  `dotnet run --project tools/gameplaytests` (17), `unity recompile`, EditMode and PlayMode.
+  The one thing CI did check - that a fresh clone with none of the ignored files still builds and
+  passes - is reproduced by cloning into a temp directory and running the same commands.
 * **It builds and it runs.**  `unity build ... --target StandaloneWindows64` produces
   `build\Slipstream.exe` (the licensing chatter in the Editor log is the only error line), the
   EditMode suite passes 4/4 and the PlayMode suite 1/1 - the latter drives the runner through a
@@ -590,10 +597,10 @@ is a plain `ContentId` -> entry map with an async-shaped store, not Addressables
   the built player's data scanned) and it *fires*: a copied `SLIPMIN.RES` in `Assets/` is caught by
   its extension, the same bytes renamed to `disguised.bin` by the structural `.RES` test, and a copy
   in `build/Slipstream_Data` as `player-data-archive`.
-* **Tests** - `tools/contenttests` (`dotnet test`, 52 tests, no Unity assemblies - which is also the
+* **Tests** - `tools/contenttests` (`dotnet test`, 61 tests, no Unity assemblies - which is also the
   proof that `Content` is engine-free), the EditMode suite (12 tests, 5 of them content and the
-  audit), and the unchanged `tools/simtests` (28) and `tools/gameplaytests` (17).  CI runs the host
-  suite.
+  audit), and the unchanged `tools/simtests` (28) and `tools/gameplaytests` (17).  All of them are
+  run locally (see the Step 1 note: there is no CI).
 
 **What is left in Step 2** is the rest of Tier B: the decoders (plan in
 [formats/tier-b-plan.md](formats/tier-b-plan.md)), the concrete hydrators they feed, and the
@@ -702,7 +709,8 @@ simulation value.
 **Work.**
 
 * First-run wizard polish, error handling (missing/corrupt files, wrong release), legal notice.
-* Build audit in CI, a release build script (`unity build`), an installer/launcher.
+* Build audit before every release build (it is an EditMode test), a release build script
+  (`unity build`), an installer/launcher.
 * Save migration, settings, key rebinding, gamepad hot-plug.
 * Performance: memory, load time, GC, mirror cost, dynamic-resolution behaviour over a 10-minute
   race; a profiling capture in the repo's docs.

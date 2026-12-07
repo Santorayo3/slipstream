@@ -294,7 +294,7 @@ audit scans it like any other asset.
     entries\MATHS.BIN
 ```
 
-`SLIP_CONTENT` **replaces `<root>`** (not the subdirectory), so tests and CI get a private cache with
+`SLIP_CONTENT` **replaces `<root>`** (not the subdirectory), so tests get a private cache with
 `SLIP_CONTENT=<temp dir>`.  It is read once per process by `ContentCache.DefaultRoot`.
 
 `manifest.txt` is UTF-8 (ASCII), LF-terminated, and is written to `manifest.txt.tmp` then moved, so a

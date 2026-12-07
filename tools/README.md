@@ -1317,7 +1317,7 @@ do give `0x11`, `0x12` and `0x13` - measured: Practice at `(60,38)` → `[0x543F
 
 ### Step 1: the Unity skeleton, the headless runner and the time base (2026-12-07)
 
-The assemblies, the scenes and the CI are described in [docs/unity-plan.md](../../docs/unity-plan.md);
+The assemblies and the scenes are described in [docs/unity-plan.md](../../docs/unity-plan.md);
 what belongs here is how the simulation time base was pinned down, because it came out of the
 harness and the tape:
 
