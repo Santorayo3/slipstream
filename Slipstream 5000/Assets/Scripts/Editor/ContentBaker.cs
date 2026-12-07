@@ -281,7 +281,7 @@ namespace Slipstream.Editor
             }
 
             UnityEngine.Texture2D atlas;
-            var asset = TmpFontBuilder.BuildComplete(parsed.Value, id.FileName, out atlas);
+            var asset = TmpFontBuilder.BuildComplete(parsed.Value, ReadFontPalette(store, id, report), id.FileName, out atlas);
             string path = ContentPaths.BakedPath("Fonts", id.Value + ".asset");
             if (!WriteFontAsset(asset, atlas, path, id.Value, id.Value + "#font", report))
             {
@@ -291,6 +291,45 @@ namespace Slipstream.Editor
 
             report.Fonts++;
             return true;
+        }
+
+        /// <summary>
+        /// The palette this font's glyph indices resolve through: the palette of the screen it is drawn on
+        /// (<see cref="FontPaletteTable"/>).  Null - ink only - when no screen is named or it carries no
+        /// palette.
+        /// </summary>
+        static PaletteFile ReadFontPalette(ContentStore store, ContentId fontId, BakeReport report)
+        {
+            string screen = FontPaletteTable.ScreenFor(fontId.Value);
+            if (string.IsNullOrEmpty(screen)) return null;
+
+            ContentId screenId;
+            if (!ContentId.TryParse(screen, out screenId))
+            {
+                report.Problems.Add(fontId.Value + ": '" + screen + "' is not a content id");
+                return null;
+            }
+
+            byte[] bytes;
+            ContentProblem problem;
+            if (!store.TryRead(screenId, out bytes, out problem))
+            {
+                report.Problems.Add(fontId.Value + ": no palette screen " + screen + " (" + problem + ")");
+                return null;
+            }
+
+            var parsed = SpriteFile.Parse(bytes, screenId.FileName);
+            if (!parsed.Ok)
+            {
+                report.Problems.Add(fontId.Value + ": " + parsed.Problem);
+                return null;
+            }
+            if (parsed.Value.Palette == null)
+            {
+                report.Problems.Add(fontId.Value + ": " + screen + " carries no palette");
+                return null;
+            }
+            return parsed.Value.Palette;
         }
 
         /// <summary>

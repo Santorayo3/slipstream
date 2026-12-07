@@ -674,18 +674,22 @@ Editor.**
   order, 234 bytes per glyph.  `FontFile` is engine-free; `FontTests` pins the archive's 18 cells, that
   offset sequence, the letter shapes and the rejections.
 * **Text on a Canvas (TextMeshPro)** - a decoded `.FNT` becomes a **complete** TMP *bitmap* font asset
-  (`AtlasPopulationMode.Static`, `GlyphRenderMode.RASTER`, `TextMeshPro/Mobile/Bitmap`, one `Alpha8`
-  texel per glyph pixel, the atlas as a sub-asset) with one glyph per character code: the cell as the
-  glyph rect and the `.FNT` table's own advance, so layout is the original's.  It is put on a
-  `TextMeshProUGUI` exactly like an imported font - previews, alignment, wrapping, colour - which is
+  (`AtlasPopulationMode.Static`, `GlyphRenderMode.RASTER`, `Slipstream/TMP Bitmap Palette`, an RGBA
+  atlas, the atlas as a sub-asset) with one glyph per character code: the cell as the glyph rect and
+  the `.FNT` table's own advance, so layout is the original's.  A glyph byte is a *palette index* -
+  the blitter at `0x32A92` stores it straight into the framebuffer - so the bake resolves it through
+  the palette of the screen the text sits on (`FontPaletteTable`: `menufont.fnt` -> `mainmenu.spr`),
+  which is what gives the letters their white face, slate shadow and light-blue highlight instead of a
+  flat tint; TMP's own bitmap shader keeps only the atlas alpha, hence the custom shader.  It is put on
+  a `TextMeshProUGUI` exactly like an imported font - previews, alignment, wrapping - which is
   what makes the screens authorable in the Editor.  The strip removes it whole (the folder rule, no
   exception), so in a player `TmpFontHydrator` rebuilds table *and* atlas from the user's `.FNT` with
   the same builder the bake uses.  The string comes from a `.ST` tag (`mainmenu.st0` / `OPT1` = "One
   Player"), with the English caption written into the scene as preview text so a screen is never
   blank; the probe logged `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`.
 * **Suites**: `tools/contenttests` 83, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
-  recompile` clean, EditMode 26/26, PlayMode 1/1, and a player build whose data the audit still
-  proves contains no original bytes (`1464 files scanned, player data scanned`).
+  recompile` clean, EditMode 27/27, PlayMode 1/1, and a player build whose data the audit still
+  proves contains no original bytes (`1468 files scanned, player data scanned`).
 
 What is left: `.SMP` (audio), `.GDV` (the cutscenes), then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN`
 scenery, plus `.ART`'s part table, the track half of the viewer, and the same bake/strip for audio as

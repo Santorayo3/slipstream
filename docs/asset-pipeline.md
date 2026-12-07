@@ -160,10 +160,17 @@ Two consequences that the first stripped player build made concrete:
   (`SpriteRenderer` works the same way - the component checks for either).
 * **Text is TextMeshPro, on a bitmap font asset.**  `TmpFontBuilder` turns a decoded `.FNT` into a
   TMP font asset on TMP's *bitmap* path — `AtlasPopulationMode.Static` with `GlyphRenderMode.RASTER`
-  and the `TextMeshPro/Mobile/Bitmap` shader — because that is exactly what the original data is:
-  pixels, no outlines.  One glyph per character code, the cell as the glyph rect, the `.FNT` table's
-  own advance, one `Alpha8` texel per glyph pixel (255 for ink) so the text colour tints it like the
-  game's flat blitter.  The atlas is a deterministic 16-cells-per-row grid — every cell the glyph's
+  — because that is exactly what the original data is: pixels, no outlines.  One glyph per character
+  code, the cell as the glyph rect, the `.FNT` table's own advance, and an **RGBA** atlas whose colour
+  is the palette colour of each glyph byte.  That last point is the difference between a mask and the
+  original: the blitter copies the byte into the framebuffer, so a glyph carries a white face, a grey
+  anti-aliasing ramp and a coloured drop shadow (`0xA5`, `0x69`…`0x62`, `0x88`/`0x47` in `MENUFONT`).
+  The palette is per screen ([`FontPaletteTable`](../../Slipstream%205000/Assets/Scripts/Game/Content/FontPaletteTable.cs)
+  names it; `menufont.fnt` -> `mainmenu.spr`), and both the bake and the player resolve through it.
+  TMP's own bitmap shader keeps only the atlas alpha, so the material uses
+  `Slipstream/TMP Bitmap Palette` - the same shader with the texture colour multiplied in - which lives
+  in `Game/Rendering/Resources/` because the material that references it is stripped with the font.
+  The atlas is a deterministic 16-cells-per-row grid — every cell the glyph's
   18×13 box inside a transparent one-texel border — which is what lets a shipped rect survive a
   rebuild.  The border is not cosmetic: TMP's bitmap shader declares no `_Padding` property, so
   `ShaderUtilities.GetPadding` returns 1 and TMP draws (and samples) each rect one pixel wider on
@@ -213,6 +220,10 @@ Two traps worth knowing, both hit while building this:
   `ShaderUtilities.GetPadding` returns 1, so TMP samples every rect one pixel wider on each side; the
   cells are laid out with a one-texel transparent border for that reason (a tight atlas makes
   neighbouring glyphs bleed, which showed up as a stray mark after the last letter).
+* **the tint is not the colour.**  With the glyph colours in the atlas, a coloured `TMP_Text` multiplies
+  them - the menu labels are white so the baked shades stay as the original drew them, and a tint is
+  only for a fade.  The shader also has to be the project's: TMP's bitmap shader throws the atlas RGB
+  away and keeps the alpha, which is what made the first version flat white.
 
 ## 7. Audit and tests
 
@@ -227,6 +238,7 @@ Two traps worth knowing, both hit while building this:
 | the authoring path | EditMode test | with the complete baked font on the text, the hydrator leaves that asset in place — same object, same atlas — and only fills the string |
 | text on the Canvas | EditMode test | the hydrator reads `mainmenu.st0`/`OPT1` into "One Player", assigns a 320×120 point-filtered atlas, and the font's advance for `O` is the table's 11 |
 | atlas padding | EditMode test | every cell is the `.FNT` box (pixel for pixel) inside a transparent one-texel border - the border is the 1 px TMP samples past each rect, so a neighbour can never bleed in |
+| the glyph colours | EditMode test | every ink pixel of `'O'` equals the palette colour of its `.FNT` index through `MAINMENU.SPR` (white face, blue shadow, light-blue highlight) and every background pixel stays transparent - the shading of the original is in the atlas, not synthesised |
 | strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `RawImage` texture, the **baked font and its material**, and keeps a runtime-created material |
 | player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 RawImage texture (own palette)`; the font path logs `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`, and the packed UI scene holds `menufont.fnt`, `One Player` and `mainmenu.st0` and no font asset |
 | fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent tests skip with their reason, like the `MATHS.BIN` oracle tests |
@@ -247,9 +259,9 @@ because every reference is derived from an id (section 3).
 2. **sprites and UI** — `SpriteFile` + `SpriteTexture` + `SpriteHydrator`, a real `Canvas` with a
    `RawImage` in `31_UiPreview.unity` (done for `.SPR`); the `.ST0`/`.ST1`/`.ST2`/`.ART` screens need
    their decoders first;
-3. **fonts** — `.FNT` → a TMP bitmap font asset (metrics, ships) plus its atlas (pixels, stripped and
-   rebuilt at first run), a `TextMeshProUGUI` + `TmpFontHydrator` reading the `.ST` tag at runtime
-   (done); the SDF path is not used and never will be, since the original has no outlines;
+3. **fonts** — `.FNT` → a TMP bitmap font asset with the glyphs' palette colours baked in (per-screen
+   palette, `Slipstream/TMP Bitmap Palette`), a `TextMeshProUGUI` + `TmpFontHydrator` reading the
+   `.ST` tag at runtime (done); the SDF path is never used, since the original has no outlines;
 4. **cutscenes** — `.GDV` decoded at runtime into a `RenderTexture`, with the replacement order of
    [video.md](./video.md) so a licensed upscale or an own clip drops in without a code change;
 5. **scenery** — `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.

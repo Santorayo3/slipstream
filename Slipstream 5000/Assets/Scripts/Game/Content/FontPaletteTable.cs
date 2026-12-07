@@ -1,0 +1,35 @@
+// Which screen's palette a `.FNT`'s indices resolve through.
+//
+// A glyph byte is not a mask: the blitter at 0x32A92 copies it straight into the framebuffer, so the
+// letter is a run of palette indices - a white face, a grey anti-aliasing ramp and a coloured drop
+// shadow painted into the cell.  The same font therefore looks different on every screen, because each
+// front-end screen carries its own palette (measured: two screens share at most 95 of 768 components).
+//
+// The bake resolves the indices through the palette named here and stores the colours in the atlas RGB;
+// the player rebuilds the atlas the same way, from the same name, so both sides agree.  A font with no
+// entry bakes as white ink - correct for the seven fonts whose cells hold a single value, and a
+// documented gap for the shaded ones until their screen is named (see docs/formats/fnt.md).
+using System;
+using System.Collections.Generic;
+
+namespace Slipstream.Game
+{
+    public static class FontPaletteTable
+    {
+        static readonly Dictionary<string, string> Screens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // proven against the original: the main menu's "One Player" pixels in the mode 13h page are
+            // exactly these indices resolved through MAINMENU.SPR's palette (0xa5 -> 252,252,252;
+            // 0x88 -> 100,100,156; 0x47 -> 164,176,228)
+            { "menufont.fnt", "mainmenu.spr" },
+        };
+
+        /// <summary>The `.SPR` whose palette this font's indices were authored against, or null.</summary>
+        public static string ScreenFor(string fontId)
+        {
+            if (string.IsNullOrEmpty(fontId)) return null;
+            string screen;
+            return Screens.TryGetValue(fontId, out screen) ? screen : null;
+        }
+    }
+}

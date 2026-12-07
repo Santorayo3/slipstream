@@ -287,7 +287,7 @@ namespace Slipstream.Tests
             Assert.That(atlas.height, Is.EqualTo(TmpFontBuilder.AtlasHeight(font.Value)));
             Assert.That(atlas.filterMode, Is.EqualTo(FilterMode.Point));
 
-            var rebuilt = TmpFontBuilder.BuildAtlas(font.Value, "rebuilt");
+            var rebuilt = TmpFontBuilder.BuildAtlas(font.Value, null, "rebuilt");
             var expectedPixels = rebuilt.GetPixels32();
             var actualPixels = atlas.GetPixels32();
             Assert.That(actualPixels.Length, Is.EqualTo(expectedPixels.Length));

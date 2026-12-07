@@ -144,17 +144,32 @@ record, not just the file.
 
 `.FNT` is what the `.ST` text needed, and it is in place: `TmpFontBuilder` turns the decode into a
 complete TextMeshPro *bitmap* font asset (one glyph per character code, the cell as the rect, the
-table's advance, an `Alpha8` atlas on a fixed 16-cell grid with a transparent border per cell, the atlas
-as a sub-asset), so `Assets/Generated/Fonts/<id>.asset` goes on a `TextMeshProUGUI` like any imported
+table's advance, an RGBA atlas on a fixed 16-cell grid with a transparent border per cell, the atlas as
+a sub-asset), so `Assets/Generated/Fonts/<id>.asset` goes on a `TextMeshProUGUI` like any imported
 font - it previews, lays out and takes every TMP setting in the Editor.  `TmpFontHydrator` adds the
 `.ST` string, and the build strip removes the font with the same rule as the sprite, so the player
 rebuilds table and atlas from the user's entry at first run (`docs/asset-pipeline.md` sections 4-6).
 The next decoder is `.GDV` for the cutscenes ([../video.md](../video.md)).
 
-One detail worth keeping: the `8-bit` index is used as a *coverage mask* (zero or not), not as a
-palette lookup.  The original blitter writes one colour per string, so no glyph carries two; if a
-future screen needs per-pixel glyph colours, the atlas becomes a `FontFile`-indexed texture and the
-shader a palette lookup, and the rects stay exactly as they are.
+One detail worth keeping, and it corrects an earlier reading: the byte is **not** a coverage mask, it is a
+palette index.  The blitter's inner loop at `0x32A92` loads the source byte and stores *that byte* into
+the framebuffer (`MEMW8(pixel, glyphByte)`), so the letter is a run of palette indices - the original
+menu text is a white face (`0xA5`), a grey anti-aliasing ramp (`0x69`, `0x68`, `0x66`, `0x65`, `0x62`)
+and a coloured drop shadow (`0x88`, `0x5B`, `0x5D`, `0x47`) painted into the cell.  Measured against
+the original: at poll 16 000 000 the mode 13h page of the main menu holds exactly those indices, and
+through `MAINMENU.SPR`'s palette they are (252,252,252) for the face, (100,100,156) for the shadow and
+(164,176,228) for the highlight.  Two screens share at most 95 of 768 palette components, so the same
+font is a different colour on every screen - which is why `FontPaletteTable` names the screen a font's
+indices were authored against (`menufont.fnt` -> `mainmenu.spr`) and both the bake and the player
+resolve through it.  A font with no entry, or one whose cells hold a single value, still bakes as white
+ink.
+
+TMP cannot show those colours out of the box: its bitmap shader keeps only the atlas *alpha*
+(`fixed4(color.rgb, color.a * tex.a)`), so the atlas must carry the colours and the material needs
+`Slipstream/TMP Bitmap Palette`, the same shader with `tex.rgb * vertexColour` in the fragment (it lives
+in a `Resources` folder because the material that would reference it is stripped).  `TmpFontTests`
+pins both parts: every ink pixel of `'O'` equals the palette colour of its index, and the border TMP
+samples stays transparent.
 
 The second detail is TMP's, and it bit the first render: the bitmap shader declares no `_Padding`
 property, so `ShaderUtilities.GetPadding` returns **1** and TMP draws - and samples - every glyph

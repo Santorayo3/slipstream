@@ -39,8 +39,11 @@ namespace Slipstream.Game
         /// </summary>
         public const int AtlasPadding = 1;
 
-        /// <summary>The shader TMP itself uses for a bitmap (non-SDF) font asset.</summary>
-        public const string BitmapShader = "TextMeshPro/Mobile/Bitmap";
+        /// <summary>The shader the baked atlas needs: TMP's bitmap path with the atlas colour kept.</summary>
+        public const string BitmapShader = "Slipstream/TMP Bitmap Palette";
+
+        /// <summary>The stock TMP bitmap shader, kept for a font baked without a palette (ink only).</summary>
+        public const string MaskShader = "TextMeshPro/Mobile/Bitmap";
 
         public static int CellWidth(FontFile font) => font.Width + 2 * AtlasPadding;
 
@@ -64,19 +67,22 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The glyph atlas: one Alpha8 texel per glyph pixel, 255 for ink and 0 for background, inside a
-        /// transparent <see cref="AtlasPadding"/> border per cell.  The .FNT stores a palette index per
-        /// pixel; with one colour per draw (the text tint) only the non-zero/zero distinction is used,
-        /// exactly like the game's flat blitter.
+        /// The glyph atlas: one RGBA32 texel per glyph pixel, inside a transparent
+        /// <see cref="AtlasPadding"/> border per cell.  A `.FNT` byte is a *palette index* - the blitter
+        /// at 0x32A92 copies it straight into the framebuffer - so the original letters are white with a
+        /// grey anti-aliasing ramp and a coloured drop shadow painted into the cell.  Resolving the
+        /// indices through the palette the screen uses keeps all of that; without a palette the indices
+        /// collapse to white ink, which is what a mask-only pipeline shows.
         /// </summary>
-        public static Texture2D BuildAtlas(FontFile font, string name = null)
+        public static Texture2D BuildAtlas(FontFile font, PaletteFile palette, string name = null)
         {
             if (font == null) return null;
 
+            byte[] colours = palette != null ? palette.ToEightBitImage() : null;
             int width = AtlasWidth(font);
             int height = AtlasHeight(font);
             var pixels = new Color32[width * height];
-            for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(255, 255, 255, 0);
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(0, 0, 0, 0);
 
             for (int index = 0; index < font.Count; index++)
             {
@@ -88,12 +94,21 @@ namespace Slipstream.Game
                     int target = (cell.y + (font.Height - 1 - y)) * width + cell.x;
                     int source = y * font.Width;
                     for (int x = 0; x < font.Width; x++)
-                        if (glyph[source + x] != 0)
+                    {
+                        byte ink = glyph[source + x];
+                        if (ink == 0) continue;
+                        if (colours == null)
+                        {
                             pixels[target + x] = new Color32(255, 255, 255, 255);
+                            continue;
+                        }
+                        int at = ink * 3;
+                        pixels[target + x] = new Color32(colours[at], colours[at + 1], colours[at + 2], 255);
+                    }
                 }
             }
 
-            var texture = new Texture2D(width, height, TextureFormat.Alpha8, false)
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
             {
                 name = string.IsNullOrEmpty(name) ? "font atlas" : name,
                 filterMode = FilterMode.Point,
@@ -108,8 +123,10 @@ namespace Slipstream.Game
         /// A Static, bitmap TMP font asset for <paramref name="font"/>.  The atlas texture is **not**
         /// assigned: the caller hands it over with <see cref="AssignAtlas"/> once the pixels exist (the
         /// bake uses the baked atlas, the player rebuilds it from the .FNT).
+        /// <paramref name="coloured"/> picks the shader: a font baked through a palette keeps the glyph
+        /// colours in the atlas RGB, so it needs <see cref="BitmapShader"/>; ink-only keeps TMP's own.
         /// </summary>
-        public static TMP_FontAsset Build(FontFile font, string name = null)
+        public static TMP_FontAsset Build(FontFile font, string name = null, bool coloured = true)
         {
             if (font == null) return null;
 
@@ -142,11 +159,11 @@ namespace Slipstream.Game
             asset.isMultiAtlasTexturesEnabled = false;
             asset.atlasTextures = new Texture2D[1];
 
-            var shader = Shader.Find(BitmapShader);
+            var shader = Shader.Find(coloured ? BitmapShader : MaskShader);
             if (shader == null)
             {
-                Debug.LogError("TmpFontBuilder: the \"" + BitmapShader + "\" shader is missing (is the " +
-                               "TextMeshPro package installed?)");
+                Debug.LogError("TmpFontBuilder: the \"" + (coloured ? BitmapShader : MaskShader) +
+                               "\" shader is missing");
                 return null;
             }
 
@@ -183,15 +200,15 @@ namespace Slipstream.Game
         /// The build strip removes it whole (it lives under the baked root) and the player rebuilds both
         /// halves from the user's `.FNT` through the same two calls.
         /// </summary>
-        public static TMP_FontAsset BuildComplete(FontFile font, string name, out Texture2D atlas)
+        public static TMP_FontAsset BuildComplete(FontFile font, PaletteFile palette, string name, out Texture2D atlas)
         {
             atlas = null;
             if (font == null) return null;
 
-            var asset = Build(font, name);
+            var asset = Build(font, name, palette != null);
             if (asset == null) return null;
 
-            atlas = BuildAtlas(font, asset.name + " Atlas");
+            atlas = BuildAtlas(font, palette, asset.name + " Atlas");
             AssignAtlas(asset, atlas);
             return asset;
         }

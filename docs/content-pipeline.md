@@ -455,7 +455,7 @@ removing it restored a clean audit (no findings, `player data scanned`).
 | suite | runner | covers |
 |---|---|---|
 | [tools/contenttests](../tools/contenttests) | `dotnet test`, no Unity | every reader against the real archives, the rejection cases, the ISO reader on a synthesised image, the manifest round trip, the cache's second run and repair, the registry, the deterministic GUID, the `.PAL` decoder against the game's palette buffer, the `.SHP` decode against the game's own mesh copy and the `.MAT` decode against its runtime table, the `.SPR` decode against the game's own framebuffer, the `.ST` string tables (chain, tag sets, CP437), the `.FNT` fonts (all 18 cells, the "One Player" glyph-offset sequence, the letter shapes), and the baked-asset path prefix and role GUIDs (83 tests) |
-| `Slipstream.Tests` (EditMode) | `unity command test run` | the build audit both ways, the registry over the real `SLIPCD.RES`, a cache extraction into a temp root, MATHS.BIN through `GameplayTables`, the track readers, the ship mesh and its palette LUT, the asset pipeline - baked GUIDs, bake/rehydrate parity for mesh, sprite and font, strip (26 tests) |
+| `Slipstream.Tests` (EditMode) | `unity command test run` | the build audit both ways, the registry over the real `SLIPCD.RES`, a cache extraction into a temp root, MATHS.BIN through `GameplayTables`, the track readers, the ship mesh and its palette LUT, the asset pipeline - baked GUIDs, bake/rehydrate parity for mesh, sprite and font, the baked glyph colours, strip (27 tests) |
 | [tools/simtests](../tools/simtests) | `dotnet test` | unchanged; the proof that `Sim` is engine-free (28 tests) |
 
 The strong proofs are inherited from the formats docs and must keep holding:

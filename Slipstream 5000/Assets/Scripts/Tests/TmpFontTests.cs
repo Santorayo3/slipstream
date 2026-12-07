@@ -28,6 +28,22 @@ namespace Slipstream.Tests
             }
         }
 
+        static PaletteFile MenuPalette()
+        {
+            string archive = Path.Combine(BuildAudit.RepositoryRoot(), "res", "game", "SLIPCD.RES");
+            if (!File.Exists(archive)) Assert.Ignore("res/game is not present; skipping the real-font part");
+
+            using (var res = ResArchive.Open(archive).Value)
+            {
+                var bytes = res.Read(ContentId.Parse("mainmenu.spr"));
+                Assert.That(bytes.Ok, bytes.Problem?.ToString());
+                var parsed = SpriteFile.Parse(bytes.Value, "MAINMENU.SPR");
+                Assert.That(parsed.Ok, parsed.Problem?.ToString());
+                Assert.That(parsed.Value.Palette, Is.Not.Null, "MAINMENU.SPR carries the menu's palette");
+                return parsed.Value.Palette;
+            }
+        }
+
         static bool OpenContent()
         {
             if (ContentRuntime.Ready) return true;
@@ -82,7 +98,7 @@ namespace Slipstream.Tests
         public void TheAtlasCarriesThePaddingTmpSamples()
         {
             var font = MenuFont();
-            var atlas = TmpFontBuilder.BuildAtlas(font, "menufont atlas");
+            var atlas = TmpFontBuilder.BuildAtlas(font, MenuPalette(), "menufont atlas");
             var asset = TmpFontBuilder.Build(font, "menufont");
             try
             {
@@ -133,11 +149,55 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheMenuAtlasCarriesTheOriginalsShading()
+        {
+            var font = MenuFont();
+            var palette = MenuPalette();
+            var atlas = TmpFontBuilder.BuildAtlas(font, palette, "menufont atlas");
+            try
+            {
+                var pixels = atlas.GetPixels32();
+                var rgb = palette.ToEightBitImage();
+                int width = atlas.width;
+                var glyph = font.Glyph('O');
+                var rect = TmpFontBuilder.AtlasRect(font, 'O');
+                int checkedPixels = 0;
+                for (int y = 0; y < font.Height; y++)
+                    for (int x = 0; x < font.Width; x++)
+                    {
+                        byte ink = glyph[y * font.Width + x];
+                        Color32 got = pixels[(rect.y + font.Height - 1 - y) * width + rect.x + x];
+                        if (ink == 0)
+                        {
+                            Assert.That(got.a, Is.EqualTo(0), "background stays transparent at " + x + "," + y);
+                            continue;
+                        }
+                        Assert.That(got.a, Is.EqualTo(255), "ink is opaque at " + x + "," + y);
+                        Assert.That(got.r, Is.EqualTo(rgb[ink * 3]), "'O' pixel " + x + "," + y + " red for index 0x" + ink.ToString("x2"));
+                        Assert.That(got.g, Is.EqualTo(rgb[ink * 3 + 1]), "'O' pixel " + x + "," + y + " green");
+                        Assert.That(got.b, Is.EqualTo(rgb[ink * 3 + 2]), "'O' pixel " + x + "," + y + " blue");
+                        checkedPixels++;
+                    }
+                Assert.That(checkedPixels, Is.GreaterThan(40), "the 'O' cell has real ink");
+
+                // the three shades the original menu shows: white face, slate shadow, light-blue highlight
+                // (the mode 13h page measured 252/100/164 for the same indices - the 6-bit DAC truncates)
+                Assert.That(rgb[0xa5 * 3], Is.GreaterThan(200), "0xa5 is the white face");
+                Assert.That(rgb[0x88 * 3 + 2], Is.GreaterThan(rgb[0x88 * 3]), "0x88 is the blue-ish shadow");
+                Assert.That(rgb[0x47 * 3 + 2], Is.GreaterThan(200), "0x47 is the light-blue highlight");
+            }
+            finally
+            {
+                Object.DestroyImmediate(atlas);
+            }
+        }
+
+        [Test]
         public void AssigningTheAtlasGivesTmpItsTexture()
         {
             var font = MenuFont();
             var asset = TmpFontBuilder.Build(font, "menufont");
-            var atlas = TmpFontBuilder.BuildAtlas(font, "menufont atlas");
+            var atlas = TmpFontBuilder.BuildAtlas(font, MenuPalette(), "menufont atlas");
             try
             {
                 Assert.That(asset.atlasTexture, Is.Null, "TmpFontBuilder.Build leaves the pixels to its caller");
@@ -163,7 +223,7 @@ namespace Slipstream.Tests
         {
             var font = MenuFont();
             Texture2D atlas;
-            var asset = TmpFontBuilder.BuildComplete(font, "menufont", out atlas);
+            var asset = TmpFontBuilder.BuildComplete(font, MenuPalette(), "menufont", out atlas);
             try
             {
                 Assert.That(asset, Is.Not.Null);
@@ -193,7 +253,7 @@ namespace Slipstream.Tests
             // the Editor's situation: the scene holds the complete baked font, so the hydrator must not
             // touch it - assigning it like a normal font is the whole point
             var font = MenuFont();
-            var baked = TmpFontBuilder.BuildComplete(font, "menufont", out var bakedAtlas);
+            var baked = TmpFontBuilder.BuildComplete(font, MenuPalette(), "menufont", out var bakedAtlas);
             var host = new GameObject("text", typeof(RectTransform), typeof(TextMeshProUGUI));
             host.SetActive(false);                       // no OnEnable: the test drives the load itself
             var tmp = host.GetComponent<TextMeshProUGUI>();

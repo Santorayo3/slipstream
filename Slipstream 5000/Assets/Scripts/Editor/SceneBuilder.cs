@@ -183,7 +183,9 @@ namespace Slipstream.Editor
                 tmp.alignment = TMPro.TextAlignmentOptions.TopLeft;
                 tmp.overflowMode = TMPro.TextOverflowModes.Overflow;
                 tmp.raycastTarget = false;
-                tmp.color = new Color(1f, 0.9f, 0.6f, 1f);
+                // white: the glyph colours are baked into the atlas through the menu's palette, so the
+                // tint is only there for a fade - a colour here would shift every shade
+                tmp.color = Color.white;
 
                 // the string the layout is authored against: the same tag read at load, written here so the
                 // scene previews without waiting for a callback (and so a player with no content source is

@@ -174,7 +174,8 @@ namespace Slipstream.Game
                 return false;
             }
 
-            var font = TmpFontBuilder.BuildComplete(parsed.Value, id.FileName, out var atlas);
+            var font = TmpFontBuilder.BuildComplete(parsed.Value, await ReadFontPaletteAsync(id), id.FileName,
+                                                    out var atlas);
             if (font == null)
             {
                 Debug.LogError("TmpFontHydrator: could not build a font asset for " + id.FileName, this);
@@ -187,6 +188,37 @@ namespace Slipstream.Game
             Debug.Log("TmpFontHydrator: " + id.FileName + " -> " + atlas.width + "x" + atlas.height +
                       " atlas on " + font.name, this);
             return true;
+        }
+
+        /// <summary>
+        /// The palette the bake resolved this font through, so the rebuilt atlas has the same colours:
+        /// the screen named in <see cref="FontPaletteTable"/>, read from the user's archive.  Null - ink
+        /// only - when no screen is named or it cannot be read.
+        /// </summary>
+        async Task<PaletteFile> ReadFontPaletteAsync(ContentId fontId)
+        {
+            string screen = FontPaletteTable.ScreenFor(fontId.Value);
+            if (string.IsNullOrEmpty(screen)) return null;
+
+            ContentId screenId;
+            if (!ContentId.TryParse(screen, out screenId)) return null;
+
+            var bytes = await ContentRuntime.Store.ReadAsync(screenId);
+            if (!bytes.Ok)
+            {
+                Debug.LogWarning("TmpFontHydrator: no palette screen " + screen + " (" + bytes.Problem +
+                                 ") - " + fontId.FileName + " draws as white ink", this);
+                return null;
+            }
+
+            var parsed = SpriteFile.Parse(bytes.Value, screenId.FileName);
+            if (!parsed.Ok || parsed.Value.Palette == null)
+            {
+                Debug.LogWarning("TmpFontHydrator: " + screen + " carries no palette - " +
+                                 fontId.FileName + " draws as white ink", this);
+                return null;
+            }
+            return parsed.Value.Palette;
         }
 
         async Task<string> ReadStringAsync()
