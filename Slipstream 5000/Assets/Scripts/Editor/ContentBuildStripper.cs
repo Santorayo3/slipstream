@@ -103,6 +103,12 @@ namespace Slipstream.Editor
 
         public void OnProcessScene(Scene scene, BuildReport report)
         {
+            // this callback also fires when a scene is processed outside a build - entering Play Mode is
+            // the one that matters: stripping there empties the Editor's preview (the sprite goes white,
+            // the ships lose their mesh) while the hydrators skip their rebuild because the baked asset
+            // looked present when they woke up.  Only a build is strip time.
+            if (!BuildPipeline.isBuildingPlayer) return;
+
             int stripped = GeneratedAssets.StripScene(scene);
             if (stripped == 0) return;
             Debug.Log("Slipstream build strip: " + scene.name + " - " + stripped +

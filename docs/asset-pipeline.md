@@ -108,6 +108,12 @@ each component's `SerializedObject` and nulls any object reference whose asset p
 so the authored scene on disk keeps its references and a failed build can never leave the project
 stripped.
 
+One caveat that hook carries: `OnProcessScene` also fires when a scene is processed **outside** a build,
+and entering Play Mode does exactly that.  Unguarded, pressing Play emptied the Editor's preview - the
+screen went white, the ships lost their mesh - because the hydrators had already seen the baked
+reference when they woke up and so skipped their rebuild.  The callback therefore returns immediately
+unless `BuildPipeline.isBuildingPlayer`, and only a build strips.
+
 Why this hook and not the alternatives:
 
 * a second, stripped scene set breaks the "edit one scene" workflow and drifts;
@@ -176,6 +182,29 @@ Two consequences that the first stripped player build made concrete:
   source open; `ForceRuntimePath` runs the shipping path in the Editor, and the probe recorded
   `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on menufont.fnt (runtime)`.  The load ends with a
   forced mesh and canvas rebuild, because outside play mode nothing else repaints the label after it.
+
+### Seeing each of the three levels yourself
+
+The pipeline has three states and each one is one action away.  All of them need a content source
+(`Slipstream > Extract original content…` sets `ContentSettings.sourcePath`; the `.ST` string and the
+`.FNT` bytes come from the user's copy, never from the scene):
+
+| level | how | what it proves |
+|---|---|---|
+| **Editor, baked atlas** | open `Assets/Scenes/31_UiPreview.unity`; the labels fill in on their own | the bake is complete and the scene is authorable - move the label, change its colour, resize the canvas |
+| **Play Mode, rebuilt atlas** | tick **Runtime Path** on a label's `TmpFontHydrator`, then enter Play Mode (or call `Reload()` from code); the console logs the atlas size | the player's path: pixels come from the `.FNT`, the metrics from the scene, and neither the baked atlas nor the baked texture is touched |
+| **a stripped player** | `unity command build run --target StandaloneWindows64 --output-path <…>\build\Slipstream.exe --confirm true`, then run it with `SLIP_CONTENT_SOURCE=<repo>\res\game` | the strip: the scene ships ids, the atlas is rebuilt on first run, `BuildAudit` stays clean |
+
+Two traps worth knowing, both hit while building this:
+
+* **never assign the baked font asset to `TMP_Text.font` by hand.**  It is metrics-only by design, so
+  TMP has no atlas to sample and draws solid blocks; the hydrator is what turns it into a drawable font
+  (a runtime copy with an atlas).  An assigned-by-hand reference would also be nulled by the strip, so
+  the label would be blank in the player even after the Editor looked fine.
+* **the two font files are not one asset.**  `Assets/Generated/Fonts/menufont.fnt.asset` is the metrics
+  (what the scene references and what ships), `menufont.fnt.atlas.asset` is the pixels (what the strip
+  removes).  Selecting the atlas shows the glyph grid; selecting the font asset shows a glyph table and
+  no texture, which is the intended state, not a broken bake.
 
 ## 7. Audit and tests
 
