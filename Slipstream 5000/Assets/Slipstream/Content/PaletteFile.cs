@@ -1,0 +1,137 @@
+// A track palette (.PAL): a four-byte header and 248 RGB triples of 6-bit DAC values.
+//
+// Measured on all ten tracks and proved against the running game (docs/formats/pal.md): the file is
+// 748 bytes = u16 firstIndex (0) + u16 count (248) + count * 3 bytes, every byte <= 63.  At 50 000 000
+// polls of the attract race the game's own palette buffers (0x2B2B4 and 0x2B5B4) hold exactly
+// `file[4..748]` in entries 0..247 with zero differing bytes.
+//
+// The file stops at 248 entries; the top eight DAC entries are a constant the game appends in code
+// (see SystemTail), not content.  Nothing here is committed or embedded: the caller hands in the
+// extracted entry bytes.
+using System;
+
+namespace Slipstream.Content
+{
+    public sealed class PaletteFile
+    {
+        public const int HeaderBytes = 4;
+        public const int MaximumEntries = 256;
+        public const int TrackPaletteEntries = 248;
+        public const int TrackPaletteBytes = 0x2EC;   // 748 = 4 + 248 * 3
+
+        /// <summary>
+        /// Entries 248..255 as the game sets them after loading a track palette - measured in guest RAM
+        /// at 0x2B2B4+744 and as the 24-byte constant at image address 0x54308.  Six-bit values.
+        /// The .PAL file itself contains none of this.
+        /// </summary>
+        public static readonly byte[] SystemTail =
+        {
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,   // three blacks
+            0x20, 0x20, 0x20,                                        // dark grey
+            0x00, 0x3F, 0x00,                                        // green
+            0x3F, 0x00, 0x00,                                        // red
+            0x3F, 0x3F, 0x00,                                        // yellow
+            0x3F, 0x3F, 0x3F,                                        // white
+        };
+
+        readonly byte[] _rgb;
+
+        PaletteFile(int firstIndex, int count, byte[] rgb)
+        {
+            FirstIndex = firstIndex;
+            Count = count;
+            _rgb = rgb;
+        }
+
+        /// <summary>The first DAC entry the file writes (0 in every shipped track palette).</summary>
+        public int FirstIndex { get; }
+        /// <summary>The number of entries the file carries (248 in every shipped track palette).</summary>
+        public int Count { get; }
+        /// <summary>Raw 6-bit components, three per entry, in file order.</summary>
+        public byte[] Rgb => _rgb;
+        public int Bytes => _rgb.Length;
+
+        /// <summary>One raw 6-bit component of the file's entry <paramref name="index"/> (0-based in the file).</summary>
+        public byte Component6(int index, int component)
+        {
+            if (index < 0 || index >= Count) throw new ArgumentOutOfRangeException(nameof(index));
+            if (component < 0 || component > 2) throw new ArgumentOutOfRangeException(nameof(component));
+            return _rgb[index * 3 + component];
+        }
+
+        /// <summary>
+        /// The 256-entry DAC image the game ends up with: the file's entries at their index, and the
+        /// eight system colours after them.  Untouched entries stay 0.  Six-bit values.
+        /// </summary>
+        public byte[] ToDacImage()
+        {
+            var dac = new byte[MaximumEntries * 3];
+            Array.Copy(_rgb, 0, dac, FirstIndex * 3, Count * 3);
+            Array.Copy(SystemTail, 0, dac, TrackPaletteEntries * 3, SystemTail.Length);
+            return dac;
+        }
+
+        /// <summary>The 256-entry image scaled to 8-bit channels (v &lt;&lt; 2 | v &gt;&gt; 4), for a texture.</summary>
+        public byte[] ToEightBitImage()
+        {
+            byte[] dac = ToDacImage();
+            var rgb = new byte[dac.Length];
+            for (int i = 0; i < dac.Length; i++)
+            {
+                byte v = dac[i];
+                rgb[i] = (byte)((v << 2) | (v >> 4));
+            }
+            return rgb;
+        }
+
+        public static ContentResult<PaletteFile> Parse(byte[] bytes, string label = "palette")
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (bytes.Length < HeaderBytes)
+                return ContentResult<PaletteFile>.Fail(ContentError.TooShort,
+                    "a palette starts with a four-byte header; the entry is " + bytes.Length + " bytes", label);
+
+            int first = bytes[0] | (bytes[1] << 8);
+            int count = bytes[2] | (bytes[3] << 8);
+
+            if (count == 0)
+                return ContentResult<PaletteFile>.Fail(ContentError.BadHeader, "the palette says it holds 0 entries", label);
+            if (count > MaximumEntries)
+                return ContentResult<PaletteFile>.Fail(ContentError.BadHeader,
+                    "the palette says it holds " + count + " entries; a DAC has " + MaximumEntries, label);
+            if (first + count > MaximumEntries)
+                return ContentResult<PaletteFile>.Fail(ContentError.BadHeader,
+                    "entries " + first + ".." + (first + count - 1) + " leave the " + MaximumEntries + "-entry DAC", label);
+
+            long expected = HeaderBytes + (long)count * 3;
+            if (expected != bytes.Length)
+                return ContentResult<PaletteFile>.Fail(ContentError.SizeMismatch,
+                    "the header says " + count + " entries, which needs " + expected + " bytes, but the entry is " +
+                    bytes.Length + " bytes", label);
+
+            var rgb = new byte[count * 3];
+            for (int i = 0; i < rgb.Length; i++)
+            {
+                byte v = bytes[HeaderBytes + i];
+                if (v > 0x3F)
+                    return ContentResult<PaletteFile>.Fail(ContentError.ValueOutOfRange,
+                        "component " + i + " is 0x" + v.ToString("x2") + "; DAC values are 6-bit (<= 0x3f)", label);
+                rgb[i] = v;
+            }
+
+            return ContentResult<PaletteFile>.Success(new PaletteFile(first, count, rgb));
+        }
+
+        /// <summary>Parses the extracted `NAME.PAL` entry (track palettes are 248 entries from 0).</summary>
+        public static ContentResult<PaletteFile> ParseTrackPalette(byte[] bytes, string label = "palette")
+        {
+            var parsed = Parse(bytes, label);
+            if (!parsed.Ok) return parsed;
+            if (parsed.Value.FirstIndex != 0 || parsed.Value.Count != TrackPaletteEntries)
+                return ContentResult<PaletteFile>.Fail(ContentError.BadHeader,
+                    "a track palette carries entries 0.." + (TrackPaletteEntries - 1) + "; this one says " +
+                    parsed.Value.FirstIndex + ".." + (parsed.Value.FirstIndex + parsed.Value.Count - 1), label);
+            return parsed;
+        }
+    }
+}

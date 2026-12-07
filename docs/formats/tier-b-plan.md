@@ -34,45 +34,32 @@ A screenshot is orientation ("this is the ship model screen"); it is never the a
 
 ## Order, and why
 
-`.PAL` (smallest, unlocks every palette-indexed surface) → `.SHP` (the ship meshes, the single most
-valuable decode) → `.MAT` (materials, needed to shade a `.SHP`) → `.SPR` / `.ST0` / `.ST1` / `.ST2` /
-`.ART` (screens and billboards) → `.FNT` (fonts, needed for any text) → `.SMP` (audio) → `.TRC`
-geometry → `.TRK` / `.CAM` / `.ANN` (scenery, camera, annotations - the riskiest and the least
-necessary; the plan allows them to ship as "not decoded" in v1).
+`.PAL` (done) → `.SHP` (the ship meshes, the single most valuable decode) → `.MAT` (materials, needed to
+shade a `.SHP`) → `.SPR` / `.ST0` / `.ST1` / `.ST2` / `.ART` (screens and billboards) → `.FNT` (fonts,
+needed for any text) → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` / `.ANN` (scenery, camera,
+annotations - the riskiest and the least necessary; the plan allows them to ship as "not decoded" in
+v1).
 
-## `.PAL` - the palette (768 bytes, trivial? - measured 748)
+## `.PAL` - the palette (768 bytes, trivial? - measured 748) - **done, [pal.md](./pal.md)**
 
-**Known**: ten entries, one per track, `0x2EC` (748) bytes each.  The head is RGB triples from the
-first byte:
+Measured: `u16 first=0`, `u16 count=248`, 248 × 3 six-bit components = 748 bytes, and the eight DAC
+entries beyond it are a code constant (image `0x54308`).  Proved against the game's own palette
+buffers at `0x2B2B4`/`0x2B5B4` in an attract race: **0 differing bytes**; the test compares all ten
+palettes against all three buffers.  `PaletteFile` in `Slipstream.Content`.
 
-```
-NORWAY.PAL  00 00 f8 | 00 00 00 | 01 01 01 | 02 02 02 | 03 03 03 | 04 04 04 | 06 06 06 | ...
-CAN.PAL     00 00 f8 | 00 00 00 | 01 01 01 | ...                      (identical head)
-```
+## Next: `.SHP` - the ship and scenery meshes (280 entries, 0xD6..0x4770) - **started, [shp.md](./shp.md)**
 
-748 is **not** 768: it is 4 + 248×3 or 20 + 236×3 or 768 − 20, and the head looks like colour data
-rather than a header.  The loader decides it, not the eye.
+Measured so far: the entry is loaded **verbatim** into guest RAM (a `RACER0` attract race puts it at
+`0x8BF430`, 15 563 of 15 772 bytes untouched), the loader patches `+0x04` and a leading `u16` in
+each `0x24`/`0x2C`-strided record (a material index, `+0x2F`/`+0x30`), and rewrites the 16-character
+material names at the tail.  The header words the code reads are tabulated in
+[shp.md](./shp.md#what-is-measured); the record structure is **not** written down yet because the
+stride alternates and the two files do not share an obvious layout from `+0x18`.  The next
+experiment is the whole-entry read watch (`GUEST_WATCH_READ=8bf430:3d9c`) grouped by `pc` and
+offset, which is what the header table above came from.
 
-**What to find**: the code that loads `*.PAL` and programs the DAC (`INT 10h` subfunction 12h, or
-direct 0x3C8/0x3C9 writes - the harness's `vga.c` models both).  Grep the emitted C for `0x3c8`,
-`0x3c9` and for the read of the palette entry; the track race palette is reloaded per track, so a
-`GUEST_WATCH` on the loaded buffer plus a DAC dump after loading gives the entry count and the
-offset in one run.
-
-**Dump**: the DAC's 256×3 registers after the track load (`--dump-mem` of the modelled DAC, or the
-harness's palette dump), and the buffer the loader read from (`GUEST_WATCH`).
-
-**Acceptance**: `PaletteFile.Parse(bytes).Rgb[i]` equals the DAC dump for every index the game
-wrote, and the count/offset are the loader's.  A second proof: index 0's colour is what the border
-shows during a load (that is orientation only - the DAC bytes are the evidence).
-
-**Artifact**: `docs/formats/pal.md`, `PaletteFile.cs`, a test comparing the ten palettes' decoded
-RGB to the dumped DAC.
-
-## `.SHP` - the ship and scenery meshes (280 entries, 0xD6..0x4770)
-
-**Known**: 280 entries, sizes from `0xD6` (`R3FRG01`) to `0x4770` (`LIBERTX`); the race ships are
-`RACER0` (0x3D9C), `RACER3` (0x3F3A), ...; fragments are `R*FRG*`.  The head of a small one:
+**Known shape**: 280 entries, sizes from `0xD6` (`R3FRG01`) to `0x4770` (`LIBERTX`); the race ships
+are `RACER0` (0x3D9C), `RACER3` (0x3F3A), ...; fragments are `R*FRG*`.  The head of a small one:
 
 ```
 HAWPALM1.SHP 0xEE:

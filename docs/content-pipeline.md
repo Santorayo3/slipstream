@@ -57,6 +57,9 @@ public enum ContentError
     UnknownExtension,      // an extension outside the known catalogue
     DuplicateName,         // two entries resolve to the same id
     UnsupportedEntryType,  // the type word is not 2 (the only value the shipped archives use)
+    SizeMismatch,          // the header's size word disagrees with the entry's length
+    BadFormat,             // a track header word is not the documented value
+    ValueOutOfRange,       // a value outside its field's range (e.g. a palette component > 0x3F)
     MissingEntry,          // a required entry is absent (names the entry)
     SourceUnsupported,     // a directory without an archive, an unknown file, an ISO without SLIPCD.RES
     IsoNotIso9660,         // no primary volume descriptor at sector 16
@@ -439,7 +442,7 @@ removing it restored "clean (324 files scanned, player data scanned)".
 
 | suite | runner | covers |
 |---|---|---|
-| [tools/contenttests](../tools/contenttests) | `dotnet test`, no Unity | every reader against the real archives, the rejection cases, the ISO reader on a synthesised image, the manifest round trip, the cache's second run and repair, the registry, the deterministic GUID (52 tests) |
+| [tools/contenttests](../tools/contenttests) | `dotnet test`, no Unity | every reader against the real archives, the rejection cases, the ISO reader on a synthesised image, the manifest round trip, the cache's second run and repair, the registry, the deterministic GUID, the `.PAL` decoder against the game's palette buffer (56 tests) |
 | `Slipstream.Tests` (EditMode) | `unity command test run` | the build audit both ways, the registry over the real `SLIPCD.RES`, a cache extraction into a temp root, MATHS.BIN through `GameplayTables`, the track readers (12 tests) |
 | [tools/simtests](../tools/simtests) | `dotnet test` | unchanged; the proof that `Sim` is engine-free (28 tests) |
 

@@ -595,11 +595,17 @@ is a plain `ContentId` -> entry map with an async-shaped store, not Addressables
   audit), and the unchanged `tools/simtests` (28) and `tools/gameplaytests` (17).  CI runs the host
   suite.
 
-**What is left in Step 2** is exactly Tier B: the decoders (plan in
-[formats/tier-b-plan.md](formats/tier-b-plan.md), starting with `.PAL` and `.SHP`), the concrete
-hydrators they feed, and the track/ship viewer window.  The exit criterion's "the Editor shows a
-real ship and a real track" therefore belongs to the next session; the byte-identical round trip and
-the zero-original-assets build are already met and tested.
+**What is left in Step 2** is the rest of Tier B: the decoders (plan in
+[formats/tier-b-plan.md](formats/tier-b-plan.md)), the concrete hydrators they feed, and the
+track/ship viewer window.  The first of them is done: **`.PAL`** is decoded and proved against the
+game's own palette buffers ([formats/pal.md](formats/pal.md): 748 bytes = `first=0, count=248` plus
+248 six-bit RGB triples, 0 differing bytes against `0x2B2B4`/`0x2B5B4` in an attract race, and the
+eight DAC entries beyond the file are a code constant at image `0x54308`).  **`.SHP`** is started and
+its load is measured - the entry is used verbatim from guest RAM, with the loader's patches named
+([formats/shp.md](formats/shp.md)) - but its record layout is deliberately **not** written down yet;
+the next experiment is the whole-entry read watch.  The exit criterion's "the Editor shows a real
+ship and a real track" still belongs to a later session; the byte-identical round trip and the
+zero-original-assets build are already met and tested.
 
 ### Step 3 — Track, entities, and the vertical slice
 

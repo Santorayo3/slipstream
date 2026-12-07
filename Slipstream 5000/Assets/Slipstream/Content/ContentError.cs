@@ -28,6 +28,7 @@ namespace Slipstream.Content
         UnsupportedEntryType,
         SizeMismatch,
         BadFormat,
+        ValueOutOfRange,
         MissingEntry,
         SourceUnsupported,
         IsoNotIso9660,
