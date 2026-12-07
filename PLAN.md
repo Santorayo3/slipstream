@@ -91,7 +91,7 @@ two thirds of the program has never run in any parity-checked execution.
 |---|---|---|---|---|
 | 1 | complete a lap (counter -> 2) | the lap/sector/finish rules *are* the race; only 0->1 has ever been observed | medium | **done** |
 | 2 | reach race-over and the results | the largest never-executed state machine (rank, best lap, phase) | medium | **done** |
-| 3 | explain the opponents' stop at poll 134.2 M | an unexplained state is an unexplained rule; we would reimplement it by accident | low | open |
+| 3 | explain the opponents' stop at poll 134.2 M | an unexplained state is an unexplained rule; we would reimplement it by accident | low | **done** |
 | 3b | input -> response, measured (not a lap) | the input chain is the only unproven link, and the thrust rule is still unexplained | medium | open |
 | 4 | a second track | validates the track *format*, not one dataset | medium | open |
 | 5 | coverage per **gameplay** module | turns "32 % of bodies" into "which rules are unobserved" | low | open |

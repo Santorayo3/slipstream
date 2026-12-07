@@ -889,6 +889,43 @@ the race one lap.  Measured on the translation build (real Single Race, no keys 
 starts moving at poll 54 525 953 - `69.123 16.563 54.733`, `70.018 16.984 68.317`,
 `74.530 17.259 77.185` - where without the poke it never moves at all.
 
+### Plan step 3: the opponents do not "stop", they finish (measured, 2026-12)
+
+The note that the opponents "stop dead at poll 134.2 M" was read in the **attract** race, whose
+prologue forces `[0x5440e] = 1` - a one-lap race.  Nothing stops; the cars complete the lap.
+
+* Reproduced with `SLIP_AI_LOG`: entity 2 holds `36.773 1.610 96.820` from poll **134 217 729**
+  onwards.  Each car freezes at its *own* crossing, not all at one poll.
+* Dumping all ten driver records at poll 146 800 640 shows every one of them with
+  **`+0x0d` finished = 1** and **`+0x20` lap counter = 2**, ranks 1..10 filled in.
+* The flag is one write in `FUN_0005a4ec`, at the line:
+
+```
+0005a62b  AX = word[EDI+0x20] ; INC AX ; word[EDI+0x20] = AX   ; the counter goes 0->1 at the start
+0005a662  CMP dword[0x543f0],0x11 ; JZ skip                    ; Practice never runs this tail
+0005a66b  DEC AX                                               ; AX = laps completed
+0005a66d  CMP AX,word[0x5440e] ; JL skip                       ; fewer than the race's laps -> keep going
+0005a676  MOV byte[EDI+0x0d],1                                 ; *** finished ***
+0005a67a  … count the finished records -> word[EDI+0x24] = rank
+```
+
+* The controller honours it.  `FUN_0005135e` (the AI, and therefore also the attract driver):
+
+```
+00051546  MOV EBX,[entity+0x20]                 ; the driver record ([entity+0x80] we measured)
+00051549  CMP byte[EBX+0x0d],0
+0005154d  JNZ 0x00051587                        ; finished -> no steering this frame
+```
+
+so a finished record gets no control triple, `entity+0x2c` (speed) stays 0, and `FUN_00026a97`
+returns before touching `+0x14/+0x18/+0x1c` - the position is simply never written again.  That is
+the same rule, and the same symptom, as the player's craft parked after its own finish.
+
+**Conclusion:** `finished = completed_laps >= [0x5440e]`, set at `0x5a676`, tested at `0x51549`.
+It is a design rule, not a defect, and in a real six-lap Single Race the opponents would carry on -
+so there is nothing to fix and nothing that steps 1-2 have to be re-run for.  The only trap is that
+the attract race's lap count of 1 makes the whole field finish after one circuit.
+
 ### Plan step 2: the results screen, reached (measured, 2026-12)
 
 The chain from a finished race to the standings is now complete and measured.  The race is entered
