@@ -82,6 +82,21 @@ namespace Slipstream.Sim
         // --- rank-indexed power bonus (11 dwords, applied when [0x54404] != 0) ---
         public const int RankPowerBonusBase = 0x50252;
         public const int RankPowerBonusCount = 11;
+
+        // --- Choose Track list: rect table filled at run time by the screen (0x5B360) ---
+        public const int TrackMenuRectBase = 0x5B360;   // u16 count, then count * 8-byte records
+        public const int TrackMenuRows = 10;
+        public const int TrackMenuRectX1 = 182;         // all ten rows share the same x band
+        public const int TrackMenuRectX2 = 313;
+        public const int TrackMenuRectY0 = 25;          // row 1: y0 = 25, y2 = 39
+        public const int TrackMenuRectPitch = 17;
+        public const int TrackMenuRectHeight = 14;
+
+        // --- the confirm gate: [0x5B35E] is the row under the mouse, [0x54008] the only
+        //     row that may be confirmed (the config int written back as "allowedtrack") ---
+        public const int AllowedTrackAddress = 0x54008;
+        public const int AllowedTrackDefault = 1;
+        public const int TrackMenuMapBase = 0x54E0F;    // byte[row] = track id, rows 1..10
     }
 
     /// <summary>
@@ -95,13 +110,16 @@ namespace Slipstream.Sim
         public readonly int[][][] Track;        // [class][track-1][field]
         public readonly int[] TrackPowerOffset; // [track-1]
         public readonly int[] RankPowerBonus;   // [rank]
+        public readonly int[] TrackMenuOrder;   // [row-1] = track id shown on that row
 
-        GameplayData(int[][] vehicle, int[][][] track, int[] trackPowerOffset, int[] rankPowerBonus)
+        GameplayData(int[][] vehicle, int[][][] track, int[] trackPowerOffset, int[] rankPowerBonus,
+                     int[] trackMenuOrder)
         {
             Vehicle = vehicle;
             Track = track;
             TrackPowerOffset = trackPowerOffset;
             RankPowerBonus = rankPowerBonus;
+            TrackMenuOrder = trackMenuOrder;
         }
 
         public static GameplayData FromImage(byte[] image)
@@ -154,7 +172,11 @@ namespace Slipstream.Sim
             for (int r = 0; r < rank.Length; r++)
                 rank[r] = ReadI32(image, GameplayConstants.RankPowerBonusBase + 4 * r);
 
-            return new GameplayData(vehicle, track, power, rank);
+            var menu = new int[GameplayConstants.TrackMenuRows];
+            for (int r = 0; r < menu.Length; r++)
+                menu[r] = image[GameplayConstants.TrackMenuMapBase + r + 1];
+
+            return new GameplayData(vehicle, track, power, rank, menu);
         }
 
         static int ReadI32(byte[] b, int o)

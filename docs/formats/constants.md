@@ -319,7 +319,53 @@ slot the track header names (measured `0x069C` on course 1, `0x1EB2` on the seco
 
 ---
 
-## 10. The constants block
+## 9a. The mode word `[0x543F0]`
+
+Read in nine places and compared against `0x11`, `0x12` or `0x13`, but this build only ever
+*stores* `0x12` (`0x5584C`, `0x4CD8E`) and `0x13` (`0x5598B`), plus whatever the race-type table at
+`0x4CF03` yields (its words are `0x13, 0x12, 0x12`).  No store of `0x11` exists in the translation
+and the image holds `0`, so "Practice" (`0x11`) is a compare-only value here: the front end's modes
+are the single race and the championship, and the garage/free ride sits in front of the single race.
+
+---
+
+## 10. Choose Track: the list, the confirm gate and the row-to-track map
+
+The Single Race / Championship track picker draws ten rows and hit-tests them through
+`FUN_0005B84E(rects, x, y)`: the table is a `u16` **count** at `0x5B360` followed by that many
+8-byte records `x1, y1, x2, y2` (`u16` each, inclusive), filled at run time by the screen.  All ten
+records share `x 182…313`; row `i` (1-based) is `y 25+17*(i-1) … 39+17*(i-1)`.  The routine returns
+the 1-based row under the pointer, `0` for none, and the caller keeps it in `[0x5B35E]`.
+
+The confirm (`0x5B1AD`) is gated on a word that has nothing to do with the row geometry:
+
+```
+0x5B1AD  call FUN_0005B339                 ; [0x543F4] ? 10 : FUN_00049A23()
+0x5B1B6  cmp  ax, [0x5B35E]                ; == the hovered row?
+0x5B1B9  jne  not-confirmed
+0x5B1BB  mov  [0x5B358], ax                ; the chosen row
+```
+
+`FUN_00049A23` returns `[0x54008]`, or `[0x493E6]` (its saved-AX scratch) when that word is zero; it
+is only consulted while `[0x543F4]` is zero, which the race setup writes, so the gate applies to the
+single-player front end.
+`[0x54008]` is the config integer the boot path reads with a **default of `1`** (`0x285BC`, format
+`%i`, validated `1…10`) and writes back under the key `allowedtrack` (`0x70228`).  `SLIPSTRM.CFG`
+carries no `allowedtrack` entry, so the shipped configuration leaves it at `1` and **only row 1 can
+be confirmed**; nothing else in the program writes that word.  The exit value is the chosen row
+mapped through the byte table at `0x54E0F` (`byte[0x54E0F + row]`, rows 1…10; row 0 yields 0):
+
+| row | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| track id | 6 | 1 | 7 | 8 | 4 | 9 | 5 | 2 | 3 | 10 |
+
+The map is a permutation of `1…10`, so one row per track reaches all ten.  For the reference runs
+the harness opens the gate with `SLIP_POKE=<poll>:0x54008:4:<row>` (applied to both builds); the
+port itself has no such gate once the track is chosen outside the menu.
+
+---
+
+## 11. The constants block
 
 Read back by `tools/gameplaytests` (`constants/doc-readback`): every public `const` of
 [GameplayConstants.cs](../../Slipstream%205000/Assets/Slipstream/Sim/GameplayConstants.cs) and
@@ -379,6 +425,16 @@ here with the same value, and no row may name a constant the code does not defin
 | TrackPowerOffsetBase | 0x5040C |
 | RankPowerBonusBase | 0x50252 |
 | RankPowerBonusCount | 11 |
+| TrackMenuRectBase | 0x5B360 |
+| TrackMenuRows | 10 |
+| TrackMenuRectX1 | 182 |
+| TrackMenuRectX2 | 313 |
+| TrackMenuRectY0 | 25 |
+| TrackMenuRectPitch | 17 |
+| TrackMenuRectHeight | 14 |
+| AllowedTrackAddress | 0x54008 |
+| AllowedTrackDefault | 1 |
+| TrackMenuMapBase | 0x54E0F |
 <!-- constants:end -->
 
 ---

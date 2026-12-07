@@ -1187,7 +1187,8 @@ word `[0x543f0]` = `0x11` (Training/Practice), (60,55) -> `0x12` (Single Race), 
 
 What would move the number cheapest, in order: the four main-menu screens with a click script that
 finishes them (Configuration and Best Drivers are pure menu paths), the garage's three sub-screens,
-the other eight track rows (each is a click at `x=233`, `y=33+16.5*i`), and a Championship race.
+the other eight track rows (each is a click into one of the ten rects at `x=182..313`,
+`y=25+17*i .. 39+17*i`), and a Championship race.
 
 ### Step 0: the v1 gaps, measured (2026-12-07)
 
@@ -1197,17 +1198,20 @@ runs, the parity is `--mem-hash 0x40000` on the translation and on `--oracle`:
 
 | run | script | polls | bodies | parity |
 |---|---|---|---|---|
-| `es_bestdrv` | main menu -> **Best Drivers** (60,109) | 35.6 M | 527 | - |
-| `es_config` | **Configuration** (60,92) -> General -> cycle the five rows -> Ok | 35.6 M | 502 | - |
+| `es_bestdrv` | main menu -> **Best Drivers** (60,109) | 33.5 M | 527 | 129 of 129, `ram=`/`all=` identical |
+| `es_config` | **Configuration** (60,92) -> the Sound panel -> its four rows -> Ok | 33.5 M | 500 | 129 of 129, `ram=`/`all=` identical |
 | `es_garage2` | the race script, then the garage: Weapons -> Left Pod -> a weapon -> Ok -> Turbo -> a turbine -> Systems -> a unit -> **Start Race** | 66.1 M | 1 263 | 169 of 169, `ram=`/`all=` identical |
 | `es_champ2` | race type **Championship** (60,73) -> vehicle -> track -> Start Race | 134.2 M | 1 004 | 225 of 225, `ram=`/`all=` identical |
-| `es_track0` | the race script with the **first** Choose Track row (Arizona) | 58.7 M | 1 243 | 225 of 225, `ram=`/`all=` identical |
-| `es_track1`..`es_track9` | the same script with rows 2..10 | 58.7 M | ~550 each | 225 of 225, `ram=`/`all=` identical |
-| union of the ten runs above and the step-5 ten | | | **1 537 of 3 829 (40.1 %)** | |
+| `es_track0` | the race script with Choose Track row 1 (returns track 6) | 58.7 M | 1 243 | 225 of 225, `ram=`/`all=` identical |
+| `es_track1`..`es_track9` | the same script with rows 2..10, `SLIP_POKE` opening the confirm gate | 58.7 M | 1 247 - 1 294 each | 225 of 225, `ram=`/`all=` identical |
+| union of the eleven runs above and the step-5 ten | | | **1 591 of 3 829 (41.6 %)** | |
 
-The +32 bodies include the **countdown state machine `0x57A79`** (never entered before), the
-championship front end (`0x41DA2`, `0x41F..`, `0x5787B`, `0x57EFF`, `0x581..`) and the weapon /
-turbo / systems lists (`0x4BF26`, `0x4C0EA`, `0x4C476`, `0x5C06D`, `0x5C0B3`).
+The ten rows return the ten *different* tracks `6, 1, 7, 8, 4, 9, 5, 2, 3, 10` (see the gate
+below), so every v1 track is now loaded, entered and raced.  The +86 bodies over the step-5 union
+include the **countdown state machine `0x57A79`** (never entered before), the championship front end
+(`0x41DA2`, `0x41F..`, `0x5787B`, `0x57EFF`, `0x581..`), the weapon / turbo / systems lists
+(`0x4BF26`, `0x4C0EA`, `0x4C476`, `0x5C06D`, `0x5C0B3`) and, per track, its own route walk, its
+side-lane branches and its scenery loader.
 
 **The geometry, measured.**  The garage's four rows sit between the separators at
 `y = 83/111/139/167`, so their centres are **97 (Weapons), 125 (Turbo), 153 (Systems), 181 (Start
@@ -1216,24 +1220,84 @@ row *above* the label you are looking at - which is why the first attempt covere
 Weapons panel reuses the same four rows for Load / Left Pod / Right Pod / Ok, and a row click there
 opens the weapon, turbine or systems grid.
 
+**The Choose Track gate, measured - why every row after the first looked dead.**  The list is a rect
+table at `0x5B360`: a `u16` count (`10`) followed by ten 8-byte records `x1,y1,x2,y2` (`u16` each),
+filled at run time, all with `x 182..313` and `y 25+17*i .. 39+17*i` for row `i=0..9`.  The hit test
+`FUN_0005B84E` returns the 1-based row under the mouse and the caller stores it in `[0x5B35E]`
+(measured: `(233,33)->1`, `(233,49)->2`, `(233,66)->3`, ...).  The confirm is at `0x5B1AD`:
+
+```
+0x5B1AD  call 0x5B339                      ; FUN_0005B339: [0x543F4] ? 0x0A : FUN_00049A23()
+0x5B1B6  cmp  ax, [0x5B35E]                ; the row *this* routine returns
+0x5B1B9  jne  exit-the-confirm             ; only equal -> confirmed
+0x5B1BB  mov  [0x5B358], ax                ; the exit path maps it through the table below
+```
+
+`FUN_00049A23` returns `[0x54008]` (or `[0x493E6]` when that word is 0).  `[0x54008]` reads as **1**
+in every run: the boot path loads it through `0x285BC` (format `%i`, with `1` supplied as the
+fallback) and validates the result against `1..10`, and it writes it back under the key at
+`0x70228`, **`allowedtrack`**.  With `[0x543F4]` zero - which the race setup writes, so the gate is
+live in the single-player front end - the confirm therefore requires the row under the mouse to
+*equal* `allowedtrack`.  `SLIPSTRM.CFG` contains no `allowedtrack` string, so the fallback `1`
+applies and the equality gate admits **row 1 only** - which is exactly the "only the first row
+advances" behaviour, and it is a property of the shipped data, not of the translation (nothing else
+in the program writes that word).  The exit value is `byte[0x54E0F + row]`:
+
+| row | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| track id | 6 | 1 | 7 | 8 | 4 | 9 | 5 | 2 | 3 | 10 |
+
+a permutation, so the ten rows cover ten distinct tracks.  The runs open the gate with the harness
+input `SLIP_POKE=1b00000:0x54008:4:<row>` (applied to *both* builds, so the parity points stay
+parity points) and click row `r` at `(233, 32 + 17*(r-1))`.
+
 **What is still not reached** (and therefore not claimed):
 
-* **the eight other tracks.**  The Choose Track list is drawn at `x=233`, `y = 33 + 16.5*i`, and
-  the rows are where the picture says; but only the **first** row's click advances the screen.
-  Moving onto a row and clicking, clicking twice, hovering then clicking, and hovering then pressing
-  Enter all leave the screen where it is (their entry sets are the ~550-body choose-screen set).
-  The same list widget advances from the race-type menu on one click, so the rule that differs is
-  in this screen, not in the widget.  Until it is found, eight tracks have never been loaded.
 * **the Championship race.**  The mode reaches a cutscene ("TV CAMERA", a radio line) and does not
-  reach the race loop `0x586F2` in 134.2 M polls.  The front end and the cutscene bodies are
-  covered; the race is not.
-* **the Configuration screen's four inner buttons** (Controls, Detailed, Difficulty, Sound) do not
-  open under the same click script; only General opens and its five rows toggle.  The top-level
-  screen and General are covered.
+  reach the race loop `0x586F2` in 134.2 M polls.  The scene dispatcher is `FUN_0005816E`: it calls
+  `0x58261` and `0x248A5`, then switches on the scene object's state word at `[obj+0x10]` over the
+  cases `0..6`; the run parks in one of them.  The front end and the dispatcher bodies are covered;
+  the race is not.
+* **the Configuration screen's other three panels.**  Configuration opens straight onto a panel
+  titled **Sound** - four toggle rows (Sound Effects `On`, Engine Sounds `Quiet`, Speech `On`,
+  Music `Quiet`) and `Ok` - and the four rows are where the picture puts them (the row bands are
+  `y 46..60, 64..78, 83..96, 100..114`; a click at `y=90` turned Speech `On` -> `Off` in the state).
+  That panel and its rows are covered.  The **Controls / Detailed / Difficulty** panels were never
+  reached: the screen shows one panel at a time and no tab or arrow control was found, so the way
+  they are selected is still unknown.
 
 **Parity of the new runs.**  Every point of every run has identical `ram=`/`all=`; two points differ
 only in the `pc` hint (`0x1FED6` in the translation against `0x1FF21` in the interpreter, during a
 mouse delivery - `pc` is context, like `entries=`, which also drifts by a few per million polls).
+
+**The v1 parity matrix.**  One line per v1 gameplay module: the run that reaches it, and whether
+every hash point of that run is identical between the translation and the interpreter (`ram=` is
+64 MiB of guest RAM, `all=` adds the register file and the x87 stack; `pc=`/`entries=` are context
+and are not compared).
+
+| v1 module | run | polls | bodies | points | identical |
+|---|---|---|---|---|---|
+| boot, logo, attract loop | `es_boot`, `es_attract` | 2.1 M / 40.9 M | 284 / 1 325 | the step-5 table above | yes |
+| main menu, Best Drivers | `es_bestdrv` | 33.5 M | 527 | 129 | yes |
+| Configuration + its Sound panel | `es_config` | 33.5 M | 500 | 129 | yes |
+| garage: Weapons / Turbo / Systems + Start Race | `es_garage2` | 66.1 M | 1 263 | 169 | yes |
+| Championship front end + cutscene | `es_champ2` | 134.2 M | 1 004 | 225 | yes |
+| the race itself (all ten tracks) | `es_track0`..`es_track9` | 58.7 M each | 1 243 - 1 294 | 155 - 225 | yes |
+| race results | `es_results3` | 134.2 M | 1 413 | the step-5 table above | yes |
+
+The one thing that is *not* comparable is the hash taken at the DOS exit: when a script clicks
+something that quits the game, both builds reach the exit at the same poll with the same `ram=`, but
+their register files differ because the harness stops them at different instructions of the
+teardown, and one build reports `pc=000204f5` while the other reports `pc=00047d4e`.  Truncating the
+same script just before that click (25 231 360 polls) makes all 97 points identical, so the
+divergence is the exit boundary, not game state.  Row 6 (track 9) leaves the race through that exit
+at 40.6 M polls in both builds, with every point up to it identical.
+
+
+**A note on "Practice".**  `[0x543F0]` is never stored as `0x11` by this build (only `0x12` and
+`0x13`, see [docs/formats/constants.md](../../docs/formats/constants.md) §9a), so there is no
+separate Practice mode in the code: the garage / free ride in front of the single race is what v1
+means by Practice, and it is covered by the `es_garage2` and `es_track*` runs.
 
 
 ### The differential oracle for *this* port (`i386.c` as the ground truth)

@@ -469,6 +469,18 @@ namespace GameplayTests
             for (int i = 2; i < data.RankPowerBonus.Length; i++)
                 Check(data.RankPowerBonus[i] <= data.RankPowerBonus[i - 1],
                       "rank power bonus is not non-increasing at " + i);
+
+            // The Choose Track rows must be a permutation of 1..10: one row per track.
+            Check(data.TrackMenuOrder.Length == GameplayConstants.TrackMenuRows, "track menu row count");
+            var seen = new bool[GameplayConstants.TrackCount + 1];
+            foreach (int id in data.TrackMenuOrder)
+            {
+                Check(id >= 1 && id <= GameplayConstants.TrackCount, "track menu id " + id + " out of range");
+                Check(!seen[id], "track menu lists track " + id + " twice");
+                seen[id] = true;
+            }
+            for (int t = 1; t <= GameplayConstants.TrackCount; t++)
+                Check(seen[t], "track menu never lists track " + t);
         }
     }
 }

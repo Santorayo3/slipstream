@@ -332,9 +332,9 @@ before the breadth work, because they prove the pipeline end to end.
 
 ### Step 0 — Freeze the gameplay contract and close the oracle gaps for v1
 
-**Why.** "Identical" is only meaningful against a complete reference.  The current union covers
-1 505 of 3 829 bodies (39.3 %); the garage, championship, eight tracks and several screen families
-have never run.  The clock and PRNG are not in the snapshot yet.
+**Why.** "Identical" is only meaningful against a complete reference.  The current union covered
+1 505 of 3 829 bodies (39.3 %) when this plan was written; the garage, championship, eight tracks
+and several screen families had never run.  The clock and PRNG are not in the snapshot yet.
 
 **Work.**
 
@@ -403,16 +403,22 @@ The rest of Step 0 is **done** (same day):
   roots), 28 in data regions neither the program nor any run enters.  The model reports no maths
   coprocessor, so the corpus never executes one of them; both square-root paths are
   `floor(sqrt)` for the values the game passes.  The simulation is integer-only.
-* **The v1 coverage gaps: partly closed** - the garage's three sub-screens, the Best Drivers and
-  Configuration top-level screens, the Championship front end and the **countdown state machine**
-  (`0x57A79`, never entered before) are now run and at parity; the union is **1537 of 3829
-  bodies (40.1 %)**.  The table and the measurements are in
-  [tools/README.md](../tools/README.md) "Step 0: the v1 gaps".  **Not closed**: the Choose Track
-  list only advances on the *first* row's click (rows 2-10 keep the screen under every input form
-  tried), so eight tracks are still never loaded; the Championship sits in a cutscene and never
-  reaches the race loop; the Configuration screen's four inner buttons (Controls / Detailed /
-  Difficulty / Sound) do not open.  Those stay v1.1 with the deviation recorded, as this step's
-  risk note allows.
+* **The v1 coverage gaps: closed for the tracks, open for two screens** - the garage's three
+  sub-screens, the Best Drivers and Configuration top-level screens, the Championship front end,
+  the **countdown state machine** (`0x57A79`, never entered before) and **all ten tracks** are now
+  run and at parity; the union is **1591 of 3829 bodies (41.6 %)**.  The ten Choose Track rows were
+  the puzzle: the confirm at `0x5B1AD` requires the row under the mouse to *equal* `[0x54008]`, the
+  config integer the boot code writes back as **`allowedtrack`** (default `1`, and `SLIPSTRM.CFG`
+  has no such entry), so with the shipped data only row 1 can ever be confirmed.  Opening the gate
+  with the harness input `SLIP_POKE=1b00000:0x54008:4:<row>` (both builds, so parity stands) makes
+  the ten rows return `6,1,7,8,4,9,5,2,3,10` - a permutation, so every v1 track is loaded and
+  raced.  The table, the gate and the geometry are in
+  [tools/README.md](../tools/README.md) "Step 0: the v1 gaps".  **Not closed**: the Championship
+  sits in a cutscene (`FUN_0005816E`'s scene-state switch over `[scene+0x10]`, cases 0-6) and never
+  reaches the race loop, and the Configuration screen's Controls / Detailed / Difficulty panels were
+  never reached - Configuration opens onto a panel titled *Sound* whose four rows toggle (that panel
+  is covered), but the screen shows one panel at a time and no tab or arrow control was found.
+  Those stay v1.1 with the deviation recorded, as this step's risk note allows.
 
 
 ### Step 1 — Unity skeleton, headless runner, CI
