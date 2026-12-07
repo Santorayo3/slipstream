@@ -711,23 +711,22 @@ driver that reads `[0x26628] + 0xAE` is watching an opponent, which in Practice 
 that alone explains "the autopilot flies 95 % of the circuit" from a stationary craft and a route
 index that advanced on its own.
 
-**4. The controls are two sticky analogue axes, and Space quits the race.**  `FUN_00059904` reads
-the binding record at `0x492BA` (player 1; `0x492CA` = player 2): scheme 0, keys
-`4B 4D 48 50` (left, right, up, down) on two axes, plus `39 38 1D` (space, alt, ctrl) as three
-button bits.  `FUN_00059A05` moves an axis by `[0x12D70]*4` while its key is held and **leaves the
-axis where it is when the key is released** - the stick is sticky, not self-centring - so a
-bang-bang "press left while the error is negative" driver spirals: measured, one overshoot at the
-fork between `0x1E5E` and `0x1D5A` cost 90 M polls of circling.  The live axes are readable at
-`[0x54420]`/`[0x54422]` (±0x4000 = ±1) and `[0x54424]` is the button mask, so the driver servos
-the axis instead of pressing a key blindly.  Two more measured facts: `0x48` drives the second
-axis negative and `0x50` positive, and **holding Space ends the race** - the race loop tests scan
-code `0x39` at `0x58D3A` (and bit 8 of the mask, which is `0x50`) and returns; `FUN_000586F2`
-iterates 673 times in 100 M polls without it and once with it.  ~~The craft accelerates by itself;
-there is no throttle key.~~  **Retracted** - that was measured in the attract race, where
-`FUN_0005135E` provides the whole input triple, thrust included.  In a real Single Race
-(`[0x50254]=0`) the keys only move `[0x54420]`/`[0x54422]` and the player's craft does not move at
-all (measured: entity 10 frozen at `69.506 16.683 52.462` for the whole race while the opponents
-fly); what supplies thrust there is still unknown - see the open item below.
+**4. The controls are two analogue axes plus three button bits.**  `FUN_00059904` reads the
+binding record at `0x492BA` (player 1; `0x492CA` = player 2): scheme 0, keys `4B 4D 48 50`
+(left, right, up, down) on two axes, plus `39 38 1D` (space, alt, ctrl) as three button bits.
+`FUN_00059A05` ramps an axis by `[0x12D70]<<2` per frame **in both directions** - toward ±0x4000
+while the key is held and back to 0 when it is released (measured; the earlier "sticky" reading
+was wrong, see *Controls and input* below).  The live axes are readable at
+`[0x54420]`/`[0x54422]` (±0x4000 = ±1) and `[0x54424]` is the button mask, so a driver servos the
+axis instead of pressing a key blindly.  Two more measured facts: `0x48` drives the second axis
+negative and `0x50` positive, and **Space is the throttle** (mask bit 0, gate at `0x51BB6`);
+holding it does *not* end the race - the tests at `0x58D3A` read the button bitmap `[0x1FC0C]`
+(id `0x39`/`0x80`), not the key table.  ~~The craft accelerates by itself; there is no throttle
+key.~~  **Retracted** - that was measured in the attract race, where `FUN_0005135E` provides the
+whole input triple, thrust included.  In a real race (`[0x50254]=0`) with **no key held** the craft
+does not move (measured: entity 10 frozen at `69.506 16.683 52.462` for the whole race while the
+opponents fly); with Space held it accelerates (power `0x22EF6`, speed 1.09, `+27` units of travel
+in 14.7 M polls), and the thrust rule is named in *Controls and input* below.
 
 **The route.**  `SLIP_DUMP_SLOTS=<poll>[:<file>]` walks the slot graph and writes the route.  The
 graph is *not* a chain: `[0x33D40]`'s header names the finish pair (first slot at +4, last at +6 -
@@ -786,6 +785,14 @@ taken at 3.8 m/s where "steer at the next slot centre" overshot and circled.
 
 The attract race above flies the player's craft; a *real* Single Race does not.  What is measured
 so far, all on the translation build (`--polls 0x6000000` = 100 663 296):
+
+> **Resolved (plan step 3b).**  With **Space** held the same real race moves the craft: power
+> `+0x6C` rises to `0x22EF6`, speed `+0x2C` to 1.09 and the position travels 27 units in
+> 14.7 M polls.  Space is the throttle because it is the key bound to button 0 of the profile
+> (`0x492BA+0xA`), and the vehicle update branches on that bit at `0x51BB6`.  The arrows only
+> ramp the two axes (heading), which is why a real race with arrows alone never moves.  The
+> measurements below were made with **no key held** and are correct as such.  Full chain:
+> *Controls and input* below.
 
 * the race is running: mode `0x12`, 10 records, the player is record 0 (type 0, handle `0x6CC` =
   entity 10), `[0x5440E] = 6`, `[0x5440C] = -1`, and `SLIP_COUNT` shows the loop
@@ -2077,6 +2084,132 @@ it (`0x518a0dc8 + 1`).
 The menu's own mouse handling is solid: clicking "Two Players" on the main menu opens the
 "Split Screen / Serial / Modem / Network" submenu instead of "Practice / Single Race /
 Championship", i.e. the click reaches the program's hit test with the position the model reported.
+
+### Controls and input: the chain, measured (plan step 3b, 2026-12)
+
+Every number below comes from a **real one-player race**, not the attract race: the front end
+writes the mode from `pc=0x25C09` (`[0x543F0] = 0x11`, Practice), `[0x50254]` is never written
+and reads **0** at exit, and the axis state block is empty when no key is held - so
+`FUN_000512D9` takes the stick branch and the craft is driven by the keys, not by
+`FUN_0005135E`.  Each probe is an A/B pair of runs that differ in one held key only, with the
+entity, the driver record and the input words dumped at exit.
+
+**The bindings.**  The profile record is `0x492BA` (player 1; `0x492CA` player 2) and it reads
+
+```
++0  word   0     scheme: 0 = keyboard, 1 = joystick, 2 = mouse, 3 = ...
++2  word   0x4B  axis 1 negative   (left arrow)
++4  word   0x4D  axis 1 positive   (right arrow)
++6  word   0x48  axis 2 negative   (up arrow)
++8  word   0x50  axis 2 positive   (down arrow)
++A  word   0x39  button 0 (space) -> mask bit 0
++C  word   0x38  button 1 (alt)   -> mask bit 1
++E  word   0x1D  button 2 (ctrl)  -> mask bit 2
+```
+
+Measured: each key, pressed, writes **3** (bits 0 and 1 = make) into the hook's byte at
+`0x3490 + scancode` (`0x34C9` for space, `0x34DB` left, `0x34C8` alt, `0x34AD` ctrl); the break
+clears it.  The input module mirrors that into the word bitmap `[0x1FC0C + id]`, whose bit 0
+`FUN_00020514` tests.
+
+**The chain, once per race frame.**  `FUN_00059869` runs `FUN_00059904` with the profile pointer
+and the **axis state block** `0x54438`:
+
+1. `FUN_00059904` builds the **button mask** from the three bound buttons (`+A/+C/+E` -> bits
+   0/1/2) and returns it in EAX; in scheme 0 it also puts the four bound direction keys into a
+   bitmap (`+2/+4` -> bits 0/1, `+6/+8` -> bits 2/3) and hands that to the ramp.
+2. `FUN_00059A05` ramps **both axes** of the state block: one step of `[0x12D70] << 2` (the same
+   frame-delta fixed point gameplay integrates with) per frame toward `±0x4000` while the key is
+   held, back toward 0 at the same step when it is released, clamped to `[-0x4000, +0x4000]`.
+3. `FUN_00059869` copies the two axes and the mask out with three word stores -
+   `[0x54420]` = axis 1, `[0x54422]` = axis 2, `[0x54424]` = button mask - which are the only
+   writes to those three words in a race.
+
+`FUN_000512D9` reads them (`[0x543F4] = 0`: player 1 at `0x54420`, player 2 at `0x5442C`) and
+returns the **control triple** `(buttons, axis 1, axis 2)`; the per-record drive (`0x511xx`)
+clears bit 0 when `[0x53FF4] != 0` (`0x51156`), and while the start countdown `[0x54408]` is
+non-zero clears bits 0 and 1 and zeroes both axes (`0x51169`), then calls `FUN_00051B0A`, the
+vehicle update.
+
+**The thrust rule (the rule that was unexplained).**
+
+* `0x51B75` stores the incoming **buttons** word at `[0x51EBE]`.
+* `0x51BB6` is `test word [0x51EBE], 1`: bit 0 selects the drive branch; without it the power
+  target is the negative table value at table `+8` (coast/brake), so the power decays instead of
+  growing.
+* `0x51D6B` stores the result - `dword [entity+0x6C]` (and the paired word at `+0x70`), through
+  the `0x26F95` accessor, which returns `[0x26628] + handle + 0x60`.
+* bit 0 of the keyboard mask comes **only** from the key bound at profile `+A` - Space.  The
+  four direction keys feed the two axes and never bit 0, which is exactly why "the power stays 0
+  while a key is held" was true for every arrow probe (any of `4B`/`4D`/`48`/`50`) and false
+  for Space: the arrows are attitude, the button is throttle.
+* the AI path satisfies it **unconditionally**: `FUN_00051363` sets the control word to **1** at
+  `0x513A2`, then ORs `2` at `0x5157E` and `4` at `0x51565` (its trigger/shoot decisions; the
+  shoot one is a draw from `FUN_0002428D < 0x2000`, i.e. a random source the physics sees).
+  So an autopiloted craft accelerates with the very same gate.
+
+**Measured input -> state table.**  One held key per run (plus Space where the craft has to be
+moving), pressed after the countdown unless stated, positions are entity `+0x14/+0x18/+0x1C` in
+world units, `power` is `+0x6C`, `speed` is `+0x2C`; the right column is the state at
+52 428 800 polls with the key held from 37 748 736:
+
+| input (scancode) | first variable written | downstream | measured end state |
+|---|---|---|---|
+| none | - | - | `68.135 16.683 62.277`, power 0, speed 0 |
+| Space `39` | key table `0x34C9` <- 3 | `[0x54424]` = 1 (next frame) -> `[0x51EBE]` bit 0 -> power `0x51D6B` | power `0x22EF6`, speed 1.09, `69.710 17.127 89.470`, lap counter 1 |
+| left `4B` | `0x34DB` <- 3 | `[0x54420]` ramps 0 -> `-0x4000` (`0xF1AC`, `0xE358`, `0xD0EC`, ...) | power 0, speed 0; heading (`+0x5A..5E`) `1990 216 -16261` |
+| right `4D` | `0x34DD` <- 3 | `[0x54420]` -> `+0x4000` | heading `1806 207 -16283` |
+| up `48` | `0x34D8` <- 3 | `[0x54422]` -> `-0x4000` | heading `-1065 -13459 9282` (nose up) |
+| down `50` | `0x34E0` <- 3 | `[0x54422]` -> `+0x4000` | heading `-1577 13529 9107` (nose down) |
+| Space+left | as above | axes + thrust | `66.837 16.673 62.178`, power `0x124E9`, 2 contacts |
+| Space+right | as above | axes + thrust | `69.957 16.682 62.834`, power `0x16C5B`, 2 contacts |
+| alt `38` (+Space) | `0x34C8` <- 3 | `[0x54424]` = 3 -> the drive's `word & 2` branch (`0x511B7`, its only reader) -> the shot | **two projectiles per shot**: pool records with handler `0x5C481` beside the craft, `0x5C481` entered 686 times (0 without the key) |
+| ctrl `1D` (+Space) | `0x34AD` <- 3 | `[0x54424]` = 5 -> `word & 4` -> `FUN_00051248` (weapon state at accessor `+0x14`) + `FUN_000440CA` | `0x51248` entered once per press; **no** projectile |
+| left, released at 41.9 M | `0x34DB` <- 3 | `[0x54420]` decays `0xC000 -> 0xCE54 -> 0xDCA8 -> 0xEAFC -> 0xF950 -> 0` | axis back to 0 |
+| Enter `1C` / Esc `01` | key table set | nothing in a race | race loop unchanged (233 frames), no pause (`+0xC` 0), no race-over (`0x5A662` 0) |
+
+Two corrections to older notes fall out of the table:
+
+* **the stick is not sticky.**  Releasing the key ramps the axis back to centre at the same
+  `[0x12D70] << 2` per frame (the numbers in the row above).  The bang-bang driver spiralled
+  because the ramp is *fast* (~5 frames to full deflection), not because the axis latched.
+* **Space does not end a race.**  Holding it for 233-281 frames leaves the loop, the pause word
+  and the race-over tail untouched.  The three tests at `0x58D3A`/`0x58D46`/`0x58D58` are
+  `FUN_000204F5` (test **and clear**) on the button bitmap `[0x1FC0C]` for ids `0x39` and `0x80`,
+  plus `[0x54424] & 8`, and in this binding no keyboard key produces bit 3 - Space (bit 0) is the
+  throttle and nothing else.
+
+**The countdown gates the drive.**  Holding Space from before the race load (34.6 M polls) keeps
+the power at **0** until the frame after `[0x54408]` reaches 0 (poll 36 460 867), then it steps
+`0x1131`, `0x271A`, `0x37F2`, ... with that frame's delta; the code clears bits 0 and 1 and
+zeroes both axes on the same condition (bit 2, the weapon select, is not gated).  A rewrite must
+read the countdown before it applies throttle or attitude.
+
+**Collisions are in the same chain.**  A steering run writes the driver record's damage pair
+`+0x2A`/`+0x2E` (16.16, +2.0 and +1.0 per contact) from `FUN_00052035` at `pc=0x520D7`; the
+handler is entered 2-6 times per run, and the thrust+steer+fire script below ends with 4.0/2.0
+and 3 entries.
+
+**Parity.**  One script holds Space from the race start, steers left for 4 M polls, right for 4 M,
+then presses Alt (fire) and Ctrl (weapon):
+
+```powershell
+$env:SLIP_PRESS='400000:1c:100000,600000:39:100000,800000:1c:100000,e00000:1c:100000,' +
+  '1100000:1c:100000,2400000:39:e00000,2400000:4b:400000,2a00000:4d:400000,' +
+  '2e00000:38:200000,3100000:1d:200000'
+# the mouse script that reaches a track is the one in "What closed the stops ..."
+slipstrm32 --polls 0x3200000 --mem-hash 0x40000            # and again with --oracle
+```
+
+Both builds agree at **201 of 201** hash points, exit `ram=24b167535e282a07
+all=58e5a9fbec66ccfe` at 52 428 800 polls, and the run enters every link of the chain:
+`0x51B0A` 170, `0x5C481` 500, `0x51248` 1, `0x52035` 3, damage 4.0/2.0.
+
+**For the step-7 snapshot.**  The input state is the axis pair `[0x54420]`/`[0x54422]`, the
+button mask `[0x54424]`, the countdown `[0x54408]`, and per entity the engine power
+`+0x6C`/`+0x70` and the weapon state (accessor `+0x14`).  The axis block at `0x54438` is the
+ramp's own accumulator - derived state, but it must be carried if a snapshot is taken between the
+ramp and the copy.
 
 ### Memory: what the guest asks for, and what it does with it
 

@@ -92,7 +92,7 @@ two thirds of the program has never run in any parity-checked execution.
 | 1 | complete a lap (counter -> 2) | the lap/sector/finish rules *are* the race; only 0->1 has ever been observed | medium | **done** |
 | 2 | reach race-over and the results | the largest never-executed state machine (rank, best lap, phase) | medium | **done** |
 | 3 | explain the opponents' stop at poll 134.2 M | an unexplained state is an unexplained rule; we would reimplement it by accident | low | **done** |
-| 3b | input -> response, measured (not a lap) | the input chain is the only unproven link, and the thrust rule is still unexplained | medium | open |
+| 3b | input -> response, measured (not a lap) | the input chain is the only unproven link, and the thrust rule is still unexplained | medium | **done** |
 | 4 | a second track | validates the track *format*, not one dataset | medium | open |
 | 5 | coverage per **gameplay** module | turns "32 % of bodies" into "which rules are unobserved" | low | open |
 | 6 | write the data formats down | this is the artifact Unity actually consumes | medium | open |
@@ -231,6 +231,43 @@ reproducibly.
 **Risk.** Medium: if the answer is "this configuration needs the joystick", the honest path is
 the controls screen, which is another front-end state machine - but one the rewrite needs
 anyway, and worth entering regardless.
+
+**Result (measured 2026-12, real Practice race - mode `0x11` from the menu path, `[0x50254] = 0`,
+i.e. *not* the attract race).**  Detail and numbers in
+[tools/README.md](tools/README.md#controls-and-input-the-chain-measured-plan-step-3b-2026-12).
+
+* **The thrust rule.**  The vehicle update stores the incoming **buttons** word at `[0x51EBE]`
+  (`0x51B75`), tests **bit 0** at `0x51BB6` and writes the new engine power to
+  `dword [entity+0x6C]` at `0x51D6B`.  Without the bit the power target is the negative table
+  value at `+8`, so it decays.  Bit 0 of the keyboard path is the key bound at profile
+  `+0xA` (scancode **`0x39`, Space**); the arrows feed only the two axes, which is why "power
+  stays 0 while a key is held" was true for every arrow and false for Space (measured: power
+  `0x22EF6`, speed 1.09, +27 units in 14.7 M polls).  The **AI satisfies it unconditionally**:
+  `FUN_00051363` sets its control word to 1 at `0x513A2` and ORs 2/4 for its trigger/shoot
+  decisions (the shoot one is a random draw, `FUN_0002428D < 0x2000`).
+* **The chain.**  hook byte `0x3490+scancode` (make = 3) -> bitmap `[0x1FC0C+id]` (bit 0 tested
+  by `FUN_00020514`) -> `FUN_00059904` (mask from `+A/+C/+E`; direction keys `+2/+4/+6/+8`) ->
+  `FUN_00059A05` ramps both axes (`[0x12D70]<<2` per frame, ±0x4000, **and back to 0 on release**)
+  -> `[0x54420]`/`[0x54422]`/`[0x54424]` -> `FUN_000512D9` (triple) -> per-record drive (clears
+  bit 0 on `[0x53FF4]`; clears bits 0/1 and zeroes both axes while the countdown `[0x54408]`) ->
+  `FUN_00051B0A`.
+* **The table** (input -> first write -> downstream -> end state) is in the artifact: Space
+  (throttle), `4B/4D` (axis 1 -/+, yaw), `48/50` (axis 2 -/+, pitch), Alt (mask bit 1 -> the
+  shot: two `0x5C481` projectile records per press), Ctrl (mask bit 2 -> `FUN_00051248` weapon
+  state at accessor `+0x14`), Enter/Esc (**no effect in a race**; the old "Space quits" note is
+  retracted - `0x58D3A` reads the button bitmap, not the key table).
+* **Damage/event handlers** are entered: contacts write the record's `+0x2A`/`+0x2E`
+  (+2.0/+1.0 each) from `FUN_00052035` (`pc=0x520D7`), 2-6 entries a run.
+* **Countdown gate**: holding Space from before the load keeps power 0 until the frame after
+  `[0x54408]` reaches 0 (poll 36 460 867), then it steps `0x1131`, `0x271A`, ...
+* **Parity**: one script (Space + left + right + Alt + Ctrl) is **201 of 201** hash points
+  identical (`--mem-hash 0x40000 --polls 0x3200000`, exit `ram=24b167535e282a07
+  all=58e5a9fbec66ccfe`), entering every link (`0x51B0A` 170, `0x5C481` 500, `0x51248` 1,
+  `0x52035` 3, damage 4.0/2.0).
+* **Deliberately not claimed**: a keyboard-driven lap (not required by this step), and the
+  Single-Race AI-mask reading - the Practice race's 14 opponent entities stand still, so the AI's
+  bit 0 is named from the code (`0x513A2`) and the earlier attract-race measurement, not from a
+  keyboard probe.
 
 ---
 
@@ -377,3 +414,4 @@ and the track view is *not* a target, only the state they are drawn from.
 |---|---|---|
 | 2026-12-06 | plan | agreed; steps 1-7 opened |
 | 2026-12-06 | 1 | **done.** `[0x54466]` reaches 2 in one run (Single Race, 150 994 944 polls, no fall-off/bad call/fault); lap 74 785 ms, best lap set from it, total time advances, `+0x0D` finished = 1. Same run on `--oracle` `--mem-hash 0x40000`: 576 points, 0 real differences. Route committed as [tools/recomp32/routes/course-1.slots](tools/recomp32/routes/course-1.slots) (59 slots, closed) and produced by the new `SLIP_DUMP_SLOTS`. Four readings changed the picture: the driver records start at `0x54446` (the list at `0x54444` has a u16 count first), the simulation is **time-based** (frame delta from a 70 Hz PIT counter, open question answered above), the player's craft is entity 10 (found through the record's handle at `+0x1A`), and the arrows drive a *sticky* analogue stick at `[0x54420]`/`[0x54422]` while Space quits the race. Details: [tools/README.md](tools/README.md#a-lap-completed-and-the-four-readings-that-unblocked-the-driver-measured-2026-12). **Correction (later, measured):** that lap was flown by the game's own autopilot - the press script idles the front end into the attract race, whose prologue writes `[0x543F0]=0x12` at `0x5584C` (watch: `pc=0x55843`) and sets `[0x50254]=1`, `[0x5440E]=1`, `[0x54410]=[0x54414]=1`, so `FUN_000512D9` feeds `FUN_0005135E`'s triple to the physics instead of the stick at `[0x54420]`; with no driver at all entity 10 flies the circuit. The lap, the race loop, the finish rule, the best-lap bookkeeping and the parity claim all hold; "the craft accelerates by itself" does not (retracted in the README). Driving the craft from real input is unproven and is now part of step 2. |
+| 2026-12-07 | 3b | **done.** Input -> response measured in a real Practice race (mode `0x11` written by the menu path at `pc=0x25C09`; `[0x50254]` stays **0**, so *not* the attract race). The thrust rule is named: the vehicle update saves the control word at `[0x51EBE]` (`0x51B75`), tests **bit 0** at `0x51BB6` and writes `dword [entity+0x6C]` at `0x51D6B`; keyboard bit 0 is the key bound at profile `+0xA` = **`0x39` Space** (alt `0x38` -> bit 1 = trigger/shot, ctrl `0x1D` -> bit 2 = `FUN_00051248` weapon select), and the AI sets bit 0 unconditionally at `0x513A2`. Measured per key (A/B, one key each): Space -> power `0x22EF6`, speed 1.09, +27 units; `4B/4D` -> `[0x54420]` ramps to ±0x4000 (yaw); `48/50` -> `[0x54422]` (pitch); Alt -> two `0x5C481` projectiles per press; Ctrl -> `0x51248` once per press, no projectile; Enter/Esc do nothing in a race. Two old claims retracted: the stick self-centres on release (measured decay) and Space does not quit (`0x58D3A` reads the button bitmap `[0x1FC0C]`). Countdown `[0x54408]` gates throttle and attitude (bits 0/1 and both axes; measured: power stays 0 until the frame after it reaches 0). Contacts write record `+0x2A`/`+0x2E` from `FUN_00052035`. Parity: the Space+left+right+Alt+Ctrl script is **201 of 201** hash points identical (`--mem-hash 0x40000 --polls 0x3200000`, exit `ram=24b167535e282a07 all=58e5a9fbec66ccfe`). Details and the probe command lines: [tools/README.md](tools/README.md#controls-and-input-the-chain-measured-plan-step-3b-2026-12). |
