@@ -1256,8 +1256,11 @@ parity points) and click row `r` at `(233, 32 + 17*(r-1))`.
 * **the Championship race.**  The mode reaches a cutscene ("TV CAMERA", a radio line) and does not
   reach the race loop `0x586F2` in 134.2 M polls.  The scene dispatcher is `FUN_0005816E`: it calls
   `0x58261` and `0x248A5`, then switches on the scene object's state word at `[obj+0x10]` over the
-  cases `0..6`; the run parks in one of them.  The front end and the dispatcher bodies are covered;
-  the race is not.
+  cases `0..6`; the run parks in one of them.  Both builds park at the *same* pc in the 58.7 M-poll
+  run, `0x6382B` - the loop at `0x63823..0x6382E`, which walks an entry table (`count * 0xC0`, far
+  pointers from the 6-byte records at `0x70D28`, then a word at `sel+0x30`) and increments its own
+  counter without ever leaving - so it is not a translation divergence.  The front end and the
+  dispatcher bodies are covered; the race is not.
 * **the Configuration screen's other three panels.**  Configuration opens straight onto a panel
   titled **Sound** - four toggle rows (Sound Effects `On`, Engine Sounds `Quiet`, Speech `On`,
   Music `Quiet`) and `Ok` - and the four rows are where the picture puts them (the row bands are
