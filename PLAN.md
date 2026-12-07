@@ -92,15 +92,18 @@ two thirds of the program has never run in any parity-checked execution.
 | 1 | complete a lap (counter -> 2) | the lap/sector/finish rules *are* the race; only 0->1 has ever been observed | medium | **done** |
 | 2 | reach race-over and the results | the largest never-executed state machine (rank, best lap, phase) | medium | **done** |
 | 3 | explain the opponents' stop at poll 134.2 M | an unexplained state is an unexplained rule; we would reimplement it by accident | low | open |
+| 3b | input -> response, measured (not a lap) | the input chain is the only unproven link, and the thrust rule is still unexplained | medium | open |
 | 4 | a second track | validates the track *format*, not one dataset | medium | open |
 | 5 | coverage per **gameplay** module | turns "32 % of bodies" into "which rules are unobserved" | low | open |
 | 6 | write the data formats down | this is the artifact Unity actually consumes | medium | open |
 | 7 | the simulation-state contract | without it the oracle cannot drive a C# build at all | low | open |
 
 Steps 1 -> 2 -> 3 are sequential (a lap is needed to reach the finish, and the freeze must be
-understood before the race-over state can be trusted).  Step 4 can run in parallel with any of
-them.  Step 5 should follow 1-4 so it measures the final set of runs.  Steps 6 and 7 are
-independent and can be done at any point; 7 should be done before the first C# gameplay commit.
+understood before the race-over state can be trusted).  Step 3b builds on the same races and
+must come before step 5, because it decides which input paths exist at all.  Step 4 can run in
+parallel with any of them.  Step 5 should follow 1-4 so it measures the final set of runs.
+Steps 6 and 7 are independent and can be done at any point; 7 should be done before the first
+C# gameplay commit.
 
 ---
 
@@ -181,6 +184,53 @@ write that sets it, with the poll at which it happens.  If it turns out to be a 
 than a design (it should not, both builds agree), fix it and re-run steps 1-2.
 
 **Risk.** Low - it is reading, not modelling.
+
+---
+
+### Step 3b - Input produces the response we expect (measured, not played)
+
+**Why.** Every race so far has been flown by the game's own controller (`[0x50254]=1`); the
+keyboard path has never moved the craft.  The chain *scancode -> key table (`FUN_00020514`) ->
+axis ramp (`FUN_00059a05`) -> button mask -> control triple (`FUN_000512d9`) -> engine power
+(`entity+0x6c`) -> speed (`entity+0x2c`) -> position* is only proven at its two ends.  The one
+rule we cannot explain is why the power stays **0** while a key is held, and an unexplained
+rule gets re-invented wrongly in C# - the same argument as step 3.
+
+**Step 5 cannot substitute for this.**  Coverage counts *bodies entered*, and the stick branch
+is already entered (`0x512d9` reads `[0x54420]` ~2 600 times in 100 M polls).  The bodies run;
+the value they produce is wrong.  A counts test is blind to that.
+
+**How - probes, not a lap.**  No route, no steering policy, no control problem.  Each probe is
+an **A/B pair of short runs that differ only in one held key**, and the answer is the first
+guest variable that changes, by address and value, on both builds:
+
+* the four axis keys `4B`/`4D`/`48`/`50`;
+* the bound buttons - the saved record at `0x492ba` holds **scheme 1** with `0x82`/`0x83`/`0x1f`
+  (joystick codes plus `S`), while the older notes assume `39`/`38`/`1d`; whichever the game
+  actually reads, plus whatever the controls/options screen writes there;
+* Enter / Esc (pause, quit) and the fire path (mask bit 4 -> `FUN_00051248` + `0x440ca`);
+* collisions: point the craft at a wall and watch the event handlers behind the `0x5047c`
+  dispatch (events `0x101..0x108`, `0x200..0x202`), which no run has entered yet.
+
+Start with the thrust gate (`entity+0x6c`), then the table, then one short scripted
+"forward, bump, shoot" to show the links compose - a few seconds of flight, not a circuit.
+
+**Exit criterion.**
+* The thrust rule is named: the address that sets `entity+0x6c` non-zero, the condition it
+  tests, and why the AI path satisfies it and the stick path does not.
+* A table: **input -> first variable written (address, value) -> what changes downstream**
+  (power, speed, position, a spawned entity, a damage field) -> the same on `--oracle`.
+* The damage/event handlers are entered at least once, at parity.
+* Explicitly **not** required: a keyboard-driven lap.
+
+**Artifact.** A "controls and input" section in [tools/README.md](tools/README.md) naming every
+link of the chain, plus the probe command lines.  The bindings table feeds step 6 and the input
+state (axes, mask, power) must appear in the step 7 snapshot, or a C# build cannot be driven
+reproducibly.
+
+**Risk.** Medium: if the answer is "this configuration needs the joystick", the honest path is
+the controls screen, which is another front-end state machine - but one the rewrite needs
+anyway, and worth entering regardless.
 
 ---
 
