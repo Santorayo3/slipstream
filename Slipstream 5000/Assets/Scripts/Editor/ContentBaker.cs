@@ -34,6 +34,7 @@ namespace Slipstream.Editor
         public int Fonts;
         public int Sounds;
         public int Music;
+        public int Tracks;
 
         public bool Ok => Problems.Count == 0;
 
@@ -45,7 +46,8 @@ namespace Slipstream.Editor
                 text.Append("bake: ").Append(Ok ? "ok" : "failed")
                     .Append(" (").Append(Meshes).Append(" meshes, ").Append(Palettes).Append(" palettes, ")
                     .Append(Materials).Append(" materials, ").Append(Prefabs).Append(" prefabs, ")
-                    .Append(Assemblies).Append(" assemblies, ").Append(Sprites).Append(" sprites, ")
+                    .Append(Assemblies).Append(" assemblies, ").Append(Tracks).Append(" tracks, ")
+                    .Append(Sprites).Append(" sprites, ")
                     .Append(Fonts).Append(" fonts, ")
                     .Append(Sounds).Append(" sounds, ").Append(Music).Append(" music)");
                 foreach (string problem in Problems) text.Append("\n  ").Append(problem);
@@ -131,7 +133,7 @@ namespace Slipstream.Editor
             paletteIds.Sort();
             meshIds.Sort();
 
-            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Assemblies", "Sprites", "Fonts", "Sounds", "Music" })
+            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Assemblies", "Tracks", "Sprites", "Fonts", "Sounds", "Music" })
                 EnsureFolder(ContentPaths.BakedPath(folder));
 
             var palettes = new Dictionary<ContentId, PaletteFile>();
@@ -214,6 +216,8 @@ namespace Slipstream.Editor
 
             BakeAssemblies(store, paletteId, materialId, paletteContentId, materialContentId, shipLut,
                            builtMeshes, meshAssets, materialSlots, report);
+
+            BakeTracks(store, palettes, luts, report);
 
             PaletteFile defaultSpritePalette = ResolvePaletteSource(store, SpriteDefaultPalette);
             if (defaultSpritePalette == null)
@@ -376,6 +380,99 @@ namespace Slipstream.Editor
                 if (!WriteMetaGuid(path, ContentId.GuidFor(keyName), report)) continue;
                 report.Assemblies++;
                 report.Entries.Add(new BakeEntry(id.Value, "assemblies", path, keyName));
+            }
+        }
+
+        /// <summary>
+        /// Bakes every track as one Mesh, its .MAT materials and a prefab under Tracks/: the slot graph of
+        /// the .TRD, the geometry of the .TRC and the library of the .MAT, all through
+        /// TrackMeshBuilder - the same call TrackMeshHydrator makes in the player, so the Editor mesh and
+        /// the player mesh cannot drift (docs/formats/trc-geometry.md, "the mesh").
+        /// </summary>
+        static void BakeTracks(ContentStore store, Dictionary<ContentId, PaletteFile> palettes,
+                               Dictionary<ContentId, Texture2D> luts, BakeReport report)
+        {
+            foreach (string trackName in ContentRequirements.TrackNames)
+            {
+                var trackId = ContentId.FromEntry(trackName, ".TRD");
+                var geometryId = ContentId.FromEntry(trackName, ".TRC");
+                var materialId = ContentId.FromEntry(trackName, ".MAT");
+                var paletteId = ContentId.FromEntry(trackName, ".PAL");
+
+                byte[] trdBytes, trcBytes, matBytes;
+                ContentProblem problem;
+                PaletteFile palette;
+                Texture2D lut;
+                if (!store.TryRead(trackId, out trdBytes, out problem) ||
+                    !store.TryRead(geometryId, out trcBytes, out problem) ||
+                    !store.TryRead(materialId, out matBytes, out problem))
+                {
+                    report.Problems.Add(trackId.Value + ": " + problem);
+                    continue;
+                }
+                if (!palettes.TryGetValue(paletteId, out palette) || !luts.TryGetValue(paletteId, out lut))
+                {
+                    report.Problems.Add(trackId.Value + ": the palette " + paletteId.Value + " was not baked");
+                    continue;
+                }
+
+                var graph = TrackSlotGraph.Parse(trdBytes, trackId.FileName);
+                if (!graph.Ok) { report.Problems.Add(trackId.Value + ": " + graph.Problem); continue; }
+
+                var boxOffsets = new List<int>();
+                foreach (var slot in graph.Value.Slots)
+                    if (slot.BoxOffset != 0 && !boxOffsets.Contains(slot.BoxOffset)) boxOffsets.Add(slot.BoxOffset);
+
+                var geometry = TrackGeometry.Parse(trcBytes, boxOffsets, geometryId.FileName);
+                if (!geometry.Ok) { report.Problems.Add(trackId.Value + ": " + geometry.Problem); continue; }
+
+                var materials = MaterialFile.Parse(matBytes, materialId.FileName);
+                if (!materials.Ok) { report.Problems.Add(trackId.Value + ": " + materials.Problem); continue; }
+
+                var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette,
+                                                   trackId.FileName);
+                var mesh = built.Mesh;
+                mesh.name = trackId.FileName;
+                string meshPath = ContentPaths.BakedPath("Meshes", trackId.Value + ".asset");
+                if (!WriteAsset(mesh, meshPath, trackId.Value, trackId.Value, "meshes", report)) continue;
+                report.Meshes++;
+
+                var meshAsset = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+                var slots = new Material[built.Groups.Count];
+                var byName = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < built.Groups.Count; i++)
+                {
+                    var group = built.Groups[i];
+                    Material material;
+                    if (!byName.TryGetValue(group.MaterialName, out material))
+                    {
+                        material = BakeMaterial(paletteId, materialId, group.MaterialName, group.PaletteIndex, lut,
+                                                report);
+                        byName[group.MaterialName] = material;
+                    }
+                    slots[i] = material;
+                }
+
+                var host = new GameObject(trackId.FileName);
+                try
+                {
+                    host.AddComponent<MeshFilter>().sharedMesh = meshAsset;
+                    host.AddComponent<MeshRenderer>().sharedMaterials = slots;
+                    host.AddComponent<TrackMeshHydrator>().Configure(trackId.Value, materialId.Value, paletteId.Value);
+
+                    string path = ContentPaths.BakedPath("Tracks", trackId.Value + ".prefab");
+                    AssetDatabase.DeleteAsset(path);
+                    PrefabUtility.SaveAsPrefabAsset(host, path);
+                    string key = trackId.Value + "#track";
+                    if (!WriteMetaGuid(path, ContentId.GuidFor(key), report)) continue;
+                    report.Entries.Add(new BakeEntry(trackId.Value, "tracks", path, key));
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(host);
+                }
+
+                report.Tracks++;
             }
         }
 

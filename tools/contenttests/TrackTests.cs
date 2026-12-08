@@ -118,13 +118,14 @@ namespace ContentTests
             Assert.Equal(new[] { 10, 9, 8, 7, 6, 5 }, first.Indices);
             Assert.Equal(0x0C + 6 * 2, first.Bytes);
 
-            // a wide panel keeps its entries verbatim and exposes no indices: the entries are NOT
-            // indices (measured: their first words run past the pool), so nothing is claimed about them
+            // a wide (textured) panel decodes to the same corner list plus one texture coordinate each:
+            // the payload is `count` u16 indices followed by `count` (u, v) pairs, not 6-byte records
             var wide = box.Panels.First(p => p.HasWideEntries);
             Assert.Equal(0x8003, wide.Kind);
-            Assert.Empty(wide.Indices);
-            Assert.Equal(18, wide.Entries.Length);
+            Assert.Equal(3, wide.Indices.Count);
+            Assert.Equal(3, wide.TextureCoordinates.Count);
             Assert.Equal(0x0C + 3 * 6, wide.Bytes);
+            foreach (int index in wide.Indices) Assert.InRange(index, 0, box.Pool.Count - 1);
 
             // the name table starts at the pool end and tiles the rest of the file exactly
             Assert.Equal(40, track.Names.Count);
@@ -168,7 +169,13 @@ namespace ContentTests
                     foreach (var panel in box.Panels)
                     {
                         panels++;
-                        if (panel.HasWideEntries) { wide++; continue; }
+                        if (panel.HasWideEntries)
+                        {
+                            wide++;
+                            Assert.Equal(panel.EntryCount, panel.TextureCoordinates.Count);
+                            foreach (int index in panel.Indices) Assert.InRange(index, 0, box.Pool.Count - 1);
+                            continue;
+                        }
                         foreach (int index in panel.Indices)
                         {
                             Assert.InRange(index, 0, box.Pool.Count - 1);
@@ -185,7 +192,7 @@ namespace ContentTests
             }
 
             // the shipped archive's own totals: 814 boxes reached over the ten tracks, 8 850 panels, of
-            // which 4 812 carry six-byte entries; 17 931 two-byte vertex indices, all in range
+            // which 4 812 carry texture coordinates; 17 931 two-byte vertex indices, all in range
             Assert.Equal(814, boxes);
             Assert.Equal(8850, panels);
             Assert.Equal(4812, wide);
@@ -193,6 +200,151 @@ namespace ContentTests
             Assert.Equal(10992, vertices);
             Assert.Equal(panels, geometryPanels);
             Assert.Equal(vertices, geometryVertices);
+        }
+
+        /// <summary>
+        /// The wide (textured) corner payload (docs/formats/trc-geometry.md, "the corner payload"): a
+        /// panel's payload is `count` u16 vertex indices and then `count` (i16 u, i16 v) pairs, two
+        /// parallel arrays.  Read as two arrays every index is inside the panel's own pool and every
+        /// coordinate is in [0, 0x4000] on all 8 850 panels of the ten tracks, and a four-corner panel's
+        /// coordinates are the corners of a rectangle - which is what a generated UV quad looks like.
+        /// </summary>
+        [Fact]
+        public void TheWideCornerPayloadIsIndicesThenTextureCoordinates()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            int widePanels = 0, corners = 0, quads = 0, rectangleQuads = 0;
+            foreach (string trackName in ContentRequirements.TrackNames)
+            {
+                var graph = TrackSlotGraph.Parse(TestContent.ReadEntry(path, trackName, ".TRD")).Value;
+                var geometry = TrackGeometry.Parse(TestContent.ReadEntry(path, trackName, ".TRC"),
+                                                   CollectBoxes(graph), trackName + ".TRC").Value;
+                foreach (var box in geometry.Boxes.Values)
+                    foreach (var panel in box.Panels)
+                    {
+                        if (!panel.HasWideEntries) continue;
+                        widePanels++;
+                        Assert.Equal(panel.EntryCount, panel.Indices.Count);
+                        Assert.Equal(panel.EntryCount, panel.TextureCoordinates.Count);
+                        corners += panel.Indices.Count;
+                        foreach (var uv in panel.TextureCoordinates)
+                        {
+                            Assert.InRange(uv.U, 0, 0x4000);
+                            Assert.InRange(uv.V, 0, 0x4000);
+                        }
+
+                        if (panel.EntryCount != 4) continue;
+                        quads++;
+                        int u0 = int.MaxValue, u1 = int.MinValue, v0 = int.MaxValue, v1 = int.MinValue;
+                        foreach (var uv in panel.TextureCoordinates)
+                        {
+                            u0 = Math.Min(u0, uv.U); u1 = Math.Max(u1, uv.U);
+                            v0 = Math.Min(v0, uv.V); v1 = Math.Max(v1, uv.V);
+                        }
+                        var cornersOfRect = new HashSet<string> { u0 + "/" + v0, u1 + "/" + v0, u1 + "/" + v1, u0 + "/" + v1 };
+                        bool rectangle = u0 != u1 && v0 != v1;
+                        foreach (var uv in panel.TextureCoordinates)
+                            if (!cornersOfRect.Contains(uv.U + "/" + uv.V)) rectangle = false;
+                        if (rectangle) rectangleQuads++;
+                    }
+            }
+
+            Assert.Equal(4812, widePanels);
+            Assert.Equal(17389, corners);
+            Assert.Equal(2375, quads);
+            // the remaining 318 quads carry arbitrary UVs (a texture that is cropped into a quad, e.g.
+            // CHICAGO's 11901/3555 and TOKYO's 5-corner 8655/15273), so they are not rectangles
+            Assert.Equal(2057, rectangleQuads);
+        }
+
+        /// <summary>
+        /// The panel word at +0x0A is the index of the .MAT record the panel is drawn with: every value on
+        /// nine of the ten tracks is below that track's material count, and 4 793 of the 4 812 wide
+        /// (textured) panels name a record that carries a texture - the wide/flat split is the texture.
+        /// NEWYORK's box 0x125c panel 4 holds 0x8048 (32 840), the one value in the ten tracks that is not
+        /// an index, so the reader records it verbatim and consumers range-check it.
+        /// </summary>
+        [Fact]
+        public void ThePanelMaterialIndexNamesARecordInTheTracksOwnMaterialLibrary()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            int panels = 0, outliers = 0, wideWithoutTexture = 0;
+            string outlier = "", detail = "";
+            foreach (string trackName in ContentRequirements.TrackNames)
+            {
+                var graph = TrackSlotGraph.Parse(TestContent.ReadEntry(path, trackName, ".TRD")).Value;
+                var geometry = TrackGeometry.Parse(TestContent.ReadEntry(path, trackName, ".TRC"),
+                                                   CollectBoxes(graph), trackName + ".TRC").Value;
+                var libraries = MaterialFile.Parse(TestContent.ReadEntry(path, trackName, ".MAT"), trackName + ".MAT");
+                Assert.True(libraries.Ok, trackName + ".MAT: " + libraries.Problem);
+                var materials = libraries.Value;
+
+                foreach (var box in geometry.Boxes.Values)
+                    foreach (var panel in box.Panels)
+                    {
+                        panels++;
+                        if (panel.MaterialIndex >= materials.Count)
+                        {
+                            outliers++;
+                            outlier = trackName + " box 0x" + box.BoxOffset.ToString("x") + " panel: " +
+                                      panel.MaterialIndex;
+                            continue;
+                        }
+                        if (!panel.HasWideEntries) continue;
+                        if (materials.Materials[panel.MaterialIndex].TextureName.Length == 0)
+                        {
+                            wideWithoutTexture++;
+                            detail += " " + trackName + "=" + panel.MaterialIndex;
+                        }
+                    }
+            }
+
+            Assert.Equal(8850, panels);
+            Assert.Equal(1, outliers);
+            Assert.Contains("NEWYORK", outlier);
+            Assert.Contains("32840", outlier);
+            Assert.Equal(19, wideWithoutTexture);
+        }
+
+        /// <summary>
+        /// The graph reaches 814 slots over the ten tracks and each names its own box, so a track mesh is
+        /// "every reachable slot's box, placed at that slot's origin" - no box is drawn at two positions and
+        /// no box the graph reaches is left out.  Slots of type 0 carry geometry too (173 of them), which is
+        /// why the builder places by box rather than by type.
+        /// </summary>
+        [Fact]
+        public void EverySlotWithABoxPlacesItsGeometry()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            int slots = 0, typedZero = 0, placeable = 0, boxes = 0;
+            foreach (string trackName in ContentRequirements.TrackNames)
+            {
+                var graph = TrackSlotGraph.Parse(TestContent.ReadEntry(path, trackName, ".TRD")).Value;
+                var geometry = TrackGeometry.Parse(TestContent.ReadEntry(path, trackName, ".TRC"),
+                                                   CollectBoxes(graph), trackName + ".TRC").Value;
+                boxes += geometry.Boxes.Count;
+                var placed = new HashSet<int>();
+                foreach (var slot in graph.Slots)
+                {
+                    slots++;
+                    if (slot.Type == 0) typedZero++;
+                    if (slot.BoxOffset == 0 || !geometry.Boxes.ContainsKey(slot.BoxOffset)) continue;
+                    placeable++;
+                    Assert.True(placed.Add(slot.BoxOffset),
+                                trackName + ": box 0x" + slot.BoxOffset.ToString("x") + " is placed twice");
+                }
+            }
+
+            Assert.Equal(814, slots);
+            Assert.Equal(173, typedZero);
+            Assert.Equal(814, placeable);
+            Assert.Equal(814, boxes);
         }
 
         [Fact]

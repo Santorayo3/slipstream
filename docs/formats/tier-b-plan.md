@@ -167,12 +167,14 @@ interpreter at the selector-relative offset.
 
 ## The track's own asset files
 
-* `.TRC` geometry - **done for what could be proved** (2026-12-08, [trc-geometry.md](./trc-geometry.md)):
-  the box's `+0x02` is a vertex pool (`u16 count` + 6-byte `i16 x,y,z` in 1/1024 units) and its
-  `+0x04` a panel list, not the sibling chain the first reading assumed; 8 850 panels parse across
-  the ten tracks and every 2-byte panel entry indexes its own pool.  The 6-byte panel entries and
-  two panel fields are **measured as not decoded** (their readings were refuted), so no track mesh is
-  baked yet - a mesh needs the wide panels' meaning.  The header is 0x0C bytes, not 0x12.
+* `.TRC` geometry - **done, and baked** (2026-12-08, [trc-geometry.md](./trc-geometry.md)): the box's
+  `+0x02` is a vertex pool (`u16 count` + 6-byte `i16 x,y,z` in 1/1024 units) and its `+0x04` a panel
+  list, not the sibling chain the first reading assumed; 8 850 panels parse across the ten tracks and
+  every corner indexes its own pool.  The panel payload is `count` u16 indices **followed by** `count`
+  (u, v) pairs - two arrays, not `(index, u, v)` records - and the panel's `+0x0A` is the index of its
+  `.MAT` record.  A track mesh is baked for all ten tracks (`TrackMeshBuilder` -> one Mesh per `.TRD`,
+  `Assets/Generated/Tracks/<track>.trd.prefab`, preview scene `35_TrackPreview`); only `+0x09`, the flag
+  bits and NEWYORK's one out-of-range panel stay undecoded.  The header is 0x0C bytes, not 0x12.
 * `.TRK` - **done** (2026-12-08, [trk.md](./trk.md)): not scenery meshes but the **tree the renderer
   culls with** - a 0x13C header (the two table offsets, a unit facing vector, the ten grid positions,
   the start-line pair) and then two tables that tile each of the ten entries exactly: a `u16 count` +

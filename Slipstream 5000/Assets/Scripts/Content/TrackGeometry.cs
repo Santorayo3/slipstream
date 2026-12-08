@@ -6,20 +6,24 @@
 //
 //   box+0x02 -> a vertex pool:   u16 count, then count x { i16 x, y, z }      (1/1024 world units)
 //   box+0x04 -> a panel list:    u16 count, then count panels
-//   panel:                       u16 kind (bit 15 = 6-byte entries, low 15 = count)
+//   panel:                       u16 kind (bit 15 = wide/textured, low 15 = corner count)
 //                                i16 normal x, y, z                          (1/16384)
-//                                u8 flags, u8 unknown09, u16 unknown0A
-//                                count entries of 2 or 6 bytes
+//                                u8 flags, u8 unknown09, u16 material index
+//                                count corners: 2 bytes each (flat), 6 bytes each (wide)
 //
 // Proved, not assumed: `FUN_00038867` reads a vertex out of `word[ptr+2] + [0x33D44]` as
 // `u16 count` + 6-byte `i16 x,y,z` shifted left six (so a value is 1/1024 of a world unit), and the
 // culling walker `FUN_0003c324` passes the *box* as that pointer - so box+0x02 is the pool, not a
 // sibling link (the earlier "next box" reading is refuted: the values are vertex pools, and every
-// 2-byte panel entry indexes into the pool they name - 0 out of range on all ten tracks).
+// panel entry indexes into the pool they name - 0 out of range on all ten tracks).
 //
-// A 2-byte entry is a vertex index into the box's pool (0 out of range across the ten tracks).  A
-// 6-byte entry is **not** an index (measured: 568 of 600 out of range on NORWAY) and its three words
-// stay in the 1/16384 range, so it is kept verbatim and marked as not decoded.
+// The corner payload is two parallel arrays, `count` u16 vertex indices and then `count` (i16 u, i16 v)
+// texture coordinates in 1/16384 - not `count` records of (index, u, v).  Read as 6-byte records, 568
+// of NORWAY's 600 first words run past the pool; read as two arrays, all 8 850 panels of the ten tracks
+// keep every index inside its own pool, every coordinate in [0, 0x4000], and the four-corner panels come
+// out as exact UV rectangles (0/0, 1/0, 1/1, 0/1 and their rotations and halves) - see
+// docs/formats/trc-geometry.md, "the corner payload".  A flat panel carries no texture coordinates
+// because it is shaded with the material's RGB instead.
 using System;
 using System.Collections.Generic;
 
@@ -39,11 +43,22 @@ namespace Slipstream.Content
                                              ", " + WorldZ.ToString("0.###") + ")";
     }
 
-    /// <summary>One panel: a polygon the track renderer draws, with its normal and its entries.</summary>
+    /// <summary>One texture coordinate in the file's units (1/16384: 0x4000 is the full texture width).</summary>
+    public readonly struct TrackTexCoord
+    {
+        public TrackTexCoord(int u, int v) { U = u; V = v; }
+        public int U { get; }
+        public int V { get; }
+        public float TextureU => U / 16384f;
+        public float TextureV => V / 16384f;
+        public override string ToString() => "(" + TextureU.ToString("0.###") + ", " + TextureV.ToString("0.###") + ")";
+    }
+
+    /// <summary>One panel: a polygon the track renderer draws, with its normal and its corner list.</summary>
     public sealed class TrackPanel
     {
         public TrackPanel(int offset, int kind, int normalX, int normalY, int normalZ, byte flags, byte unknown09,
-                          int unknown0A, IReadOnlyList<int> indices, byte[] entries)
+                          int materialIndex, IReadOnlyList<int> indices, IReadOnlyList<TrackTexCoord> textureCoordinates)
         {
             Offset = offset;
             Kind = kind;
@@ -52,18 +67,18 @@ namespace Slipstream.Content
             NormalZ = normalZ;
             Flags = flags;
             Unknown09 = unknown09;
-            Unknown0A = unknown0A;
+            MaterialIndex = materialIndex;
             Indices = indices;
-            Entries = entries;
+            TextureCoordinates = textureCoordinates;
         }
 
         /// <summary>The panel's offset in the .TRC blob (what a slot's neighbour mesh offset names).</summary>
         public int Offset { get; }
 
-        /// <summary>The raw kind word: bit 15 = 6-byte entries, the low 15 bits the entry count.</summary>
+        /// <summary>The raw kind word: bit 15 = wide (textured) corners, the low 15 bits the corner count.</summary>
         public int Kind { get; }
 
-        /// <summary>True when the entries are 6 bytes each (their meaning is not decoded).</summary>
+        /// <summary>True when the corners are 6 bytes each and carry texture coordinates.</summary>
         public bool HasWideEntries => (Kind & 0x8000) != 0;
 
         public int EntryCount => Kind & 0x7FFF;
@@ -79,21 +94,31 @@ namespace Slipstream.Content
         /// <summary>The byte at +0x09: kept verbatim (0..7 and 0x80..0x93 occur).</summary>
         public byte Unknown09 { get; }
 
-        /// <summary>The word at +0x0A: kept verbatim (a "texture name index" is refuted - CHICAGO uses 45..59 with 32 names).</summary>
-        public int Unknown0A { get; }
+        /// <summary>
+        /// The word at +0x0A: the index of the .MAT record this panel is drawn with.  Measured as an index
+        /// on nine of the ten tracks (0..count-1, and the counts sit one to three above the highest index
+        /// used); the wide/flat split follows the record's own texture field (0 Dummy, 28 TrackFloor1,
+        /// 29 TrackWall1, 30 TrackRoof1 carry no texture and are the flat panels).  NEWYORK's box 0x125c
+        /// panel 4 holds 0x8048 - the one value in the ten tracks that is not an index - so it is recorded
+        /// verbatim and consumers range-check it.
+        /// </summary>
+        public int MaterialIndex { get; }
 
-        /// <summary>The entry bytes, verbatim (2 or 6 per entry).</summary>
-        public byte[] Entries { get; }
-
-        /// <summary>The vertex indices of a 2-byte-entry panel, into the box's pool; empty for a wide panel.</summary>
+        /// <summary>The vertex indices, into the box's pool, in file order (3..13 of them).</summary>
         public IReadOnlyList<int> Indices { get; }
+
+        /// <summary>
+        /// One texture coordinate per index for a wide (textured) panel; empty for a flat one, which is
+        /// shaded with the material's RGB.
+        /// </summary>
+        public IReadOnlyList<TrackTexCoord> TextureCoordinates { get; }
 
         /// <summary>The panel's own size in the file.</summary>
         public int Bytes => 0x0C + EntryCount * (HasWideEntries ? 6 : 2);
 
         public override string ToString() =>
             "panel@0x" + Offset.ToString("x") + " n=" + EntryCount + (HasWideEntries ? " (wide)" : "") +
-            " flags=0x" + Flags.ToString("x2");
+            " mat=" + MaterialIndex + " flags=0x" + Flags.ToString("x2");
     }
 
     /// <summary>A box's vertex pool: the `u16 count` and the 6-byte positions that follow it.</summary>
@@ -125,7 +150,7 @@ namespace Slipstream.Content
         public TrackVertexPool Pool { get; }
         public IReadOnlyList<TrackPanel> Panels { get; }
 
-        /// <summary>Every vertex index the panel list uses (empty when every panel is wide).</summary>
+        /// <summary>Every vertex index the panel list uses.</summary>
         public int IndexCount
         {
             get
@@ -322,37 +347,38 @@ namespace Slipstream.Content
                         "box 0x" + box.ToString("x") + ": panel " + i + " (" + entries + " entries) does not fit",
                         label);
 
-                var raw = new byte[entryBytes];
-                Array.Copy(bytes, at + 0x0C, raw, 0, entryBytes);
+                // The payload is `entries` u16 vertex indices followed by (wide only) `entries` (u, v)
+                // pairs - two arrays, not one array of 6-byte records.
+                var indices = new List<int>(entries);
+                for (int e = 0; e < entries; e++)
+                {
+                    int index = U16(bytes, at + 0x0C + e * 2);
+                    if (index >= poolCount)
+                        return ContentResult<List<TrackPanel>>.Fail(ContentError.ValueOutOfRange,
+                            "box 0x" + box.ToString("x") + ": panel " + i + " indexes vertex " + index +
+                            " outside the pool of " + poolCount, label);
+                    indices.Add(index);
+                }
 
-                List<int> indices;
+                IReadOnlyList<TrackTexCoord> uvs = EmptyTexCoords;
                 if (wide)
                 {
-                    indices = new List<int>();
-                }
-                else
-                {
-                    indices = new List<int>(entries);
-                    bool outOfRange = false;
+                    int uvAt = at + 0x0C + entries * 2;
+                    var list = new List<TrackTexCoord>(entries);
                     for (int e = 0; e < entries; e++)
-                    {
-                        int index = U16(bytes, at + 0x0C + e * 2);
-                        if (index >= poolCount) outOfRange = true;
-                        indices.Add(index);
-                    }
-                    if (outOfRange)
-                        return ContentResult<List<TrackPanel>>.Fail(ContentError.ValueOutOfRange,
-                            "box 0x" + box.ToString("x") + ": panel " + i + " indexes a vertex outside the pool of " +
-                            poolCount, label);
+                        list.Add(new TrackTexCoord(I16(bytes, uvAt + e * 4), I16(bytes, uvAt + e * 4 + 2)));
+                    uvs = list;
                 }
 
                 panels.Add(new TrackPanel(at, kind, I16(bytes, at + 2), I16(bytes, at + 4), I16(bytes, at + 6),
-                                          bytes[at + 8], bytes[at + 9], U16(bytes, at + 0x0A), indices, raw));
+                                          bytes[at + 8], bytes[at + 9], U16(bytes, at + 0x0A), indices, uvs));
                 at += 0x0C + entryBytes;
             }
 
             return ContentResult<List<TrackPanel>>.Success(panels);
         }
+
+        static readonly TrackTexCoord[] EmptyTexCoords = new TrackTexCoord[0];
 
         static string Ascii(byte[] bytes, int at, int length)
         {

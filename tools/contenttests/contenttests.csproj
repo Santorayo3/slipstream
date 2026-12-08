@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The content layer's host suite.  It links the Unity project's own Slipstream.Content sources
        (never a copy) and has no Unity assemblies at all, so a UnityEngine reference leaking into the
@@ -75,3 +75,4 @@
   </ItemGroup>
 
 </Project>
+

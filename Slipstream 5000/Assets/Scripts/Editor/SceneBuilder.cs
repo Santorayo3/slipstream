@@ -25,7 +25,11 @@ namespace Slipstream.Editor
         public const string CutscenePreviewScene = Folder + "/32_CutscenePreview.unity";
         public const string SpritePreviewScene = Folder + "/33_SpritePreview.unity";
         public const string AssemblyPreviewScene = Folder + "/34_AssemblyPreview.unity";
+        public const string TrackPreviewScene = Folder + "/35_TrackPreview.unity";
         public const string ContentSetupScene = Folder + "/90_ContentSetup.unity";
+
+        /// <summary>The track the preview scene shows (the one the format documents are measured on).</summary>
+        public const string TrackPreviewTrack = "norway";
 
         [MenuItem("Slipstream/Rebuild scenes")]
         public static void BuildAll()
@@ -40,6 +44,7 @@ namespace Slipstream.Editor
             BuildCutscenePreview();
             BuildSpritePreview();
             BuildAssemblyPreview();
+            BuildTrackPreview();
             Build(ContentSetupScene, "ContentSetup", withBootstrap: true);
 
             EditorBuildSettings.scenes = new List<EditorBuildSettingsScene>
@@ -52,12 +57,13 @@ namespace Slipstream.Editor
                 new EditorBuildSettingsScene(CutscenePreviewScene, true),
                 new EditorBuildSettingsScene(SpritePreviewScene, true),
                 new EditorBuildSettingsScene(AssemblyPreviewScene, true),
+                new EditorBuildSettingsScene(TrackPreviewScene, true),
                 new EditorBuildSettingsScene(ContentSetupScene, true),
             }.ToArray();
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("Slipstream: 9 scenes rebuilt under " + Folder);
+            Debug.Log("Slipstream: 10 scenes rebuilt under " + Folder);
         }
 
         /// <summary>
@@ -173,6 +179,84 @@ namespace Slipstream.Editor
             AssetDatabase.SaveAssets();
             Debug.Log("Slipstream: assembly preview written to " + AssemblyPreviewScene + " (" +
                       assembly.GetComponentsInChildren<MeshFilter>(true).Length + " parts)");
+        }
+
+        /// <summary>
+        /// The track preview (docs/unity-plan.md Step 2, "a real ship and a real track"; the geometry is
+        /// docs/formats/trc-geometry.md): the course as one mesh, its .MAT materials and its own .PAL LUT.
+        /// The scene carries ids only; the bytes come from the user's files.  The camera frames the mesh
+        /// that was actually baked, so the same code frames any of the ten tracks.
+        /// </summary>
+        [MenuItem("Slipstream/Rebuild track preview scene")]
+        public static void BuildTrackPreview()
+        {
+            Directory.CreateDirectory(Folder);
+            UnityEngine.SceneManagement.Scene scene =
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var camera = new GameObject("Main Camera");
+            var cam = camera.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.04f, 0.05f, 0.07f);
+            cam.nearClipPlane = 0.3f;
+            camera.tag = "MainCamera";
+
+            var light = new GameObject("Key light");
+            var directional = light.AddComponent<Light>();
+            directional.type = LightType.Directional;
+            directional.intensity = 1f;
+            light.transform.rotation = Quaternion.Euler(40f, -30f, 0f);
+
+            var track = BuildTrackObject(TrackPreviewTrack);
+
+            // frame what was built - the baked mesh's bounds, or a track-sized box when nothing is baked
+            var bounds = new Bounds(Vector3.zero, new Vector3(600f, 200f, 600f));
+            var filter = track.GetComponentInChildren<MeshFilter>(true);
+            if (filter != null && filter.sharedMesh != null) bounds = filter.sharedMesh.bounds;
+            float radius = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
+            cam.farClipPlane = Mathf.Max(4000f, radius * 4f);
+            camera.transform.position = bounds.center + new Vector3(0.5f, 0.6f, -0.75f).normalized * radius * 0.9f;
+            camera.transform.LookAt(bounds.center);
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, TrackPreviewScene);
+
+            var buildScenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
+            if (!buildScenes.Exists(s => s.path == TrackPreviewScene))
+            {
+                int afterAssembly = buildScenes.FindIndex(s => s.path == AssemblyPreviewScene);
+                buildScenes.Insert(afterAssembly < 0 ? buildScenes.Count : afterAssembly + 1,
+                                   new EditorBuildSettingsScene(TrackPreviewScene, true));
+                EditorBuildSettings.scenes = buildScenes.ToArray();
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log("Slipstream: track preview written to " + TrackPreviewScene + " (" + track.name +
+                      (filter != null && filter.sharedMesh != null
+                           ? ", " + filter.sharedMesh.vertexCount + " vertices"
+                           : " - no baked mesh, run Slipstream > Bake original content") + ")");
+        }
+
+        /// <summary>
+        /// The track object of the preview scene.  When the baked prefab exists it is instantiated, so the
+        /// scene holds the real Mesh and Materials; otherwise a bare hydrator object is created and the
+        /// runtime path builds the mesh when the scene opens.
+        /// </summary>
+        public static GameObject BuildTrackObject(string track)
+        {
+            string prefabPath = ContentPaths.BakedPath("Tracks", track + ".trd.prefab");
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab != null)
+            {
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                instance.name = "Track " + track.ToUpperInvariant();
+                return instance;
+            }
+
+            var host = new GameObject("Track " + track.ToUpperInvariant());
+            var hydrator = host.AddComponent<TrackMeshHydrator>();
+            var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(ContentSetup.SettingsPath);
+            hydrator.Configure(track + ".trd", track + ".mat", track + ".pal", settings);
+            return host;
         }
 
         /// <summary>The assembled RACER0, from the baked prefab when it exists, from the archive otherwise.</summary>

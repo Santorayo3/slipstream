@@ -2,10 +2,11 @@
 
 The `.TRC` is the track's second half.  [track.md](./track.md) covers the box table a slot indexes
 (`slot+0x02`) and what the containment test reads; this page is the geometry **after** the bounds: the
-vertices a box owns and the panels drawn in it.
+vertices a box owns and the panels drawn in it - and the mesh the two of them become.
 
-**Status: container, pools and 2-byte panel entries decoded and proved; the 6-byte panel entries and
-two panel fields are not** (measured, not guessed - see "What is not decoded").
+**Status: container, pools, both panel layouts and the panel's material index are decoded and proved;
+one panel word (`+0x09`), the meaning of the flag bits and one panel of the shipped data are not**
+(measured, not guessed - see "What is not decoded").
 
 ## Where it starts: the header is 0x0A bytes, the word at +0x06 points at the box table
 
@@ -49,7 +50,6 @@ size, so a box may be longer than `0x14` when it carries its pool and panel list
 +0x06 u16  ?                       (0 on NORWAY; not decoded)
 +0x08 i16  x lo, x hi; y lo, y hi; z lo, z hi          the bounds FUN_00038524 tests
 ```
-
 `+0x02` was read as a "next/sibling box" until the geometry was decoded.  It is not: the renderer's
 vertex reader, `FUN_00038867`, is handed the **box** pointer and reads a vertex out of
 `word[box+2] + [0x33D44]` as
@@ -59,7 +59,7 @@ vertex reader, `FUN_00038867`, is handed the **box** pointer and reads a vertex 
 +0x02      count x { i16 x, y, z }        shifted left 6, i.e. a value is 1/1024 of a world unit
 ```
 
-and every 2-byte panel entry indexes into that pool - **0 out of range over the ten tracks** (see
+and every panel corner indexes into that pool - **0 out of range over the ten tracks** (see
 "What is proved").  A sibling chain would have had to be indexed as vertices; it is not.
 
 ### The panel list
@@ -72,27 +72,64 @@ and every 2-byte panel entry indexes into that pool - **0 out of range over the 
 A panel:
 
 ```
-+0x00 u16  kind: bit 0x8000 = 6-byte entries; the low 15 bits = the entry count
++0x00 u16  kind: bit 0x8000 = wide (textured) corners; the low 15 bits = the corner count (3..13)
 +0x02 i16  normal x  \
 +0x04 i16  normal y   >  a unit vector in 1/16384 (0x4000 = 1.0); NORWAY panel 0 = (-16375, 475, -198)
 +0x06 i16  normal z  /
 +0x08 u8   flags      (0x01,0x02,0x04,0x08,0x0A,0x0C,0x1C,0x21,0x40,0x42,0x81,0x82,0x88 all occur)
 +0x09 u8   ?          (0x00..0x07 and 0x80..0x93 occur - two clusters, meaning not decoded)
-+0x0A u16  ?          (not decoded; a "texture name index" is refuted, see below)
-+0x0C      count x entry
++0x0A u16  material:  the index of the track's .MAT record the panel is drawn with
++0x0C      count u16 vertex indices, then (wide only) count (i16 u, i16 v) texture coordinates
 ```
 
-* **2-byte entries are vertex indices into the box's pool.**  Measured over the ten tracks: every
-  entry of every 2-byte panel is below its pool's count.
-* **6-byte entries are not indices.**  Measured on NORWAY: 568 of 600 first words are *past* the pool
-  count, and all three words stay inside the 1/16384 range - so they are kept verbatim (`Entries`) and
-  nothing is claimed about them.
+### The corner payload: indices first, then texture coordinates
+
+The payload is `6 * count` bytes, and it is **not** `count` records of `(index, u, v)`.  It is two
+parallel arrays: `count` `u16` vertex indices, then `count` pairs of `i16` in 1/16384 (`0x4000` = the
+full texture width).  The earlier "three words per corner" reading put 568 of NORWAY's 600 first words
+past the pool; read as two arrays, across the ten shipped tracks:
+
+| measurement | result |
+|---|---|
+| panels / wide (textured) | 8 850 / 4 812 |
+| wide corners | 17 389, every index inside its own box's pool (0 out of range) |
+| texture coordinates outside `[0, 0x4000]` | 0 |
+| four-corner panels whose UVs are the corners of a rectangle | 2 057 of 2 375 |
+| corner counts | 3 × 2 205, 4 × 2 375, 5 × 172, 6 × 38, 7 × 7, 8 × 7, 9 × 4, 10 × 1, 11 × 2, 13 × 1 |
+
+The 318 quads that are not rectangles carry a cropped texture (CHICAGO's `11901/3555`, TOKYO's
+`8655/15273` on a five-corner panel), which is what makes them evidence rather than a pattern read into
+the data: a generator that emitted quads would only ever produce rectangles.
+
+A **flat** panel (bit 15 clear) carries indices and no texture coordinates - it is shaded with the
+material's RGB.  That is the wide/flat split: 4 793 of the 4 812 wide panels name a `.MAT` record whose
+texture field is set, and the 19 that do not are the exception, not the rule.
+
+### `+0x0A` is the panel's material
+
+Measured as an index into the track's own `.MAT` library ([mat.md](./mat.md)):
+
+| track | highest `+0x0A` | `.MAT` records | track | highest `+0x0A` | `.MAT` records |
+|---|---|---|---|---|---|
+| AMAZON | 38 | 39 | NORWAY | 49 | 50 |
+| CAN | 57 | 60 | TOKYO | 97 | 99 |
+| CAVE | 54 | 55 | LONDON | 115 | 118 |
+| CHICAGO | 75 | 77 | HAWAII | 76 | 78 |
+| EGYPT | 54 | 57 | NEWYORK | 71 (one panel 32 840) | 72 |
+
+The counts sit one to three above the highest index actually used, the way a library holds records the
+track does not place.  The names are the track's surfaces - NORWAY's records are `Dummy`,
+`Rock 1 Bottom`, `TrackFloor1`, `TrackWall1`, `TrackRoof1`, `Tunnel1/2`, `Grass T`, ... - and the flat /
+wide split follows the record's texture field, exactly as the two layouts above require.
+
+The one value in the ten tracks that is not an index is **NEWYORK's box `0x125c`, panel 4**: it holds
+`0x8048` (32 840) where its six neighbours hold 43.  Nothing is claimed about it; the reader records it
+and the mesh falls back to record 0 (the host test pins it, so a different archive is noticed).
 
 The count is 3 or 4 on 7 712 of the 9 568 panels in the shipped tracks (triangles and quads), and the
 culling walker uses the first four entry words as a quad's corners: it takes the centre as
 `(v(a) + v(c)) / 2` and the two half extents from `v(a) - v(b)` and `v(a) - v(d)`
-(`FUN_0003c324`, `0x3C48E`..`0x3C52A`).  That is why a 2-byte panel's entries are read in groups of
-four and why the reader keeps `Indices` in file order.
+(`FUN_0003c324`, `0x3C48E`..`0x3C52A`).  That is why the reader keeps the indices in file order.
 
 ### The name table
 
@@ -119,25 +156,61 @@ CHICAGO 32, TOKYO 76.
    reading the panel kind words at `+0x02`, `+0x1A`, `+0x2C`, `+0x3E`, `+0x50` and each panel's flag
    byte at `+0x08` - the strides the reader computes from the kinds (`6 -> 0x0C + 2*6`, `3 -> 0x12`,
    `0x8003 -> 0x1E`) land exactly on those addresses.
-3. **Every box every slot names parses**, on all ten tracks: 8 850 panels, and every 2-byte entry
-   inside its pool (`TrackTests.EveryBoxesPanelsIndexTheirOwnVertexPool`).
+3. **Every box every slot names parses**, on all ten tracks: 8 850 panels, every corner index inside
+   its own pool (17 931 flat + 17 389 wide).  `TrackTests.EveryBoxesPanelsIndexTheirOwnVertexPool`,
+   `...TheWideCornerPayloadIsIndicesThenTextureCoordinates`,
+   `...ThePanelMaterialIndexNamesARecordInTheTracksOwnMaterialLibrary`.
 4. **One box, concretely** (NORWAY `0x50CA`, the box of the first lap slot): pool at `0x50E4`, 12
    vertices, the first `(-2130, -1910, 1445)` = `(-2.080, -1.865, 1.411)` world; 14 panels, the first
-   `kind=6`, normal `(-16375, 475, -198)`, flags `0x01`, indices `10,9,8,7,6,5`.
+   `kind=6`, normal `(-16375, 475, -198)`, flags `0x01`, material 28 (`TrackFloor1`), indices
+   `10,9,8,7,6,5`.
+5. **One wide panel, concretely** (NORWAY `0x6873`, panel 2): `kind=0x8004`, pool of 12, indices
+   `10,4,5,11` and texture coordinates `(0,0) (8192,0) (8192,16384) (0,16384)` - half the texture
+   width, the full height, in corner order.
+6. **The panels are planar**, which is what makes them polygons at all: 0 of 8 850 corners sits more
+   than 1/16 world unit off the plane through its first corner along the stored normal.
+
+## The mesh
+
+`TrackMeshBuilder` (in `Slipstream.Game`, the Unity side) turns the two files into one `Mesh`:
+
+* **Placement is the game's own composition.**  The culling walker reads the slot's 16.16 origin
+  (`ESI+0x12`) and adds it to the panel centre it built out of the pool (`0x3C518`..`0x3C52A`), so a
+  corner is `slot.origin + pool vertex`, with the pool value in 1/1024 of a world unit.  The graph
+  reaches 814 slots over the ten tracks and every one of them names its own box, so a track mesh is
+  "every reachable slot's box, placed at that slot's origin" - 8 850 panels, 35 320 corners.
+* **The vertices stay in the game's own axes** (`x, y, z`, `+Y` up).  The simulation's positions - slot
+  origins, entity records - live in that frame, so a track mesh and a placed craft share one coordinate
+  system.  The `.SHP` builder's `(x, y, -z)` is *model space* and will be reconciled when step 3 places
+  a craft by its entity position.
+* **Triangulation is ear clipping in the panel's plane**, not a fan: 158 of the 8 850 panels are
+  concave (a fan would cover area outside them) and 303 have a collinear corner (a fan emits a sliver
+  there).  Each triangle is wound to agree with the stored normal - the file does not say which side is
+  front, and the palette material draws both.
+* **One submesh per `.MAT` record** the panels name, in the order the course first names them; the
+  material samples the track's own `.PAL` LUT at the nearest entry to the record's RGB, exactly like the
+  ship materials.  A panel whose material word is not an index (NEWYORK's one panel) uses record 0.
+  The textures themselves are a later pass ([tier-b-plan.md](./tier-b-plan.md)): the UVs are in the mesh
+  and the record names its `.SPR`.
+
+Measured on NORWAY: 82 slots, 976 panels, 3 852 corners, 40 material slots, bounds
+`(63.16, 7.33, 79.62)` world units.  The scene is `Assets/Scenes/35_TrackPreview.unity` (built by
+`SceneBuilder.BuildTrackPreview`, rendered by `Slipstream.Editor.TrackPreview.Render`), the bake writes
+`Assets/Generated/Meshes/norway.trd.asset` and `Assets/Generated/Tracks/norway.trd.prefab`, and the
+player rebuilds the same mesh from the archive through `TrackMeshHydrator` - which
+`AssetPipelineTests.TheBakedTrackEqualsTheRuntimeBuild` compares field by field.
 
 ## What is *not* decoded
 
 Written down rather than guessed - each of these was a plausible reading that the data refuted:
 
-* **the 6-byte entries.**  Not indices (568/600 out of range on NORWAY) and not `(index, u, v)`
-  (the third word of `kind 0x8004` panels is a vertex count-sized number, but the next panel's is
-  `0x4000`).  Kept verbatim.  A mesh cannot be built from a wide panel until this is settled.
-* **`+0x0A`.**  A texture-name index would have to be below the name count; CHICAGO's panels carry
-  45..59 with 32 names, so it is not one.  Kept verbatim.
 * **`+0x09`** and the meaning of the flag bits in `+0x08` (which bits say what).
 * **`box+0x06`** (0 on NORWAY's boxes) and the header word at `+0x0A`.
+* **NEWYORK's one panel word** (`0x8048` at box `0x125c` panel 4, above).
 * **the entry order inside a panel list**: the walker keys panels by their file offset, not their
   order, so the reader keeps file order and claims nothing about draw order.
+* **the panel's texture** is a name in the `.MAT` record with a `*` in it (`nrtri*.spr`); which `.SPR`
+  of a family a panel uses, and how the factor words in the record apply, is the texture pass.
 
 ## Reader
 
@@ -148,7 +221,9 @@ geometry.Names                      // 40 names
 var box = geometry.Boxes[0x50CA];   // pool + panels
 box.Pool.Vertices[0].WorldX         // -2.080
 box.Panels[0].Indices               // 10,9,8,7,6,5
-box.Panels[3].HasWideEntries        // true: Entries only, no Indices
+box.Panels[0].MaterialIndex         // 28, "TrackFloor1" in NORWAY.MAT
+box.Panels[3].HasWideEntries        // true: Indices plus one TrackTexCoord each
+box.Panels[3].TextureCoordinates[0].TextureU   // 0.0
 ```
 
 `TrackGeometry` needs the box offsets because the box pool is **not** a flat array of fixed records -

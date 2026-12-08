@@ -80,10 +80,12 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Sounds/<id>.wav` | a RIFF/WAVE copy of the entry (PCM, 8-bit, mono, 11 025 Hz) imported as a **PCM / DecompressOnLoad `AudioClip`**, with the deterministic `.meta` GUID | `SoundSample` + `SoundClip.ToWave` |
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
 | `Assemblies/<id>.prefab` | a whole ship from its `.ART`: node transforms, one `MeshFilter`/`MeshRenderer` per placed mesh, an empty transform per mount tag, and `ShipAssemblyHydrator` on the root | `ArtAssembly` + `ShipAssemblyBuilder` over `ArtFile` ([assemblies.md](./assemblies.md)) |
+| `Tracks/<id>.prefab` | a whole track: `MeshFilter` + `MeshRenderer` + `TrackMeshHydrator` (ids set), one material slot per `.MAT` record the panels name | `TrackMeshBuilder` over `TrackSlotGraph`/`TrackGeometry`/`MaterialFile` ([formats/trc-geometry.md](./formats/trc-geometry.md)) |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
-One bake of the current data writes **280 meshes, 10 palettes, 41 materials, 143 ship prefabs, 11
-assemblies, 886 sprites (a `Sprite` and its texture each), 18 fonts, 980 sounds and 7 music files**.  The 58 sprites that
+One bake of the current data writes **290 meshes (280 `.SHP` + the ten tracks), 10 palettes, 428
+materials, 143 ship prefabs, 11 assemblies, 10 tracks, 886 sprites (a `Sprite` and its texture each),
+18 fonts, 980 sounds and 7 music files**.  The 58 sprites that
 carry a palette bake directly; the 828 that draw over a screen resolve through `SpritePaletteTable`
 (`BESTF*` -> `BESTBACK`, `DRIVER0A` -> `DRIVER0`, track prefixes -> the track `.PAL`) and the nearest
 preceding embedded screen palette, with `norway.pal` as the generic-effect default.  The runtime
@@ -289,8 +291,10 @@ because every reference is derived from an id (section 3).
    ([formats/smp.md](./formats/smp.md)), bakes as a lossless PCM `AudioClip` under `Sounds/`, and
    `SoundHydrator` rebuilds it in the player through the same `SoundClip.Build` the bake uses;
 6. **ships assembled** — done: `ArtAssembly` + `ShipAssemblyBuilder` + `ShipAssemblyHydrator`, eleven
-   `Assemblies/<id>.prefab` and `34_AssemblyPreview.unity` ([assemblies.md](./assemblies.md)); **scenery** —
-   `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary, still open.
+   `Assemblies/<id>.prefab` and `34_AssemblyPreview.unity` ([assemblies.md](./assemblies.md));
+   **tracks** — done: `TrackMeshBuilder` + `TrackMeshHydrator`, ten `Tracks/<id>.prefab` and
+   `35_TrackPreview.unity` ([formats/trc-geometry.md](./formats/trc-geometry.md)).  `.TRK` / `.CAM` /
+   `.ANN` stay open: they are the renderer's culling tree and scripts, not assets to bake.
 
 ## 10. Limits, stated up front
 

@@ -613,7 +613,8 @@ is a plain `ContentId` -> entry map with an async-shaped store, not Addressables
 
 **What is left in Step 2** is the rest of Tier B: the decoders (plan in
 [formats/tier-b-plan.md](formats/tier-b-plan.md)), the concrete hydrators they feed, and the
-track/ship viewer window.
+track/ship viewer window.  (2026-12-08: the decoders are done and the track is baked - see the last
+progress block, and the exit criterion below is met.)
 
 **Progress (2026-12-07, second slice): `.PAL`, `.SHP` and `.MAT` are decoded; a real ship is in the
 Editor.**
@@ -817,6 +818,38 @@ player from the user's archive.
 * **Verified** - the bake reports `41 materials, 11 assemblies`, `contenttests` 139/139 and EditMode
   35/35 stay green, and the build audit stays clean (the prefabs live under `Assets/Generated/`, which
   the strip owns).
+
+### Track completion - done (2026-12-08): Step 2's exit criterion is met
+
+The last Tier B asset was the track: the `.TRC` panel payload was the one structure that kept a mesh
+from being built, and it is decoded ([formats/trc-geometry.md](formats/trc-geometry.md), "the corner
+payload").  With it, the Editor shows a real ship **and a real track** from the user's files.
+
+* **The decode** - a panel's payload is `count` u16 vertex indices **followed by** `count` (i16 u,
+  i16 v) pairs in 1/16384, i.e. two parallel arrays, not `count` records of `(index, u, v)`.  Read as
+  records, 568 of NORWAY's 600 first words run past the pool; read as two arrays, all 4 812 wide
+  panels of the ten tracks keep every index inside its own pool, every coordinate inside
+  `[0, 0x4000]`, and 2 057 of the 2 375 quads are exact UV rectangles.  The panel word at `+0x0A` is
+  the index of the track's `.MAT` record: below the library's count on nine tracks (the counts sit one
+  to three above the highest index used), and the flat/wide split follows the record's texture field.
+* **The mesh** - `TrackMeshBuilder` composes a corner as `slot.origin + pool vertex` (the culling
+  walker's own arithmetic, `0x3C518`), keeps the game's axes, ear-clips instead of fanning (158
+  concave panels, 303 with a collinear corner) and winds each triangle with the stored normal.  One
+  submesh per `.MAT` record, shaded through the track's `.PAL` like the ships.  NORWAY: 82 slots, 976
+  panels, 3 852 corners, 40 material slots.
+* **Bake, strip, rehydrate** - `Meshes/<track>.trd.asset` and `Tracks/<track>.trd.prefab` for all ten
+  tracks (the bake now reports `290 meshes, 428 materials, 10 tracks`), with `TrackMeshHydrator`
+  rebuilding the same mesh in the player; `AssetPipelineTests.TheBakedTrackEqualsTheRuntimeBuild`
+  compares them and `TheBakeExportsEveryTrack` checks the manifest.
+* **Scene** - `35_TrackPreview.unity` (`SceneBuilder.BuildTrackPreview`, `Slipstream.Editor.TrackPreview.Render`),
+  camera framed from the baked mesh's bounds, so the same code frames any of the ten tracks.
+* **Still open, and said so** - `+0x09`, the flag-bit meanings, NEWYORK's one out-of-range panel word,
+  and the panel *textures* (the `.MAT` record names a `.SPR` family with a `*`; the UVs are in the
+  mesh, the mapping is the texture pass).
+* **Verified** - `contenttests` 162/162 (three new track tests), `TrackMeshTests` 3/3 (including
+  "every track builds" and "every triangle turns the way its panel normal does"),
+  `AssetPipelineTests` 15/15.
+
 ### Step 3 — Track, entities, and the vertical slice
 
 **Why.** One complete race on one track proves the whole stack: content → sim → presentation →

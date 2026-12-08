@@ -452,6 +452,76 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// The baked track (docs/formats/trc-geometry.md "the mesh", docs/asset-pipeline.md): the Editor's
+        /// mesh is the one TrackMeshBuilder makes, the runtime hydrator rebuilds exactly it from the
+        /// archive, and the whole track is one prefab per .TRD with one material slot per .MAT record.
+        /// </summary>
+        [Test]
+        public void TheBakedTrackEqualsTheRuntimeBuild()
+        {
+            const string bakedMeshPath = "Assets/Generated/Meshes/norway.trd.asset";
+            const string bakedPrefabPath = "Assets/Generated/Tracks/norway.trd.prefab";
+
+            var baked = AssetDatabase.LoadAssetAtPath<Mesh>(bakedMeshPath);
+            if (baked == null)
+                Assert.Ignore("no baked track - run Slipstream > Bake original content first");
+
+            Assert.That(AssetDatabase.AssetPathToGUID(bakedMeshPath),
+                        Is.EqualTo(ContentId.Parse("norway.trd").Guid.ToString("N")),
+                        "the track mesh carries the GUID of its id");
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            var host = new GameObject("track parity probe");
+            host.SetActive(false);
+            try
+            {
+                host.AddComponent<MeshFilter>();
+                var hydrator = host.AddComponent<TrackMeshHydrator>();
+                hydrator.ForceRuntimePath = true;
+                hydrator.Configure("norway.trd", "norway.mat", "norway.pal");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+
+                var runtime = hydrator.BuiltMesh;
+                Assert.That(runtime, Is.Not.Null, "the runtime path built no mesh: " + hydrator.LastProblem);
+                Assert.That(runtime.vertexCount, Is.EqualTo(baked.vertexCount));
+                Assert.That(runtime.subMeshCount, Is.EqualTo(baked.subMeshCount));
+                Assert.That(runtime.bounds.min.x, Is.EqualTo(baked.bounds.min.x).Within(1e-3f));
+                Assert.That(runtime.bounds.min.y, Is.EqualTo(baked.bounds.min.y).Within(1e-3f));
+                Assert.That(runtime.bounds.min.z, Is.EqualTo(baked.bounds.min.z).Within(1e-3f));
+                Assert.That(runtime.bounds.max.x, Is.EqualTo(baked.bounds.max.x).Within(1e-3f));
+                Assert.That(runtime.bounds.max.y, Is.EqualTo(baked.bounds.max.y).Within(1e-3f));
+                Assert.That(runtime.bounds.max.z, Is.EqualTo(baked.bounds.max.z).Within(1e-3f));
+
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(bakedPrefabPath);
+                Assert.That(prefab, Is.Not.Null, "the track is also a prefab, so it can be dropped into a scene");
+                var renderer = prefab.GetComponent<MeshRenderer>();
+                Assert.That(renderer, Is.Not.Null);
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(baked.subMeshCount),
+                            "one material slot per submesh");
+                var prefabHydrator = prefab.GetComponent<TrackMeshHydrator>();
+                Assert.That(prefabHydrator, Is.Not.Null, "the prefab keeps the content ids the strip leaves");
+                Assert.That(prefabHydrator.AssetId, Is.EqualTo("norway.trd"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        /// <summary>The bake writes one track per .TRD, each with a mesh and a prefab under Tracks/.</summary>
+        [Test]
+        public void TheBakeExportsEveryTrack()
+        {
+            string manifestPath = ContentPaths.BakedPath("bake.json");
+            if (!File.Exists(manifestPath))
+                Assert.Ignore("no bake manifest - run Slipstream > Bake original content first");
+
+            string manifest = File.ReadAllText(manifestPath);
+            Assert.That(CountKind(manifest, "tracks"), Is.EqualTo(10), "one prefab per .TRD entry");
+        }
+
         [Test]
         public void TheBakeExportsEveryAssembly()
         {
