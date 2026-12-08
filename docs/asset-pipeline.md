@@ -269,15 +269,21 @@ because every reference is derived from an id (section 3).
 ## 9. Order of work
 
 1. **ships** — mesh, materials, palette LUT, prefab (done);
-2. **sprites and UI** — `SpriteFile` + `SpriteTexture` + `SpriteHydrator`, a real `Canvas` with a
-   `Image` in `31_UiPreview.unity` (done for `.SPR`); the `.ST0`/`.ST1`/`.ST2`/`.ART`   screens need
-   their decoders first;
+2. **sprites and UI** — done: `SpriteFile` + `SpriteTexture` + `SpriteHydrator`, a real `Canvas` with
+   an `Image` in `31_UiPreview.unity` and a world `SpriteRenderer` in `33_SpritePreview.unity`, and
+   all 886 entries baked as `Sprite` + texture (`SpritePaletteTable` supplies the palette a
+   palette-less entry draws through);
 3. **fonts** — `.FNT` → a TMP bitmap font asset with the glyphs' palette colours baked in (per-screen
    palette, `Slipstream/TMP Bitmap Palette`), a `TextMeshProUGUI` + `TmpFontHydrator` reading the
    `.ST` tag at runtime (done); the SDF path is never used, since the original has no outlines;
-4. **cutscenes** — `.GDV` decoded at runtime into a `RenderTexture`, with the replacement order of
-   [video.md](./video.md) so a licensed upscale or an own clip drops in without a code change;
-5. **scenery** — `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.
+4. **cutscenes** — done: `.GDV` decoded at runtime into a `RenderTexture`, with the replacement order
+   of [video.md](./video.md) so a licensed upscale or an own clip drops in without a code change; the
+   sound is accepted by playback.  The `.HMP` music is exported as General MIDI for listening and
+   arranging - Unity has no MIDI importer, so it is not a baked asset;
+5. **audio samples** — `.SMP` (980 entries) is the one Tier B format with no decoder yet; it needs the
+   same bake/strip as the sprites and the proof the SB16 path gives it;
+6. **ships assembled and scenery** — the `.ART` tree built into whole ships (the parts are already
+   meshes), then `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.
 
 ## 10. Limits, stated up front
 
