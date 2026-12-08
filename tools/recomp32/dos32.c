@@ -32,6 +32,10 @@
 
 #include "state32.h"
 
+/* runtime32.c: the virtual clock the model devices run on (1 us per poll).  Only the DOS
+ * clock services read it - INT 21h AH=2Ch is how the .GDV player paces its frames. */
+unsigned long long host_virtual_us(void);
+
 /* ---- guest memory layout ------------------------------------------------------ */
 /* The PSP sits at linear 0: Ghidra folds an ES: override to base 0 in the p-code (there
  * is exactly one `segment` userop in the whole program, on FS), so the fields _cstart
@@ -403,7 +407,10 @@ static void build_env(uint32_t at)
     static const char *vars[] = {
         "COMSPEC=C:\\COMMAND.COM", "PATH=C:\\SLIP5000"
     };
-    static const char prog[] = "C:\\SLIP5000\\SLIPSTRM.EXE";
+    /* SLIP_EXE_PATH: the path the program sees as its own - a second LE image (PLAYGDV.EXE of
+     * the .GDV cutscenes) derives nothing from it, but it keeps the environment honest. */
+    const char *exeVar = getenv("SLIP_EXE_PATH");
+    const char *prog = (exeVar && *exeVar) ? exeVar : "C:\\SLIP5000\\SLIPSTRM.EXE";
     uint32_t n = 0;
 
     for (unsigned v = 0; v < sizeof vars / sizeof vars[0]; v++) {
@@ -431,10 +438,15 @@ static void build_psp(void)
     mem_write16(p + 0x5c, 0x0fff);                     /* extended memory size: 4 MiB/16 */
     mem_write32(p + 0x5c, DOS_TOP);                    /* DOS/4GW keeps a dword here */
 
-    /* command tail, the way DOS lays it out: length byte + text + CR */
-    mem_write8(p + 0x80, 5);
-    memcpy(g_mem + p + 0x81, " 5000", 5);
-    mem_write8(p + 0x86, 0x0d);
+    /* command tail, the way DOS lays it out: length byte + text + CR.
+     * SLIP_CMDLINE replaces it (a cutscene player is given the .GDV name). */
+    { const char *cmd = getenv("SLIP_CMDLINE");
+      const char *tail = (cmd && *cmd) ? cmd : " 5000";
+      int n = (int)strlen(tail);
+      if (n > 0x7E) n = 0x7E;
+      mem_write8(p + 0x80, (uint8_t)n);
+      memcpy(g_mem + p + 0x81, tail, (size_t)n);
+      mem_write8(p + 0x81 + n, 0x0d); }
 
     /* The program reads the environment through the selector the PSP names, so that
      * segment needs a base of its own (the descriptor table is what resolves it). */
@@ -560,9 +572,16 @@ static int int21(void)
             CX() = 1995; DX() = 0x0101;
             AX() = (AX() & 0xff00) | 0;     /* Sunday */
             return 1;
-        case 0x2c00:                        /* get time */
-            CX() = 0x0000; DX() = 0x0000;
+        case 0x2c00: {                      /* get time: the harness's own clock */
+            /* The .GDV player paces itself by polling the DOS clock (INT 21h AH=2Ch) until the
+             * hundredths change, so a frozen timestamp is an endless spin.  The clock is the
+             * virtual one the models run on: 1 us per poll, which is the same time base
+             * vga_tick and pit_tick advance. */
+            unsigned long long cs = (host_virtual_us() / 10000ull);     /* hundredths */
+            CX() = 0;                                                   /* 00:00 */
+            DX() = (uint16_t)(((cs % 60ull) << 8) | (cs % 100ull));
             return 1;
+        }
         case 0x3600:                        /* free disk space: plenty */
             AX() = 8; BX() = 0xffff; CX() = 512; DX() = 0xffff;
             set_cf(0);
@@ -862,6 +881,16 @@ static int int31(void)
             dpmi_fill_free_info();
             set_cf(0);
             return 1;
+        case 0x0400:                        /* get DPMI version: AH = major, AL = minor */
+            /* DOS/4GW implements DPMI 0.9, so the word is 0.90 (AH=0, AL=90); CL names the
+             * processor (3 = 80386, the LE header's own answer) and BX the flags.  The .GDV
+             * player's host probe (FUN_00015452) only requires major+minor > 0, but returning
+             * a real version keeps a program that inspects it honest. */
+            AX() = 0x005A;
+            BX() = 0;
+            CL() = 3;
+            set_cf(0);
+            return 1;
         case 0x0501:                        /* allocate memory block: BX:CX = size */
             /* The loader computes the descriptor base as (BX<<16)|CX from this call
              * (FUN_00064c86: MOV DX,CX / MOV CX,BX / INT 31h 0007h), so the pair it
@@ -897,6 +926,15 @@ static int int2f(void)
             return 1;
         case 0x1680:                        /* no Windows, no DPMI instance */
             AX() = 0;
+            return 1;
+        case 0x1686:                        /* a DPMI host is here: AX = 0 */
+            /* The .GDV player asks this before falling back to INT 31h/0400 for the version
+             * (FUN_00015452: AX = 0 means a host answered, AX != 0 means none).  This machine
+             * *is* the host - it answers INT 31h - so the pair has to agree, or the player
+             * takes its no-DPMI path.  The entry point some hosts return in ES:DI has no
+             * meaning here (services are entered through INT 31h) and the caller ignores it. */
+            AX() = 0;
+            set_cf(0);
             return 1;
         default:
             return 0;

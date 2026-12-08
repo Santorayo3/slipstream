@@ -398,6 +398,13 @@ SLIP_TRACE_DOS=1                             # every DOS open, read and seek
 SLIP_TRACE_JUMP=lo:hi                        # the previous entry when a transfer lands in a range
 SLIP_TRACE_VEC=1                             # every interrupt-vector write with the selector's base
 SLIP_CPU_STEPS=3000000                       # stop the driver interpreter after N steps
+SLIP_ENTRY=0x1405C                           # run *another* LE image: its entry (see "a second
+SLIP_ESP=0x55A00                             #   executable", below) and its stack top
+SLIP_EXE_PATH=C:\SLIP5000\PLAYGDV.EXE        # ... the path the guest sees as its own (PSP env)
+SLIP_CMDLINE=' INTRO.GDV'                    # ... and its command tail (PSP:0x80)
+--dump-every 500000                          # --dump-mem's ranges again every N polls, the sequence
+                                             #   number appended to the path (<path>.000000)
+SLIP_DUMP_LOG=1                              # ... one line per sequence dump
 SLIP_TRACE_ENTRY=20000                       # every function entry (address, esp, eax)
 SLIP_TRACE_ENTRY=192700:40                   # ... or a window: 40 entries starting at 192700
 SLIP_TRACE_REGS=1                            # ... and the whole register file, per entry
@@ -2839,3 +2846,51 @@ emitter:
   direct call.
 * When the runtime prints `entry X is not an instruction of fn_Y` or `bad call to X`,
   the analysis is missing an entry point â€” extend the entry list.
+
+### A second executable on the same machine (`PLAYGDV.EXE`, the `.GDV` player)
+
+`SLIP.BAT` runs three programs, and the cutscenes come from a second LE module: `PLAYGDV.EXE`
+(335 936 bytes, 4 objects, 23 pages, entry `0x1405C`, stack top `0x55A00`).  Nothing in
+`SLIPSTRM.EXE` reads a `.GDV`.  The same pipeline builds it and the same harness runs it:
+
+```powershell
+# the flat image + the layout (the same le-image.ps1 that builds slipstrm.img)
+powershell -ExecutionPolicy Bypass -File tools\ghidra\le-image.ps1 -Exe res\game\PLAYGDV.EXE -OutDir re\import
+# Ghidra (decompiled C in re\decomp_all\playgdv, listing in re\disasm\playgdv.asm)
+powershell -ExecutionPolicy Bypass -File tools\ghidra\run-ghidra-32bit.ps1 -Target playgdv
+
+cd build32
+$env:SLIP_RES='..\res\game'
+$env:SLIP_ENTRY='0x1405C'                 # from playgdv.layout.txt
+$env:SLIP_ESP='0x55A00'
+$env:SLIP_EXE_PATH='C:\SLIP5000\PLAYGDV.EXE'
+$env:SLIP_CMDLINE=' INTRO.GDV'
+.\slipstrm32.exe ..\re\import\playgdv.img --oracle --polls 5000000
+```
+
+`SLIP_ENTRY` naming an address other than the translated program's entry switches the interpreter to
+**foreign-image mode** (`i386_run_foreign`): no body table, no entry tracking, and guest time advancing
+at every *backward branch* instead of at the emitter's poll sites (an image with no poll sites would
+otherwise never tick, and a program that reads the DOS clock in a loop would spin forever).  SLIPSTRM
+is untouched: its runs still poll only where `g_poll_sites` says, which is why the oracle/translation
+hashes are identical with and without this change (measured: `--polls 12000000 --mem-hash 4000000`,
+`ram=d87f79cf101496f7 all=3ea330706509fde6` on both).
+
+Three machine-model gaps surfaced while running it, all fixed in the models rather than worked around:
+
+* **`0F 01` / `0F 06` / `0F 20` / `0F 22` and `9B`** - the Watcom x87 start-up reads the MSW
+  (`SMSW`), asks for the IDT (`SIDT`) and rewrites CR0; the interpreter now has a carried CR0
+  (`ET|PE`, MP/EM clear because the x87 helpers do the arithmetic), `SGDT`/`SIDT` answering base 0 /
+  limit 0 (this machine has no descriptor tables - interrupts are services), `LGDT`/`LIDT` as no-ops,
+  `LMSW`, `CLTS`, `MOV r32,CRn` / `MOV CRn,r32` and `FWAIT`.
+* **The DOS clock** - `INT 21h AH=2Ch` was frozen at 00:00:00.00, so the player's frame pacing
+  (`0x1A16A`: poll `AH=2Ch` until the hundredths change) spun forever.  It now reports the harness's
+  virtual clock (1 us per poll, the same base `vga_tick`/`pit_tick` use).
+* **The DPMI answers** - the host probe at `0x15452` asks `INT 2Fh AX=1686h` and, if that says "no
+  host", takes its no-DPMI path.  `1686h` now answers `AX=0` (a host is here) and `INT 31h AX=0400h`
+  returns DPMI 0.90 (`AX=0x005A`, `CL`=3 = 80386), because the machine *does* answer `INT 31h`.
+
+What the player does today, and where it stops, is recorded in
+[docs/formats/gdv.md](../docs/formats/gdv.md) - it opens and reads `INTRO.GDV`, reads `CONFIG.INI`,
+and then spends its polls inside its own INI reader (`FUN_00012C80`, the `while (*p != '=')` scan at
+`0x12D27`) before it ever sets a video mode.

@@ -7,7 +7,11 @@ Two requirements pull in opposite directions and this document is how they coexi
 * a **replacement** must be possible later — the user's own cutscenes at a higher resolution, or the
   originals AI-upscaled (only with a licence to the originals) — without touching the scenes.
 
-Status: **contract agreed 2026-12-07**; the `.GDV` decoder and this resolver are the next video slice.
+Status: **contract agreed 2026-12-07**; the `.GDV` **header** is decoded 2026-12-08
+([formats/gdv.md](./formats/gdv.md)), the frame codec is the next video slice.  `PLAYGDV.EXE` is a
+second LE module and now builds and runs on the harness's own machine model (`SLIP_ENTRY`,
+`SLIP_ESP`, `SLIP_CMDLINE`); it stops in its INI reader before its first frame, which is what the
+codec proof is waiting on.
 
 ## 1. A cutscene is an id, not a file
 
@@ -67,18 +71,21 @@ never shipped, so the audit stays quiet by construction.
 
 ## 4. The `.GDV` path
 
-The original container is Gremlin's own.  Measured so far from the two files in `res/game`:
+The original container is Gremlin's own.  The **24-byte header is decoded** (2026-12-08) from both
+the files and the player's loader - the full byte map, the mode tables, the loader addresses and the
+open question are in [formats/gdv.md](./formats/gdv.md).  In short:
 
 | file | size | head |
 |---|---|---|
-| `LOGO_S.GDV` | 741 736 | `"GDV Format (C) Gremlin Interactive 1994/95"`, then the shared magic |
-| `INTRO.GDV` | 4 632 040 | starts directly with the shared magic |
+| `LOGO_S.GDV` | 741 736 | `"GDV Format (C) Gremlin Interactive 1994/95"`, then the header at `+0x34` |
+| `INTRO.GDV` | 4 632 040 | the header starts with the magic `94 19 11 29` |
 
-Both then carry `94 19 11 29`, two `u16` counts that differ, `22 56 01 00` = 0x15622 in *both* files
-(most likely a table offset), then what look like compressed frame streams.  Against raw 320×200
-frames that is roughly 6:1, so a per-frame codec plus a frame table — the decode work is
-[tier-b-plan.md](./formats/tier-b-plan.md)'s next video item, and it is proved the usual way: a decoded
-frame versus the frame the game itself leaves in the mode 13h page at `0xA0000`.
+The header carries a **video mode index** (320×180 for `INTRO`, 640×200 for `LOGO_S`, from the
+player's own width/height tables), the **frame count** and **fps** (385 @ 12, 82 @ 9), a version
+(1 or 2, which shifts the width) and two 22 050 Hz audio words.  The frame size is
+`(width << shift) * height`, so the codec is proved the usual way: a decoded frame versus the frame
+the game itself leaves in the mode 13h page at `0xA0000` - blocked until the player reaches a frame
+on the machine model (see the doc).
 
 Once decoded, `GdvVideoSource` feeds the same `RenderTexture` as a replacement file, with the palette
 coming from the clip itself (`.GDV` carries its own) rather than from a track `.PAL`.

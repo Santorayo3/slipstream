@@ -49,6 +49,14 @@ enum { S_ES, S_CS, S_SS, S_DS, S_FS, S_GS };
 #define F_0X213 0x100000u
 #define F_0X214 0x200000u
 #define F_USER (F_CF | F_PF | F_AF | F_ZF | F_SF | F_TF | F_IF | F_DF | F_OF | 0x2u)
+
+/* ---- control register ---------------------------------------------------------- */
+/* CR0 is carried, not interpreted: this machine has no paging and no task switching.  Its low
+ * half is what SMSW reports and what LMSW/MOV CR0 rewrite, and the Watcom x87 run-time of the
+ * .GDV player reads exactly that (MSW bits 1..2 = MP/EM) to decide whether it needs an FPU
+ * emulator.  ET|PE describes the flat protected-mode client: the FPU is present and nothing
+ * needs emulating, so MP and EM stay clear, as they are on the machine SLIPSTRM runs on. */
+static uint32_t g_cr0 = 0x00000011u;      /* ET | PE */
 #define F_ALL  (F_USER | F_NT | F_0X211 | F_0X212 | F_0X213 | F_0X214)
 
 /* The transfer the last step made, so the runner can tell a call from a jump from a
@@ -1312,8 +1320,9 @@ static int step(cpu *c)
             rm_set(c, m, c->os, pop(c, c->os));
             return 1;
         }
-        /* ---- nop / xchg eax / cbw / cwd / pushf / popf / sahf / lahf --------- */
+        /* ---- nop / xchg eax / cbw / cwd / fwait / pushf / popf / sahf / lahf ----- */
         case 0x90: return 1;
+        case 0x9b: return 1;    /* fwait: the host FPU has already retired the instruction */
         case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: {
             int r = op & 7;
             /* The operand-size prefix decides the width: `66 93` is XCHG AX,BX and
@@ -1821,6 +1830,46 @@ static int step(cpu *c)
                         default: return 1;                           /* ltr: no-op */
                     }
                 }
+                case 0x01: {    /* the system group: sgdt/sidt/lgdt/lidt/smsw/lmsw/invlpg */
+                    /* The .GDV player is a Watcom program whose x87 start-up reads the MSW
+                     * and, only when MP/EM say the FPU must be emulated, patches vector 7
+                     * of the IDT it just asked for.  This machine has no descriptor tables
+                     * (interrupts are services, not table entries) and a working FPU, so the
+                     * SMSW answer is the model's CR0 and the IDT record is written as
+                     * base 0 / limit 0 rather than invented; the patch path is then never
+                     * taken.  LGDT/LIDT are no-ops for the same reason, INVLPG has no page
+                     * tables to touch. */
+                    modrm m = dec_modrm(c);
+                    switch (m.reg) {
+                        case 0: case 1:                      /* sgdt / sidt */
+                            if (!m.mem) return 1;
+                            wr(c, m.seg, m.off, 2, 0);
+                            wr(c, m.seg, m.off + 2, 4, 0);
+                            return 1;
+                        case 2: case 3: return 1;            /* lgdt / lidt */
+                        case 4: rm_set(c, m, 2, g_cr0 & 0xffffu); return 1;     /* smsw */
+                        case 6: {                                           /* lmsw */
+                            uint32_t v = rm_get(c, m, 2) & 0x000fu;
+                            g_cr0 = (g_cr0 & ~0x000fu) | v;
+                            return 1;
+                        }
+                        default: return 1;                   /* invlpg */
+                    }
+                }
+                case 0x06:                                                  /* clts */
+                    g_cr0 &= ~0x0008u;
+                    return 1;
+                case 0x20: case 0x22: {     /* mov r32, CRn / mov CRn, r32 */
+                    modrm m = dec_modrm(c);
+                    if (m.mod != 3) return 1;
+                    if (op2 == 0x20) {
+                        if (m.reg == 0) set_reg(c, m.rm, 4, g_cr0);
+                        else set_reg(c, m.rm, 4, 0);        /* CR2/CR3/CR4: nothing to report */
+                    } else if (m.reg == 0) {
+                        g_cr0 = get_reg(c, m.rm, 4);
+                    }
+                    return 1;
+                }
                 case 0x02: case 0x03: {     /* lar / lsl */
                     /* The descriptor "table" of the flat model is the model itself: Ghidra
                      * lifts LAR as `rm & 0xffff00` with ZF=1 and LSL through SegmentLimit
@@ -2219,6 +2268,52 @@ int i386_run_program(uint32_t entry)
     g_active_cpu = 0;
     fprintf(stderr, "oracle: the entry body returned at %08x:%08x\n",
             (unsigned)c.s[S_CS], (unsigned)c.eip);
+    return 1;
+}
+
+/* A second LE image running on the same machine (PLAYGDV.EXE, the .GDV cutscene player).
+ * There is no translation of it and no body table, so none of the entry tracking above
+ * applies: the point is the state the program produces (the mode 13h page it decodes a
+ * frame into), not a body-by-body comparison.  Two things still have to be true for it to
+ * run: the machine's services are delivered (host_poll() does that) and guest time moves -
+ * the player paces its frames by reading the DOS clock until the hundredths change, so a
+ * frozen clock is an endless spin.  The emitter's poll sites are SLIPSTRM's, so a backward
+ * branch stands in for the loop head it would have marked. */
+int i386_run_foreign(uint32_t entry)
+{
+    cpu c;
+
+    trace_env();
+    budget_init();
+    g_steps = 0;
+    cpu_load(&c, entry, R16(0x102));
+    c.program = 1;
+    c.def_os = c.def_as = 4;
+    g_active_cpu = &c;
+    fprintf(stderr, "oracle: entry %08x esp=%08x cs=%04x (an image the translation does not know)\n",
+            entry, c.r[ESP], (unsigned)c.s[S_CS]);
+
+    for (;;) {
+        uint32_t lin = sbase(&c, S_CS) + c.eip;
+        if (lin == MACHINE_BIOS_TICK) {
+            cpu_store(&c);
+            guest_machine_handler(lin);
+            cpu_reload(&c);
+        } else if (!step(&c)) {
+            break;
+        } else if ((sbase(&c, S_CS) + c.eip) < lin) {
+            guest_pc(lin);
+            cpu_store(&c);
+            host_poll();
+            cpu_reload(&c);
+        }
+        if ((long)g_steps >= g_budget) {
+            cpu_stop(&c, "step budget exhausted");
+            break;
+        }
+    }
+    cpu_store(&c);
+    g_active_cpu = 0;
     return 1;
 }
 

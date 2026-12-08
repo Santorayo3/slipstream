@@ -25,6 +25,7 @@ against the running game.  Method, for every format:
 | [`.FNT` fonts](./fnt.md) | [FontFile.cs](../../Slipstream%205000/Assets/Scripts/Content/FontFile.cs) | `"FONT"`, cell width and height, first/last character, a table of `{record offset, advance}` per character and the `w*h`-byte glyphs (one byte per pixel, `0` transparent); `FUN_00032a14` reads exactly those fields, and a `GUEST_WATCH_READ` over `MENUFONT` while the main menu is up logs the record offsets of **"One Player"** in order - the reader's own prediction; the length is exact on all 18 entries |
 | [`.ST0`/`.ST1`/`.ST2` strings](./st.md) | [StringTableFile.cs](../../Slipstream%205000/Assets/Scripts/Content/StringTableFile.cs) | **not screens - text**: 52 screens each in English/French/German - a chain of `char tag[4]`, `u16 length` and NUL-terminated **CP437** text closed by `FF FF FF FF`; the chain is exact in all 156 entries, the three languages of a screen carry identical tag keys, and `MOD1` decodes to `Split-Screen` / `Écran divisé` / `Geteilter Bildschirm` |
 | [`.ART` model assemblies](./art.md) | [ArtFile.cs](../../Slipstream%205000/Assets/Scripts/Content/ArtFile.cs) | not artwork: a 0x58-byte header plus a tree of `0x1CC`-byte nodes (tag, child, sibling, class word, position, two 8-slot banks of 12-byte `.SHP` names, two 4-slot banks of names *with* positions, a mount tail of `{char tag[4]; i32 x,y,z}` records); the nodes tile all eleven entries exactly to EOF, **all 253 names resolve** to archive entries, `FUN_00011808`/`FUN_00011FCC`/`FUN_000120AC` read those very offsets, and the eleven in-RAM copies in an attract race (`RACER0` at `0x8BEC18`) equal the decode byte for byte |
+| [`.GDV` cutscenes](./gdv.md) | - (header only) | **header decoded, frame codec not**: 24 bytes - magic `0x29111994`, a video **mode index** into the player's own width/height tables (320×180 for `INTRO`, 640×200 for `LOGO_S`), the **frame count** and **fps** (385 @ 12, 82 @ 9), a version (1 or 2) and the 22 050 Hz audio words; the frame size is `(width << shift) * height`.  Read from the file *and* from `FUN_00010A10` of `PLAYGDV.EXE` (which rejects any header read other than `0x18` bytes).  The compressed stream, the audio layout and the frame record are recorded as **not decoded** - the state proof needs the player to reach a frame, and it stops in its INI reader first (see the doc) |
 
 The `.RES` container and the track/record formats are **Tier A** (gameplay); the models, textures,
 sprites and sound banks are **Tier B** (assets) and are only catalogued here - see
@@ -40,6 +41,7 @@ second opinion the byte maps were written from.
 | extension | count | what it is |
 |---|---|---|
 | `.SMP` | 980 | sound samples (`REFINERY`, `MINEDROP`, `BLASTER`, `ENGSTART`, ...) |
+| `.GDV` (loose files) | 2 | cutscenes (`INTRO.GDV`, `LOGO_S.GDV`) - **not in the archive**: they sit next to it and belong to the second executable, [gdv.md](./gdv.md) |
 | `.SPR` | 886 | sprites |
 | `.SHP` | 280 | 3D shapes / meshes |
 | `.ST0` `.ST1` `.ST2` | 52 each | backdrop / station art sets |

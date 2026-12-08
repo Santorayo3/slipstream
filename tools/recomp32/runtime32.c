@@ -91,6 +91,9 @@ static uint32_t         g_hash_lo, g_hash_hi = GUEST_RAM_SIZE;
 static struct { uint32_t lo, len; char path[512]; } g_dumps[MAX_DUMPS];
 static int              g_dumps_n;
 static unsigned long long g_dump_at;             /* --dump-at N: dump when entry N is reached */
+static unsigned long long g_dump_every;          /* --dump-every N: dump the same ranges every N polls */
+static unsigned         g_dump_seq;
+static int              g_dump_verbose;          /* SLIP_DUMP_LOG: one line per sequence dump */
 
 /* GUEST_WATCH=a:len reports writes, GUEST_WATCH_READ=a:len reads, in the 16-bit
  * project's format: the address, the value and the function that did it. */
@@ -226,6 +229,24 @@ static void dump_now(const char *tag)
         fprintf(stderr, "dump: %s %08x+%x (%s, polls=%llu entries=%llu)\n",
                 g_dumps[i].path, g_dumps[i].lo, g_dumps[i].len, tag, g_polls, g_entries);
     }
+}
+
+/* --dump-every N: the same ranges again every N polls, with the sequence number appended
+ * (<path>.<seq>), so a frame sequence - a video decoder's output page - can be read back
+ * afterwards without re-running the program once per frame. */
+static void dump_sequence(void)
+{
+    char path[600];
+    for (int i = 0; i < g_dumps_n; i++) {
+        snprintf(path, sizeof path, "%s.%06u", g_dumps[i].path, g_dump_seq);
+        FILE *f = fopen(path, "wb");
+        if (!f) { fprintf(stderr, "dump: cannot write %s\n", path); continue; }
+        fwrite(g_mem + g_dumps[i].lo, 1, g_dumps[i].len, f);
+        fclose(f);
+    }
+    if (g_dump_verbose)
+        fprintf(stderr, "dump: sequence %u at polls=%llu entries=%llu\n", g_dump_seq, g_polls, g_entries);
+    g_dump_seq++;
 }
 
 /* ---- memory ------------------------------------------------------------------ */
@@ -1503,6 +1524,7 @@ static void tape_tick(void);
 void host_poll(void)
 {
     g_polls++;
+    if (g_dump_every && g_dumps_n && (g_polls % g_dump_every) == 0) dump_sequence();
     /* SLIP_TRACE_POLL=lo:hi prints the poll-site address of every poll in that range: the
      * two builds must visit the same sites in the same order, and a delivery that lands on
      * a different site at the same poll number is how a drift shows itself. */
@@ -2209,6 +2231,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--hash-range") && i + 1 < argc) parse_hash_range(argv[++i]);
         else if (!strcmp(argv[i], "--dump-mem") && i + 1 < argc) parse_dump(argv[++i]);
         else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) g_dump_at = strtoull(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--dump-every") && i + 1 < argc) g_dump_every = strtoull(argv[++i], 0, 0);
         else if (!strcmp(argv[i], "--port-report")) g_port_report = 1;
         else if (!strcmp(argv[i], "--dump-fb") && i + 1 < argc) g_dump_fb = argv[++i];
         else if (!strcmp(argv[i], "--dump-regs") && i + 1 < argc) g_dump_regs = argv[++i];
@@ -2223,8 +2246,12 @@ int main(int argc, char **argv)
     if (!load_image(image)) return 2;
 
     /* DOS/4GW hands the program a flat address space and a stack; ESP comes from the
-     * LE header (e32_esp = obj3:0xA6A0 -> linear 0x7A6A0).  Segments are 0. */
-    R32(0x010) = 0x7A6A0u;
+     * LE header (e32_esp = obj3:0xA6A0 -> linear 0x7A6A0).  Segments are 0.
+     * SLIP_ESP / SLIP_ENTRY override both so that another LE image built by
+     * tools/ghidra/le-image.ps1 (e.g. PLAYGDV.EXE of the .GDV cutscenes) runs on the
+     * same machine: its layout file names the entry and the top of the stack. */
+    { const char *e = getenv("SLIP_ESP");
+      R32(0x010) = (e && *e) ? (uint32_t)strtoul(e, 0, 0) : 0x7A6A0u; }
     R16(0x102) = 0;   /* CS */
     R16(0x106) = 0;   /* DS */
     R16(0x104) = 0;   /* SS */
@@ -2234,6 +2261,7 @@ int main(int argc, char **argv)
     { const char *r = getenv("SLIP_RES"); if (r && *r) dos32_set_root(r); }
     { const char *t = getenv("SLIP_TRACE_PORT"); g_port_trace = t ? atol(t) : 0; }
     g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
+    g_dump_verbose = getenv("SLIP_DUMP_LOG") != 0;
     g_no_irq = getenv("SLIP_NO_IRQ") != 0;   /* A/B: the same build without interrupts */
     press_init();                            /* SLIP_PRESS: scheduled key presses */
     poke_init();                             /* SLIP_POKE: scheduled guest-memory writes */
@@ -2298,12 +2326,17 @@ int main(int argc, char **argv)
     }
 
     oracle_set_active(oracle);
-    if (oracle) {
-        /* the whole program, executed from its own bytes on the same machine */
-        i386_run_program(RECOMP_ENTRY_ADDR);
-        return 0;
+    { const char *e = getenv("SLIP_ENTRY");
+      uint32_t entry = (e && *e) ? (uint32_t)strtoul(e, 0, 0) : (uint32_t)RECOMP_ENTRY_ADDR;
+      if (oracle) {
+          /* SLIP_ENTRY naming another address means another image (the .GDV player): no body
+           * table covers it, so it runs on the same machine without the entry tracking. */
+          if (e && *e && entry != (uint32_t)RECOMP_ENTRY_ADDR) i386_run_foreign(entry);
+          else i386_run_program(entry);
+          return 0;
+      }
+      call_near(entry);
+      fprintf(stderr, "guest: the entry function returned\n");
+      return 0;
     }
-    call_near(RECOMP_ENTRY_ADDR);
-    fprintf(stderr, "guest: the entry function returned\n");
-    return 0;
 }

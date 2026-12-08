@@ -38,6 +38,12 @@ int i386_probe(uint32_t offset);
  * --oracle selects it. */
 int  i386_run_program(uint32_t entry);   /* the whole program; returns only on a fault */
 
+/* The same machine, running an image the translation does not know (PLAYGDV.EXE, the .GDV
+ * player): no body table, so no entry tracking - guest time advances at every backward
+ * branch instead of at the emitter's poll sites.  SLIP_ENTRY naming an entry other than the
+ * translated program's selects it. */
+int  i386_run_foreign(uint32_t entry);
+
 /* One function or one interrupt handler, from the machine state as it stands: runs until
  * the body it was entered at returns (the emitted body's RET/IRET).  Deliveries use it
  * instead of call_near().  Returns 1 when it returned. */

@@ -201,12 +201,25 @@ function TestPageBase([int]$candidate, [int]$sample) {
 }
 
 $minBase = [int]($fixPageTable + $fixupSize)
+$pageBytes = ($pageCount - 1) * $pageSize + $lastPageSize
+
+# The page area is the last pageBytes of the file: "file length - pageBytes" is the offset found
+# for SLIPSTRM.EXE by scanning (0x247B0), and it is the only candidate that explains every record
+# of PLAYGDV.EXE / LOGO.EXE - whose page area is *not* 16-byte aligned (0x3BEA4), which the old
+# 16-byte scan step skipped.  Try that offset first, then fall back to the scan.
 $pageBase = -1
-$scanStart = [int]([Math]::Floor($minBase / 16) * 16)
-for ($cand = $scanStart; $cand -lt $minBase + 0x10000 -and $cand + 0x1000 -lt $b.Length - $le; $cand += 0x10) {
-    if ($cand -lt $minBase) { continue }
-    $t = TestPageBase $cand 400
-    if ($t[1] -gt 0 -and $t[0] -ge 0.98 * $t[1]) { $pageBase = $cand; break }
+$direct = [int]($b.Length - $pageBytes) - $le
+if ($direct -ge $minBase) {
+    $t = TestPageBase $direct $records.Count
+    if ($t[1] -gt 0 -and $t[0] -eq $t[1]) { $pageBase = $direct }
+}
+if ($pageBase -lt 0) {
+    $scanStart = [int]([Math]::Floor($minBase / 4) * 4)
+    for ($cand = $scanStart; $cand -lt $minBase + 0x10000 -and $cand + 0x1000 -lt $b.Length - $le; $cand += 4) {
+        if ($cand -lt $minBase) { continue }
+        $t = TestPageBase $cand 400
+        if ($t[1] -gt 0 -and $t[0] -ge 0.98 * $t[1]) { $pageBase = $cand; break }
+    }
 }
 if ($pageBase -lt 0) { throw "cannot locate the page area: no offset in the fixup section's tail matches the records" }
 
@@ -216,7 +229,6 @@ if ($all[0] -lt 0.98 * $all[1]) {
     throw ("page area 0x{0:X} explains only {1} of {2} fixup records" -f $pageBase, $all[0], $all[1])
 }
 
-$pageBytes = ($pageCount - 1) * $pageSize + $lastPageSize
 $fromEnd = $b.Length - $le - $pageBytes
 
 # --- image ---------------------------------------------------------------------------

@@ -700,13 +700,21 @@ Editor.**
   `ArtFile` is engine-free; `ArtTests` pins the measured trees of `RACER0`/`RACER8`/`DRONE`, the
   totals (47 nodes, 253 names, 88 positioned records, 60 mounts), the mirrored mounts, the dump
   comparison and the rejections.
+* **The second executable (2026-12-08)** - `PLAYGDV.EXE`, the `.GDV` cutscene player, is an LE
+  module of its own (`SLIP.BAT`: `logo.exe`, `playgdv intro.gdv`, `slipstrm 5000`); the same
+  `le-image.ps1` + Ghidra pipeline builds and decompiles it, and the same harness runs it in
+  **foreign-image mode** (`SLIP_ENTRY`/`SLIP_ESP`/`SLIP_EXE_PATH`/`SLIP_CMDLINE`).  Getting there
+  added `0F 01`/`0F 06`/`0F 20`/`0F 22`/`9B` and a carried CR0 to the interpreter, put the DOS clock
+  (`INT 21h 2Ch`) on the virtual clock, and made `INT 2Fh 1686h` / `INT 31h 0400h` agree that a DPMI
+  host is present.  SLIPSTRM parity is unchanged (`--polls 12000000 --mem-hash 4000000`, identical
+  hashes on both builds).  What the player does and where it stops: [formats/gdv.md](formats/gdv.md).
 * **Suites**: `tools/contenttests` 90, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
   recompile` clean, EditMode 27/27, PlayMode 1/1, and a player build whose data the audit still
   proves contains no original bytes (`1468 files scanned, player data scanned`).
 
-What is left: `.SMP` (audio), `.GDV` (the cutscenes), then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN`
-scenery, plus the ship assembly built from `.ART`, the track half of the viewer, and the same
-bake/strip for audio as its decoder lands.
+What is left: `.SMP` (audio), the `.GDV` frame codec (header decoded, [formats/gdv.md](formats/gdv.md)),
+then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN` scenery, plus the ship assembly built from `.ART`, the
+track half of the viewer, and the same bake/strip for audio as its decoder lands.
 
 ### Step 3 — Track, entities, and the vertical slice
 
