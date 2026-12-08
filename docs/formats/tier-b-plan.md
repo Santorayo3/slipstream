@@ -91,6 +91,11 @@ offsets each" was right about the names and wrong about the framing: the "three 
 position of a part, the names come in two banks of 8 without a position and two of 4 with one, and a
 node is a fixed `0x1D0 + 16·mounts` bytes.
 
+**The visible half is done too** (2026-12-08): `ArtAssembly` gives every named mesh and mount an
+accumulated world position (253 placements, 60 mounts), and the bake writes eleven
+`Assemblies/<id>.prefab` - nodes as transforms, placed meshes as renderers, mount tags as anchors -
+with `ShipAssemblyHydrator` rebuilding them in the player - [../assemblies.md](../assemblies.md).
+
 **Acceptance**: the expanded index buffer equals the framebuffer the game blits, byte for byte.
 That is a *pixel-index* comparison, not a PNG comparison - the PNG is for the human.  (`SPR` meets
 it: [spr.md](./spr.md) section "What is proved".)

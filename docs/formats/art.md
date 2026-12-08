@@ -205,6 +205,11 @@ Written down rather than guessed:
 * the sixth mount slot: an empty tag and a zero position on all ten racers - whether the game skips it
   or takes it as a mount at the origin was not followed.
 
-**Next** (tier B order): `.GDV` cutscenes ([../video.md](../video.md)), then `.SMP`.  The visible
-half of this format - assembling a ship from the decoded banks in Unity - is a later commit; the
-decode here is what it will consume.
+## The visible half - assembled (2026-12-08)
+
+The eleven trees are now assembled: `ArtAssembly` (engine-free) turns a model into 253 placements and
+60 mounts with accumulated world positions, and `ContentBaker` writes `Assemblies/<id>.prefab` -
+nodes as transforms, placed meshes as `MeshFilter`/`MeshRenderer` children and mount tags as anchors -
+with `ShipAssemblyHydrator` rebuilding the same hierarchy in the player.  Totals, the two placement
+decisions (positions are relative to the parent; the measured 1.199 unit factor) and the parity test
+are in [../assemblies.md](../assemblies.md).

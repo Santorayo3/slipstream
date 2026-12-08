@@ -1,4 +1,4 @@
-﻿# Slipstream 5000 â€” Unity recompilation
+# Slipstream 5000 â€” Unity recompilation
 
 A from-scratch recompilation of the MS-DOS game *Slipstream 5000* (The Software
 Refinery / Gremlin Interactive, 1995) into Unity.
@@ -12,6 +12,7 @@ Refinery / Gremlin Interactive, 1995) into Unity.
 | [docs/content-pipeline.md](docs/content-pipeline.md) | **the content pipeline's design of record**: the `.RES`/`.TRD`/`.TRC`/record readers, the source picker, the cache and its manifest, the id registry, the hydration skeleton and the build audit |
 | [docs/asset-pipeline.md](docs/asset-pipeline.md) | **how a scene holds real assets without shipping them**: baked into `Assets/Generated/` from the user's copy, stripped inside each packed scene, rehydrated by content id at runtime, and the deterministic GUIDs that keep committed references valid |
 | [docs/video.md](docs/video.md) | **the cutscenes**: a clip is an id, resolved at load time from a local replacement (`.mp4`, any resolution), a shipped `StreamingAssets` clip, or the original `.GDV` decoded at runtime - and which of those may be committed |
+| [docs/assemblies.md](docs/assemblies.md) | **a whole ship from its .ART**: the eleven model trees assembled into node transforms, placed meshes and mount anchors - baked as prefabs, stripped, rebuilt from the user's archive |
 | `Slipstream 5000/` | the Unity project (6000.3.23f1) |
 | `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, â€¦ |
 | `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness â€” see [tools/README.md](tools/README.md) |

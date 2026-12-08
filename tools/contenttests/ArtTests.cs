@@ -499,5 +499,101 @@ namespace ContentTests
             Array.Copy(bytes, copy, bytes.Length);
             return copy;
         }
+
+        /// <summary>
+        /// The assembly (docs/assemblies.md): every mesh the model places, in tree order, at its world
+        /// position - the node's offset accumulated down the path plus the slot's own.  `RACER0` places
+        /// 9 bank-1/2 meshes, 8 fragments and 6 mounts; they sit where the tree puts them.
+        /// </summary>
+        [Fact]
+        public void Racer0AssemblesIntoSeventeenPlacementsAndSixMounts()
+        {
+            string archive = TestContent.Archive();
+            if (TestContent.Skipped(archive)) return;
+
+            var assembly = ArtAssembly.Create(Model("RACER0"));
+            Assert.Equal(4, assembly.NodeCount);
+            Assert.Equal(3, assembly.Depth);                 // main/shld/drv1
+            Assert.Equal(21, assembly.Placements.Count);     // 17 on main (6 + 3 names, 4 + 4 positioned),
+                                                            //   fan1 2, shld 1, drv1 1
+            Assert.Equal(6, assembly.Mounts.Count);
+
+            var fan = Find(assembly, "RACER0F0");
+            Assert.Equal("main/fan1", fan.NodePath);
+            Assert.Equal(0, fan.X);
+            Assert.Equal(48, fan.Y);
+            Assert.Equal(-2300, fan.Z);
+
+            // the driver hangs off the shield, so its world position is the sum of the two offsets
+            var driver = Find(assembly, "RACER0H");
+            Assert.Equal("main/shld/drv1", driver.NodePath);
+            Assert.Equal(0, driver.X);
+            Assert.Equal(304 + 242, driver.Y);
+            Assert.Equal(844 + 0, driver.Z);
+
+            // a positioned bank adds the slot's own offset to the node's
+            var fragment = Find(assembly, "R0FRG50");
+            Assert.Equal(4, fragment.Bank);
+            Assert.Equal(0, fragment.Slot);
+            Assert.Equal(-757, fragment.X);
+            Assert.Equal(93, fragment.Y);
+            Assert.Equal(-1664, fragment.Z);
+
+            var lasl = Check(assembly, "lasl");
+            var lasr = Check(assembly, "lasr");
+            Assert.Equal(-lasl.X, lasr.X);
+            Assert.Equal(lasl.Y, lasr.Y);
+            Assert.Equal(lasl.Z, lasr.Z);
+            Assert.True(assembly.Mounts[5].IsEmpty, "the sixth mount slot is an empty record");
+
+            Assert.Equal(-3382, lasl.X);
+            Assert.Equal(-864, lasl.Y);
+            Assert.Equal(144, lasl.Z);
+        }
+
+        /// <summary>
+        /// Every model assembles, and the totals are the measured ones: 47 nodes, 253 names, 60 mounts
+        /// over the eleven entries (art.md), now with world positions attached to each.
+        /// </summary>
+        [Fact]
+        public void EveryModelAssembles()
+        {
+            string archive = TestContent.Archive();
+            if (TestContent.Skipped(archive)) return;
+
+            int nodes = 0, placements = 0, mounts = 0;
+            foreach (string name in new[] { "RACER0", "RACER1", "RACER2", "RACER3", "RACER4", "RACER5",
+                                            "RACER6", "RACER7", "RACER8", "RACER9", "DRONE" })
+            {
+                var assembly = ArtAssembly.Create(Model(name));
+                nodes += assembly.NodeCount;
+                placements += assembly.Placements.Count;
+                mounts += assembly.Mounts.Count;
+
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var placement in assembly.Placements)
+                    Assert.True(seen.Add(placement.NodePath + "|" + placement.Bank + "|" + placement.Slot),
+                                name + ": two placements share a node, bank and slot - the identity is not unique");
+            }
+
+            Assert.Equal(47, nodes);
+            Assert.Equal(253, placements);
+            Assert.Equal(60, mounts);
+        }
+
+        static AssemblyPlacement Find(ArtAssembly assembly, string meshName)
+        {
+            foreach (var placement in assembly.Placements)
+                if (string.Equals(placement.MeshName, meshName, StringComparison.OrdinalIgnoreCase))
+                    return placement;
+            throw new Xunit.Sdk.XunitException(meshName + " is not placed by the assembly");
+        }
+
+        static AssemblyMount Check(ArtAssembly assembly, string tag)
+        {
+            foreach (var mount in assembly.Mounts)
+                if (string.Equals(mount.Tag, tag, StringComparison.OrdinalIgnoreCase)) return mount;
+            throw new Xunit.Sdk.XunitException("no mount '" + tag + "' in the assembly");
+        }
     }
 }

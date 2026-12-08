@@ -41,7 +41,7 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\PaletteFile.cs" Link="Content\PaletteFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ArtFile.cs" Link="Content\ArtFile.cs" />
-    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\GdvFile.cs" Link="Content\GdvFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ArtAssembly.cs" Link="Content\ArtAssembly.cs" />    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\GdvFile.cs" Link="Content\GdvFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\HmpFile.cs" Link="Content\HmpFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\MaterialFile.cs" Link="Content\MaterialFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\SpriteFile.cs" Link="Content\SpriteFile.cs" />
