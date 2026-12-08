@@ -40,7 +40,7 @@ localised UI strings, [st.md](./st.md)) / `.ART` (done - [art.md](./art.md)) →
 both files decode - container, frame codec and sound - and both play with their audio in the Editor's
 cutscene scene; the sound is accepted by playback, the deeper state proof is optional)
 → `.HMP` (done - the music exports to General MIDI, [hmp.md](./hmp.md))
-→ `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
+→ `.SMP` (done - [smp.md](./smp.md)) → `.TRC` geometry → `.TRK` / `.CAM` /
 `.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
 ship as "not decoded" in v1).
 
@@ -132,18 +132,33 @@ reference with its `0x308` base moved to `0x388`; the hashes are pinned in `HmpT
 **What is left**: the Unity side does not *play* MIDI yet - the files are there to listen to and
 arrange with; a runtime sequencer (or an offline render to `AudioClip`) is a later step.
 
-## `.SMP` - sound samples (980 entries, 0x1A6E8 for `REFINERY.SMP`)
+## `.SMP` - sound samples (980 entries, 0x1A6E8 for `REFINERY.SMP`) - **done, [smp.md](./smp.md)**
 
-**Known**: raw 8-bit data starting at `0x80` (silence), no obvious header in the first bytes, so the
-sample rate and loop points come from the driver (`sb16.c`/`opl.c` in the harness model the card, the
-game programs it).  The entry sizes are not multiples of 256, so a header is unlikely at the front.
+Decoded 2026-12-08.  There is no header at all: an entry is raw 8-bit **unsigned** mono PCM, byte 0
+to EOF, silence `0x80` (the 1024-byte block the driver keeps on the card is all `0x80`, and every
+entry's mean is on 128).  What the handover rightly refused to assume - that the audio path is the
+same as the `.GDV` one - was settled by the driver instead: the SOS module's play service
+(`0x800403`) takes a *pointed and a length*, writes the 8237 page/address/count itself and sends the
+DSP `0xC4` with that count, so the card reads the buffer verbatim, and the module's `0x41` command
+carries the **rate** (`0x2B11` = 11 025, the game's own field at `0x79610`), not a time constant.
 
-**What to find**: the sample-load routine (the SOS driver path, `HMIDRV.386`/`HMIMDRV.386` loading is
-already modelled) and the DMA buffer it fills.
+**Acceptance met**: the game's own copies in the heap (`BLASTER.SMP` 9 445 bytes at `0x9748b4`,
+`MINEDROP.SMP` 8 500 at `0x9844e0` in an attract race) are byte-identical to the archive entries at
+exactly the entry length - `SoundSampleTests.TheGameOwnCopyIsTheDecodedEntry` redoes the comparison
+from a `--dump-mem` of guest RAM.  The driver plumbing is measured on the block it is fed: 1024 bytes
+-> `count 0x03FF` on the 8237 and `C4 00 FF 03` on the DSP.
 
-**Acceptance**: the decoded PCM equals the DMA buffer contents the reference wrote, byte for byte.
+**Artifact**: `docs/formats/smp.md`, `SoundSample.cs`, `SoundClip`/`SoundHydrator`, the bake kind
+`Sounds/<id>.wav` (a lossless PCM `AudioClip`), and `AssetPipelineTests.TheBakedSoundEqualsTheDecodedEntry`.
 
-**Artifact**: `docs/formats/smp.md`, `SoundSample.cs`, `AudioClip` hydration (8-bit → float).
+**What was needed from the machine**: the harness had no 8237 and its DSP command table had the wrong
+parameter count for `0x41` (1 instead of 2), which desynchronised the whole command stream - the
+reason the sample path never started.  `tools/recomp32/dma32.c` now models the controller's address,
+count, page, mode and mask registers, `sb16.c` uses the documented SB16 lengths and starts the
+transfer from the channel the driver armed, and a transfer completes on the virtual clock and raises
+the card's IRQ.  That needed one more thing from the delivery path: an IRQ whose handler is module
+code (the driver installed it with its own selector through INT 21h 25h) is entered in the
+interpreter at the selector-relative offset.
 
 ## The track's own asset files
 
