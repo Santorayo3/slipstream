@@ -83,6 +83,28 @@ namespace Slipstream.Game
         public const float DirectionScale = 1f / 16384f;
 
         /// <summary>
+        /// The panels that become triangles.  Two kinds are the *closure* of a cell rather than scenery and
+        /// are left out (docs/race-screen.md section 9, provisional until the renderer's gate is read): the
+        /// placeholder material `Dummy`, and a downward-facing panel with no texture - the cell's lid,
+        /// where the sky is.  A textured roof is scenery and stays.
+        /// </summary>
+        public static bool IsDrawn(TrackPanel panel, MaterialFile materials)
+        {
+            if (panel == null) return false;
+
+            if (materials != null && panel.MaterialIndex >= 0 && panel.MaterialIndex < materials.Count)
+            {
+                var record = materials.Materials[panel.MaterialIndex];
+                if (string.Equals(record.Name, "Dummy", StringComparison.OrdinalIgnoreCase)) return false;
+                if (panel.NormalY <= -11469 && string.IsNullOrEmpty(record.TextureName)) return false;
+                return true;
+            }
+
+            // no material library: only the facing can be judged
+            return panel.NormalY > -11469;
+        }
+
+        /// <summary>
         /// Builds one mesh for the whole track: every slot the graph reaches, its box's panels as triangle
         /// fans, one submesh per .MAT record the panels name.  <paramref name="materials"/> may be null (then
         /// every panel falls back to record 0 and the group is named "NONE").
@@ -102,32 +124,12 @@ namespace Slipstream.Game
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
             var placements = new List<KeyValuePair<TrackSlot, TrackBoxGeometry>>();
 
-            // Every track's material 0 is the placeholder `Dummy` (CAN: rgb 250,250,0, no texture, 181 of
-            // its 1166 panels; NORWAY: 623 of 976) - the panels that close each track segment's box.  They
-            // are collision shells, not scenery: the original's Arizona screen shows no such surface, and
-            // the renderer's own gate for them is not read yet (docs/race-screen.md section 9).  The mesh
-            // therefore leaves them out, while the *box* stays intact because containment
-            // (FUN_00038524) still tests it.
-            var hidden = new HashSet<int>();
-            if (materials != null)
-                for (int i = 0; i < materials.Count; i++)
-                    if (string.Equals(materials.Materials[i].Name, "Dummy", StringComparison.OrdinalIgnoreCase))
-                        hidden.Add(i);
-
-            // The cell lid, same story: a downward-facing panel with no texture is the box's top face -
-            // CAN's `TrackRoof1` (rgb 2,8,0, no texture) covers 66 of its 82 cells, one lid per cell, in
-            // long runs.  A canyon is open to the sky there (the port's cockpit view showed a black slab
-            // where the original shows sky), so the lid is not drawn either; a *textured* roof such as
-            // CAN's `CanRoof` is scenery and stays.  Provisional until the renderer's gate is read - see
-            // docs/race-screen.md section 9.
-            Func<TrackPanel, bool> isLid = panel =>
-            {
-                if (panel.NormalY > -11469) return false;                 // -0.7 of 16384: points down
-                if (materials == null || panel.MaterialIndex < 0 || panel.MaterialIndex >= materials.Count)
-                    return true;
-                return string.IsNullOrEmpty(materials.Materials[panel.MaterialIndex].TextureName);
-            };
-
+            // Every track's material 0 is the placeholder `Dummy` (CAN: rgb 250,250,0, no texture) - the
+            // panels that close each track segment's box - and every cell's top face is a downward-facing
+            // panel with no texture (CAN's `TrackRoof1`, rgb 2,8,0).  Both are the box's closure, not
+            // scenery: the original's Arizona screen has neither surface, and the renderer's own gate for
+            // them is not read yet (docs/race-screen.md section 9).  IsDrawn carries that rule and is the
+            // only place it lives, so the tests count the kept panels with the same call.
             foreach (var slot in graph.Slots)
             {
                 TrackBoxGeometry box;
@@ -135,7 +137,7 @@ namespace Slipstream.Game
                 placements.Add(new KeyValuePair<TrackSlot, TrackBoxGeometry>(slot, box));
                 foreach (var panel in box.Panels)
                 {
-                    if (panel.Indices.Count < 3 || hidden.Contains(panel.MaterialIndex) || isLid(panel))
+                    if (panel.Indices.Count < 3 || !IsDrawn(panel, materials))
                     {
                         skipped++;
                         continue;
@@ -176,7 +178,7 @@ namespace Slipstream.Game
                 foreach (var panel in box.Panels)
                 {
                     int n = panel.Indices.Count;
-                    if (n < 3 || hidden.Contains(panel.MaterialIndex) || isLid(panel)) continue;
+                    if (n < 3 || !IsDrawn(panel, materials)) continue;
 
                     int material = panel.MaterialIndex;
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;

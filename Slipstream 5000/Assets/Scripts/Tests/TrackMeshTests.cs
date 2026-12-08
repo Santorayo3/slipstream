@@ -48,6 +48,39 @@ namespace Slipstream.Tests
             return TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value, name);
         }
 
+        /// <summary>
+        /// The panels the mesh should carry, counted from the files with the builder's own rule
+        /// (<see cref="TrackMeshBuilder.IsDrawn"/>): the `Dummy` shells and the untextured cell lids are
+        /// left out, everything else is drawn.  Returns the panel count and the corners, and the total the
+        /// files hold, so a test can tell "the rule removed these" from "the builder lost some".
+        /// </summary>
+        static void CountPanels(string name, out int keptPanels, out int keptCorners, out int totalPanels)
+        {
+            var graph = TrackSlotGraph.Parse(Entry(name, ".TRD"), name + ".TRD");
+            Assert.IsTrue(graph.Ok, graph.Problem?.ToString());
+            var offsets = new List<int>();
+            foreach (var slot in graph.Value.Slots)
+                if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"), offsets, name + ".TRC");
+            Assert.IsTrue(geometry.Ok, geometry.Problem?.ToString());
+            var materials = MaterialFile.Parse(Entry(name, ".MAT"), name + ".MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+
+            keptPanels = 0;
+            keptCorners = 0;
+            totalPanels = 0;
+            foreach (var box in geometry.Value.Boxes.Values)
+            {
+                foreach (var panel in box.Panels)
+                {
+                    totalPanels++;
+                    if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials.Value)) continue;
+                    keptPanels++;
+                    keptCorners += panel.Indices.Count;
+                }
+            }
+        }
+
         [Test]
         public void NorwayBecomesOneMeshWithOneSubmeshPerMaterial()
         {
@@ -57,8 +90,16 @@ namespace Slipstream.Tests
             try
             {
                 Assert.AreEqual(82, built.Slots);
-                Assert.AreEqual(976, built.Panels);
-                Assert.AreEqual(0, built.SkippedPanels);
+
+                // the mesh carries every panel the rule keeps, and only those: the `Dummy` shells and the
+                // untextured lids are the difference (docs/race-screen.md section 9)
+                int keptPanels, keptCorners, totalPanels;
+                CountPanels("NORWAY", out keptPanels, out keptCorners, out totalPanels);
+                Assert.AreEqual(976, totalPanels);
+                Assert.AreEqual(keptPanels, built.Panels);
+                Assert.AreEqual(keptCorners, built.Corners);
+                Assert.AreEqual(totalPanels - keptPanels, built.SkippedPanels);
+                Assert.Less(keptPanels, totalPanels, "the closure panels are what the rule removes");
 
                 // a corner per panel corner, one submesh per .MAT record the panels name
                 Assert.AreEqual(built.Corners, built.Mesh.vertexCount);
@@ -149,7 +190,7 @@ namespace Slipstream.Tests
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
 
-            int slots = 0, panels = 0, corners = 0;
+            int slots = 0, panels = 0, corners = 0, keptPanels = 0, keptCorners = 0;
             foreach (string track in ContentRequirements.TrackNames)
             {
                 var built = BuildTrack(track);
@@ -164,6 +205,11 @@ namespace Slipstream.Tests
                     slots += built.Slots;
                     panels += built.Panels;
                     corners += built.Corners;
+
+                    int kept, cornersOfKept, total;
+                    CountPanels(track, out kept, out cornersOfKept, out total);
+                    keptPanels += kept;
+                    keptCorners += cornersOfKept;
                 }
                 finally
                 {
@@ -173,8 +219,10 @@ namespace Slipstream.Tests
 
             // the host suite proves the same numbers from the files alone
             Assert.AreEqual(814, slots);
-            Assert.AreEqual(8850, panels);
-            Assert.AreEqual(35320, corners);
+
+            // every panel the rule keeps is in the mesh, and nothing else is
+            Assert.AreEqual(keptPanels, panels);
+            Assert.AreEqual(keptCorners, corners);
         }
     }
 }
