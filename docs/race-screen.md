@@ -209,7 +209,7 @@ not identified).  The port draws the turbo lamp and both bars, and leaves the we
 | weapon sight, weapon value | **not implemented** (§7) |
 | rear-view mirror box | **not implemented** (§3, mode 5) |
 
-## 9. The `Dummy` panels (the box shells)
+## 9. The `Dummy` panels and the cell lids (what closes a box)
 
 Every track's `.MAT` library starts with the record `Dummy` (CAN: rgb 250,250,0, no texture name, flags
 1/1/0).  The panels that close each track segment's box name it: 181 of CAN's 1166 panels (169 carrying
@@ -217,9 +217,17 @@ flag `0x01`, 12 carrying `0x0C`) and 623 of NORWAY's 976.  They are the collisio
 `FUN_00038524` tests the box, not the panels - and the original's own race screen shows no 250,250,0
 surface at all.
 
+The **lid** is the same thing pointing up: a downward-facing panel with no texture.  CAN's `TrackRoof1`
+(rgb 2,8,0, no texture) is one per cell over 66 of its 82 cells, in runs of eight to eighteen slots, and
+a canyon is open to the sky there - the port's cockpit view showed a black slab overhead where the
+original shows sky.  A *textured* roof such as CAN's `CanRoof` (`canrof1.spr`, 7 panels) is scenery and
+stays in the mesh.
+
 **Not read yet:** the renderer's gate.  The walker `FUN_0003C324` tests a flag word with `& 0x20`
 before it projects a panel, and that is the only such test found, but the word it reads has not been
-tied to the panel's `+0x08` byte with certainty.  Until it is, `TrackMeshBuilder` leaves the panels
-whose material is named `Dummy` out of the mesh (the box itself stays, because containment still tests
-it), and this section is the reason: the rule is provisional, not derived.
+tied to the panel's `+0x08` byte with certainty.  Until it is, `TrackMeshBuilder` leaves out both the
+`Dummy` panels and the untextured lids (the box itself stays, because containment still tests it), and
+this section is the reason: the rule is provisional, not derived.  The risk of the rule is a track whose
+genuine tunnel carries an untextured roof - none of the ten has one (CAN's `Tunnel` material is placed
+on no panel at all).
 

@@ -114,6 +114,20 @@ namespace Slipstream.Game
                     if (string.Equals(materials.Materials[i].Name, "Dummy", StringComparison.OrdinalIgnoreCase))
                         hidden.Add(i);
 
+            // The cell lid, same story: a downward-facing panel with no texture is the box's top face -
+            // CAN's `TrackRoof1` (rgb 2,8,0, no texture) covers 66 of its 82 cells, one lid per cell, in
+            // long runs.  A canyon is open to the sky there (the port's cockpit view showed a black slab
+            // where the original shows sky), so the lid is not drawn either; a *textured* roof such as
+            // CAN's `CanRoof` is scenery and stays.  Provisional until the renderer's gate is read - see
+            // docs/race-screen.md section 9.
+            Func<TrackPanel, bool> isLid = panel =>
+            {
+                if (panel.NormalY > -11469) return false;                 // -0.7 of 16384: points down
+                if (materials == null || panel.MaterialIndex < 0 || panel.MaterialIndex >= materials.Count)
+                    return true;
+                return string.IsNullOrEmpty(materials.Materials[panel.MaterialIndex].TextureName);
+            };
+
             foreach (var slot in graph.Slots)
             {
                 TrackBoxGeometry box;
@@ -121,7 +135,11 @@ namespace Slipstream.Game
                 placements.Add(new KeyValuePair<TrackSlot, TrackBoxGeometry>(slot, box));
                 foreach (var panel in box.Panels)
                 {
-                    if (panel.Indices.Count < 3 || hidden.Contains(panel.MaterialIndex)) { skipped++; continue; }
+                    if (panel.Indices.Count < 3 || hidden.Contains(panel.MaterialIndex) || isLid(panel))
+                    {
+                        skipped++;
+                        continue;
+                    }
                     panels++;
                     corners += panel.Indices.Count;
                     int material = panel.MaterialIndex;
@@ -158,7 +176,7 @@ namespace Slipstream.Game
                 foreach (var panel in box.Panels)
                 {
                     int n = panel.Indices.Count;
-                    if (n < 3 || hidden.Contains(panel.MaterialIndex)) continue;
+                    if (n < 3 || hidden.Contains(panel.MaterialIndex) || isLid(panel)) continue;
 
                     int material = panel.MaterialIndex;
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
