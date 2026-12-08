@@ -7,7 +7,7 @@ original data ([unity-plan.md](./unity-plan.md) §3.4) and the build audit is a 
 (§3.5).  This document is how both hold at once.
 
 Status: **ships and sprites verified end to end 2026-12-07** - baked, stripped (692 packed assets,
-0 from `Assets/Generated/` over the six build scenes), and rehydrated in a player build: the ship logs `RACER0.SHP -> 866
+0 from `Assets/Generated/` over the build scenes), and rehydrated in a player build: the ship logs `RACER0.SHP -> 866
 vertices, 9 material slots` and the Canvas logs `GREMLOGO.SPR -> 320x200 RawImage texture`, with the
 same palette indices the Editor shows.  The `.ST0`/`.ST1`/`.ST2`/`.ART` screens and the fonts arrive
 with their decoders ([tier-b-plan.md](./formats/tier-b-plan.md)).
@@ -229,7 +229,7 @@ Two traps worth knowing, both hit while building this:
 
 | check | kind | what it pins |
 |---|---|---|
-| build report | audit | no packed asset comes from `Assets/Generated/` — including the fonts (measured: **693 packed assets, 0 generated** across six scenes; the packed UI scene holds only the hydrator's ids and its preview text) |
+| build report | audit | no packed asset comes from `Assets/Generated/` — including the fonts (the last full build packed **693 assets, 0 of them generated**; the packed UI scene holds only the hydrator's ids and its preview text) |
 | `tracked-generated` | audit | nothing under `Assets/Generated/` is tracked by git |
 | bake → strip → rehydrate parity, mesh | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 866 / 9) |
 | bake → strip → rehydrate parity, sprite | EditMode test | the baked texture and `SpriteTexture.Build` over the same entry are pixel-for-pixel equal, and its GUID is `GuidFor("<id>#sprite")` |

@@ -4,11 +4,13 @@ Two files ship: `INTRO.GDV` (4 632 040 bytes) and `LOGO_S.GDV` (741 736 bytes). 
 by a **second executable**, `PLAYGDV.EXE` (`SLIP.BAT`: `logo.exe`, `playgdv intro.gdv`,
 `slipstrm 5000`), which is its own DOS/4GW module - nothing in `SLIPSTRM.EXE` reads a `.GDV`.
 
-**Status: the container is decoded and proved by tiling, and the frame codec is decoded from the
-player's own instructions (two variants, below).**  What is still missing is the *state* proof -
-one decoded frame compared with the frame buffer the player itself produces - because the player's
-decode step is driven by its sound driver and the machine model does not complete Sound Blaster
-DMA transfers yet.  The exact place to continue is in "What is not decoded, and why".
+**Status: both shipped files are decoded - container, frame codec and sound.**  The container is proved by
+tiling (each file ends on its last byte), the frame codec is read out of the player's own instructions (two
+variants, below), and the audio blocks are 8-bit unsigned PCM that the Editor plays through an `AudioSource`
+([../video.md](../video.md)).  What is still missing is the *state* proof - one decoded frame and one audio
+block compared with the bytes the player itself produces - because the player's decode step is driven by its
+sound driver and the machine model does not complete Sound Blaster DMA transfers yet.  The exact place to
+continue is in "What is not decoded, and why".
 
 ## Header (24 bytes, `0x18`)
 
@@ -18,7 +20,7 @@ caller rejects any other length: `if (fread(...) != 0x18) return 3`), then uses 
 | offset | size | meaning | INTRO | LOGO_S |
 |---|---|---|---|---|
 | `+0x00` | `u32` | magic `0x29111994` - the bytes `94 19 11 29`, `CMP dword [0x53950],0x29111994` at `0x10B88` | ✓ | ✓ (at `+0x34`) |
-| `+0x04` | `u16` | **video mode index**, `<= 0x20`, used to look up width/height in the two tables below | 3 → 320×180 | 1 → 640×200 |
+| `+0x04` | `u16` | **video mode index**, `<= 0x20`, used to look up width/height in the two tables below | 3 → 320×180 | 1 → 640×200 (its payloads are 320×200, see below) |
 | `+0x06` | `u16` | **frame count** - `"Frames: %d @ %d fps."` and `frameCount / fps` for `"Duration: %02dmm%02dss."` | 385 | 82 |
 | `+0x08` | `u16` | **frames per second** | 12 | 9 |
 | `+0x0A` | `u16` | 1 in both files; `== 0` clears a flag, `!= 1` is an error when the audio flag is set | 1 | 1 |
@@ -57,25 +59,30 @@ height 200  200  167  180  400  170   85   83    -     400  200
 the magic.  After the preamble both files carry the same 24-byte header, so the reader is given the
 header's address, not a fixed file offset.
 
-Both frame streams begin with three zero bytes (`INTRO` at `0x18`, `LOGO_S` at `0x4C`) - they are
-the first three bytes of the first frame's audio block, i.e. the start of the silence, not a
-separate field.
+Each frame stream begins with its first frame's **audio block**, which starts as near-silence - `0x80 0x80
+0x80` for `INTRO` (the midpoint of the unsigned range) and `0x7f 0x7f 0x7f` for `LOGO_S`, at `0x318` and
+`0x34C`: the audio is the first thing after the palette, and there is no separate field in front of it.
 
 ## The stream layout - proved by tiling
 
 ```
 +0x00  24 bytes  header (magic 0x29111994 ... the +0x14 zeros)
 +0x18  768 bytes palette: 256 VGA RGB triples (INTRO at 0x18, LOGO_S at 0x4C)
-then, per frame:   audio (audioBytesPerSecond / fps)  +  record header (8)  +  video payload (len)
+then, per frame:   audio (audioBytesPerSecond / fps)  +  record header (8 or 10)  +  video payload (len)
 ```
 
-A record header is `{u16 magic 0x1305; u16 len; u16 type; u16 0}`.  A **type 2** record carries a picture
-(`len` = its payload length, and `len <= videoBytesPerFrame` on every frame); a **type 3** record
-carries none - `len` is 8 and the payload is 8 zero bytes, and the player's record handler does nothing
-with it (`FUN_00011600`: type 3 jumps straight to the return at `0x117A8`), so the picture already on
-screen stays for another `1/fps` of a second.  `INTRO.GDV` is **385 records = 341 pictures + 44
-repeats**, the repeats all at the end (records 341..384), which is why the header's "385 frames" is a
-duration and not a picture count.
+A record header is `{u16 magic 0x1305; u16 len; u16 type; u16 0}`.  `LOGO_S.GDV` writes **two more bytes**
+after it (`00 28`, a u16 0x2800, on every record, the repeats included), so its payload begins two bytes
+later; the field's meaning is not known, but skipping it is what makes the file tile (see below).  A
+**type 2** record carries a picture (`len` = its payload length, and `len <= videoBytesPerFrame` on every
+frame); a **type 3** record carries none - `len` is 8 and the 8 bytes are zeros, and the player's record
+handler does nothing with it (`FUN_00011600`: type 3 jumps straight to the return at `0x117A8`), so the
+picture already on screen stays for another `1/fps` of a second.  The 8 bytes are still part of the file,
+which is why they count in the tile: `GdvFrame.PayloadBytes` is the declared length for a repeat too, and
+`INTRO.GDV`'s payload total is `3 920 923` bytes (3 920 571 of pictures + 44 x 8).  `INTRO.GDV` is
+**385 records = 341 pictures + 44 repeats**, the repeats all at the end (records 341..384), which is why the
+header's "385 frames" is a duration and not a picture count; `LOGO_S.GDV` is **82 records = 64 pictures + 18
+repeats**, the repeats at the end as well.
 
 Walking `INTRO.GDV` with that rule gives **385 of 385 frames, 3 920 923 payload bytes, ending at
 `0x46ADE8` = the end of the file with 0 bytes left** - the container tiles exactly, which is the
@@ -85,16 +92,16 @@ order: it reads `audio + 8` bytes into the ring slot (the audio, then the header
 
 ```
 INTRO.GDV    header 0x0   palette 0x18  audio/frame 1837  records 385 (341 pictures + 44 repeats)
-             first record 0xA45, last payload ends at 0x46ADE8 = EOF, 0 bytes left
-LOGO_S.GDV   header 0x34  palette 0x4C  audio/frame 2450* records  82  first record 0xCDE
+             record header 8   first record 0xA45, last payload ends at 0x46ADE8 = EOF, 0 bytes left
+LOGO_S.GDV   header 0x34  palette 0x4C  audio/frame 2450  records  82 (64 pictures + 18 repeats)
+             record header 10  first record 0xCDE, last payload ends at 0xB5168 = EOF, 0 bytes left
 ```
 
-`LOGO_S.GDV` is a **different variant** and is not decoded here: its audio blocks are 2 450 bytes for
-the first frame and **2 452** for every later one, and its payloads do not begin with the codec's
-control byte - they begin with a two-byte prefix (`00 28`) and only then the same `AA FF FF FF FF`
-skip pattern, which the codec would read as "four literals, then end of frame".  `SLIP.BAT` runs
-`logo.exe` *before* `playgdv intro.gdv`, so the logo most likely has its own reader; both anomalies
-(two extra bytes per frame, a two-byte payload prefix) are recorded as open rather than smoothed over.
+`LOGO_S.GDV` is the **second variant**: same header, same codec, the two extra record bytes above.  Read
+without them, every frame's audio block looks 2 bytes too long (the first reading of this file reported
+2 450 then 2 452) and the payloads begin `00 28 AA FF FF FF FF`, which the codec would read as four
+literals followed by "end of frame".  Read with them, the 82 records tile the file to its last byte and
+every audio block is exactly 2 450 bytes - 22 050 / 9, no deviation at all.
 
 ## The frame codec
 
@@ -143,9 +150,16 @@ Three properties fall out of that and are what the format actually is:
   is at most 4 096 bytes.
 * **The `0x1000` the buffer starts at is there for the window.**  `FUN_00010E50` allocates
   `frameSize + 0x1000` and decodes at `+0x1000`, so a back-reference near the start of the frame
-  reads the prefix instead of running off the block; version 2's prefix is `0x8000` bytes and is
-  filled with a ramp (`(0, 0, 0, 0), (0x20, ...), ...`, 32 bytes per step) - see the loop at
-  `0x10F3E`.
+  reads the prefix instead of running off the block.  **That prefix is not zeros**: the version-1 branch
+  of `FUN_00010E50` (the `TEST BX,BX / JZ` at `0x10EF6`) fills it with a ramp - `16` bytes of `0x00`,
+  `16` of `0x01`, ... `16` of `0xFF`, `4 096` bytes, via `memset` (`FUN_00013FD0`) called once per value -
+  and the version-2 branch (`0x10EFB`) stores four 16-bit words per step with the value stepping by `0x20`.
+  Decoding over zeros instead is a real error and was one: every frame's first rows read the ramp, so the
+  pixels there came out as index 0 (black), and because the frames are one delta chain those pixels were
+  then copied forward and multiplied - by frame 80 nearly 10 000 pixels, 21 % of the landscape frames.
+  With the ramp the same frames have under 1 % (measured: 179 147 index-0 pixels over frames 100..340
+  instead of ~2.9 million), and a decoded frame scores a mean error of 10.9 per channel against a
+  YouTube capture of the original against 24.9 without it.
 
 The stream also confirms it: `INTRO.GDV`'s first payload begins `AA FF FF FF FF AA FF FF FF FF...`
 = `10 10 10 10` (four `op 2` skips) followed by four `0xFF` counts (257 bytes each), i.e. 20 bytes
@@ -155,18 +169,56 @@ almost everything *is* unchanged.
 ## What the decoder is checked against
 
 `GdvFile` (the content layer) implements both variants of the codec, and `tools/contenttests/GdvTests`
-checks the three properties that would break if any part of the opcode table were read wrongly:
+checks the properties that would break if any part of the opcode table or the record layout were read
+wrongly, on both shipped files:
 
-* **the container tiles**: `INTRO.GDV`'s 385 records walk from the palette to the last byte of the
-  file with nothing over, and every audio block is exactly 1 837 bytes;
-* **every payload accounts for the whole picture**: each of the 341 payloads decodes (writes *or*
-  skips) to exactly `0x1000 + 320 * 180` and never past it - a wrong literal size, back-reference
-  length, distance or skip width leaves the walk short or long on the first frame that uses it;
+* **the container tiles**: `INTRO.GDV`'s 385 records and `LOGO_S.GDV`'s 82 walk from the palette to the
+  last byte of the file with nothing over, and every audio block is exactly its declared size (1 837 and
+  2 450 bytes) - which is also what picks the record layout, since a file read with the wrong one puts
+  every block 2 bytes off;
+* **every payload accounts for the whole picture**: each of the 341 + 64 payloads decodes (writes *or*
+  skips) to exactly `0x1000 + 57 600` (INTRO, 320×180) or `0x1000 + 64 000` (LOGO_S, 320×200) and never
+  past it - a wrong literal size, back-reference length, distance or skip width leaves the walk short or
+  long on the first frame that uses it;
 * **every back-reference stays inside the frame**: `4096 - (w >> 4)` never reaches in front of the
-  picture, which is what pins the window size to `0x1000` rather than, say, `0x2000`.
+  picture, which is what pins the window size to `0x1000` rather than, say, `0x2000`;
+* **the audio blocks concatenate**: every frame's block is copied out at its own offset, so the clip's
+  samples are the file's blocks in order;
+* **the buffer is ramped in front of the picture**: all 4 096 prefix bytes are `i / 16`, and with that ramp
+  the clip's own frames carry almost no black (frames 100..340: 179 147 index-0 pixels instead of ~2.9
+  million when the prefix is left zeroed - the error that produced the black speckle).
+
+The picture size is measured rather than taken from the mode table: each payload's own end marker says
+where the frame stops, and every picture in a file has to stop at the same byte.  For `INTRO.GDV` that
+is the table's 320×180.  For `LOGO_S.GDV` it is 64 000 bytes where its mode index (1) says 640×200 =
+128 000; the payloads win, and 64 000 over the table's height of 200 gives 320 - VGA mode 13h, the
+display `LOGO.EXE` leaves behind.  `GdvFile.ModeFrameSize` keeps the table's number so the difference
+stays visible instead of being smoothed over.
 
 The state proof - one decoded frame compared with the player's own frame buffer - is still open; the
 blocker is in "What is not decoded, and why".
+
+## The sound
+
+Every frame carries its audio *in front of* its record: `audioBytesPerSecond / fps` bytes of **8-bit
+unsigned mono PCM** centred on `0x80`, at the rate the header names (22 050 Hz in both files).  The blocks
+are the samples in order - `GdvFile.CopyAudio` glues them into one run - so a clip's sound is one stream at
+the rate its blocks fill:
+
+| file | block | fps | block x fps | header's nominal |
+|---|---|---|---|---|
+| `INTRO.GDV` | 1 837 | 12 | **22 044 Hz** | 22 050 |
+| `LOGO_S.GDV` | 2 450 | 9 | **22 050 Hz** | 22 050 |
+
+`INTRO.GDV`'s writer dropped the half sample of `22050 / 12 = 1837.5` per frame, so playing its samples at
+the header's rate would put the sound 0.03 % (6 ms over the 32 s clip) ahead of the pictures; playing them
+at `1 837 x 12` keeps sound and pictures on one clock, which is what `GdvFile.AudioSampleRate` returns.
+The intro's first block is a fade-in - 1 837 bytes spanning `0x7A..0x84`, two thirds of them exactly
+`0x80` - and the logo's first block is a low hiss (`0x6E..0x95`): both carry real signal, not silence.
+
+What is checked is that every block is read at its own offset: the tests sample block `i` of the
+concatenated run against block `i` of the file, on both files, and assert the clip is longer than silence.
+The blocks have **not** been compared with the SB16's DMA buffer yet - that is the state proof below.
 
 ## Where it is read
 
@@ -265,22 +317,42 @@ wants), the **x87 transcendentals** (`DD /7` FNSTSW and `FYL2X`/`F2XM1`/`FPATAN`
 because the player's timer set-up takes a logarithm: `FUN_00012438` is `FLDLG2/FLD1/FLDLN2 +
 FYL2X`), and `SLIP_VGA_MODE` for a program that inherits its display from the program before it.
 
+## What the project does with it
+
+| piece | where | what it does |
+|---|---|---|
+| `GdvFile` | `Assets/Scripts/Content/GdvFile.cs` | parses the container (both record layouts, both codecs), measures the picture size from the payloads, and hands out the audio blocks (`CopyAudio`) |
+| `GdvVideoBuffer` | same file | the frame buffer a decode needs to survive between frames, and palette → RGB |
+| `GdvVideoPlayer` | `Assets/Scripts/Game/GdvVideoPlayer.cs` | a component: `GdvClip` pick in the inspector, picture on a `RawImage` (or a Renderer's material), sound on the object's own `AudioSource`, frame loop at the clip's fps |
+| `32_CutscenePreview.unity` | `Assets/Scenes/` | the scene that plays the intro when you press Play - a Canvas, a `RawImage`, an `AudioSource`, an `AudioListener` on the camera (a Camera from code has none, and without one the sound is silently dropped) and the player |
+
+Two details of the projection matter and are not in the container:
+
+* **the picture is bottom-up in Unity terms**: a `.GDV` row 0 is the *top* row and a `Texture2D`'s row 0 is
+  the bottom, so the rows go in reversed (the earlier quad-based viewer did the same with flipped UVs);
+* **the sound and the pictures share one clock** because the block size times the frame rate *is* the
+  sample rate (see "The sound") - the component starts both together and restarts both on a loop.
+
+The black speckle that the first Editor run showed is worth remembering as a method note: the picture was
+"right" (the ship, the canyon, the palette) and every payload accounted for its whole frame, so nothing in
+the structural checks could see it.  What found it was counting the indices - 21 % of a frame was index 0 -
+and then asking where those bytes came from, which led to the back-references that read the prefix and from
+there to `FUN_00010E50`'s ramp.  The lesson is the one this project keeps rediscovering: the defect was a
+difference in *input state*, not in the opcode table.
+
 ## What is *not* decoded, and why
 
-* **The state proof for the codec.**  The algorithm above is read out of the player's instructions
-  and it decodes every frame of `INTRO.GDV`, but the project's standard is a decoded frame compared
-  with the machine's own bytes, and the machine has not produced one yet: the decode step runs in
+* **The state proof for the codec and the sound.**  The algorithm above is read out of the player's
+  instructions and it decodes every frame of both files, but the project's standard is a decoded frame
+  compared with the machine's own bytes, and the machine has not produced one yet: the decode step runs in
   the sound driver's block callback and needs the SB16 to **complete a DMA transfer and raise its
   IRQ** (`sb16.c` accepts the DSP commands but never finishes a transfer, and its parameter table
   has `0x41` "set sample rate" taking 1 byte where the hardware takes 2, so the command stream
   desyncs right there).  Closing that is the next step; the frame buffer address and every state
-  variable it needs are tabulated above.
-* **The audio.**  1 837 bytes per frame of unsigned 8-bit PCM centred on `0x80` (the first frame's
-  block is 1 837 x `0x80`, i.e. silence), interleaved per frame as the container says, but nothing
-  has compared it with the SB16's DMA buffer yet.
-* **`LOGO_S.GDV`'s 2-byte record spacing** - its first 63 records sit 2 452 bytes after the previous
-  payload, 2 more than `22050/9`; INTRO needs no correction, so the extra 2 bytes stay recorded as
-  an open detail.
+  variable it needs are tabulated above, and the same run then has the audio blocks the card consumed.
+* **The audio against the hardware.**  The blocks decode into samples and they play (above), but nothing
+  has compared them with the SB16's DMA buffer yet - the same missing interrupt that gates the frame
+  proof gates this one.
 * **The palette's DAC convention** - 768 bytes of VGA 6-bit RGB (entry 0 `00 00 00`, then
   `12 12 12`, `12 10 12`, `07 12 22` ...), which is what the player uploads through `OUT 3C8/3C9`
   (`FUN_00040000` copies exactly `0x300` bytes) - the same 6-bit form `PaletteFile` already reads.

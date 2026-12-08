@@ -644,7 +644,7 @@ Editor.**
   baked `GREMLOGO` texture; `ContentBuildStripper` (`IProcessSceneWithReport`) nulls exactly those
   references inside every packed scene.  Measured: the strip logs `30_ShipPreview - 10 baked
   reference(s)` and `31_UiPreview - 4` (the screen texture, the two baked fonts and their materials),
-  and the build report lists **693 packed assets over the six scenes, 0 from `Assets/Generated/`**.
+  and the build report lists **693 packed assets over the build scenes, 0 from `Assets/Generated/`**.
   The packed UI scene was checked byte-wise: it holds the hydrators' ids, the preview text and no font
   asset at all.  Players built from the stripped scenes and pointed at the user's copy with
   `SLIP_CONTENT_SOURCE` log
@@ -708,13 +708,16 @@ Editor.**
   (`INT 21h 2Ch`) on the virtual clock, and made `INT 2Fh 1686h` / `INT 31h 0400h` agree that a DPMI
   host is present.  SLIPSTRM parity is unchanged (`--polls 12000000 --mem-hash 4000000`, identical
   hashes on both builds).  What the player does and where it stops: [formats/gdv.md](formats/gdv.md).
-* **The `.GDV` cutscenes (2026-12-08)** - the container *and* its frame codec are decoded
+* **The `.GDV` cutscenes (2026-12-08)** - the container, its frame codec *and* its sound are decoded
   ([formats/gdv.md](formats/gdv.md)): an LZ77-style delta on palette indices read out of `PLAYGDV`'s
   second code object, which only became reachable when `le-image.ps1` learned the self-relative LE
   fixups (source type 8 - cross-object `CALL`s the file stores as `E8 00 00 00 00`).  `INTRO.GDV` tiles
   to the byte (341 pictures + 44 repeats of the previous one) and every payload accounts for exactly
-  320×180 bytes with all back-references inside the frame.  `GdvFile` + `GdvVideoPlayer` play it in the
-  Editor (`Slipstream/Play cutscene`) through the clip's own palette; `contenttests` 107.  The
+  320×180 bytes with all back-references inside the frame; `LOGO_S.GDV` is the second record layout
+  (two extra bytes per record) and 320×200.  `GdvFile` + `GdvVideoPlayer` play both in the Editor
+  through the clip's own palette, with the interleaved audio blocks as an `AudioClip` on a plain
+  `AudioSource` (`Assets/Scenes/32_CutscenePreview.unity`, or `Slipstream/Play cutscene`), the clip
+  picked from a `GdvClip` enum in the inspector; `contenttests` 113.  The
   machine-state proof - a decoded frame against the player's own frame buffer - waits on the SB16 DMA
   interrupt the player's decode step is driven by, and that is written down where the next session
   picks it up.
