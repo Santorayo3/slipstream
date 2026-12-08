@@ -17,15 +17,27 @@ caller rejects any other length: `if (fread(...) != 0x18) return 3`), then uses 
 |---|---|---|---|---|
 | `+0x00` | `u32` | magic `0x29111994` - the bytes `94 19 11 29`, `CMP dword [0x53950],0x29111994` at `0x10B88` | ✓ | ✓ (at `+0x34`) |
 | `+0x04` | `u16` | **video mode index**, `<= 0x20`, used to look up width/height in the two tables below | 3 → 320×180 | 1 → 640×200 |
-| `+0x06` | `u16` | **frame count** (the player computes `frameCount / fps` for its banner, `0x10DD4`) | 385 | 82 |
+| `+0x06` | `u16` | **frame count** - `"Frames: %d @ %d fps."` and `frameCount / fps` for `"Duration: %02dmm%02dss."` | 385 | 82 |
 | `+0x08` | `u16` | **frames per second** | 12 | 9 |
 | `+0x0A` | `u16` | 1 in both files; `== 0` clears a flag, `!= 1` is an error when the audio flag is set | 1 | 1 |
-| `+0x0C` | `u16` | sample rate - `0x5622` = **22 050** in both files | 22050 | 22050 |
-| `+0x0E` | `u16` | **version**: `1` or `2`; `2` sets a shift of 1 on the width (`_DAT_00053a18`) | 1 | 1 |
-| `+0x10` | `u16` | used by the audio set-up (the player stores `+8` of it, `0x120` block size) | 0x5080 | 0x3BAA |
-| `+0x12` | `u16` | second audio word | 0x0504 | 0x0403 |
+| `+0x0C` | `u16` | **audio bytes per second** - `"Audio size: %d bytes per frame."` prints `+0x0C / (fps)` | 22050 → 1837/frame | 22050 → 2450/frame |
+| `+0x0E` | `u16` | **version**: `1` or `2`; `2` sets a shift of 1 on the width (`_DAT_00053a18`); `"Version: %d."` | 1 | 1 |
+| `+0x10` | `u16` | **video bytes per frame** - `"Video size: %d bytes per frame."`; the ring slot is `this + 0x1000` | 20608 | 15274 |
+| `+0x12` | `u16` | type words, printed as `"Video type: %s."` / `"Audio type: %s."` from the table `"True colour"`, `"8 bit mono"`, `"256 colour"`, `"None"` | 0x0504 | 0x0403 |
 | `+0x14` | 4 bytes | zero in both; part of the 24 bytes the reader insists on | 0 | 0 |
 | `+0x18` | ... | the frame stream | | |
+
+The label strings are in the player's own data (`0x10860`..`0x10A00`), reached by the `-i` banner in
+`FUN_00010A10`; they are what turns the numbers into meanings:
+
+```
+"Audio size:   %d bytes per frame."   "Video size:   %d bytes per frame."
+"Duration:     %02dmm%02dss."         "Image size:   %d x %d [%d]."
+"Frames:       %d @ %d fps."          "Version:      %d."
+"Read ahead:   %d."                   "Magic:        %lx."
+"Video type:   %s."                   "Audio type:   %s."
+"True colour"  "8 bit mono"  "256 colour"  "None"
+```
 
 The **frame size** is computed from the mode tables, not stored:
 `frameSize = (width << shift) * height` - `320*180 = 57 600` for `INTRO`, `640*200 = 128 000` for
@@ -44,7 +56,33 @@ the magic.  After the preamble both files carry the same 24-byte header, so the 
 header's address, not a fixed file offset.
 
 Both frame streams begin with three zero bytes (`INTRO` at `0x18`, `LOGO_S` at `0x4C`) followed by
-the first frame's data.
+data that is neither a plain image nor a record header - see "What is not decoded".
+
+## The stream layout - proved by tiling
+
+```
++0x00  24 bytes  header (magic 0x29111994 ... the +0x14 zeros)
++0x18  768 bytes palette: 256 VGA RGB triples (INTRO at 0x18, LOGO_S at 0x4C)
+then, per frame:   audio (audioBytesPerSecond / fps)  +  record header (8)  +  video payload (len)
+```
+
+A record header is `{u16 magic 0x1305; u16 len; u16 type; u16 0}`.  A video record has `type` 2 and
+`len` = its payload length, and `len <= videoBytesPerFrame` on every frame.
+
+Walking `INTRO.GDV` with that rule gives **385 of 385 frames, 3 920 923 payload bytes, ending at
+`0x46ADE8` = the end of the file with 0 bytes left** - the container tiles exactly, which is the
+structural proof this format can have without a running player.  The player's own reads match the
+order: it reads `audio + 8` bytes into the ring slot (the audio, then the header), then
+`word[header + 2]` bytes of video.
+
+```
+INTRO.GDV    header 0x0   palette 0x18  audio/frame 1837  frames 385  first record 0xA45
+LOGO_S.GDV   header 0x34  palette 0x4C  audio/frame 2450* frames  82  first record 0xCDE
+```
+
+`LOGO_S.GDV` does **not** tile under the same arithmetic: its first 63 records sit 2 452 bytes after
+the previous payload, 2 more than `22050/9`.  The file is therefore walked by its record magic, and
+that 2-byte discrepancy is recorded as an open detail (INTRO needs no correction).
 
 ## Where it is read
 
@@ -100,15 +138,19 @@ Measured with that command (all state, no pictures):
 
 ## What is *not* decoded, and why
 
-* **The frame codec.**  The chunk record read by `FUN_000114E0` (length + payload) and the
-  decompressor behind it are not decoded.  Reading them off the decompiled player is mechanical but
-  the *proof* is what the project requires - a decoded frame against the page the player leaves in
-  mode 13h - and that needs the player to reach a frame (previous section).
-* **The audio.**  `+0x0C` is 22 050 Hz in both files and `+0x10`/`+0x12` feed a driver set-up
-  (`_DAT_00053990 = 2`, block size `0x120`), but where the samples sit relative to the frames is not
-  established.
-* **The three leading zero bytes** of each stream, and the `+0x18` record shape.
+* **The video payload codec.**  The first frame of `INTRO.GDV` (282 bytes for a 320×180 frame)
+  begins `AA FF FF FF FF AA FF FF FF FF AA ...` - six-byte groups - and later payloads mix such
+  groups with literal-looking runs, i.e. a run-length/delta codec over the 8-bit frame.  The exact
+  opcodes are not decoded, and the proof the project demands for a codec - a decoded frame against
+  the page the player leaves in mode 13h - needs the player to reach a frame (previous section).
+* **The audio.**  The blocks are unsigned 8-bit PCM centred on `0x80` (the last ~100 KB of
+  `INTRO.GDV` is 99 % in `0x70..0x90`), but nothing has compared them with the SB16 DMA buffer yet,
+  and the `+0x12` type words are only known from the player's own `"8 bit mono"` / `"256 colour"`
+  table.
+* **The palette's colour convention** - 768 bytes in the VGA 6-bit form (entry 0 is `00 00 00`, then
+  `12 12 12`, `12 10 12`, `07 12 22` ...), i.e. exactly what `PaletteFile` already reads, but not yet
+  checked against the DAC the player programs.
 
-**Next**: close the `FUN_00012C80` scan (an INI line without `=` must end at `\0`, not run into the
-heap - the question is what the real DOS run leaves at the end of the buffer), then decode one frame
-and compare it with `0xA0000`.
+**Next**: (1) give the player what its INI scan expects at the end of the buffer, (2) dump `0xA0000`
+for the first frames, (3) decode the payload against those pages - then the Editor playback
+(`GdvFile` → `Texture2D` per frame) sits on a proven decode.
