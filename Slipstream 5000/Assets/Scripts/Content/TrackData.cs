@@ -281,6 +281,7 @@ namespace Slipstream.Content
         }
 
         internal static int U16(byte[] b, int o) => b[o] | (b[o + 1] << 8);
+        internal static uint U32(byte[] b, int o) => (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24));
         internal static int I32(byte[] b, int o) => b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
     }
 
@@ -396,5 +397,135 @@ namespace Slipstream.Content
                 (short)TrackSlotGraph.U16(_bytes, offset + 0x12)));
         }
 
+    }
+
+    /// <summary>
+    /// One scenery group in the .TRD (docs/formats/track.md, "the group table"): a variable-size record
+    /// that names a run of 0x22-byte slot records, one per .TRK leaf.
+    /// </summary>
+    public sealed class TrackGroup
+    {
+        public TrackGroup(int offset, int size, int value02, int slotRunOffset, int value06,
+                          int raw0A, int raw0E, int raw12)
+        {
+            Offset = offset;
+            Size = size;
+            Value02 = value02;
+            SlotRunOffset = slotRunOffset;
+            Value06 = value06;
+            Raw0A = raw0A;
+            Raw0E = raw0E;
+            Raw12 = raw12;
+        }
+
+        /// <summary>The record's offset in the .TRD entry.</summary>
+        public int Offset { get; }
+        /// <summary>The record's size at +0x00: the next record is this far on.</summary>
+        public int Size { get; }
+        /// <summary>The word at +0x02: an offset into the entry, read by the leaf's draw code.</summary>
+        public int Value02 { get; }
+        /// <summary>The word at +0x04: an offset to a `u16 count` + count x 0x22-byte slot records.</summary>
+        public int SlotRunOffset { get; }
+        /// <summary>The word at +0x06: another offset into the entry, read by the leaf's draw code.</summary>
+        public int Value06 { get; }
+        /// <summary>The dwords at +0x0A, +0x0E and +0x12 - read by FUN_00037819, meaning not decoded.</summary>
+        public int Raw0A { get; }
+        public int Raw0E { get; }
+        public int Raw12 { get; }
+
+        public override string ToString() => "group@0x" + Offset.ToString("x") + " (" + Size + " bytes)";
+    }
+
+    /// <summary>
+    /// The .TRD's group table: the count sits at `word[+0x02]`, the records follow it and each carries
+    /// its own size, so the table tiles [that offset + 2, the box pool end) exactly.  The group count
+    /// equals the number of leaves in the track's .TRK, and every leaf's entry offset is a group start.
+    /// </summary>
+    public sealed class TrackGroupTable
+    {
+        public const int SlotRecordBytes = 0x22;
+
+        TrackGroupTable(int countOffset, int poolEnd, IReadOnlyList<TrackGroup> groups, int slotRecords)
+        {
+            CountOffset = countOffset;
+            BoxPoolEnd = poolEnd;
+            Groups = groups;
+            SlotRecordCount = slotRecords;
+        }
+
+        /// <summary>Where the count word lives - the value of the header's +0x02 word.</summary>
+        public int CountOffset { get; }
+        /// <summary>The header's +0x08 word: the end of the whole pool, so the end of the group table.</summary>
+        public int BoxPoolEnd { get; }
+        public IReadOnlyList<TrackGroup> Groups { get; }
+        /// <summary>How many 0x22-byte slot records the groups' runs name in all.</summary>
+        public int SlotRecordCount { get; }
+
+        public static ContentResult<TrackGroupTable> Parse(byte[] trd, string label = "track groups")
+        {
+            if (trd == null)
+                return ContentResult<TrackGroupTable>.Fail(ContentError.TooShort, "no bytes", label);
+            if (trd.Length < TrackSlotGraph.HeaderBytes)
+                return ContentResult<TrackGroupTable>.Fail(ContentError.TooShort,
+                    "a .TRD header is " + TrackSlotGraph.HeaderBytes + " bytes; this entry is " + trd.Length,
+                    label);
+
+            int size = TrackSlotGraph.U16(trd, 0x00);
+            if (size != trd.Length)
+                return ContentResult<TrackGroupTable>.Fail(ContentError.SizeMismatch,
+                    "the header says " + size + " bytes; the entry is " + trd.Length, label);
+
+            int countOffset = TrackSlotGraph.U16(trd, 0x02);
+            int poolEnd = TrackSlotGraph.U16(trd, 0x08);
+            if (countOffset < 0x0A || countOffset + 2 > poolEnd || poolEnd > trd.Length)
+                return ContentResult<TrackGroupTable>.Fail(ContentError.BadHeader,
+                    "the group count at 0x" + countOffset.ToString("x") + " is outside the entry", label);
+
+            int count = TrackSlotGraph.U16(trd, countOffset);
+            var groups = new List<TrackGroup>(count);
+            int at = countOffset + 2;
+            int slotRecords = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (at + 0x0C > poolEnd)
+                    return ContentResult<TrackGroupTable>.Fail(ContentError.SizeMismatch,
+                        "group " + i + " at 0x" + at.ToString("x") + " runs past the pool end", label);
+
+                int size2 = TrackSlotGraph.U16(trd, at);
+                if (size2 < 0x0C || at + size2 > poolEnd)
+                    return ContentResult<TrackGroupTable>.Fail(ContentError.SizeMismatch,
+                        "group " + i + " at 0x" + at.ToString("x") + " declares " + size2 + " bytes", label);
+
+                var group = new TrackGroup(at, size2, TrackSlotGraph.U16(trd, at + 0x02),
+                                           TrackSlotGraph.U16(trd, at + 0x04), TrackSlotGraph.U16(trd, at + 0x06),
+                                           (int)TrackSlotGraph.U32(trd, at + 0x0A),
+                                           (int)TrackSlotGraph.U32(trd, at + 0x0E),
+                                           (int)TrackSlotGraph.U32(trd, at + 0x12));
+                groups.Add(group);
+
+                if (group.SlotRunOffset != 0)
+                {
+                    if (group.SlotRunOffset + 2 > poolEnd)
+                        return ContentResult<TrackGroupTable>.Fail(ContentError.SlotOutOfRange,
+                            "group 0x" + at.ToString("x") + " names a slot run at 0x" +
+                            group.SlotRunOffset.ToString("x") + ", past the pool end", label);
+                    int runCount = TrackSlotGraph.U16(trd, group.SlotRunOffset);
+                    if (group.SlotRunOffset + 2 + runCount * SlotRecordBytes > poolEnd)
+                        return ContentResult<TrackGroupTable>.Fail(ContentError.SlotOutOfRange,
+                            "group 0x" + at.ToString("x") + " names " + runCount +
+                            " slot records that do not fit at 0x" + group.SlotRunOffset.ToString("x"), label);
+                    slotRecords += runCount;
+                }
+                at += size2;
+            }
+
+            if (at != poolEnd)
+                return ContentResult<TrackGroupTable>.Fail(ContentError.SizeMismatch,
+                    "the group table ends at 0x" + at.ToString("x") + " but the pool ends at 0x" +
+                    poolEnd.ToString("x"), label);
+
+            return ContentResult<TrackGroupTable>.Success(
+                new TrackGroupTable(countOffset, poolEnd, groups, slotRecords));
+        }
     }
 }

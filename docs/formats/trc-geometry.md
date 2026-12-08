@@ -7,30 +7,43 @@ vertices a box owns and the panels drawn in it.
 **Status: container, pools and 2-byte panel entries decoded and proved; the 6-byte panel entries and
 two panel fields are not** (measured, not guessed - see "What is not decoded").
 
-## Where it starts: the header is 0x0C bytes, not 0x12
+## Where it starts: the header is 0x0A bytes, the word at +0x06 points at the box table
 
 ```
 +0x00 u16  size (== the entry size)
 +0x02 u16  0
 +0x04 u16  0
-+0x06 u16  format (0x000A on nine tracks, 0x2EEA on HAWAII)
++0x06 u16  offset of the box table's count word (0x000A on nine tracks, 0x2EEA on HAWAII)
 +0x08 u16  end of the box pool; the name table starts there
-+0x0A u16  not decoded (0x54 NORWAY, 0x52 CAN, 0x70 TOKYO)
 ```
 
-The box table starts **at `0x0C`**, immediately after the header.  That is not an inference: a slot
-names box `0x0C` (NORWAY slot `0x2C88`), and read from `0x0C` that box's fields are consistent with
-every other box in the file - id `0x0182`, a **vertex pool at `0x26`** (`u16 12` followed by twelve
-6-byte `i16 x,y,z` positions) and a **panel list at `0x70`** (`u16 9`).  The earlier reading of a
-0x12-byte header made those four words (`0x54`, `0x182`, `0x26`, `0x70`) look like undecoded header
-fields; three of them are the first box's own.
+`+0x06` was read as a "format" (it happens to be `0x000A` = the header size on nine tracks) until
+HAWAII's `0x2EEA` was followed: word `0x2EEA` of `HAWAII.TRC` is a **count** (114), and the records
+after it walk to HAWAII's own pool end exactly.  The same holds on the other nine tracks, where the
+count sits at `0x0A`: the box records are **variable-size**, each starting with its own size word, and
+they tile `[count + 2, pool end)` with nothing left over - 1 211 boxes in all:
+
+| track | count at | boxes | track | count at | boxes |
+|---|---|---|---|---|---|
+| CHICAGO | `0x0A` | 86 | CAN | `0x0A` | 82 |
+| NEWYORK | `0x0A` | 205 | AMAZON | `0x0A` | 84 |
+| EGYPT | `0x0A` | 141 | LONDON | `0x0A` | 210 |
+| NORWAY | `0x0A` | 84 | HAWAII | `0x2EEA` | 114 |
+| TOKYO | `0x0A` | 112 | CAVE | `0x0A` | 93 |
+
+That is also why a slot can name box `0x0C` (NORWAY slot `0x2C88`): `0x0C` is the first record of the
+table on the nine tracks that put it right after the header.  The earlier reading made the header
+0x12 bytes and called the first box's size, pool and panel words "four undecoded header words"; one of
+them is the record's own length.  See [trc-geometry.md](./trc-geometry.md), which also decodes the
+geometry itself, and [trk.md](./trk.md) for the tree that walks these boxes.
 
 ## A box names two structures
 
-Box record (`0x14` bytes, at the offset a slot's `+0x02` gives, relative to the .TRC):
+Box record (at the offset a slot's `+0x02` gives, relative to the .TRC; the first word is the record's
+size, so a box may be longer than `0x14` when it carries its pool and panel list inline):
 
 ```
-+0x00 u16  id
++0x00 u16  the record's size (the next record is this far on)
 +0x02 u16  vertex pool offset      <- the pool this box's panels index into
 +0x04 u16  panel list offset       (0 = the box has no geometry: the slot cannot be entered)
 +0x06 u16  ?                       (0 on NORWAY; not decoded)

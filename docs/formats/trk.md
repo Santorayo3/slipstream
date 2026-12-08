@@ -47,7 +47,8 @@ and is what makes "the two tables tile the entry" a measured fact.
 +0x00 i16  kind: -1 = a leaf, anything else a branch
 +0x02 u16  first child  (a record offset in this entry, 0 = none)
 +0x04 u16  second child (a record offset, 0 = none)
-+0x06 u16  what a leaf draws - the draw code adds it to [0x33D40] (the .TRD buffer)
++0x06 u16  what a leaf draws: an offset into [0x33D40] (the .TRD) - one of the group records
+           of the .TRD's group table, and every leaf's value is a group start (docs/formats/track.md)
 +0x08      8 x u16  the box's 8 corners, as vertex-record offsets (0 = none)
 ```
 
@@ -123,12 +124,8 @@ ten texture anchors: racer *i* starts on grid slot `LUT[i]`, which interleaves t
 * the 32 bytes at `+0x90`.  NORWAY has 12 zeros, then `0x00010000`, `0xFFFF0000`, `0xFFFFD9E0`, `0`,
   `0x7FFFFFFF`; CHICAGO and TOKYO differ in two of those words.  A "scale, rotation, limit" reading was
   checked against the tracks and does not hold, so it is not claimed.
-* a leaf's `+0x06`.  The draw code adds it to `[0x33D40]` (the **`.TRD` buffer**), and the record it
-  names has a `u16` at `+0x02` (a count + 8-byte records), one at `+0x06`, and three dwords at
-  `+0x0A/+0x0E/+0x12`.  That is **not** the 0x22-byte slot record of [track.md](./track.md): on NORWAY
-  none of the 18 leaf offsets is a slot (their `+0x00` would be a slot type 0..31, and it is
-  192/388/486/...).  The `.TRD` therefore holds a second record type in the same pool, and that record
-  type is a `.TRD` item, not a `.TRK` one.
+* the meaning of a group record's `+0x02`/`+0x06`/`+0x0A`/`+0x0E`/`+0x12` words (see the group
+  table in [track.md](./track.md)) - the leaf's target is decoded, what it draws is not.
 * the resolved positions themselves need the renderer's table at `[0x33DB4]`, which is built per frame -
   so a `.TRK` cannot produce world positions on its own.  That is why **nothing is baked from `.TRK`**:
   the geometry it culls lives in the `.TRC`, whose 6-byte panel entries are still open

@@ -226,6 +226,71 @@ namespace ContentTests
             Assert.Equal(ContentError.ValueOutOfRange, broken.Problem.Code);
         }
 
+        /// <summary>
+        /// The .TRD group table (docs/formats/track.md, "the group table"): the count lives at
+        /// `word[+0x02]`, the records carry their own sizes, and they tile the pool exactly.  The count
+        /// and the starts are what tie the .TRD to the .TRK: one group per scenery leaf, and every leaf's
+        /// entry offset is a group start.
+        /// </summary>
+        [Fact]
+        public void TheGroupTableTilesThePoolAndMatchesEverySceneryLeaf()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            int groups = 0, slots = 0;
+            foreach (string trackName in ContentRequirements.TrackNames)
+            {
+                var table = TrackGroupTable.Parse(TestContent.ReadEntry(path, trackName, ".TRD"), trackName + ".TRD");
+                Assert.True(table.Ok, trackName + ".TRD groups: " + table.Problem);
+
+                var tree = TrackTree.Parse(TestContent.ReadEntry(path, trackName, ".TRK"), trackName + ".TRK");
+                Assert.True(tree.Ok, trackName + ".TRK: " + tree.Problem);
+
+                var leaves = tree.Value.Nodes.Where(n => n.IsLeaf).Select(n => n.Entry).OrderBy(v => v).ToList();
+                var starts = table.Value.Groups.Select(g => g.Offset).OrderBy(v => v).ToList();
+                Assert.Equal(leaves.Count, table.Value.Groups.Count);
+                Assert.Equal(starts, leaves);
+
+                groups += table.Value.Groups.Count;
+                slots += table.Value.SlotRecordCount;
+            }
+
+            Assert.Equal(330, groups);
+            Assert.Equal(1206, slots);
+        }
+        /// <summary>
+        /// The .TRC's box table is variable-size and the word at +0x06 points at its count
+        /// (docs/formats/trc-geometry.md).  The records have to tile `[count + 2, pool end)` exactly on
+        /// all ten tracks - 1 211 boxes - and HAWAII is the one whose count does not sit at 0x0A.
+        /// </summary>
+        [Fact]
+        public void TheBoxTableTilesTheBoxPoolOnEveryTrack()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            int boxes = 0;
+            foreach (string trackName in ContentRequirements.TrackNames)
+            {
+                byte[] trc = TestContent.ReadEntry(path, trackName, ".TRC");
+                int countAt = trc[0x06] | (trc[0x07] << 8);
+                int poolEnd = trc[0x08] | (trc[0x09] << 8);
+                int count = trc[countAt] | (trc[countAt + 1] << 8);
+                Assert.Equal(countAt == 0x0A ? 0x0A : 0x2EEA, countAt);
+
+                int at = countAt + 2;
+                for (int i = 0; i < count; i++)
+                {
+                    int size = trc[at] | (trc[at + 1] << 8);
+                    Assert.InRange(size, 0x14, poolEnd - at);
+                    at += size;
+                }
+                Assert.Equal(poolEnd, at);
+                boxes += count;
+            }
+            Assert.Equal(1211, boxes);
+        }
         /// <summary>Every box offset a slot can reach, in graph order (the box pool is not a flat array).</summary>
         static List<int> CollectBoxes(TrackSlotGraph graph)
         {

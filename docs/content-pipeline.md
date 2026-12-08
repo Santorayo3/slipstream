@@ -185,10 +185,17 @@ public sealed class TrackBoxTable
 
 public readonly struct TrackBox
 {
-    public int Offset; public ushort Id, VertexPoolOffset, PanelOffset, Unknown6;
+    public int Offset; public ushort Size, VertexPoolOffset, PanelOffset, Unknown6;
     public short XLo, XHi, YLo, YHi, ZLo, ZHi;   // 1/64 of a 1/1024 world unit
 }
 ```
+
+Three further measured corrections, encoded in the readers: the `.TRD` word at `+0x02` is the
+**offset of the group table's count** (`+0x02` was read as a "format word" - it only equals `0x000A`
+because the header is ten bytes), the group records are variable-size and one per `.TRK` scenery leaf
+(`TrackGroupTable`, 330 groups, 1 206 slot records), and the `.TRC` word at `+0x06` is likewise the
+offset of a **variable-size box table** (1 211 boxes, tiling every box pool exactly - HAWAII's table is
+at `0x2EEA`, not `0x0A`).
 
 The walk is the one proven in [formats/track.md](./formats/track.md) and against the running game:
 pick the unused neighbour with the highest dot product against the current heading (a visited

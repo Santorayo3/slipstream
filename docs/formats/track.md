@@ -6,11 +6,11 @@ Each of the ten tracks is seven entries in the archive, all sharing the track's 
 |---|---|---|
 | `NAME.TRD` | the slot graph: `0x22`-byte slot records, the lap's `first`/`last` slot | **decoded below**, Tier A |
 | `NAME.TRC` | the box table (`slot+0x02` indexes it) followed by the geometry | box table **decoded**, geometry Tier B |
-| `NAME.TRK` | 0x638-0x1c28 bytes, starts with a count word (`0x002B` on NORWAY) | not decoded |
-| `NAME.CAM` | 0x2d0 bytes: 16.16 points (a camera path) | shape only |
-| `NAME.MAT` | 0x700-0x1538: materials | not decoded |
-| `NAME.ANN` | 0x9c-0x110: annotations (absent on CAN) | not decoded |
-| `NAME.PAL` | 0x2ec: a palette (768 bytes would be a full 256-colour VGA palette) | not decoded |
+| `NAME.TRK` | the scenery tree the renderer culls with - [trk.md](./trk.md) | **decoded** |
+| `NAME.CAM` | 60 camera stations of three 16.16 positions - [cam.md](./cam.md) | **decoded** |
+| `NAME.MAT` | the materials - [mat.md](./mat.md) | **decoded** |
+| `NAME.ANN` | a screen caption script (absent on CAN) - [ann.md](./ann.md) | **records decoded** |
+| `NAME.PAL` | the track palette - [pal.md](./pal.md) | **decoded** |
 
 | track | `.TRD` | `.TRC` | `.TRK` | `.CAM` | `.MAT` | `.ANN` | `.PAL` |
 |---|---|---|---|---|---|---|---|
@@ -36,19 +36,42 @@ offsets** - nothing is relocated:
 
 ```
 +0x00 u16  size (== the entry size)
-+0x02 u16  format = 0x000A          (constant on all ten tracks)
++0x02 u16  offset of the group table's count word (0x000A on all ten tracks - see below)
 +0x04 u16  first slot offset        (the start/finish slot)
 +0x06 u16  last slot offset         (the slot before the line)
-+0x08 u16  pool end
-+0x0A u16  \  four words, values differ per track, not decoded.  They look like a bounding box
-+0x0C u16   > in 1/1024 units (x0<x1, y0<y1 on 8 of the 10) and a repeat of the first offset, but
-+0x0E u16   > not on LONDON and CHICAGO, so the meaning is still open.
-+0x10 u16  /
++0x08 u16  pool end                (the group table ends here; the .TRC-style name data follows)
++0x0A      the group table, when +0x02 points here: u16 count, then count variable-size records
 ```
 
+`+0x02` was read as a "format word" (`0x000A`) until the group table was found; it is an **offset**.
+`FUN_00036e06` does exactly `ESI = .TRD; ESI += word[ESI+2]`, reads the count there and walks the
+records that follow, and `FUN_000344db` (the loader) does the same - so the word is a pointer that
+happens to equal the header size on all ten tracks.
+
+### The group table
+
+Each record starts with its own size word, which is why the table tiles
+`[countOffset + 2, pool end)` with nothing left over - on all ten tracks:
+
+```
++0x00 u16  size (the next record starts this far on)
++0x02 u16  an offset into the entry, read by the leaf's draw code (FUN_00037819)
++0x04 u16  an offset to a slot run: u16 count, then count x 0x22-byte slot records
++0x06 u16  another offset into the entry, read by FUN_00037819
++0x0A i32  \  the three dwords FUN_00037819 loads before it draws; the whole record is
++0x0E i32   > 682 bytes on NORWAY's first group, and the meaning of these three
++0x12 i32  /  words is not decoded
+```
+
+**The table is the scenery list of the `.TRK`, group by group.**  The count equals the number of
+leaves in the track's `.TRK` on all ten tracks (34, 24, 92, 17, 49, 34, 18, 25, 16, 21 over
+`CHICAGO, CAN, NEWYORK, AMAZON, EGYPT, LONDON, NORWAY, HAWAII, TOKYO, CAVE`), and every leaf's `+0x06`
+entry offset is *exactly* a group start - so a `.TRK` leaf names the group it draws, and the group
+names the run of slots that group covers.  330 groups and 1 206 slot records in all, pinned in
+[TrackTests.cs](../../tools/contenttests/TrackTests.cs).
+
 The header does **not** say where the slot pool starts, and it does not need to: slots are reached
-only through the graph, and the first slot of a track is at `0x0C`, `0x12` or `0x14` depending on
-the track.  A slot record:
+only through the graph and through the groups' runs.  A slot record:
 
 ```
 +0x00 u16  type (0..31 seen across the ten tracks; NORWAY uses 0..13, LONDON up to 31)

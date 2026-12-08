@@ -192,6 +192,18 @@ interpreter at the selector-relative offset.
   the values mean (a wait in ms, a countdown-shaped dword) is **not** decoded and is documented as
   such; no code path of the race reads a `.ANN`, so there is no watchpoint to settle it with.
 
+### The small unknowns, closed where they could be
+
+* `.TRD` words `0x0A..0x12` - **closed**: the word at `+0x02` is the offset of a **group table**
+  whose count sits at `+0x0A` on all ten tracks and whose variable-size records each name a run of
+  0x22-byte slot records.  The count equals the `.TRK` leaf count and the record starts equal the
+  leaves' entry offsets on all ten tracks (330 groups, 1 206 slot records).  Only the three dwords a
+  group carries at `+0x0A/+0x0E/+0x12` stay undecoded.
+* `.TRC` wording - the same mistake was in [trc-geometry.md](./trc-geometry.md): its `+0x06` word is
+  the offset of a variable-size box table (1 211 boxes), not a format.
+* `.ZON` (2 entries) and `.BNK` (2, the AdLib `DRUM`/`MELODIC` banks) are **still open**, and stay open
+  by choice: nothing in the reimplementation reads them - the music is the General MIDI export of the
+  `.HMP` files, so the FM banks would only matter for an AdLib-accurate soundtrack.
 ## What each commit must leave behind
 
 1. the reader in `Slipstream.Content` with a named-error result and unit tests for the rejection
