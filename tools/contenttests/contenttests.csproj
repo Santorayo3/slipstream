@@ -20,6 +20,7 @@
     <Compile Include="TrackTests.cs" />
     <Compile Include="PaletteTests.cs" />
     <Compile Include="ShpTests.cs" />
+    <Compile Include="ArtTests.cs" />
     <Compile Include="MaterialTests.cs" />
     <Compile Include="SpriteTests.cs" />
     <Compile Include="FontTests.cs" />
@@ -36,6 +37,7 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackData.cs" Link="Content\TrackData.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\PaletteFile.cs" Link="Content\PaletteFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ArtFile.cs" Link="Content\ArtFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\MaterialFile.cs" Link="Content\MaterialFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\SpriteFile.cs" Link="Content\SpriteFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\FontFile.cs" Link="Content\FontFile.cs" />

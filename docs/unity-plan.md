@@ -687,13 +687,26 @@ Editor.**
   the same builder the bake uses.  The string comes from a `.ST` tag (`mainmenu.st0` / `OPT1` = "One
   Player"), with the English caption written into the scene as preview text so a screen is never
   blank; the probe logged `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`.
-* **Suites**: `tools/contenttests` 83, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
+* **`.ART` model assemblies** (2026-12-08) - [formats/art.md](formats/art.md).  Not artwork: a 0x58-byte header
+  and a tree of fixed `0x1CC`-byte nodes.  A node carries a `char[4]` tag stored **back to front**
+  (`niam` = `main`), the first sub-part at `+0x04` and the next one at the same level at `+0x08` (a
+  list of two or more is closed by pointing the last node back at the first - that is the `CMP
+  EBX,EBP` guard at `0x1207E`), a class word, a position, two 8-slot banks of 12-byte `.SHP` names,
+  two 4-slot banks of names *with* a position, and a tail of `{char tag[4]; i32 x, y, z}` mount
+  records (`lasl`/`lasr`/`weap`/`head`/`smok`).  Proved by the game's three passes over exactly those
+  offsets (`FUN_00011FCC` load, `FUN_00011808` record build, `FUN_000120AC` release), by the node
+  sizes tiling all eleven entries exactly to EOF, by **all 253 names resolving** to archive entries,
+  and by the eleven in-RAM copies in an attract race (`RACER0` `0x8BEC18`, 0 differing bytes).
+  `ArtFile` is engine-free; `ArtTests` pins the measured trees of `RACER0`/`RACER8`/`DRONE`, the
+  totals (47 nodes, 253 names, 88 positioned records, 60 mounts), the mirrored mounts, the dump
+  comparison and the rejections.
+* **Suites**: `tools/contenttests` 90, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
   recompile` clean, EditMode 27/27, PlayMode 1/1, and a player build whose data the audit still
   proves contains no original bytes (`1468 files scanned, player data scanned`).
 
 What is left: `.SMP` (audio), `.GDV` (the cutscenes), then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN`
-scenery, plus `.ART`'s part table, the track half of the viewer, and the same bake/strip for audio as
-its decoder lands.
+scenery, plus the ship assembly built from `.ART`, the track half of the viewer, and the same
+bake/strip for audio as its decoder lands.
 
 ### Step 3 — Track, entities, and the vertical slice
 

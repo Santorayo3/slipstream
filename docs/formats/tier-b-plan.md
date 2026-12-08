@@ -35,8 +35,8 @@ A screenshot is orientation ("this is the ship model screen"); it is never the a
 ## Order, and why
 
 `.PAL` (done) → `.SHP` (done) → `.MAT` (done) → `.SPR` (done) / `.ST0` / `.ST1` / `.ST2` (done - the
-localised UI strings, [st.md](./st.md)) / `.ART` (screens and
-billboards) → `.FNT` (done - [fnt.md](./fnt.md)) → `.GDV` (the cutscenes, [../video.md](../video.md))
+localised UI strings, [st.md](./st.md)) / `.ART` (done - [art.md](./art.md)) → `.FNT` (done -
+[fnt.md](./fnt.md)) → `.GDV` (the cutscenes, [../video.md](../video.md))
 → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
 `.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
 ship as "not decoded" in v1).
@@ -66,7 +66,7 @@ Decoded: `u16 count`, `u16 version` (1) and `count` 46-byte records - name (16),
 entries (R, `(R + clamp(G-R)) - (2^shift - 1)`, the factors, the uppercased name, the texture, B) and
 the table dumped from a NORWAY attract race matches the decode field for field.
 
-## `.SPR`, `.ST0`, `.ST1`, `.ST2`, `.ART` - sprites, backdrops, artwork - **`.SPR` done ([spr.md](./spr.md)), `.ST` done ([st.md](./st.md))**
+## `.SPR`, `.ST0`, `.ST1`, `.ST2`, `.ART` - sprites, string tables, model assemblies - **all decoded**
 
 **Known**: `.SPR` 886 entries, 0xD6..0x34A4F - **decoded**: a 16-byte header (width, height, six more
 words), `width*height` **uncompressed** palette indices and, in 58 files, an embedded palette.  There
@@ -78,19 +78,19 @@ German), a chain of `char tag[4]`, `u16 length` and NUL-terminated CP437 text cl
 - [st.md](./st.md).  The plan's "52 each in IFF-like `EZ03`/`EZ04` chunks" was the 4-character key of
 the first chunk in `COLPREV.ST0`, not a chunk format.
 
-Still open in this group: `.ART`, 11 entries - a **part table**, not artwork: a header with six `i32`
-bounds and the entry length, then `.SHP` names with three `i32` offsets each (`DRONE.ART` lists
-`Drone.ShP` and `DrFrg00`..`DrFrg53`).  The record framing is not settled (see [st.md](./st.md)).
-
-**What to find**: for `.ART` the record framing and where the assembly is spawned; for `.ST` nothing -
-it is complete.
+`.ART` is **not artwork either**: eleven model assemblies, a header plus a tree of `0x1CC`-byte nodes
+whose four banks name the `.SHP` parts and whose tail lists the mount points - [art.md](./art.md).
+The plan's "a header with six i32 bounds and the entry length, then `.SHP` names with three `i32`
+offsets each" was right about the names and wrong about the framing: the "three offsets" are the
+position of a part, the names come in two banks of 8 without a position and two of 4 with one, and a
+node is a fixed `0x1D0 + 16·mounts` bytes.
 
 **Acceptance**: the expanded index buffer equals the framebuffer the game blits, byte for byte.
 That is a *pixel-index* comparison, not a PNG comparison - the PNG is for the human.  (`SPR` meets
 it: [spr.md](./spr.md) section "What is proved".)
 
-**Artifact**: [spr.md](./spr.md) + `SpriteFile.cs` and [st.md](./st.md) + `StringTableFile.cs` (done);
-then `ArtFile.cs` when the part table is settled, and `.FNT` for the glyphs the `.ST` text needs.
+**Artifact**: [spr.md](./spr.md) + `SpriteFile.cs` and [st.md](./st.md) + `StringTableFile.cs` and
+[art.md](./art.md) + `ArtFile.cs` (done).
 
 ## `.FNT` - fonts (18 entries) - **done, [fnt.md](./fnt.md)**
 

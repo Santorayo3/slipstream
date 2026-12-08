@@ -78,21 +78,20 @@ code page.
 ## What this unlocks, and what it needs
 
 With `.SPR` (the backgrounds) and these tables, the front end is data-complete: a screen is a
-background plus a set of labelled positions.  The positions come from `.ART` (see below) and the glyphs
-from `.FNT`, which is the next decoder — then a `Canvas` can be authored with `Text` on the sprites and
-switched by loading another `.ST` entry, exactly like the original.
+background plus a set of labelled positions.  The positions are **not** in `.ART` after all - the
+eleven `.ART` entries are ship assemblies (below, [art.md](./art.md)) - so where each tag's text is
+placed is still open (the front-end screen family `0x4E000`..`0x4EFFF` is the one group step 5 never
+opened).  The glyphs come from `.FNT` ([fnt.md](./fnt.md)); with those two, a `Canvas` can be authored
+with `Text` on the sprites and switched by loading another `.ST` entry, exactly like the original.
 
-## `.ART` — still open (and not artwork)
+## `.ART` — decoded, [art.md](./art.md)
 
-11 entries (`RACER0`–`RACER9`, `DRONE`), 0x228–0x1848.  The header is understood:
+The eleven entries are **model assemblies**, not artwork: a 0x58-byte header and a tree of fixed
+`0x1CC`-byte nodes.  Each node has a `char[4]` tag stored back to front (`niam` = `main`), the first
+sub-part at `+0x04` and the next one at the same level at `+0x08`, a class word, a position, two
+8-slot banks of 12-byte `.SHP` names, two 4-slot banks of names *with* a position, and a tail of
+`{char tag[4]; i32 x, y, z}` mount records.  Proved by the loader (`FUN_00011FCC` load,
+`FUN_00011808` record build, `FUN_000120AC` release, all three over these offsets), by the node
+sizes tiling all eleven entries exactly to EOF, by all 253 names resolving to archive entries, and by
+the eleven in-RAM copies in an attract race (0 differing bytes, `RACER0` at `0x8BEC18`).
 
-| offset | size | meaning |
-|---|---|---|
-| `+0x00` | `u32` | `0x12` in every file (a count or a version — not settled) |
-| `+0x04` | 6 × `i32` | minimum and maximum x, y, z of the model (e.g. `DRONE` is ±5632, ±1792, ±5632) |
-| `+0x1C` | `u32` | the entry's own length (`DRONE`: 0x228) |
-
-After that come `.SHP` names with three `i32` offsets each — `Drone.ShP`, `DrFrg00.ShP` …
-`DrFrg53.ShP` in `DRONE.ART`, each with a position — i.e. an **assembly/part table**, not an image.
-The record framing is not yet pinned down (the names are fixed-width, the count `0x12` does not equal
-the number of names), so nothing here is claimed beyond the header.
