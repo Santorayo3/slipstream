@@ -720,13 +720,14 @@ Editor.**
   (two extra bytes per record) and 320×200.  `GdvFile` + `GdvVideoPlayer` play both in the Editor
   through the clip's own palette, with the interleaved audio blocks as an `AudioClip` on a plain
   `AudioSource` (`Assets/Scenes/32_CutscenePreview.unity`, or `Slipstream/Play cutscene`), the clip
-  picked from a `GdvClip` enum in the inspector; `contenttests` 122.  The cutscene sound is accepted
+  picked from a `GdvClip` enum in the inspector; `contenttests` 122 at that point (127 now).  The
+  cutscene sound is accepted
   as verified by playing both clips: the interleaved blocks are the clip's own 8-bit PCM, the RMS
   through the source and the listener is 0.0915, and block size × frame rate is the sample rate, so
   sound and pictures stay on one clock.  No SB16/DMA state proof is required for the cutscenes; the
   optional deeper recipe stays in [formats/gdv.md](formats/gdv.md).
 * **Suites**: `tools/contenttests` 127, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
-  recompile` clean, EditMode 29/29, PlayMode 1/1, and a player build whose data the audit still
+  recompile` clean, EditMode 29/29 (32/32 now), PlayMode 1/1, and a player build whose data the audit still
   proves contains no original bytes (`1468 files scanned, player data scanned`).
 
 What is left: `.SMP` (audio), then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN` scenery, plus the ship
@@ -762,7 +763,7 @@ are zero and unread.
 * **Verified** - a full bake reports `280 meshes, 10 palettes, 40 materials, 143 prefabs, 886 sprites,
   18 fonts, 7 music`; `AssetPipelineTests` checks the baked Sprite/texture GUIDs, the 320×200 shape,
   the top-left pivot, the alpha count and the 886-entry manifest; the UGUI and world previews render
-  in Play Mode; `contenttests` 127/127, EditMode 29/29, and the build audit stay green.
+  in Play Mode; `contenttests` 127/127, EditMode 32/32, and the build audit stay green.
 
 ### Step 3 — Track, entities, and the vertical slice
 

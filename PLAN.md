@@ -421,9 +421,11 @@ readers in `tools/formats/`:
   with rank 8 and slot `0x0836`, every record carrying `750` (the `CASH: $750` the garage screen
   prints), handles stepping down by `0xAE`, and the player's entity position `(74.969, 17.270,
   78.822)` matching slot `0x0836`'s origin `(75.348, 17.125, 78.318)`.
-* **Not decoded, and listed as such**: `.TRK` (`0x638`-`0x1c28`), `.CAM`, `.MAT`, `.ANN`, `.PAL`,
-  the `.TRD` words `0x0A..0x12`, `.TRC`'s geometry section, and all models/textures/sprites/sound
-  banks (Tier B).
+* **Not decoded, and listed as such**: `.TRK` (`0x638`-`0x1c28`), `.CAM`, `.ANN`, `.SMP` (980 sound
+  samples), the `.TRD` words `0x0A..0x12` and `.TRC`'s geometry section.  The Tier B formats below
+  this point have since closed - `.PAL`, `.MAT`, `.SHP`, `.SPR`, `.FNT`, `.ART`, `.HMP` (as General
+  MIDI) and `.GDV` are decoded and baked into the Editor, with `.SMP` the only one of them still open
+  ([docs/formats/README.md](../docs/formats/README.md) is the live status table).
 
 **Result artifact.** [docs/formats/](../docs/formats/README.md), [res-container.md](../docs/formats/res-container.md),
 [track.md](../docs/formats/track.md), [records.md](../docs/formats/records.md) and the readers
