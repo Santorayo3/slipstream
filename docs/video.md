@@ -7,11 +7,10 @@ Two requirements pull in opposite directions and this document is how they coexi
 * a **replacement** must be possible later — the user's own cutscenes at a higher resolution, or the
   originals AI-upscaled (only with a licence to the originals) — without touching the scenes.
 
-Status: **contract agreed 2026-12-07**; the `.GDV` **header** is decoded 2026-12-08
-([formats/gdv.md](./formats/gdv.md)), the frame codec is the next video slice.  `PLAYGDV.EXE` is a
-second LE module and now builds and runs on the harness's own machine model (`SLIP_ENTRY`,
-`SLIP_ESP`, `SLIP_CMDLINE`); it stops in its INI reader before its first frame, which is what the
-codec proof is waiting on.
+Status: **contract agreed 2026-12-07**; the `.GDV` **container and frame codec are decoded** (2026-12-08,
+[formats/gdv.md](./formats/gdv.md)) and `INTRO.GDV` plays in the Editor through `GdvVideoPlayer`.  The
+machine-state proof of the decode is the remaining slice: the player's decode step is driven by its
+sound driver's block callback, and the harness's SB16 does not complete DMA transfers yet.
 
 ## 1. A cutscene is an id, not a file
 
@@ -71,24 +70,37 @@ never shipped, so the audit stays quiet by construction.
 
 ## 4. The `.GDV` path
 
-The original container is Gremlin's own.  The **24-byte header is decoded** (2026-12-08) from both
-the files and the player's loader - the full byte map, the mode tables, the loader addresses and the
-open question are in [formats/gdv.md](./formats/gdv.md).  In short:
+The original container is Gremlin's own, and it is **decoded**: the 24-byte header, the palette, the
+per-frame `audio + record + payload` framing and the frame codec itself are all in
+[formats/gdv.md](./formats/gdv.md).  In short:
 
 | file | size | head |
 |---|---|---|
-| `LOGO_S.GDV` | 741 736 | `"GDV Format (C) Gremlin Interactive 1994/95"`, then the header at `+0x34` |
-| `INTRO.GDV` | 4 632 040 | the header starts with the magic `94 19 11 29` |
+| `LOGO_S.GDV` | 741 736 | `"GDV Format (C) Gremlin Interactive 1994/95"`, then the header at `+0x34` - a **different variant**, not decoded |
+| `INTRO.GDV` | 4 632 040 | the header starts with the magic `94 19 11 29`; 385 records, 341 pictures + 44 repeats, tiling to the last byte |
 
-The header carries a **video mode index** (320×180 for `INTRO`, 640×200 for `LOGO_S`, from the
-player's own width/height tables), the **frame count** and **fps** (385 @ 12, 82 @ 9), a version
-(1 or 2, which shifts the width) and two 22 050 Hz audio words.  The frame size is
-`(width << shift) * height`, so the codec is proved the usual way: a decoded frame versus the frame
-the game itself leaves in the mode 13h page at `0xA0000` - blocked until the player reaches a frame
-on the machine model (see the doc).
+The header carries a **video mode index** (320×180 for `INTRO`, from the player's own width/height
+tables), the **frame count** and **fps** (385 @ 12), a version and the 22 050 Hz audio word.  The frame
+size is `(width << shift) * height` and the codec is an LZ77-style **delta against the previous frame**
+(literal / back-reference / unchanged run / end, two bits per operation), so a frame can only be
+decoded in order.
 
-Once decoded, `GdvVideoSource` feeds the same `RenderTexture` as a replacement file, with the palette
-coming from the clip itself (`.GDV` carries its own) rather than from a track `.PAL`.
+`GdvFile` (the content layer, no Unity dependency) parses the container and decodes frames;
+`GdvVideoBuffer` owns the buffer that survives between them; `GdvVideoPlayer` (a component) turns it
+into a `Texture2D` at the clip's own fps, with the palette coming from the clip itself (`.GDV` carries
+its own) rather than from a track `.PAL`.  In the Editor it reads the user's `res/game`; `LastProblem`
+and `LastError` name the reason when a clip cannot be played.
+
+```
+Slipstream/Play cutscene      the menu item: a scene object with GdvVideoPlayer in front of the camera
+Slipstream.Editor.CutscenePreview.Frame(clip, frame, png)    one frame straight to a PNG, no Play Mode
+```
+
+The decode is verified three ways short of the machine-state proof: the container tiles exactly, every
+payload accounts for exactly 320×180 bytes with all back-references inside the frame (both in
+`tools/contenttests`), and the frames themselves decode into the intro's own pictures - the ship, the
+canyon and the "slipstream 5000" title card.  The state proof - a decoded frame against the player's
+frame buffer - is waiting on the SB16 DMA interrupt, which is what drives the player's decode step.
 
 ## 5. The optional mp4 exporter
 
@@ -101,8 +113,8 @@ place to hand a licensed upscale to the AI pipeline and to get the result back i
 
 * whether the intro is skippable, and what the game does when a clip is missing (that is front-end
   behaviour, Step 5);
-* audio for the cutscenes — the original `.GDV` may or may not carry it; if it does not, it lives in
-  the `.SMP` banks and the ids are matched later;
+* audio for the cutscenes — the container interleaves 1 837 bytes of 8-bit PCM per frame (22 050 Hz at
+  12 fps) and those blocks are *not* decoded into sound yet;
 * whether `VideoPlayer` or a custom `Texture2D` blit is used for *local* files
   (`VideoPlayer` needs a platform decoder; the custom path needs a frame decoder per container).  The
   resolver hands the frame source to the presentation layer, so this stays open.

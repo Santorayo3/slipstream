@@ -69,8 +69,13 @@ separate field.
 then, per frame:   audio (audioBytesPerSecond / fps)  +  record header (8)  +  video payload (len)
 ```
 
-A record header is `{u16 magic 0x1305; u16 len; u16 type; u16 0}`.  A video record has `type` 2 and
-`len` = its payload length, and `len <= videoBytesPerFrame` on every frame.
+A record header is `{u16 magic 0x1305; u16 len; u16 type; u16 0}`.  A **type 2** record carries a picture
+(`len` = its payload length, and `len <= videoBytesPerFrame` on every frame); a **type 3** record
+carries none - `len` is 8 and the payload is 8 zero bytes, and the player's record handler does nothing
+with it (`FUN_00011600`: type 3 jumps straight to the return at `0x117A8`), so the picture already on
+screen stays for another `1/fps` of a second.  `INTRO.GDV` is **385 records = 341 pictures + 44
+repeats**, the repeats all at the end (records 341..384), which is why the header's "385 frames" is a
+duration and not a picture count.
 
 Walking `INTRO.GDV` with that rule gives **385 of 385 frames, 3 920 923 payload bytes, ending at
 `0x46ADE8` = the end of the file with 0 bytes left** - the container tiles exactly, which is the
@@ -79,13 +84,17 @@ order: it reads `audio + 8` bytes into the ring slot (the audio, then the header
 `word[header + 2]` bytes of video.
 
 ```
-INTRO.GDV    header 0x0   palette 0x18  audio/frame 1837  frames 385  first record 0xA45
-LOGO_S.GDV   header 0x34  palette 0x4C  audio/frame 2450* frames  82  first record 0xCDE
+INTRO.GDV    header 0x0   palette 0x18  audio/frame 1837  records 385 (341 pictures + 44 repeats)
+             first record 0xA45, last payload ends at 0x46ADE8 = EOF, 0 bytes left
+LOGO_S.GDV   header 0x34  palette 0x4C  audio/frame 2450* records  82  first record 0xCDE
 ```
 
-`LOGO_S.GDV` does **not** tile under the same arithmetic: its first 63 records sit 2 452 bytes after
-the previous payload, 2 more than `22050/9`.  The file is therefore walked by its record magic, and
-that 2-byte discrepancy is recorded as an open detail (INTRO needs no correction).
+`LOGO_S.GDV` is a **different variant** and is not decoded here: its audio blocks are 2 450 bytes for
+the first frame and **2 452** for every later one, and its payloads do not begin with the codec's
+control byte - they begin with a two-byte prefix (`00 28`) and only then the same `AA FF FF FF FF`
+skip pattern, which the codec would read as "four literals, then end of frame".  `SLIP.BAT` runs
+`logo.exe` *before* `playgdv intro.gdv`, so the logo most likely has its own reader; both anomalies
+(two extra bytes per frame, a two-byte payload prefix) are recorded as open rather than smoothed over.
 
 ## The frame codec
 
@@ -142,6 +151,22 @@ The stream also confirms it: `INTRO.GDV`'s first payload begins `AA FF FF FF FF 
 = `10 10 10 10` (four `op 2` skips) followed by four `0xFF` counts (257 bytes each), i.e. 20 bytes
 of stream say "1 028 bytes unchanged, three more times" - the intro fades in from a black frame, so
 almost everything *is* unchanged.
+
+## What the decoder is checked against
+
+`GdvFile` (the content layer) implements both variants of the codec, and `tools/contenttests/GdvTests`
+checks the three properties that would break if any part of the opcode table were read wrongly:
+
+* **the container tiles**: `INTRO.GDV`'s 385 records walk from the palette to the last byte of the
+  file with nothing over, and every audio block is exactly 1 837 bytes;
+* **every payload accounts for the whole picture**: each of the 341 payloads decodes (writes *or*
+  skips) to exactly `0x1000 + 320 * 180` and never past it - a wrong literal size, back-reference
+  length, distance or skip width leaves the walk short or long on the first frame that uses it;
+* **every back-reference stays inside the frame**: `4096 - (w >> 4)` never reaches in front of the
+  picture, which is what pins the window size to `0x1000` rather than, say, `0x2000`.
+
+The state proof - one decoded frame compared with the player's own frame buffer - is still open; the
+blocker is in "What is not decoded, and why".
 
 ## Where it is read
 
