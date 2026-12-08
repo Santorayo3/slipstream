@@ -128,7 +128,8 @@ ten texture anchors: racer *i* starts on grid slot `LUT[i]`, which interleaves t
   table in [track.md](./track.md)) - the leaf's target is decoded, what it draws is not.
 * the resolved positions themselves need the renderer's table at `[0x33DB4]`, which is built per frame -
   so a `.TRK` cannot produce world positions on its own.  That is why **nothing is baked from `.TRK`**:
-  the geometry it culls lives in the `.TRC`, whose 6-byte panel entries are still open
+  the geometry it culls lives in the `.TRC`, whose panels and their texture coordinates are decoded
+  ([trc-geometry.md](./trc-geometry.md))
   ([trc-geometry.md](./trc-geometry.md)).  A tree of boxes with no polygons would be a picture of the
   index, not of the track.
 

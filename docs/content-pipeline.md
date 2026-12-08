@@ -233,11 +233,13 @@ public readonly struct TrackBoxGeometry
 }
 ```
 
-A panel is `u16 kind` (bit 15 = six-byte entries, low 15 bits = how many), three `i16` normal
-components in 1/16384, a flags byte and a word, then the entries at `+0x0C`.  Two-byte entries are
-**proved** vertex indices of the box's own pool (0 out of range in 8 850 panels); the six-byte ones
-are measured as *not* indices, and their meaning is still open - see
-[formats/trc-geometry.md](./formats/trc-geometry.md), which is why no track mesh is baked yet.
+A panel is `u16 kind` (bit 15 = wide/textured corners, low 15 bits = how many), three `i16` normal
+components in 1/16384, a flags byte, a `.MAT` record index and the corners at `+0x0C`.  The corner
+payload is `count` u16 vertex indices **followed by** `count` (i16 u, i16 v) texture coordinates in
+1/16384 - two parallel arrays, not `count` records of `(index, u, v)`; every index is inside the box's
+own pool and every coordinate inside `[0, 0x4000]` across 8 850 panels.  [TrackMeshBuilder](../../Slipstream%205000/Assets/Scripts/Game/Content/TrackMeshBuilder.cs)
+turns those into one `Mesh` per track - see [formats/trc-geometry.md](./formats/trc-geometry.md),
+"the corner payload" and "the mesh".
 
 ### `TrackTree` - the `.TRK` scenery tree
 

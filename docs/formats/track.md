@@ -5,7 +5,7 @@ Each of the ten tracks is seven entries in the archive, all sharing the track's 
 | entry | what it is | state |
 |---|---|---|
 | `NAME.TRD` | the slot graph: `0x22`-byte slot records, the lap's `first`/`last` slot | **decoded below**, Tier A |
-| `NAME.TRC` | the box table (`slot+0x02` indexes it) followed by the geometry | box table **decoded**, geometry Tier B |
+| `NAME.TRC` | the box table (`slot+0x02` indexes it) followed by the geometry | box table **decoded**, geometry **decoded and meshed** ([trc-geometry.md](./trc-geometry.md)) |
 | `NAME.TRK` | the scenery tree the renderer culls with - [trk.md](./trk.md) | **decoded** |
 | `NAME.CAM` | 60 camera stations of three 16.16 positions - [cam.md](./cam.md) | **decoded** |
 | `NAME.MAT` | the materials - [mat.md](./mat.md) | **decoded** |
@@ -142,9 +142,9 @@ exactly these fields, which is why the same numbers appear in the driver's route
 `+0x02` and `+0x04` were both read as "next box / mesh offset" until the geometry was decoded.  They
 are a **vertex pool** (`u16 count` + `count` x 6-byte `i16 x,y,z` in 1/1024 units) and a **panel
 list** (`u16 count` + panels): the vertex reader `FUN_00038867` takes the box pointer and reads a
-vertex out of `word[box+2]`, and every 2-byte panel entry indexes that pool - 0 out of range on all
-ten tracks.  The full byte map, the panel records and the measured limits are in
-[trc-geometry.md](./trc-geometry.md).
+vertex out of `word[box+2]`, and every panel corner indexes that pool - 0 out of range on all ten
+tracks.  The full byte map, both panel layouts (indices then texture coordinates), the panel's
+`.MAT` record and the mesh they build are in [trc-geometry.md](./trc-geometry.md).
 
 What culls those boxes is the `.TRK`: a binary tree of lattice boxes whose leaves name what to draw -
 [trk.md](./trk.md) has the byte map and the proof.
