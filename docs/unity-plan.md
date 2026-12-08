@@ -807,7 +807,8 @@ is the safety net.
 * Ship models, track scenery, sprites, explosions, the cockpit, the HUD art, the mirror, the track
   map, the damage gauges.
 * Palette fades/flashes; the intro/attract visuals.
-* Audio: `.SMP` → `AudioClip`, a mixer (SFX/UI), voice limits, 3D panning; music is deferred.
+* Audio: `.SMP` → `AudioClip`, a mixer (SFX/UI), voice limits, 3D panning; music playback is
+  deferred (the `.HMP` sequences already export to General MIDI - [formats/hmp.md](./formats/hmp.md)).
 * Dynamic resolution, aspect policy, cockpit layout, pixel-perfect option, the 60 fps budget.
 * An `authentic` visual mode (320×200 render, point filtering, no AA) and a `native` mode.
 
@@ -973,4 +974,5 @@ For the port this means:
   used by those sqrt helpers and copied into the multiplayer session packet
   (`FUN_00059AE3`); it does not select the trig tables;
 * the CD music is not a separate set of files in these archives — the `.HMP`/`.SMP` entry names
-  and sizes are identical on both sides (music is deferred anyway).
+  and sizes are identical on both sides (the `.HMP` sequences now export to General MIDI; playback
+  is still deferred).

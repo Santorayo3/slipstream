@@ -39,6 +39,7 @@ localised UI strings, [st.md](./st.md)) / `.ART` (done - [art.md](./art.md)) →
 [fnt.md](./fnt.md)) → `.GDV` (done - the cutscenes, [gdv.md](./gdv.md), [../video.md](../video.md);
 both files decode - container, frame codec and sound - and both play with their audio in the Editor's
 cutscene scene; only the machine-state proof of the decode is still open)
+→ `.HMP` (done - the music exports to General MIDI, [hmp.md](./hmp.md))
 → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
 `.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
 ship as "not decoded" in v1).
@@ -112,6 +113,21 @@ bitmap font asset (table + atlas, usable like any font in the Editor), `TmpFontH
 `TextMeshProUGUI` with its string read from a `.ST` tag, and the build strip removes the font like the
 sprite - so the player rebuilds it from the user's `.FNT` - see
 [fnt.md](./fnt.md), [fnt.md#next](./fnt.md#next) and `docs/asset-pipeline.md` sections 4-6.
+
+## `.HMP` - the music sequences (7 entries) - **done, [hmp.md](./hmp.md)**
+
+Decoded 2026-12-08.  The entries are HMI `HMIMIDIP` sequences: a header with the track count,
+the time base (384), 120 ticks per second and the end-of-tracks pointer, a per-track device list,
+and a track table at this release's `0x388`.  Each track is a 12-byte header and MIDI events whose
+waits use HMI's high-bit-means-last encoding; controllers 102..119 are HMI bookkeeping and 110/111
+are the loop markers.  The tracks tile the header's end pointer exactly and every track ends on
+`FF 2F 00`.  `HmpFile.ToStandardMidi` writes the General MIDI arrangement (the conductor plus every
+track that lists device 0) as a format-1 SMF at 120 BPM, and `ContentBaker.ExportMusic` bakes the
+seven files to `Assets/Generated/Music/`.  The conversion is byte-identical to the MIT `hmi2mid`
+reference with its `0x308` base moved to `0x388`; the hashes are pinned in `HmpTests`.
+
+**What is left**: the Unity side does not *play* MIDI yet - the files are there to listen to and
+arrange with; a runtime sequencer (or an offline render to `AudioClip`) is a later step.
 
 ## `.SMP` - sound samples (980 entries, 0x1A6E8 for `REFINERY.SMP`)
 

@@ -22,6 +22,7 @@
     <Compile Include="ShpTests.cs" />
     <Compile Include="ArtTests.cs" />
     <Compile Include="GdvTests.cs" />
+    <Compile Include="HmpTests.cs" />
     <Compile Include="MaterialTests.cs" />
     <Compile Include="SpriteTests.cs" />
     <Compile Include="FontTests.cs" />
@@ -40,6 +41,7 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ArtFile.cs" Link="Content\ArtFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\GdvFile.cs" Link="Content\GdvFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\HmpFile.cs" Link="Content\HmpFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\MaterialFile.cs" Link="Content\MaterialFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\SpriteFile.cs" Link="Content\SpriteFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\FontFile.cs" Link="Content\FontFile.cs" />

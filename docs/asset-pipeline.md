@@ -70,14 +70,18 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Materials/<paletteId>/<materialId>/<Name>.mat` | `PaletteLit` material with the LUT and `_PaletteIndex` | `MaterialFile` record → `ShpMeshBuilder.NearestPaletteIndex` |
 | `Sprites/<id>.asset` | RGBA32 `Texture2D`, point-sampled, rows flipped to Unity's origin | `SpriteFile.ToRgb` through the sprite's own palette or a fallback `.PAL` |
 | `Fonts/<id>.asset` | a complete TextMeshPro **bitmap** font asset: one glyph per character (rect, metrics, the `.FNT` table's advance), the material, and the glyph atlas as a sub-asset | `TmpFontBuilder.BuildComplete` over `FontFile` |
+| `Music/<id>.mid` | a General MIDI file (format 1) - a plain file, not a Unity type; `DefaultAsset` import plus the deterministic `.meta` GUID | `HmpFile.ToStandardMidi` over `HmpFile` |
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
 One bake of the current data writes **280 meshes, 10 palettes, 40 materials, 143 ship prefabs, 5
-screens and 18 fonts** (the 320×200 images that carry their own palette: `BESTBACK`, `CONNECT`,
-`GREMLOGO`, `MAINMENU`, `TITLE`; any other `.SPR` bakes through `ContentBaker.BakeSprite`).  A mesh
-that no prefab uses is still a `Mesh` asset you can drop on a `MeshFilter`; only the prefabs come with
-the material slots already wired.
+screens, 18 fonts and 7 music files** (the 320×200 images that carry their own palette: `BESTBACK`,
+`CONNECT`, `GREMLOGO`, `MAINMENU`, `TITLE`; any other `.SPR` bakes through `ContentBaker.BakeSprite`).
+A mesh that no prefab uses is still a `Mesh` asset you can drop on a `MeshFilter`; only the prefabs
+come with the material slots already wired.  The `.mid` files are for listening to and arranging the
+original music ([formats/hmp.md](./formats/hmp.md)): Unity has no MIDI importer, so they import as
+`DefaultAsset`, and the strip never needs to touch them because no scene references them.  The
+narrow command `Slipstream > Export music as MIDI` writes just that family.
 
 A baked font is **one asset, usable as a font**: glyph table, atlas and material together under
 `GuidFor("<id>#font")`, so it goes on a `TMP_Text` in the Editor exactly like a `.ttf` import - it

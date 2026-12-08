@@ -31,6 +31,7 @@ namespace Slipstream.Editor
         public int Prefabs;
         public int Sprites;
         public int Fonts;
+        public int Music;
 
         public bool Ok => Problems.Count == 0;
 
@@ -42,7 +43,8 @@ namespace Slipstream.Editor
                 text.Append("bake: ").Append(Ok ? "ok" : "failed")
                     .Append(" (").Append(Meshes).Append(" meshes, ").Append(Palettes).Append(" palettes, ")
                     .Append(Materials).Append(" materials, ").Append(Prefabs).Append(" prefabs, ")
-                    .Append(Sprites).Append(" sprites, ").Append(Fonts).Append(" fonts)");
+                    .Append(Sprites).Append(" sprites, ").Append(Fonts).Append(" fonts, ")
+                    .Append(Music).Append(" music)");
                 foreach (string problem in Problems) text.Append("\n  ").Append(problem);
                 return text.ToString();
             }
@@ -91,6 +93,14 @@ namespace Slipstream.Editor
             else Debug.LogError(report.Summary);
         }
 
+        [MenuItem("Slipstream/Export music as MIDI")]
+        public static void ExportMusicFromMenu()
+        {
+            var report = ExportMusic();
+            if (report.Ok) Debug.Log(report.Summary);
+            else Debug.LogError(report.Summary);
+        }
+
         /// <summary>
         /// Bakes every .SHP mesh and every .PAL LUT, plus a prefab and its materials for the race ships.
         /// Needs the extracted cache (Slipstream > Extract original content…) and never reads res/game.
@@ -102,28 +112,14 @@ namespace Slipstream.Editor
         {
             var report = new BakeReport();
 
-            var settings = ContentSetup.GetOrCreateSettings();
-            string previousSource = settings.SourcePath;
-            string previousCache = settings.CacheRootOverride;
-            if (!string.IsNullOrEmpty(sourcePath)) settings.SetPaths(sourcePath, previousCache);
-
-            ContentResult<ContentStore> opened;
-            try
-            {
-                opened = ContentRuntime.Initialize(settings);
-            }
-            finally
-            {
-                settings.SetPaths(previousSource, previousCache);
-            }
-
+            var opened = OpenStore(sourcePath);
             if (!opened.Ok)
             {
                 report.Problems.Add("no content source: " + opened.Problem);
                 return report;
             }
 
-            var store = ContentRuntime.Store;
+            var store = opened.Value;
             var paletteIds = new List<ContentId>();
             var meshIds = new List<ContentId>();
             foreach (ContentId id in store.Registry.Ids)
@@ -134,7 +130,7 @@ namespace Slipstream.Editor
             paletteIds.Sort();
             meshIds.Sort();
 
-            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Sprites", "Fonts" })
+            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Sprites", "Fonts", "Music" })
                 EnsureFolder(ContentPaths.BakedPath(folder));
 
             var palettes = new Dictionary<ContentId, PaletteFile>();
@@ -220,8 +216,79 @@ namespace Slipstream.Editor
             foreach (ContentId id in store.Registry.Ids)
                 if (HasExtension(id, ".fnt")) BakeFont(store, id, report);
 
+            BakeMusic(store, report);
+
             if (report.Ok) WriteBakeManifest(store, report);
             return report;
+        }
+
+        /// <summary>
+        /// Exports the .HMP music entries as General MIDI files under Assets/Generated/Music, without
+        /// touching the rest of the bake.  The player build never uses them - they are for listening
+        /// to, and arranging, the original soundtrack (docs/formats/hmp.md).
+        /// </summary>
+        public static BakeReport ExportMusic(string sourcePath = null)
+        {
+            var report = new BakeReport();
+
+            var opened = OpenStore(sourcePath);
+            if (!opened.Ok)
+            {
+                report.Problems.Add("no content source: " + opened.Problem);
+                return report;
+            }
+
+            EnsureFolder(ContentPaths.BakedPath("Music"));
+            BakeMusic(opened.Value, report);
+            return report;
+        }
+
+        static ContentResult<ContentStore> OpenStore(string sourcePath)
+        {
+            var settings = ContentSetup.GetOrCreateSettings();
+            string previousSource = settings.SourcePath;
+            string previousCache = settings.CacheRootOverride;
+            if (!string.IsNullOrEmpty(sourcePath)) settings.SetPaths(sourcePath, previousCache);
+            try
+            {
+                return ContentRuntime.Initialize(settings);
+            }
+            finally
+            {
+                settings.SetPaths(previousSource, previousCache);
+            }
+        }
+
+        static void BakeMusic(ContentStore store, BakeReport report)
+        {
+            foreach (ContentId id in store.Registry.Ids)
+            {
+                if (!HasExtension(id, ".hmp")) continue;
+
+                byte[] bytes;
+                ContentProblem problem;
+                if (!store.TryRead(id, out bytes, out problem))
+                {
+                    report.Problems.Add(id.Value + ": " + problem);
+                    continue;
+                }
+
+                var parsed = HmpFile.Parse(bytes, id.FileName);
+                if (!parsed.Ok)
+                {
+                    report.Problems.Add(id.Value + ": " + parsed.Problem);
+                    continue;
+                }
+                if (!parsed.Value.HasGeneralMidiArrangement)
+                {
+                    report.Problems.Add(id.Value + ": the sequence lists no General MIDI tracks");
+                    continue;
+                }
+
+                string path = ContentPaths.BakedPath("Music", id.Value + ".mid");
+                if (WriteBakedFile(parsed.Value.ToStandardMidi(), path, id.Value, id.Value + "#music", "music", report))
+                    report.Music++;
+            }
         }
 
         static bool IsRaceShip(ContentId id) =>
@@ -462,6 +529,36 @@ namespace Slipstream.Editor
             {
                 UnityEngine.Object.DestroyImmediate(host);
             }
+        }
+
+        /// <summary>
+        /// Writes a plain file (a .mid) into the baked tree and gives its .meta the GUID derived from
+        /// <paramref name="key"/>.  Unity imports an unknown file as a DefaultAsset, which is enough for
+        /// the deterministic reference to exist; nothing ships it.
+        /// </summary>
+        static bool WriteBakedFile(byte[] bytes, string path, string id, string key, string kind, BakeReport report)
+        {
+            if (bytes == null || bytes.Length == 0)
+            {
+                report.Problems.Add(path + ": nothing to write");
+                return false;
+            }
+
+            try
+            {
+                File.WriteAllBytes(path, bytes);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                report.Problems.Add(path + ": " + e.Message);
+                return false;
+            }
+
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            if (!WriteMetaGuid(path, ContentId.GuidFor(key), report)) return false;
+
+            report.Entries.Add(new BakeEntry(id, kind, path, key));
+            return true;
         }
 
         /// <summary>Writes (or replaces) one asset and gives it the GUID derived from <paramref name="key"/>.</summary>
