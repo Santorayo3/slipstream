@@ -708,13 +708,23 @@ Editor.**
   (`INT 21h 2Ch`) on the virtual clock, and made `INT 2Fh 1686h` / `INT 31h 0400h` agree that a DPMI
   host is present.  SLIPSTRM parity is unchanged (`--polls 12000000 --mem-hash 4000000`, identical
   hashes on both builds).  What the player does and where it stops: [formats/gdv.md](formats/gdv.md).
-* **Suites**: `tools/contenttests` 90, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
+* **The `.GDV` cutscenes (2026-12-08)** - the container *and* its frame codec are decoded
+  ([formats/gdv.md](formats/gdv.md)): an LZ77-style delta on palette indices read out of `PLAYGDV`'s
+  second code object, which only became reachable when `le-image.ps1` learned the self-relative LE
+  fixups (source type 8 - cross-object `CALL`s the file stores as `E8 00 00 00 00`).  `INTRO.GDV` tiles
+  to the byte (341 pictures + 44 repeats of the previous one) and every payload accounts for exactly
+  320×180 bytes with all back-references inside the frame.  `GdvFile` + `GdvVideoPlayer` play it in the
+  Editor (`Slipstream/Play cutscene`) through the clip's own palette; `contenttests` 107.  The
+  machine-state proof - a decoded frame against the player's own frame buffer - waits on the SB16 DMA
+  interrupt the player's decode step is driven by, and that is written down where the next session
+  picks it up.
+* **Suites**: `tools/contenttests` 107, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
   recompile` clean, EditMode 27/27, PlayMode 1/1, and a player build whose data the audit still
   proves contains no original bytes (`1468 files scanned, player data scanned`).
 
-What is left: `.SMP` (audio), the `.GDV` frame codec (header decoded, [formats/gdv.md](formats/gdv.md)),
-then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN` scenery, plus the ship assembly built from `.ART`, the
-track half of the viewer, and the same bake/strip for audio as its decoder lands.
+What is left: `.SMP` (audio), the machine-state proof of the `.GDV` codec, then `.TRC` geometry and
+`.TRK`/`.CAM`/`.ANN` scenery, plus the ship assembly built from `.ART`, the track half of the viewer,
+and the same bake/strip for audio as its decoder lands.
 
 ### Step 3 — Track, entities, and the vertical slice
 

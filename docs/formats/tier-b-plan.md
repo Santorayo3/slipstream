@@ -36,8 +36,9 @@ A screenshot is orientation ("this is the ship model screen"); it is never the a
 
 `.PAL` (done) → `.SHP` (done) → `.MAT` (done) → `.SPR` (done) / `.ST0` / `.ST1` / `.ST2` (done - the
 localised UI strings, [st.md](./st.md)) / `.ART` (done - [art.md](./art.md)) → `.FNT` (done -
-[fnt.md](./fnt.md)) → `.GDV` (the cutscenes, [../video.md](../video.md) - header decoded,
-[gdv.md](./gdv.md); the frame codec is open)
+[fnt.md](./fnt.md)) → `.GDV` (done - the cutscenes, [gdv.md](./gdv.md), [../video.md](../video.md);
+the frame codec is decoded and the intro plays in the Editor - only the machine-state proof of the
+decode is still open)
 → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
 `.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
 ship as "not decoded" in v1).
