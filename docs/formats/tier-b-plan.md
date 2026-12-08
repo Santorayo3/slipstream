@@ -41,8 +41,8 @@ both files decode - container, frame codec and sound - and both play with their 
 cutscene scene; the sound is accepted by playback, the deeper state proof is optional)
 → `.HMP` (done - the music exports to General MIDI, [hmp.md](./hmp.md))
 → `.SMP` (done - [smp.md](./smp.md)) → `.TRC` geometry (done - [trc-geometry.md](./trc-geometry.md))
-→ `.TRK` (done - [trk.md](./trk.md)) → `.CAM` (done - [cam.md](./cam.md)) → `.ANN` (annotations -
-the last one; the plan allows it to ship as "not decoded" in v1).
+→ `.TRK` (done - [trk.md](./trk.md)) → `.CAM` (done - [cam.md](./cam.md)) → `.ANN` (the record layout is decoded - [ann.md](./ann.md) -
+and the values inside it are not; they are a screen's caption script, not track data).
 
 ## `.PAL` - the palette (768 bytes, trivial? - measured 748) - **done, [pal.md](./pal.md)**
 
@@ -185,8 +185,12 @@ interpreter at the selector-relative offset.
   `FUN_00043b4a` copies exactly 0x2D0 bytes to `0x42E1C` and an attract race on NORWAY leaves the entry
   there byte for byte, and `FUN_00044ccc` keeps the station nearest the subject (`-1` marks an empty
   slot).  Nothing to bake - the player reads it.
-* `.ANN` (annotations; `CAN` has none, 32 entries in all) is **last**, and the plan allows it to stay
-  undecoded if the geometry already reads correctly.
+* `.ANN` - **the record layout is done** (2026-12-08, [ann.md](./ann.md)): it is not track data but a
+  **screen caption script** - eight bytes name a `.ST` screen, then four record kinds (1, 2, 3, 6) that
+  tile all nine track entries exactly and end on the kind-3 terminator.  The reading is checked
+  cross-format: **128 of 128** tags in those scripts are keys of the screen's own string table.  What
+  the values mean (a wait in ms, a countdown-shaped dword) is **not** decoded and is documented as
+  such; no code path of the race reads a `.ANN`, so there is no watchpoint to settle it with.
 
 ## What each commit must leave behind
 
