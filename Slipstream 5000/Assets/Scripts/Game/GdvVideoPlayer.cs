@@ -1,36 +1,67 @@
-// Plays one of the original cutscenes (`.GDV`) on a texture, decoded frame by frame.
+// Plays one of the original cutscenes (`.GDV`): the picture on a texture, the sound through the object's
+// own AudioSource.
 //
-// This is the `.GDV` arm of the resolver in docs/video.md, reduced to what the decode needs: the file is
-// read from the user's own copy (`SLIP_CONTENT_SOURCE`, or the path in the ContentSettings asset) and
-// never from the repository - `.GDV` is in the build audit's original extensions, so nothing here ships.
-// A replacement clip (`videos/<id>.mp4`, then StreamingAssets) takes precedence in the full hydrator,
-// which is front-end work; this component is the player that proves the decode end to end.
+// This is the `.GDV` arm of the resolver in docs/video.md, reduced to what playback needs: the file is read
+// from the user's own copy (`SLIP_CONTENT_SOURCE`, or the path in the ContentSettings asset) and never from
+// the repository - `.GDV` is in the build audit's original extensions, so nothing here ships.  A replacement
+// clip (`videos/<id>.mp4`, then StreamingAssets) takes precedence in the full hydrator, which is front-end
+// work; this component is the player that proves the decode end to end.
 //
-// The picture is 8-bit palettised and the palette travels with the clip, so each frame becomes an
-// RGBA32 texture sized from the clip itself - not a fixed 320x200.  The frame loop is driven by
-// Time.unscaledDeltaTime against the clip's own fps, so a hitch drops a frame instead of stretching the
-// cutscene.
-using System;
+// The picture is 8-bit palettised and the palette travels with the clip, so each frame becomes an RGBA32
+// texture sized from the clip itself - not a fixed 320x200.  The sound is one 8-bit unsigned block per frame,
+// interleaved with the video into the same file, so the clip's audio is one AudioClip whose rate is the rate
+// the blocks fill: the two cannot drift apart.  The frame loop is driven by Time.unscaledDeltaTime against
+// the clip's own fps, so a hitch drops frames instead of stretching the cutscene.
 using System.IO;
 using Slipstream.Content;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Slipstream.Game
 {
+    /// <summary>
+    /// The cutscenes the original ships, as a list to pick from in the inspector.  A clip is a file name in
+    /// the user's copy of the game, not an asset: nothing original is ever imported into the project.
+    /// </summary>
+    public enum GdvClip
+    {
+        [InspectorName("Intro (INTRO.GDV)")]
+        Intro = 0,
+        [InspectorName("Logo (LOGO_S.GDV)")]
+        Logo = 1,
+        [InspectorName("Other (file name below)")]
+        Custom = 2,
+    }
+
     [AddComponentMenu("Slipstream/GDV Cutscene Player")]
     public sealed class GdvVideoPlayer : MonoBehaviour
     {
-        [Tooltip("File name inside the content source, e.g. INTRO.GDV.")]
-        [SerializeField] string fileName = "INTRO.GDV";
+        /// <summary>One name per <see cref="GdvClip"/> that has one; the custom entry has none.</summary>
+        static readonly string[] ClipFiles = { "INTRO.GDV", "LOGO_S.GDV" };
+
+        [Tooltip("Which cutscene to play.  It is read from the user's own copy, never from the project.")]
+        [SerializeField] GdvClip clip = GdvClip.Intro;
+
+        [Tooltip("File name inside the content source, used when the clip is Other.")]
+        [SerializeField] string customFileName = "";
 
         [Tooltip("Loop the clip instead of stopping on its last frame.")]
         [SerializeField] bool loop;
 
-        [Tooltip("Renderer to show the picture on.  When empty, the component's own GameObject is used.")]
-        [SerializeField] Renderer target;
-
         [Tooltip("Start playing as soon as the component is enabled.")]
         [SerializeField] bool playOnEnable = true;
+
+        [Tooltip("Play the clip's sound through the AudioSource on this object.")]
+        [SerializeField] bool playAudio = true;
+
+        [Range(0f, 1f)]
+        [SerializeField] float volume = 1f;
+
+        [Tooltip("RawImage to show the picture on (a Canvas object gets the sizing right for any aspect).")]
+        [SerializeField] RawImage image;
+
+        [Tooltip("Renderer to show the picture on when there is no RawImage.  Empty: this object's own.")]
+        [SerializeField] Renderer target;
 
         [Tooltip("Where the file is, when it is not in the content source (a folder with INTRO.GDV in it).")]
         [SerializeField] string directoryOverride;
@@ -38,10 +69,19 @@ namespace Slipstream.Game
         Texture2D _texture;
         GdvFile _file;
         GdvVideoBuffer _video;
+        AudioClip _audioClip;
+        AudioSource _audio;
         byte[] _bytes;
         byte[] _rgb;
+        byte[] _palette;
+        string _loadedName;
         double _time;
         int _frame;
+
+        /// <summary>The cutscene this component is pointed at.</summary>
+        public GdvClip Clip => clip;
+        /// <summary>The file the selected clip is read from (INTRO.GDV, LOGO_S.GDV, or the custom name).</summary>
+        public string FileName => clip == GdvClip.Custom ? customFileName : ClipFiles[(int)clip];
 
         /// <summary>The decoded clip, or null before <see cref="Load"/> succeeded.</summary>
         public GdvFile File => _file;
@@ -49,11 +89,30 @@ namespace Slipstream.Game
         public Texture2D Texture => _texture;
         /// <summary>The frame on screen, or -1.</summary>
         public int Frame => _video?.CurrentFrame ?? -1;
+        /// <summary>The clip's sound, or null when it is switched off.</summary>
+        public AudioClip AudioClip => _audioClip;
+        /// <summary>The AudioSource the clip plays through, or null before it was needed.</summary>
+        public AudioSource Audio => _audio;
+        /// <summary>True while the clip's sound is playing.</summary>
+        public bool IsPlayingAudio => _audio != null && _audio.isPlaying;
         /// <summary>The last failure, or null.</summary>
         public string LastError { get; private set; }
 
         /// <summary>Why the last <see cref="Load"/> failed (null when it succeeded).</summary>
         public ContentProblem LastProblem { get; private set; }
+
+        /// <summary>Points the component at a clip, for code that wires the scene up.</summary>
+        public void SetClip(GdvClip selected, string customName = null)
+        {
+            clip = selected;
+            if (!string.IsNullOrEmpty(customName)) customFileName = customName;
+        }
+
+        /// <summary>Shows the picture on this RawImage instead of a Renderer, for code that wires the scene up.</summary>
+        public void SetImage(RawImage targetImage)
+        {
+            image = targetImage;
+        }
 
         void OnEnable()
         {
@@ -62,13 +121,16 @@ namespace Slipstream.Game
 
         void OnDisable()
         {
-            if (_texture == null) return;
-            if (Application.isPlaying) Destroy(_texture);
-            else DestroyImmediate(_texture);
-            _texture = null;
+            if (_audio != null) _audio.Stop();
+            ReleaseTexture();
         }
 
-        /// <summary>Loads the clip and prepares the texture; returns false and sets <see cref="LastProblem"/>.</summary>
+        void OnDestroy()
+        {
+            Dispose(ref _audioClip);
+        }
+
+        /// <summary>Loads the clip and prepares the texture and the sound; false sets <see cref="LastProblem"/>.</summary>
         public bool Load()
         {
             LastProblem = null;
@@ -76,7 +138,7 @@ namespace Slipstream.Game
             string path = ResolvePath();
             if (path == null)
             {
-                LastError = "no cutscene found for " + fileName;
+                LastError = "no cutscene found for " + FileName;
                 return false;
             }
 
@@ -92,27 +154,53 @@ namespace Slipstream.Game
 
             _file = parsed.Value;
             _video = new GdvVideoBuffer(_file);
+            _palette = _file.PaletteEightBit();
             _rgb = new byte[_file.FrameSize * 3];
+            ReleaseTexture();
             _texture = new Texture2D(_file.Width, _file.Height, TextureFormat.RGBA32, false)
             {
                 name = Path.GetFileNameWithoutExtension(path),
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp,
             };
+            BuildAudio(Path.GetFileNameWithoutExtension(path));
+            _loadedName = FileName;
             _frame = 0;
             _time = 0;
             Show();
+            if (playAudio && FindAnyObjectByType<AudioListener>() == null)
+            {
+                Debug.LogWarning("Slipstream cutscene: no AudioListener in the scene, so " + FileName +
+                                 " will be silent (a Camera added from code does not come with one).");
+            }
             return true;
         }
 
-        /// <summary>Starts from the first frame.</summary>
+        /// <summary>Starts from the first frame, sound and picture together.</summary>
         public void Play()
         {
-            if (_file == null && !Load()) return;
+            if (!IsLoaded()) return;
             _video.Reset();
             _frame = 0;
             _time = 0;
             Show();
+            PlaySound();
+        }
+
+        /// <summary>
+        /// True when the selected clip is the one in memory; a different selection is loaded first, so
+        /// changing the clip and calling <see cref="Play"/> again plays the new one.
+        /// </summary>
+        bool IsLoaded()
+        {
+            if (_file != null && _loadedName == FileName) return true;
+            return Load();
+        }
+
+        /// <summary>Stops the sound; the picture stays where it is.</summary>
+        public void Stop()
+        {
+            if (_audio != null) _audio.Stop();
         }
 
         /// <summary>The folder the clip is read from: the override, the content source, or null.</summary>
@@ -146,7 +234,8 @@ namespace Slipstream.Game
         string ResolvePath()
         {
             string directory = ResolveDirectory();
-            if (directory == null) return null;
+            string fileName = FileName;
+            if (directory == null || string.IsNullOrEmpty(fileName)) return null;
             string path = Path.Combine(directory, fileName);
             if (System.IO.File.Exists(path)) return path;
             path = Path.Combine(directory, fileName.ToUpperInvariant());
@@ -168,6 +257,7 @@ namespace Slipstream.Game
                     if (!loop) { _time = 0; break; }
                     _video.Reset();
                     next = 0;
+                    PlaySound();
                 }
                 _frame = next;
                 _video.DecodeFrame(_bytes, _frame, out _);
@@ -180,17 +270,101 @@ namespace Slipstream.Game
         {
             if (_video == null || _texture == null) return;
             if (_video.CurrentFrame < 0) _video.DecodeFrame(_bytes, 0, out _);
-            _video.ToRgb(_rgb, _file.PaletteEightBit());
+            _video.ToRgb(_rgb, _palette);
 
+            /* A `.GDV` frame is stored row 0 first and row 0 is the top; a Unity texture's row 0 is the
+             * bottom, so the rows go in upside down and everything that reads the texture sees the picture
+             * the right way up. */
+            int width = _file.Width;
+            int height = _file.Height;
             var colors = _texture.GetRawTextureData<Color32>();
-            for (int i = 0; i < _file.FrameSize; i++)
+            for (int row = 0; row < height; row++)
             {
-                colors[i] = new Color32(_rgb[i * 3 + 0], _rgb[i * 3 + 1], _rgb[i * 3 + 2], 255);
+                int from = row * width * 3;
+                int to = (height - 1 - row) * width;
+                for (int column = 0; column < width; column++)
+                {
+                    int p = from + column * 3;
+                    colors[to + column] = new Color32(_rgb[p], _rgb[p + 1], _rgb[p + 2], 255);
+                }
             }
             _texture.Apply(false);
 
+            if (image != null)
+            {
+                image.texture = _texture;
+                var fitter = image.GetComponent<AspectRatioFitter>();
+                if (fitter != null) fitter.aspectRatio = (float)width / height;
+                return;
+            }
+
             if (target == null) target = GetComponent<Renderer>();
-            if (target != null) target.sharedMaterial.mainTexture = _texture;
+            if (target != null && target.sharedMaterial != null) target.sharedMaterial.mainTexture = _texture;
+        }
+
+        /// <summary>
+        /// Turns the clip's interleaved audio blocks into one clip and hands it to the object's AudioSource.
+        /// The blocks are 8-bit unsigned PCM centred on 0x80, which is exactly Unity's float range once they
+        /// are centred and scaled; the sample rate is the one the blocks fill (see GdvFile.AudioSampleRate).
+        /// </summary>
+        void BuildAudio(string clipName)
+        {
+            if (!playAudio || _file.AudioSampleCount <= 0)
+            {
+                Stop();
+                return;
+            }
+
+            int samples = _file.AudioSampleCount;
+            int rate = _file.AudioSampleRate;
+            if (_audioClip == null || _audioClip.samples != samples || _audioClip.frequency != rate)
+            {
+                Dispose(ref _audioClip);
+                var pcm = new byte[samples];
+                _file.CopyAudio(_bytes, pcm);
+                var floats = new float[samples];
+                for (int i = 0; i < samples; i++) floats[i] = (pcm[i] - 128) / 128f;
+
+                _audioClip = AudioClip.Create(clipName, samples, 1, rate, false);
+                _audioClip.SetData(floats, 0);
+            }
+
+            var source = Source();
+            source.clip = _audioClip;
+            source.loop = false;                 /* the frame loop restarts both, so they stay together */
+            source.volume = volume;
+            source.playOnAwake = false;
+        }
+
+        void PlaySound()
+        {
+            if (!playAudio || _audioClip == null) return;
+            var source = Source();
+            source.clip = _audioClip;
+            source.Stop();
+            source.time = 0f;
+            source.Play();
+        }
+
+        AudioSource Source()
+        {
+            if (_audio == null) _audio = GetComponent<AudioSource>();
+            if (_audio == null) _audio = gameObject.AddComponent<AudioSource>();
+            return _audio;
+        }
+
+        void ReleaseTexture()
+        {
+            if (image != null && _texture != null && image.texture == _texture) image.texture = null;
+            Dispose(ref _texture);
+        }
+
+        static void Dispose<T>(ref T asset) where T : Object
+        {
+            if (asset == null) return;
+            if (Application.isPlaying) Destroy(asset);
+            else DestroyImmediate(asset);
+            asset = null;
         }
     }
 }

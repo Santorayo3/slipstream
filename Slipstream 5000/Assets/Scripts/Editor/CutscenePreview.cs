@@ -1,11 +1,12 @@
 // The cutscene viewer (docs/video.md section 4): puts a `GdvVideoPlayer` in front of the camera of the
-// open scene so Play Mode shows the decoded `.GDV`, and can decode a frame straight to a PNG for a
-// headless check.  The decoding itself is the content layer's (`Slipstream.Content.GdvFile`); this only
-// wires it to a scene, and it never writes a byte of the clip into the project.
+// open scene so Play Mode shows and plays the decoded `.GDV`, and can decode a frame straight to a PNG for
+// a headless check.  The decoding and the sound are the content layer's and the player component's; this
+// only wires them to a scene, and it never writes a byte of the clip into the project.
 using System.IO;
 using Slipstream.Game;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Slipstream.Editor
 {
@@ -17,21 +18,40 @@ namespace Slipstream.Editor
         public static void Play()
         {
             if (!EditorApplication.isPlaying) EditorApplication.isPlaying = true;
-            var player = Create();
+            var player = Create(GdvClip.Intro);
             Debug.Log(player.Load()
-                ? "Cutscene: playing " + player.File.Width + "x" + player.File.Height + ", " +
-                  player.File.PictureFrames + " pictures of " + player.File.FrameCount + " frames"
+                ? "Cutscene: playing " + player.FileName + ", " + player.File.Width + "x" + player.File.Height +
+                  ", " + player.File.PictureFrames + " pictures of " + player.File.FrameCount + " frames, " +
+                  player.File.AudioSampleCount + " samples at " + player.File.AudioSampleRate + " Hz"
                 : "Cutscene: " + player.LastError);
         }
 
-        /// <summary>The player in the open scene, created in front of the main camera if it is not there yet.</summary>
-        public static GdvVideoPlayer Create(string fileName = null)
+        /// <summary>
+        /// A Camera created from code does not come with an AudioListener, and without one a clip's
+        /// AudioSource reports <c>isPlaying</c> while emitting nothing at all (measured: 0 listeners,
+        /// output 0.0000).  Every scene that plays sound needs exactly one.
+        /// </summary>
+        public static void EnsureListener(Camera camera)
+        {
+            if (Object.FindAnyObjectByType<AudioListener>() != null) return;
+            camera.gameObject.AddComponent<AudioListener>();
+        }
+
+        /// <summary>
+        /// The player in the open scene, on a Canvas in front of the camera, created if it is not there yet.
+        /// The scene stores the clip choice (an <see cref="GdvClip"/>), never the file.
+        /// </summary>
+        public static GdvVideoPlayer Create(GdvClip clip = GdvClip.Intro, string customName = null)
         {
             var existing = GameObject.Find(ObjectName);
             if (existing != null)
             {
                 var found = existing.GetComponent<GdvVideoPlayer>();
-                if (found != null) return found;
+                if (found != null)
+                {
+                    found.SetClip(clip, customName);
+                    return found;
+                }
                 Object.DestroyImmediate(existing);
             }
 
@@ -42,46 +62,35 @@ namespace Slipstream.Editor
                 camera = cameraObject.AddComponent<Camera>();
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = Color.black;
-                camera.transform.position = new Vector3(0f, 0f, -10f);
+                camera.tag = "MainCamera";
             }
-            camera.orthographic = true;
-            camera.orthographicSize = 3f;
+            EnsureListener(camera);
 
-            var go = new GameObject(ObjectName);
-            go.AddComponent<MeshFilter>().sharedMesh = Quad();
-            var renderer = go.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = new Material(Shader.Find("Unlit/Texture"));
-            go.transform.position = camera.transform.position + camera.transform.forward * 5f;
-            go.transform.rotation = camera.transform.rotation;
+            var canvasObject = new GameObject("Cutscene Canvas", typeof(Canvas), typeof(CanvasScaler),
+                                              typeof(GraphicRaycaster));
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvasObject.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(320f, 180f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+
+            var go = new GameObject(ObjectName, typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage),
+                                    typeof(AspectRatioFitter), typeof(AudioSource));
+            go.transform.SetParent(canvasObject.transform, false);
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+
+            var fitter = go.GetComponent<AspectRatioFitter>();
+            fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            fitter.aspectRatio = 16f / 9f;
 
             var player = go.AddComponent<GdvVideoPlayer>();
-            if (!string.IsNullOrEmpty(fileName)) SetFileName(player, fileName);
+            player.SetClip(clip, customName);
             return player;
-        }
-
-        static void SetFileName(GdvVideoPlayer player, string fileName)
-        {
-            var field = typeof(GdvVideoPlayer).GetField("fileName",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            field?.SetValue(player, fileName);
-        }
-
-        /// <summary>A 16:9 quad whose texture is not flipped vertically (a `.GDV` row 0 is the top).</summary>
-        static Mesh Quad()
-        {
-            var mesh = new Mesh { name = "Cutscene Quad" };
-            mesh.vertices = new[]
-            {
-                new Vector3(-5.333f, -3f, 0f), new Vector3(5.333f, -3f, 0f),
-                new Vector3(-5.333f, 3f, 0f), new Vector3(5.333f, 3f, 0f),
-            };
-            mesh.uv = new[]
-            {
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 0f), new Vector2(1f, 0f),
-            };
-            mesh.triangles = new[] { 0, 2, 1, 2, 3, 1 };
-            mesh.RecalculateNormals();
-            return mesh;
         }
 
         /// <summary>
@@ -106,9 +115,19 @@ namespace Slipstream.Editor
             var rgb = new byte[file.FrameSize * 3];
             video.ToRgb(rgb, file.PaletteEightBit());
             var texture = new Texture2D(file.Width, file.Height, TextureFormat.RGBA32, false);
+            /* a `.GDV` row 0 is the top row and a texture's row 0 is the bottom: flip so the PNG is the
+             * picture, not its mirror */
             var colors = new Color32[file.FrameSize];
-            for (int i = 0; i < file.FrameSize; i++)
-                colors[i] = new Color32(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2], 255);
+            for (int row = 0; row < file.Height; row++)
+            {
+                int from = row * file.Width * 3;
+                int to = (file.Height - 1 - row) * file.Width;
+                for (int column = 0; column < file.Width; column++)
+                {
+                    int p = from + column * 3;
+                    colors[to + column] = new Color32(rgb[p], rgb[p + 1], rgb[p + 2], 255);
+                }
+            }
             texture.SetPixels32(colors);
             texture.Apply(false);
             File.WriteAllBytes(pngPath, texture.EncodeToPNG());

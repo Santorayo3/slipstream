@@ -22,6 +22,7 @@ namespace Slipstream.Editor
         public const string RaceScene = Folder + "/20_Race.unity";
         public const string ShipPreviewScene = Folder + "/30_ShipPreview.unity";
         public const string UiPreviewScene = Folder + "/31_UiPreview.unity";
+        public const string CutscenePreviewScene = Folder + "/32_CutscenePreview.unity";
         public const string ContentSetupScene = Folder + "/90_ContentSetup.unity";
 
         [MenuItem("Slipstream/Rebuild scenes")]
@@ -34,6 +35,7 @@ namespace Slipstream.Editor
             Build(RaceScene, "Race", withBootstrap: true);
             BuildShipPreview();
             BuildUiPreview();
+            BuildCutscenePreview();
             Build(ContentSetupScene, "ContentSetup", withBootstrap: true);
 
             EditorBuildSettings.scenes = new List<EditorBuildSettingsScene>
@@ -43,12 +45,82 @@ namespace Slipstream.Editor
                 new EditorBuildSettingsScene(RaceScene, true),
                 new EditorBuildSettingsScene(ShipPreviewScene, true),
                 new EditorBuildSettingsScene(UiPreviewScene, true),
+                new EditorBuildSettingsScene(CutscenePreviewScene, true),
                 new EditorBuildSettingsScene(ContentSetupScene, true),
             }.ToArray();
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("Slipstream: 6 scenes rebuilt under " + Folder);
+            Debug.Log("Slipstream: 7 scenes rebuilt under " + Folder);
+        }
+
+        /// <summary>
+        /// The cutscene preview: the intro on a Canvas, played by `GdvVideoPlayer` (docs/video.md section 4).
+        /// The scene stores the clip choice, not the clip - pressing Play decodes INTRO.GDV out of the user's
+        /// own copy with its own palette and its own sound, so no original byte is imported into the project.
+        /// </summary>
+        [MenuItem("Slipstream/Rebuild cutscene preview scene")]
+        public static void BuildCutscenePreview()
+        {
+            Directory.CreateDirectory(Folder);
+            UnityEngine.SceneManagement.Scene scene =
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var camera = new GameObject("Main Camera");
+            var cam = camera.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Color.black;
+            cam.orthographic = true;
+            camera.tag = "MainCamera";
+            CutscenePreview.EnsureListener(cam);
+
+            var canvasObject = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler),
+                                              typeof(GraphicRaycaster));
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvasObject.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(320f, 180f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+
+            var screen = new GameObject("Cutscene", typeof(RectTransform), typeof(CanvasRenderer),
+                                        typeof(RawImage), typeof(AspectRatioFitter), typeof(AudioSource),
+                                        typeof(GdvVideoPlayer));
+            screen.transform.SetParent(canvasObject.transform, false);
+            var rect = (RectTransform)screen.transform;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+
+            var fitter = screen.GetComponent<AspectRatioFitter>();
+            fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            fitter.aspectRatio = 16f / 9f;
+
+            var image = screen.GetComponent<RawImage>();
+            image.color = Color.white;
+            image.raycastTarget = false;
+
+            var source = screen.GetComponent<AudioSource>();
+            source.playOnAwake = false;
+
+            var player = screen.GetComponent<GdvVideoPlayer>();
+            player.SetImage(image);
+            player.SetClip(GdvClip.Intro);
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, CutscenePreviewScene);
+
+            var buildScenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
+            if (!buildScenes.Exists(s => s.path == CutscenePreviewScene))
+            {
+                int afterUi = buildScenes.FindIndex(s => s.path == UiPreviewScene);
+                buildScenes.Insert(afterUi < 0 ? buildScenes.Count : afterUi + 1,
+                                   new EditorBuildSettingsScene(CutscenePreviewScene, true));
+                EditorBuildSettings.scenes = buildScenes.ToArray();
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log("Slipstream: cutscene preview written to " + CutscenePreviewScene + " (" + player.FileName + ")");
         }
 
         /// <summary>
