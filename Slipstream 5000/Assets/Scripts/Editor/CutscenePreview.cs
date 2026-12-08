@@ -86,9 +86,10 @@ namespace Slipstream.Editor
 
         /// <summary>
         /// Decodes one frame of a clip straight to a PNG, without Play Mode - the headless check.  The CLI
-        /// strips double quotes from `--code`, so call it from a small file:
+        /// strips double quotes from `--code`, so put the call in a file and pass it with `--file`:
         ///
-        ///   <c>unity command script eval --file tools/editor/cutscene-frame.cs --project-path &lt;proj&gt;</c>
+        ///   <c>return Slipstream.Editor.CutscenePreview.Frame(clip, 200, png);</c>
+        ///   <c>unity command script eval --file that.cs --project-path &lt;proj&gt;</c>
         /// </summary>
         public static string Frame(string clipPath, int frame, string pngPath)
         {
