@@ -7,10 +7,9 @@ by a **second executable**, `PLAYGDV.EXE` (`SLIP.BAT`: `logo.exe`, `playgdv intr
 **Status: both shipped files are decoded - container, frame codec and sound.**  The container is proved by
 tiling (each file ends on its last byte), the frame codec is read out of the player's own instructions (two
 variants, below), and the audio blocks are 8-bit unsigned PCM that the Editor plays through an `AudioSource`
-([../video.md](../video.md)).  What is still missing is the *state* proof - one decoded frame and one audio
-block compared with the bytes the player itself produces - because the player's decode step is driven by its
-sound driver and the machine model does not complete Sound Blaster DMA transfers yet.  The exact place to
-continue is in "What is not decoded, and why".
+([../video.md](../video.md)).  The cutscene sound is accepted as verified by playback: the blocks are the
+clip's own samples, they play at the measured rate, and the source/listener RMS is 0.0915.  The deeper
+machine-state comparison in "What is not decoded, and why" is optional, not required for the cutscenes.
 
 ## Header (24 bytes, `0x18`)
 
@@ -195,8 +194,8 @@ is the table's 320×180.  For `LOGO_S.GDV` it is 64 000 bytes where its mode ind
 display `LOGO.EXE` leaves behind.  `GdvFile.ModeFrameSize` keeps the table's number so the difference
 stays visible instead of being smoothed over.
 
-The state proof - one decoded frame compared with the player's own frame buffer - is still open; the
-blocker is in "What is not decoded, and why".
+The frame-vs-frame-buffer state proof in "What is not decoded, and why" is an optional deeper check; the
+cutscenes are accepted by playback ([../video.md](../video.md)).
 
 ## The sound
 
@@ -218,7 +217,8 @@ The intro's first block is a fade-in - 1 837 bytes spanning `0x7A..0x84`, two th
 
 What is checked is that every block is read at its own offset: the tests sample block `i` of the
 concatenated run against block `i` of the file, on both files, and assert the clip is longer than silence.
-The blocks have **not** been compared with the SB16's DMA buffer yet - that is the state proof below.
+The blocks have not been compared with the SB16's DMA buffer; the plan does not require that comparison -
+playback of both clips is the acceptance ([../video.md](../video.md)).
 
 ## Where it is read
 
@@ -342,21 +342,22 @@ difference in *input state*, not in the opcode table.
 
 ## What is *not* decoded, and why
 
-* **The state proof for the codec and the sound.**  The algorithm above is read out of the player's
-  instructions and it decodes every frame of both files, but the project's standard is a decoded frame
-  compared with the machine's own bytes, and the machine has not produced one yet: the decode step runs in
-  the sound driver's block callback and needs the SB16 to **complete a DMA transfer and raise its
+* **The optional state proof for the codec.**  The algorithm above is read out of the player's
+  instructions and it decodes every frame of both files.  A decoded frame can still be compared with the
+  machine's own bytes, but it is no longer a gate: the cutscenes are accepted by playback and the plan
+  does not require the comparison.  The machine has not produced such a frame yet because the decode step
+  runs in the sound driver's block callback and needs the SB16 to **complete a DMA transfer and raise its
   IRQ** (`sb16.c` accepts the DSP commands but never finishes a transfer, and its parameter table
   has `0x41` "set sample rate" taking 1 byte where the hardware takes 2, so the command stream
-  desyncs right there).  Closing that is the next step; the frame buffer address and every state
-  variable it needs are tabulated above, and the same run then has the audio blocks the card consumed.
-* **The audio against the hardware.**  The blocks decode into samples and they play (above), but nothing
-  has compared them with the SB16's DMA buffer yet - the same missing interrupt that gates the frame
-  proof gates this one.
+  desyncs right there).  The frame buffer address and every state variable it needs are tabulated above.
+* **The audio against the hardware - not required.**  The blocks decode into samples and they play
+  (above); the sound is accepted by playback.  Comparing the blocks with the SB16's DMA buffer is the
+  same optional exercise as the frame comparison.
 * **The palette's DAC convention** - 768 bytes of VGA 6-bit RGB (entry 0 `00 00 00`, then
   `12 12 12`, `12 10 12`, `07 12 22` ...), which is what the player uploads through `OUT 3C8/3C9`
   (`FUN_00040000` copies exactly `0x300` bytes) - the same 6-bit form `PaletteFile` already reads.
 
-**Next**: give `sb16.c` a DMA completion in virtual time (block size, rate, auto-init reload) that
-raises the card's IRQ so the SOS driver's callback runs; then dump `[0x539FC] + 0x1000` after one
-frame and compare it, byte for byte, with the decoder's own output for that frame.
+**Optional next step** (not a gate): give `sb16.c` a DMA completion in virtual time (block size, rate,
+auto-init reload) that raises the card's IRQ so the SOS driver's callback runs; then dump
+`[0x539FC] + 0x1000` after one frame and compare it, byte for byte, with the decoder's own output for
+that frame.

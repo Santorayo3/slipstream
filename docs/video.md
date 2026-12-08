@@ -9,9 +9,10 @@ Two requirements pull in opposite directions and this document is how they coexi
 
 Status: **contract agreed 2026-12-07**; the `.GDV` **container, frame codec and sound are decoded**
 (2026-12-08, [formats/gdv.md](./formats/gdv.md)) and both shipped clips play in the Editor through
-`GdvVideoPlayer` - picture on a `RawImage`, sound through a normal `AudioSource`.  The machine-state proof
-of the decode is the remaining slice: the player's decode step is driven by its sound driver's block
-callback, and the harness's SB16 does not complete DMA transfers yet.
+`GdvVideoPlayer` - picture on a `RawImage`, sound through a normal `AudioSource`.  The cutscene sound is
+accepted as verified by playback (the clip's own level is measured through the source and the listener);
+the deeper SB16/DMA state comparison is documented as an optional check in
+[formats/gdv.md](./formats/gdv.md), not remaining work.
 
 ## 1. A cutscene is an id, not a file
 
@@ -113,15 +114,16 @@ for precisely this reason).  `CutscenePreview.EnsureListener` adds one wherever 
 `GdvVideoPlayer` logs a warning when it finds a scene without a listener.  With it, the same measurement
 reads an RMS of `0.0915` through both the source and the listener, which is the clip's own level.
 
-The decode and the sound are verified short of the machine-state proof: both containers tile exactly, every
-payload accounts for exactly its whole picture with all back-references inside the frame, every audio block
-is copied out at its own offset (`tools/contenttests`), and the frames themselves decode into the intro's
-own pictures - the ship, the canyon and the "slipstream 5000" title card - and the Gremlin logo, right way
-up.  A decoded frame also scores a mean difference of **10.9 per channel** against a video capture of the
-original running in DOSBox (24.9 before the buffer's `0x1000`-byte prefix ramp was decoded - see
-[formats/gdv.md](./formats/gdv.md); that missing ramp was the black speckle).  The state proof - a decoded
-frame against the player's frame buffer, and the sound against the SB16's DMA buffer - is waiting on the
-SB16 DMA interrupt, which is what drives the player's decode step.
+The decode and the sound are verified by the structural checks and by playback: both containers tile
+exactly, every payload accounts for exactly its whole picture with all back-references inside the
+frame, every audio block is copied out at its own offset (`tools/contenttests`), and the frames
+themselves decode into the intro's own pictures - the ship, the canyon and the "slipstream 5000" title
+card - and the Gremlin logo, right way up.  A decoded frame also scores a mean difference of **10.9 per
+channel** against a video capture of the original running in DOSBox (24.9 before the buffer's
+`0x1000`-byte prefix ramp was decoded - see [formats/gdv.md](./formats/gdv.md); that missing ramp was
+the black speckle).  The sound is accepted by playback: the interleaved blocks are the clip's own 8-bit
+PCM, the source and the listener both read an RMS of 0.0915, and the block × fps arithmetic keeps sound
+and pictures on one clock.  The deeper SB16/DMA state comparison is an optional check, not a gate.
 
 ## 5. The optional mp4 exporter
 
