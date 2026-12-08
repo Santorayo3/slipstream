@@ -918,7 +918,7 @@ stream; it is labelled as such and must be replaced by implementations read out 
 | the sky and the fog | the `.MAT` "Sky" record and the sky geometry, whether the original fogs by distance, and the palette's day-sky entries |
 | the craft scale (1/64) and the model yaw from `head` | the vehicle update's own scale and orientation (item 1 below) - the numbers exist in `FUN_00051B0A` and its transform helpers |
 | the `Dummy` box shells | the renderer's gate.  Material 0 of every track is the placeholder `Dummy` (CAN: rgb 250,250,0, no texture, 181 of 1166 panels); the port leaves those panels out of the mesh until the gate is read ([race-screen.md](./race-screen.md) section 9) |
-| the baked track's textures | **open**: a full `ContentBaker.BakeAll` run leaves the track materials' `_MainTex` empty in the saved prefab (the runtime build assigns it), so the baked race scene shows flat surfaces.  The bake path, not the race screen |
+| the baked track's textures | **checked (2026-12-08)**: a `ContentBaker.BakeAll` run followed by a reimport resolves every track material's `_MainTex` (verified on CAN: `Dark Wall 1C` → `candk1c1.spr.texture`, 320x30).  A bake split across passes can leave a material pointing at a texture that is not yet imported - re-run the bake once the sprites are in |
 
 **What is transcribed already.**  `Slipstream.Sim/Race/`, Unity-free, hosted by `tools/simtests`:
   * `TrackModel` - the `.TRD`/`.TRC` graph with the game's own containment arithmetic: a position is
