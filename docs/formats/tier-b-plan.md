@@ -167,9 +167,12 @@ interpreter at the selector-relative offset.
 
 ## The track's own asset files
 
-* `.TRC` geometry follows the box pool (`NORWAY` 0x8E25..0x90F7, 722 bytes; `CHICAGO` 0x242): the
-  polygons the track renderer walks.  Decode after `.MAT` so materials and geometry can be checked
-  together.
+* `.TRC` geometry - **done for what could be proved** (2026-12-08, [trc-geometry.md](./trc-geometry.md)):
+  the box's `+0x02` is a vertex pool (`u16 count` + 6-byte `i16 x,y,z` in 1/1024 units) and its
+  `+0x04` a panel list, not the sibling chain the first reading assumed; 8 850 panels parse across
+  the ten tracks and every 2-byte panel entry indexes its own pool.  The 6-byte panel entries and
+  two panel fields are **measured as not decoded** (their readings were refuted), so no track mesh is
+  baked yet - a mesh needs the wide panels' meaning.  The header is 0x0C bytes, not 0x12.
 * `.TRK` (scenery; `0x658` on NORWAY, count word `0x2B` = 43 at `+0x02`), `.CAM` (60 × 12-byte 16.16
   points: `0x2D0` exactly divides by 12, and the values are in the slot-origin world scale) and
   `.ANN` (annotations; `CAN` has none) are **last**.  They are the ones the plan allows to ship

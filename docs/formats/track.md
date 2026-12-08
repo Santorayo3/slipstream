@@ -73,34 +73,38 @@ and near `0x1E5E` the track forks into two drivable continuations.  `FUN_0005A4E
 `last -> first` and sets a backwards flag on `first -> last` (see
 [../../tools/README.md](../../tools/README.md), "The course, the lap counter and the Practice mode").
 
-## `.TRC` - the box table
+## `.TRC` - the box table and the geometry
 
 ```
 +0x00 u16  size (== the entry size)
 +0x02 u16  0
 +0x04 u16  0
 +0x06 u16  format - 0x000A on nine tracks, 0x2EEA on HAWAII (see below)
-+0x08 u16  end of the box table (0x8E25 on NORWAY, 0xB60C on CAN); the geometry follows it
-+0x0A u16  \  four words, not decoded (a bounding box, 0x54/0x182/0x26/0x70 on NORWAY; all zero
-+0x10 u16  /  on HAWAII)
++0x08 u16  end of the box pool; the track's texture name table starts there
++0x0A u16  not decoded (0x54 NORWAY, 0x52 CAN, 0x70 TOKYO)
 ```
+
+The header is **0x0C bytes**: the box table starts at `0x0C`, where a slot can point (NORWAY slot
+`0x2C88` names box `0x0C`, and read from there the box's pool at `0x26` and panels at `0x70` are
+consistent with every other box).  An earlier reading made the header 0x12 bytes and called the first
+box's id, pool and panel words "four undecoded header words" - see
+[trc-geometry.md](./trc-geometry.md), which also decodes the geometry itself.
 
 Measured on all ten tracks with the reader in
 [TrackData.cs](../../Slipstream%205000/Assets/Scripts/Content/TrackData.cs):
 
 * the word at `+0x06` is **not** a format gate: HAWAII's `.TRC` carries `0x2EEA` and its boxes parse
-  with the same layout as the other nine (box ids, sibling links and mesh offsets all resolve, and
-  the highest referenced box is `0xB5F0`, below its `0xB846` pool end).  The reader records the word
-  and validates the structure instead;
-* every track's highest referenced box offset lies below its pool end, and the bytes between the pool
-  end and the entry size are the geometry (0x21E..0x55A bytes).
+  with the same layout as the other nine.  The reader records the word and validates the structure
+  instead;
+* the name table after the pool end is `u16 count` + count x 18-byte names, and it accounts for
+  **every byte** from the pool end to EOF on all ten tracks.
 
 Box record (offsets relative to `[0x33D44]`):
 
 ```
 +0x00 u16  id
-+0x02 u16  next / sibling
-+0x04 u16  mesh offset (0 = no geometry: the slot cannot be entered)
++0x02 u16  vertex pool offset   (the pool this box's panels index into - NOT a sibling link)
++0x04 u16  panel list offset    (0 = no geometry: the slot cannot be entered)
 +0x06 u16  ?
 +0x08 i16  x lo        +0x0A i16 x hi
 +0x0C i16  y lo        +0x0E i16 y hi
@@ -112,10 +116,20 @@ Box record (offsets relative to `[0x33D44]`):
 harness's own slot walker in `tools/recomp32/runtime32.c` (`slots_dump`, `auto_in_slot`) reads
 exactly these fields, which is why the same numbers appear in the driver's route dump.
 
+`+0x02` and `+0x04` were both read as "next box / mesh offset" until the geometry was decoded.  They
+are a **vertex pool** (`u16 count` + `count` x 6-byte `i16 x,y,z` in 1/1024 units) and a **panel
+list** (`u16 count` + panels): the vertex reader `FUN_00038867` takes the box pointer and reads a
+vertex out of `word[box+2]`, and every 2-byte panel entry indexes that pool - 0 out of range on all
+ten tracks.  The full byte map, the panel records and the measured limits are in
+[trc-geometry.md](./trc-geometry.md).
+
 ## Proof
 
-1. **`.TRC` is what the game holds.** `CAN.TRC` (offset `0x1C82CF`, `0xB9B6` bytes) against
-   `--dump-mem 94aad8:7000` in a race on track id 6: **0 differing bytes** in the first `0x7000`.
+1. **`.TRC` is what the game holds.** An attract race on NORWAY leaves the entry at `0x8A8DA4`;
+   `--dump-mem 8a8da4:90f7` against `NORWAY.TRC` matches for **37 102 of 37 111 bytes**, the nine
+   differing bytes starting at `0x7587` (runtime scratch, the same tail `.TRD` shows).  An
+   earlier note cited `0x94aad8` with 0 differing bytes in an older build; the base is a DPMI
+   allocation, so locate it per run by the header or by the `DUMMY` name at the pool end.
 2. **`.TRD` is what the game holds.** `CAN.TRD` against `--dump-mem 947c50:2e66`: identical up to
    `0x1EC1`; the only later differences are five words the game writes while racing.
 3. **The file alone reproduces the lap the game walks.** `tools/formats/track-read.ps1 -Track NORWAY

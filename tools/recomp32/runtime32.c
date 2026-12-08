@@ -106,6 +106,7 @@ static int              g_dump_verbose;          /* SLIP_DUMP_LOG: one line per 
 static int      g_watch_w, g_watch_r;
 static uint32_t g_watch_w_lo, g_watch_w_hi, g_watch_r_lo, g_watch_r_hi;
 static unsigned long long g_watch_n;
+static unsigned long      g_watch_print_max;   /* SLIP_WATCH_MAX: stop printing after n hits */
 
 /* SLIP_WATCH_VALUE=lo:hi (hex): report every store of a value in that range.  For a
  * pointer that ends up wild, the write that produced it is what has to be named, and a
@@ -143,6 +144,10 @@ static void watch_init(void)
     if ((s = getenv("GUEST_WATCH_READ")) && sscanf(s, "%lx:%lx", &a, &n) == 2 && n) {
         g_watch_r = 1; g_watch_r_lo = (uint32_t)a; g_watch_r_hi = (uint32_t)(a + n);
     }
+    /* SLIP_WATCH_MAX=n stops *printing* after n hits and keeps counting: a watched range
+     * inside a per-frame loop prints thousands of identical lines a second, and what the
+     * first few memories say is the whole point. */
+    if ((s = getenv("SLIP_WATCH_MAX")) != NULL) g_watch_print_max = strtoul(s, NULL, 0);
     watch_value_init();
 }
 
@@ -151,11 +156,13 @@ static void watch_init(void)
  * so "caller=006xxxxx" can be named as fn_XXXXXXXX. */
 static void watch_hit(int write, uint32_t a, unsigned n, uint64_t v, const void *ret)
 {
-    fprintf(stderr, "watch: #%llu %s %08x (%u) %s %08llx at pc=%08x esp=%08x caller=%p"
-            " polls=%llu es=%04x gs=%04x fs=%04x\n",
-            g_watch_n++, write ? "write" : "read ", a, n, write ? "<-" : "->",
-            (unsigned long long)v, g_pc_hint, R32(0x010), ret, g_polls,
-            R16(0x100), R16(0x10a), R16(0x108));
+    if (g_watch_print_max == 0 || g_watch_n < g_watch_print_max)
+        fprintf(stderr, "watch: #%llu %s %08x (%u) %s %08llx at pc=%08x esp=%08x caller=%p"
+                " polls=%llu es=%04x gs=%04x fs=%04x\n",
+                g_watch_n, write ? "write" : "read ", a, n, write ? "<-" : "->",
+                (unsigned long long)v, g_pc_hint, R32(0x010), ret, g_polls,
+                R16(0x100), R16(0x10a), R16(0x108));
+    g_watch_n++;
 }
 
 static inline void watch_mem(int write, uint32_t a, unsigned n, uint64_t v, const void *ret)

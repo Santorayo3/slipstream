@@ -387,6 +387,7 @@ build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
 GUEST_WATCH=70b84:6                          # report writes into a range
 GUEST_WATCH_READ=71a64:8                     # ... and reads
 SLIP_WATCH_VALUE=a0a00000:a0afffff           # report stores *of* a value in a range
+SLIP_WATCH_MAX=8                             # print only the first 8 hits (the count keeps going)
 SLIP_AUTO_PATH="69.2,16.7,67;72.5,17.1,73.9"  # keyboard driver: the course line, x,y,z per point
 SLIP_AUTO_SLOTS=1eb2,87a,858,...             # ... or a slot route: follow the track's slot graph
 SLIP_AUTO_AT=2400000                         # ... first poll (default 2400000)

@@ -288,9 +288,13 @@ namespace Slipstream.Content
     {
         public int Offset { get; }
         public ushort Id { get; }
-        public ushort Next { get; }
-        /// <summary>0 means the slot has no geometry and cannot be entered.</summary>
-        public ushort MeshOffset { get; }
+        /// <summary>The vertex pool offset (relative to the .TRC) the box's panels index into.</summary>
+        public ushort VertexPoolOffset { get; }
+        /// <summary>
+        /// The panel list offset (relative to the .TRC): 0 means the slot has no geometry and cannot be
+        /// entered.  The list is u16 count + panels - see TrackGeometry.
+        /// </summary>
+        public ushort PanelOffset { get; }
         public ushort Unknown6 { get; }
         /// <summary>Six bounds in 1/64 of a 1/1024 world unit: the world bound is value * 64 / 65536.</summary>
         public short XLo { get; }
@@ -305,8 +309,8 @@ namespace Slipstream.Content
         {
             Offset = offset;
             Id = id;
-            Next = next;
-            MeshOffset = meshOffset;
+            VertexPoolOffset = next;
+            PanelOffset = meshOffset;
             Unknown6 = unknown6;
             XLo = xLo;
             XHi = xHi;
@@ -327,7 +331,13 @@ namespace Slipstream.Content
     public sealed class TrackBoxTable
     {
         public const int BoxBytes = 0x14;
-        public const int HeaderBytes = 0x12;
+
+        /// <summary>
+        /// The .TRC header is 0x0C bytes and the box table starts immediately: the first box a slot can
+        /// name sits at 0x0C (NORWAY's slot 0x2C88 names it), which is where its id, pool at 0x26 and panel
+        /// list at 0x70 came from - the earlier 0x12-byte header read those box fields as header words.
+        /// </summary>
+        public const int HeaderBytes = 0x0C;
         public const int FormatWord = 0x000A;
 
         readonly byte[] _bytes;
@@ -386,27 +396,5 @@ namespace Slipstream.Content
                 (short)TrackSlotGraph.U16(_bytes, offset + 0x12)));
         }
 
-        /// <summary>Follows the sibling chain from one box, stopping on a cycle or a bad offset.</summary>
-        public ContentResult<List<int>> WalkSiblings(int firstOffset, int limit = 4096)
-        {
-            var chain = new List<int>();
-            var seen = new HashSet<int>();
-            int at = firstOffset;
-            while (at != 0)
-            {
-                if (!Contains(at))
-                    return ContentResult<List<int>>.Fail(ContentError.BoxOutOfRange,
-                        "the box chain reaches 0x" + at.ToString("x") + ", outside the entry");
-                if (!seen.Add(at))
-                    return ContentResult<List<int>>.Fail(ContentError.BoxOutOfRange,
-                        "the box chain loops at 0x" + at.ToString("x"));
-                chain.Add(at);
-                if (chain.Count > limit)
-                    return ContentResult<List<int>>.Fail(ContentError.BoxOutOfRange,
-                        "the box chain did not end within " + limit + " records");
-                at = BoxAt(at).Value.Next;
-            }
-            return ContentResult<List<int>>.Success(chain);
-        }
     }
 }

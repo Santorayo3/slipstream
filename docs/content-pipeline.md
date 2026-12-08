@@ -185,7 +185,7 @@ public sealed class TrackBoxTable
 
 public readonly struct TrackBox
 {
-    public int Offset; public ushort Id, Next, MeshOffset, Unknown6;
+    public int Offset; public ushort Id, VertexPoolOffset, PanelOffset, Unknown6;
     public short XLo, XHi, YLo, YHi, ZLo, ZHi;   // 1/64 of a 1/1024 world unit
 }
 ```
@@ -202,6 +202,35 @@ Two measured corrections to the byte map, both encoded in the reader:
   with the same layout, so the reader records it (`Format`) and does not gate on it.  The size word,
   the box-pool end and every referenced box still have to hold together (`SizeMismatch`,
   `BoxOutOfRange`).
+
+### `TrackGeometry` - the `.TRC` geometry a box points at
+
+The box table says *where* each box is; the box's own two offsets say what it looks like.  They were
+read as "next box" / "mesh offset" until the geometry was decoded - a watchpoint on the NORWAY copy
+named the culling walker (`fn_0003c324`) and the vertex reader `FUN_00038867` reads a vertex out of
+`word[box+2]`.  The reader is the only way in, because the pools are **not** a flat array:
+
+```csharp
+public static ContentResult<TrackGeometry> TrackGeometry.Parse(
+    byte[] trc, IReadOnlyList<int> boxOffsets, string label = "track geometry");  // the slots' boxes
+
+public sealed class TrackGeometry
+{
+    public IReadOnlyDictionary<int, TrackBoxGeometry> Boxes;   // keyed by the box offset
+    public int PanelCount, VertexCount;                        // 8 850 / 10 992 over the ten tracks
+}
+public readonly struct TrackBoxGeometry
+{
+    public TrackVertexPool Pool;        // +0x02: u16 count + count x 6-byte i16 x,y,z (1/1024)
+    public IReadOnlyList<TrackPanel> Panels;   // +0x04: u16 count + count panels
+}
+```
+
+A panel is `u16 kind` (bit 15 = six-byte entries, low 15 bits = how many), three `i16` normal
+components in 1/16384, a flags byte and a word, then the entries at `+0x0C`.  Two-byte entries are
+**proved** vertex indices of the box's own pool (0 out of range in 8 850 panels); the six-byte ones
+are measured as *not* indices, and their meaning is still open - see
+[formats/trc-geometry.md](./formats/trc-geometry.md), which is why no track mesh is baked yet.
 
 ### Records - `0x4E` driver, `0xAE` entity
 

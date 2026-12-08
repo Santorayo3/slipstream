@@ -38,6 +38,7 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentFormats.cs" Link="Content\ContentFormats.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ResArchive.cs" Link="Content\ResArchive.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackData.cs" Link="Content\TrackData.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackGeometry.cs" Link="Content\TrackGeometry.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\PaletteFile.cs" Link="Content\PaletteFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ArtFile.cs" Link="Content\ArtFile.cs" />

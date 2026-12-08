@@ -85,9 +85,175 @@ namespace ContentTests
         }
 
         [Fact]
-        public void EveryTrackParsesAndCrossChecks()
+        public void TheBoxesGeometryIsAPoolAndPanelLists()
         {
             string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            var graph = TrackSlotGraph.Parse(TestContent.ReadEntry(path, "NORWAY", ".TRD")).Value;
+            var trc = TestContent.ReadEntry(path, "NORWAY", ".TRC");
+            var boxes = CollectBoxes(graph);
+            var geometry = TrackGeometry.Parse(trc, boxes, "NORWAY.TRC");
+            Assert.True(geometry.Ok, geometry.Problem?.ToString());
+            var track = geometry.Value;
+
+            Assert.Equal(0x8E25, track.BoxPoolEnd);
+
+            // box 0x50ca: the slot 0x067a stands in it; its pool is at 0x50e4 and its panels at 0x512e
+            var box = track.Boxes[0x50CA];
+            Assert.Equal(0x50E4, box.Pool.Offset);
+            Assert.Equal(12, box.Pool.Count);
+            Assert.Equal(-2.080f, box.Pool.Vertices[0].WorldX, 3);
+            Assert.Equal(-1.865f, box.Pool.Vertices[0].WorldY, 3);
+            Assert.Equal(1.411f, box.Pool.Vertices[0].WorldZ, 3);
+
+            Assert.Equal(14, box.Panels.Count);
+            var first = box.Panels[0];
+            Assert.Equal(6, first.EntryCount);
+            Assert.False(first.HasWideEntries);
+            Assert.Equal(-16375, first.NormalX);
+            Assert.Equal(475, first.NormalY);
+            Assert.Equal(-198, first.NormalZ);
+            Assert.Equal(0x01, first.Flags);
+            Assert.Equal(new[] { 10, 9, 8, 7, 6, 5 }, first.Indices);
+            Assert.Equal(0x0C + 6 * 2, first.Bytes);
+
+            // a wide panel keeps its entries verbatim and exposes no indices: the entries are NOT
+            // indices (measured: their first words run past the pool), so nothing is claimed about them
+            var wide = box.Panels.First(p => p.HasWideEntries);
+            Assert.Equal(0x8003, wide.Kind);
+            Assert.Empty(wide.Indices);
+            Assert.Equal(18, wide.Entries.Length);
+            Assert.Equal(0x0C + 3 * 6, wide.Bytes);
+
+            // the name table starts at the pool end and tiles the rest of the file exactly
+            Assert.Equal(40, track.Names.Count);
+            Assert.Equal("DUMMY", track.Names[0]);
+            Assert.Contains("TRACKWALL1", track.Names);
+        }
+
+        /// <summary>
+        /// Every box every slot names parses, on all ten tracks: each 2-byte panel entry indexes into the
+        /// pool of its own box (a reader failure would name an out-of-range index), and the name table
+        /// accounts for every byte after the box pool.  This is the structural proof of the geometry
+        /// section - 8 850 panels in 814 boxes - and the same one that refutes the old "box+0x02 is a
+        /// sibling link" reading: the values are vertex pools.
+        /// </summary>
+        [Fact]
+        public void EveryBoxesPanelsIndexTheirOwnVertexPool()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            int boxes = 0, panels = 0, indices = 0, wide = 0, vertices = 0, geometryPanels = 0, geometryVertices = 0;
+            foreach (string trackName in ContentRequirements.TrackNames)
+            {
+                var graph = TrackSlotGraph.Parse(TestContent.ReadEntry(path, trackName, ".TRD"),
+                                                 trackName + ".TRD").Value;
+                var trc = TestContent.ReadEntry(path, trackName, ".TRC");
+                var offsets = CollectBoxes(graph);
+                var geometry = TrackGeometry.Parse(trc, offsets, trackName + ".TRC");
+                Assert.True(geometry.Ok, trackName + ".TRC: " + geometry.Problem);
+
+                var track = geometry.Value;
+                Assert.True(track.Names.Count > 10, trackName + " has " + track.Names.Count + " names");
+                Assert.Equal(trc.Length - track.BoxPoolEnd, 2 + track.Names.Count * TrackGeometry.NameRecordBytes);
+
+                int panelsBefore = panels, verticesBefore = vertices;
+                foreach (var box in track.Boxes.Values)
+                {
+                    boxes++;
+                    Assert.True(box.Pool.Count > 2, trackName + " box 0x" + box.BoxOffset.ToString("x") + " pool");
+                    vertices += box.Pool.Count;
+                    foreach (var panel in box.Panels)
+                    {
+                        panels++;
+                        if (panel.HasWideEntries) { wide++; continue; }
+                        foreach (int index in panel.Indices)
+                        {
+                            Assert.InRange(index, 0, box.Pool.Count - 1);
+                            indices++;
+                        }
+                    }
+                }
+
+                // the summary properties agree with the walk of the boxes themselves
+                Assert.Equal(panels - panelsBefore, track.PanelCount);
+                Assert.Equal(vertices - verticesBefore, track.VertexCount);
+                geometryPanels += track.PanelCount;
+                geometryVertices += track.VertexCount;
+            }
+
+            // the shipped archive's own totals: 814 boxes reached over the ten tracks, 8 850 panels, of
+            // which 4 812 carry six-byte entries; 17 931 two-byte vertex indices, all in range
+            Assert.Equal(814, boxes);
+            Assert.Equal(8850, panels);
+            Assert.Equal(4812, wide);
+            Assert.Equal(17931, indices);
+            Assert.Equal(10992, vertices);
+            Assert.Equal(panels, geometryPanels);
+            Assert.Equal(vertices, geometryVertices);
+        }
+
+        [Fact]
+        public void ABrokenGeometryIsRejectedByName()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            var graph = TrackSlotGraph.Parse(TestContent.ReadEntry(path, "NORWAY", ".TRD")).Value;
+            byte[] trc = TestContent.ReadEntry(path, "NORWAY", ".TRC");
+            var offsets = CollectBoxes(graph);
+            Assert.True(TrackGeometry.Parse(trc, offsets, "good").Ok);
+
+            var truncated = new byte[trc.Length - 1];
+            Array.Copy(trc, truncated, truncated.Length);
+            var cut = TrackGeometry.Parse(truncated, offsets, "short.trc");
+            Assert.False(cut.Ok);
+            Assert.Equal(ContentError.SizeMismatch, cut.Problem.Code);
+
+            var outside = TrackGeometry.Parse(trc, new[] { 0xFFFF }, "outside.trc");
+            Assert.False(outside.Ok);
+            Assert.Equal(ContentError.BoxOutOfRange, outside.Problem.Code);
+
+            // a panel whose pool is too small for its indices is a named failure, not a clamped read
+            var smallPool = (byte[])trc.Clone();
+            int poolAt = 0x50E4;
+            // the pool of box 0x50ca cut to two vertices: the panels index 5..10 into it
+            smallPool[poolAt] = 0x02; smallPool[poolAt + 1] = 0x00;
+            var broken = TrackGeometry.Parse(smallPool, offsets, "smallpool.trc");
+            Assert.False(broken.Ok);
+            Assert.Equal(ContentError.ValueOutOfRange, broken.Problem.Code);
+        }
+
+        /// <summary>Every box offset a slot can reach, in graph order (the box pool is not a flat array).</summary>
+        static List<int> CollectBoxes(TrackSlotGraph graph)
+        {
+            var offsets = new List<int>();
+            var seenBoxes = new HashSet<int>();
+            var seenSlots = new HashSet<int>();
+            var pending = new Queue<int>();
+            pending.Enqueue(graph.First);
+            while (pending.Count > 0)
+            {
+                int at = pending.Dequeue();
+                if (!seenSlots.Add(at)) continue;
+                TrackSlot slot;
+                if (!graph.TryGet(at, out slot)) continue;
+                int box = slot.BoxOffset;
+                if (box != 0 && seenBoxes.Add(box)) offsets.Add(box);
+                for (int k = 0; k < 3; k++)
+                {
+                    int next = slot.Neighbour(k);
+                    if (next != 0 && !seenSlots.Contains(next)) pending.Enqueue(next);
+                }            }
+            offsets.Sort();
+            return offsets;
+        }
+
+        [Fact]
+        public void EveryTrackParsesAndCrossChecks()
+        {            string path = TestContent.Archive();
             if (TestContent.Skipped(path)) return;
 
             foreach (string track in ContentRequirements.TrackNames)
@@ -120,8 +286,7 @@ namespace ContentTests
 
         [Fact]
         public void EveryTrackEntryReadsBackByteIdentically()
-        {
-            string path = TestContent.Archive();
+        {            string path = TestContent.Archive();
             if (TestContent.Skipped(path)) return;
 
             using (var archive = ResArchive.Open(path).Value)
