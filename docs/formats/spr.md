@@ -8,8 +8,13 @@ below is what rules it out.
 Entries: 886, sizes `0xD6` (`0x34A4F` is the largest).  They are the game's screens, menus, icons,
 track scenery and driver pictures.
 
-Status: **decoded and proved 2026-12-07**; `.ST0`/`.ST1`/`.ST2` (the `EZ03`/`EZ04` chunk family) and
-`.ART` are still open.
+Status: **decoded and proved 2026-12-07; the transparent index is proved and the Unity export is
+complete 2026-12-08.**  Header `+0x08` is either `0xFFFF` (opaque) or the palette index the blitter
+skips, so transparency is in the file and no mask plane is needed.  All 886 entries bake as a real
+`Sprite` plus its RGBA texture (alpha from `+0x08`); the 58 with an embedded palette use it, and the
+828 without resolve through `SpritePaletteTable` (screen groups, track prefixes) and the nearest
+preceding screen palette, with `norway.pal` as the generic-effect default.  `SpriteHydrator.paletteId`
+overrides it per scene at runtime.
 
 ## Layout
 
@@ -17,7 +22,12 @@ Status: **decoded and proved 2026-12-07**; `.ST0`/`.ST1`/`.ST2` (the `EZ03`/`EZ0
 |---|---|---|
 | `+0x00` | `u16` | **width** in pixels |
 | `+0x02` | `u16` | **height** in pixels |
-| `+0x04` | 6 × `u16` | six words, kept verbatim — see "what is not decoded" |
+| `+0x04` | `u16` | default screen X for the blitter's `CX=0x7FFF` path |
+| `+0x06` | `u16` | default screen Y for the same path |
+| `+0x08` | `u16` | **transparent palette index** (the low byte), or `0xFFFF` = opaque |
+| `+0x0A` | `u16` | zero in all 886 entries |
+| `+0x0C` | `u16` | zero in all 886 entries |
+| `+0x0E` | `u16` | palette block offset (`16 + width*height`) in the 58 entries that carry one, else `0` |
 | `+0x10` | `width * height` | palette indices, one byte per pixel, row by row from the **top**, no padding |
 | then (58 files) | `4 + 3 * count` | palette: `u16 firstIndex`, `u16 count`, `count` × (R, G, B) VGA bytes |
 
@@ -46,6 +56,12 @@ GREMLOGO.SPR 0xFC9C:
    bytes).  At poll `1 000 000` of the reference harness the page is **byte-for-byte identical to
    `GREMLOGO.SPR`'s pixel block — 64 000 of 64 000 bytes**, compared as palette indices, not as a
    picture.  That is the acceptance criterion in [tier-b-plan.md](./tier-b-plan.md).
+5. **The transparent index is header `+0x08`.**  `FUN_000328e8` reads the word; `0xFFFF` takes the
+   opaque `rep movsb` branch, otherwise it sets `AH = AL` (the low byte) and skips a pixel whose byte
+   equals `AL` instead of storing it.  The archive uses `0x0000` (138 entries), `0x0090` (22), `0x00FF` (54) and
+   `0xFFFF` (672); the first three really do have that byte as their background - `AMACLD1A` has
+   2 126 of 5 187 pixels = `0x00`, `CONS_TH1` 715 of 2 496 = `0x90`, `SMKBLK1` 795 of 2 304 = `0xFF`.
+   There is no separate mask plane.
 
 Reproduce the two state proofs:
 
@@ -67,12 +83,14 @@ rejection cases.
 
 ## What is *not* decoded
 
-The six header words at `+0x04..+0x0F`.  The drawer reads `+0x04` and `+0x06` (both `0` for the
-full-screen images), so they are *something* the blitter uses — an origin or a hotspot — but their
-meaning is unproved: 444 of the 886 files have a `+0x04` larger than their own width and 576 a `+0x06`
-larger than their height, which rules out "screen X/Y".  `+0x08..+0x0F` were never seen read.  They
-are exposed verbatim as `SpriteFile.HeaderWords` so nothing is lost; the palette index and the
-geometry are complete without them.
+The placement of `+0x04`/`+0x06` is only partly proved.  In `FUN_000328e8` the values are used as the
+destination X/Y when the caller passes `CX=0x7FFF`; 767 of the 886 entries are inside 320×200, and the
+other 119 are drawn at explicit coordinates (`AMACLD4A` at x 409, the `AMACLD*B/C` rows at y 218, …).
+They are not a hotspot: the blit copies the bitmap at the position, and the larger-than-picture values
+are positions where the caller supplies its own coordinates.  `+0x0A`/`+0x0C` are zero in every entry,
+and `+0x0E` matches the palette block offset exactly in the 58 that carry one.  `SpriteFile.HeaderWords`
+still exposes all six words verbatim; the palette index, the transparent index and the geometry are
+complete without guessing the rest.
 
 `.ST0`, `.ST1`, `.ST2` (the `EZ03`/`EZ04` IFF-like chunks) and `.ART` stay open for the next slice.
 
@@ -86,6 +104,9 @@ sprite.Width, sprite.Height      // 320, 200
 sprite.Indices                   // 64000 bytes, row-major from the top
 sprite.IndexAt(x, y)             // bounds-checked
 sprite.Palette                   // the embedded palette, or null
+sprite.TransparentIndex          // +0x08 low byte, or -1 when the word is 0xFFFF
+sprite.DefaultX, sprite.DefaultY // +0x04/+0x06, the CX=0x7FFF blit position
+sprite.PaletteOffset             // +0x0E, 16 + w*h in the 58 with an embedded palette
 sprite.HeaderWords               // the six words at +0x04..+0x0F
 sprite.ToRgb(fallbackPalette)    // 8-bit RGB for a preview; 6-bit VGA components scaled as the DAC does
 ```
@@ -97,17 +118,24 @@ Error codes: `TooShort` (no 16-byte header), `BadHeader` (a zero or > 1024 dimen
 
 Implemented with the ship machinery ([asset-pipeline.md](../asset-pipeline.md)):
 `SpriteTexture.Build` turns `Indices` into an RGBA32 `Texture2D` (rows flipped to Unity's origin,
-`FilterMode.Point`, no mipmaps, clamp), `SpriteHydrator` assigns it to a uGUI `RawImage.texture` or a
-`SpriteRenderer.sprite` from the content id, `ContentBaker` writes the screens to
-`Assets/Generated/Sprites/<id>.asset`, and the folder-prefix build strip removes that reference.
-`31_UiPreview.unity` is a normal Canvas (Screen Space Overlay, 320×200 reference) holding the logo.
+`FilterMode.Point`, no mipmaps, clamp), `SpriteTexture.ToSprite` wraps it with a top-left pivot,
+`SpriteHydrator` assigns it to a uGUI `Image.sprite`, a `RawImage.texture` or a
+`SpriteRenderer.sprite` from the content id, `ContentBaker` writes the Sprite and its texture to
+`Assets/Generated/Sprites/<id>.asset` / `<id>.texture.asset`, and the folder-prefix build strip
+removes the scene reference.  `31_UiPreview.unity` is a normal Canvas (Screen Space Overlay, 320×200
+reference) holding the logo; `33_SpritePreview.unity` shows a transparent sprite on a
+`SpriteRenderer`.
 
 Evidence, from `Player.log` of a build whose strip removed the baked texture:
 
 ```
-SpriteHydrator: GREMLOGO.SPR -> 320x200 RawImage texture (own palette)
+SpriteHydrator: GREMLOGO.SPR -> 320x200 Image sprite (own palette)
 ```
 
-Transparency is not modelled yet: no transparent index is proved by the traced blitter, so every
-baked pixel is opaque.  That matters as soon as a sprite is drawn *over* another one, and it is the
-first thing the `.ST0`/`.ART` slice has to settle.
+Transparency is modelled from `+0x08`: `SpriteTexture.Build` writes alpha 0 for the transparent index
+and 255 otherwise.  Every `.SPR` bakes as `Sprites/<id>.asset` (a real `Sprite`, top-left pivot) plus
+`Sprites/<id>.texture.asset` (the RGBA texture), so `Image.sprite`, `RawImage.texture` and
+`SpriteRenderer.sprite` all have a deterministic asset.  `SpriteHydrator` supports all three and
+accepts a `.PAL` or a `.SPR` (embedded palette) as `paletteId`; `31_UiPreview` uses an `Image` and the
+new `33_SpritePreview` a `SpriteRenderer`.  The indexed-texture + LUT material remains an optimisation
+for palette swaps that avoid a texture rebuild.

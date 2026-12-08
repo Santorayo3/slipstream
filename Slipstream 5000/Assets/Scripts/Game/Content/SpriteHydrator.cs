@@ -1,8 +1,9 @@
 // The first sprite hydrator (docs/formats/spr.md, docs/asset-pipeline.md section 6): a .SPR entry
-// shown either as a uGUI RawImage texture or a SpriteRenderer sprite.
+// shown as a uGUI Image/Sprite, a RawImage texture or a SpriteRenderer sprite.
 //
-// In the Editor the baked texture is already assigned and the component does nothing; in the player
-// the build strip has nulled it and the same component rebuilds the texture from the user's archive.
+// In the Editor the baked Sprite is already assigned and the component does nothing; in the player
+// the build strip has nulled it and the same component rebuilds the Sprite from the user's archive.
+using System;
 using Slipstream.Content;
 using UnityEngine;
 using UnityEngine.UI;
@@ -15,7 +16,7 @@ namespace Slipstream.Game
         [Tooltip("The .SPR entry to show, e.g. \"gremlogo.spr\".")]
         [SerializeField] string spriteId = "";
 
-        [Tooltip("Fallback .PAL for sprites that carry no palette of their own; empty leaves them black.")]
+        [Tooltip("Palette for sprites without one of their own: a .PAL, or a .SPR whose embedded palette to use. Empty leaves them black.")]
         [SerializeField] string paletteId = "";
 
         [Tooltip("Rehydrate from the archive even when a baked texture is present, i.e. the shipping path.")]
@@ -48,8 +49,10 @@ namespace Slipstream.Game
 
         bool HasBakedPresentation()
         {
-            var image = GetComponent<RawImage>();
-            if (image != null && image.texture != null) return true;
+            var image = GetComponent<Image>();
+            if (image != null && image.sprite != null) return true;
+            var raw = GetComponent<RawImage>();
+            if (raw != null && raw.texture != null) return true;
             var renderer = GetComponent<SpriteRenderer>();
             return renderer != null && renderer.sprite != null;
         }
@@ -73,13 +76,28 @@ namespace Slipstream.Game
             }
 
             var sprite = parsed.Value;
-            var texture = SpriteTexture.Build(sprite, ReadPalette(), id.FileName);
+            string paletteSource = string.IsNullOrEmpty(paletteId) ? SpritePaletteTable.SourceFor(id) : paletteId;
+            PaletteFile palette = ReadPalette(paletteSource);
+            if (palette == null && sprite.Palette == null)
+                palette = ReadPalette(SpritePaletteTable.DefaultPalette);
+            var texture = SpriteTexture.Build(sprite, palette, id.FileName);
             BuiltTexture = texture;
 
-            var image = GetComponent<RawImage>();
-            if (image != null)
+            var uiImage = GetComponent<Image>();
+            if (uiImage != null)
             {
-                image.texture = texture;
+                BuiltSprite = SpriteTexture.ToSprite(texture, id.FileName);
+                uiImage.sprite = BuiltSprite;
+                Debug.Log("SpriteHydrator: " + id.FileName + " -> " + sprite.Width + "x" + sprite.Height +
+                          " Image sprite (" + (sprite.Palette != null ? "own palette" : "fallback palette") + ")",
+                          this);
+                return;
+            }
+
+            var raw = GetComponent<RawImage>();
+            if (raw != null)
+            {
+                raw.texture = texture;
                 Debug.Log("SpriteHydrator: " + id.FileName + " -> " + sprite.Width + "x" + sprite.Height +
                           " RawImage texture (" + (sprite.Palette != null ? "own palette" : "fallback palette") + ")",
                           this);
@@ -96,13 +114,13 @@ namespace Slipstream.Game
                 return;
             }
 
-            Debug.LogError("SpriteHydrator: " + name + " has neither a RawImage nor a SpriteRenderer", this);
+            Debug.LogError("SpriteHydrator: " + name + " has no Image, RawImage or SpriteRenderer", this);
         }
 
-        PaletteFile ReadPalette()
+        PaletteFile ReadPalette(string source)
         {
             ContentId id;
-            if (string.IsNullOrEmpty(paletteId) || !ContentId.TryParse(paletteId, out id)) return null;
+            if (string.IsNullOrEmpty(source) || !ContentId.TryParse(source, out id)) return null;
             if (!ContentRuntime.Ready) return null;
 
             byte[] bytes;
@@ -111,6 +129,18 @@ namespace Slipstream.Game
             {
                 LastProblem = problem;
                 return null;
+            }
+
+            if (string.Equals(id.Extension, ".SPR", StringComparison.OrdinalIgnoreCase))
+            {
+                var sprite = SpriteFile.Parse(bytes, id.FileName);
+                if (!sprite.Ok || sprite.Value.Palette == null)
+                {
+                    if (!sprite.Ok) LastProblem = sprite.Problem;
+                    Debug.LogWarning("SpriteHydrator: " + id.FileName + " carries no embedded palette", this);
+                    return null;
+                }
+                return sprite.Value.Palette;
             }
 
             var parsed = PaletteFile.ParseTrackPalette(bytes, id.FileName);

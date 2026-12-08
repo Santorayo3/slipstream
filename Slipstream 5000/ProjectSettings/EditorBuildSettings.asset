@@ -24,6 +24,9 @@ EditorBuildSettings:
     path: Assets/Scenes/32_CutscenePreview.unity
     guid: 1c7f9bab78b296246aea5957b3511878
   - enabled: 1
+    path: Assets/Scenes/33_SpritePreview.unity
+    guid: 2c9c6d04d0bd50e4895d7cfcca9e932f
+  - enabled: 1
     path: Assets/Scenes/90_ContentSetup.unity
     guid: 0a610aae512637b4a8fcb135ca546fe2
   m_configObjects:

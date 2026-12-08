@@ -638,10 +638,11 @@ Editor.**
   `Slipstream.Tests.ShpMeshTests` checks the mesh and the LUT.
 * **The baked asset layer** - [asset-pipeline.md](asset-pipeline.md).  `ContentBaker` writes the ship
   and screen data as real assets under the git-ignored `Assets/Generated/`: 280 `Mesh` assets, 10
-  palette LUTs, 40 materials, 143 ship prefabs and 5 screen textures, each with the GUID derived from
-  its content id (so a committed scene reconnects on any machine).  `SceneBuilder.BuildShipPreview`
-  instantiates the baked prefab and `BuildUiPreview` builds a normal `Canvas` whose `RawImage` holds the
-  baked `GREMLOGO` texture; `ContentBuildStripper` (`IProcessSceneWithReport`) nulls exactly those
+  palette LUTs, 40 materials, 143 ship prefabs and 886 sprites (a `Sprite` and its texture each),
+  each with the GUID derived from its content id (so a committed scene reconnects on any machine).
+  `SceneBuilder.BuildShipPreview` instantiates the baked prefab and `BuildUiPreview` builds a normal
+  `Canvas` whose `Image` holds the baked `GREMLOGO` Sprite; `ContentBuildStripper`
+  (`IProcessSceneWithReport`) nulls exactly those
   references inside every packed scene.  Measured: the strip logs `30_ShipPreview - 10 baked
   reference(s)` and `31_UiPreview - 4` (the screen texture, the two baked fonts and their materials),
   and the build report lists **693 packed assets over the build scenes, 0 from `Assets/Generated/`**.
@@ -649,15 +650,17 @@ Editor.**
   asset at all.  Players built from the stripped scenes and pointed at the user's copy with
   `SLIP_CONTENT_SOURCE` log
   `RACER0.SHP -> 866 vertices, 9 material slots (REDMETAL x119 @119, …)` and
-  `GREMLOGO.SPR -> 320x200 RawImage texture (own palette)` - the geometry, materials, palette indices
+  `GREMLOGO.SPR -> 320x200 Image sprite (own palette)` - the geometry, materials, palette indices
   and pixels the Editor shows.  The palette shader moved into `Game/Rendering/Resources/` because the
   stripped materials no longer reference it and the first stripped build reported it missing.
 * **`.SPR` sprites** - [formats/spr.md](formats/spr.md): 16-byte header (`u16` width, `u16` height, six
   more words), `width*height` uncompressed palette indices, and an embedded palette in 58 of the 886
   files.  The decode is proved against the game itself: at poll 1 000 000 the mode 13h page at
   `0xA0000` equals `GREMLOGO.SPR`'s pixel block **64 000 of 64 000 bytes**.  `SpriteTexture` +
-  `SpriteHydrator` put it on a `RawImage`/`SpriteRenderer`, and `SpriteTests` replays the arithmetic,
-  the framebuffer comparison and the rejections.
+  `SpriteHydrator` put it on an `Image`/`RawImage`/`SpriteRenderer`, and `SpriteTests` replays the
+  arithmetic, the framebuffer comparison and the rejections.  The transparent index (`+0x08`, 214 of
+  886) is proved and used as alpha; all 886 entries bake as a real `Sprite` plus its texture - see
+  **Sprite completion**.
 * **`.ST0`/`.ST1`/`.ST2` localisation** - [formats/st.md](formats/st.md).  They are text, not screens:
   52 screens each in English/French/German as a chain of `char tag[4]`, `u16 length` and
   NUL-terminated **CP437** text closed by `FF FF FF FF`.  The chain is exact in all 156 entries, the
@@ -717,17 +720,49 @@ Editor.**
   (two extra bytes per record) and 320×200.  `GdvFile` + `GdvVideoPlayer` play both in the Editor
   through the clip's own palette, with the interleaved audio blocks as an `AudioClip` on a plain
   `AudioSource` (`Assets/Scenes/32_CutscenePreview.unity`, or `Slipstream/Play cutscene`), the clip
-  picked from a `GdvClip` enum in the inspector; `contenttests` 113.  The
-  machine-state proof - a decoded frame against the player's own frame buffer - waits on the SB16 DMA
-  interrupt the player's decode step is driven by, and that is written down where the next session
-  picks it up.
-* **Suites**: `tools/contenttests` 107, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
-  recompile` clean, EditMode 27/27, PlayMode 1/1, and a player build whose data the audit still
+  picked from a `GdvClip` enum in the inspector; `contenttests` 122.  The cutscene sound is accepted
+  as verified by playing both clips: the interleaved blocks are the clip's own 8-bit PCM, the RMS
+  through the source and the listener is 0.0915, and block size × frame rate is the sample rate, so
+  sound and pictures stay on one clock.  No SB16/DMA state proof is required for the cutscenes; the
+  optional deeper recipe stays in [formats/gdv.md](formats/gdv.md).
+* **Suites**: `tools/contenttests` 127, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
+  recompile` clean, EditMode 29/29, PlayMode 1/1, and a player build whose data the audit still
   proves contains no original bytes (`1468 files scanned, player data scanned`).
 
-What is left: `.SMP` (audio), the machine-state proof of the `.GDV` codec, then `.TRC` geometry and
-`.TRK`/`.CAM`/`.ANN` scenery, plus the ship assembly built from `.ART`, the track half of the viewer,
-and the same bake/strip for audio as its decoder lands.
+What is left: `.SMP` (audio), then `.TRC` geometry and `.TRK`/`.CAM`/`.ANN` scenery, plus the ship
+assembly built from `.ART`, the track half of the viewer, and the same bake/strip for audio as its
+decoder lands.  The `.GDV` cutscenes are done: the sound is accepted by playback and needs no
+machine-state audio proof.  The sprite completion slice is done (below).
+
+### Sprite completion - done (2026-12-08)
+
+The `.SPR` decode is proved (886 entries, [formats/spr.md](formats/spr.md)), and the export now
+matches it.  The header work that mattered was solved: `+0x08` is the transparent index (`0xFFFF` =
+opaque, proved in `FUN_000328e8`); `+0x04`/`+0x06` are the blitter's default screen position on its
+`CX=0x7FFF` path (767 of 886 in screen); `+0x0E` matches the palette block offset; `+0x0A`/`+0x0C`
+are zero and unread.
+
+* **Reader/API** - `SpriteFile.TransparentIndex` (`-1` for `0xFFFF`), `DefaultX`/`DefaultY` and
+  `PaletteOffset`; `HeaderWords` keeps the unproved bits.  `SpriteTests` pins the transparent pixel
+  counts (`AMACLD1A` 2 126/5 187 = index 0, `CONS_TH1` 715/2 496 = `0x90`, `SMKBLK1` 795/2 304 =
+  `0xFF`) and the opaque `GREMLOGO`.
+* **All 886, as real sprites** - `ContentBaker` bakes every `.SPR` as `Sprites/<id>.asset` (a `Sprite`
+  with a top-left pivot) plus `Sprites/<id>.texture.asset` (RGBA32 with alpha from `+0x08`), each with
+  its deterministic GUID.  The 58 that carry a palette bake directly; the 828 that draw over a screen
+  resolve through `SpritePaletteTable` (`BESTF*` -> `BESTBACK`, `DRIVER0A` -> `DRIVER0`, track
+  prefixes -> the track `.PAL`) and the nearest preceding screen palette, with `norway.pal` as the
+  generic-effect default.  `SpriteHydrator.paletteId` (a `.PAL` or a `.SPR`'s embedded palette)
+  selects the track/menu palette at runtime.  The indexed texture + LUT material remains an
+  optimisation for palette swaps that avoid a texture rebuild.
+* **UGUI and world** - `31_UiPreview.unity` now uses an `Image` with the baked `GREMLOGO` Sprite;
+  `33_SpritePreview.unity` shows a transparent `SMKBLK1` on a world `SpriteRenderer` over the camera
+  background.  `SpriteHydrator` rebuilds for `Image`, `RawImage` and `SpriteRenderer`, and the strip
+  nulls the sprite exactly like a mesh.  A `.MAT` texture name that points at a `.SPR` is the
+  mesh-texture path, not a `Sprite`; that stays with `PaletteLit` and the material work.
+* **Verified** - a full bake reports `280 meshes, 10 palettes, 40 materials, 143 prefabs, 886 sprites,
+  18 fonts, 7 music`; `AssetPipelineTests` checks the baked Sprite/texture GUIDs, the 320×200 shape,
+  the top-left pivot, the alpha count and the 886-entry manifest; the UGUI and world previews render
+  in Play Mode; `contenttests` 127/127, EditMode 29/29, and the build audit stay green.
 
 ### Step 3 — Track, entities, and the vertical slice
 

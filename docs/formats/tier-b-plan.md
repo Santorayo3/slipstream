@@ -38,7 +38,7 @@ A screenshot is orientation ("this is the ship model screen"); it is never the a
 localised UI strings, [st.md](./st.md)) / `.ART` (done - [art.md](./art.md)) → `.FNT` (done -
 [fnt.md](./fnt.md)) → `.GDV` (done - the cutscenes, [gdv.md](./gdv.md), [../video.md](../video.md);
 both files decode - container, frame codec and sound - and both play with their audio in the Editor's
-cutscene scene; only the machine-state proof of the decode is still open)
+cutscene scene; the sound is accepted by playback, the deeper state proof is optional)
 → `.HMP` (done - the music exports to General MIDI, [hmp.md](./hmp.md))
 → `.SMP` (audio) → `.TRC` geometry → `.TRK` / `.CAM` /
 `.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
@@ -74,7 +74,10 @@ the table dumped from a NORWAY attract race matches the decode field for field.
 **Known**: `.SPR` 886 entries, 0xD6..0x34A4F - **decoded**: a 16-byte header (width, height, six more
 words), `width*height` **uncompressed** palette indices and, in 58 files, an embedded palette.  There
 is no RLE; the earlier "expect RLE" guess was wrong.  Proved against the framebuffer byte for byte
-(64 000 of 64 000 at poll 1 000 000) - [spr.md](./spr.md).
+(64 000 of 64 000 at poll 1 000 000) - [spr.md](./spr.md).  The transparent index is header `+0x08`
+(`0xFFFF` = opaque; 214 of the 886 use a real index), read by `FUN_000328e8`.  The Unity export now
+bakes all 886 as real `Sprite` assets plus RGBA textures with that alpha; the completion record is in
+[../unity-plan.md](../unity-plan.md#sprite-completion---done-2026-12-08).
 
 `.ST0`/`.ST1`/`.ST2` are **not screens**: they are the localised UI string tables (English, French,
 German), a chain of `char tag[4]`, `u16 length` and NUL-terminated CP437 text closed by `FF FF FF FF`

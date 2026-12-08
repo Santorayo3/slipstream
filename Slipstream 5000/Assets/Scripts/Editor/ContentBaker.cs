@@ -77,13 +77,11 @@ namespace Slipstream.Editor
         public const string ShipPalette = "norway.pal";
 
         /// <summary>
-        /// The screens baked by default: the 320x200 images that carry their own palette, so they need no
-        /// track palette at all.  Any other .SPR bakes through <see cref="BakeSprite"/>.
+        /// The palette generic effects use when neither the sprite nor its group names one.  The runtime
+        /// path can still be given the track/menu palette per scene through
+        /// <see cref="Slipstream.Game.SpriteHydrator"/>; this is the Editor preview.
         /// </summary>
-        public static readonly string[] DefaultSprites =
-        {
-            "bestback.spr", "connect.spr", "gremlogo.spr", "mainmenu.spr", "title.spr",
-        };
+        public const string SpriteDefaultPalette = SpritePaletteTable.DefaultPalette;
 
         [MenuItem("Slipstream/Bake original content")]
         public static void BakeFromMenu()
@@ -206,11 +204,45 @@ namespace Slipstream.Editor
                 BakePrefab(id, meshAsset, slots, materialId, paletteId, report);
             }
 
-            foreach (string name in DefaultSprites)
+            PaletteFile defaultSpritePalette = ResolvePaletteSource(store, SpriteDefaultPalette);
+            if (defaultSpritePalette == null)
+                report.Problems.Add("the default sprite palette " + SpriteDefaultPalette + " is missing");
+
+            // The archive is in load order: a screen's small sprites follow that screen's embedded
+            // palette, so the nearest preceding palette is the right fallback for groups the table
+            // does not name (BESTF* follow BESTBACK, DRIVER0A follows DRIVER0, ...).
+            PaletteFile nearestScreenPalette = null;
+            foreach (ContentId id in store.Registry.Ids)
             {
-                ContentId spriteContentId;
-                if (!ContentId.TryParse(name, out spriteContentId)) continue;
-                if (store.Registry.Contains(spriteContentId)) BakeSprite(store, spriteContentId, null, report);
+                if (!HasExtension(id, ".spr")) continue;
+
+                byte[] bytes;
+                ContentProblem problem;
+                if (!store.TryRead(id, out bytes, out problem))
+                {
+                    report.Problems.Add(id.Value + ": " + problem);
+                    continue;
+                }
+
+                var parsed = SpriteFile.Parse(bytes, id.FileName);
+                if (!parsed.Ok)
+                {
+                    report.Problems.Add(id.Value + ": " + parsed.Problem);
+                    continue;
+                }
+
+                var sprite = parsed.Value;
+                if (sprite.Palette != null)
+                {
+                    nearestScreenPalette = sprite.Palette;
+                    BakeSprite(id, sprite, null, report);
+                    continue;
+                }
+
+                PaletteFile palette = ResolvePaletteSource(store, SpritePaletteTable.SourceFor(id));
+                if (palette == null) palette = nearestScreenPalette;
+                if (palette == null) palette = defaultSpritePalette;
+                BakeSprite(id, sprite, palette, report);
             }
 
             foreach (ContentId id in store.Registry.Ids)
@@ -297,7 +329,11 @@ namespace Slipstream.Editor
         static bool HasExtension(ContentId id, string extension) =>
             string.Equals(id.Extension, extension, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>Bakes one .SPR as a 320-wide-or-less RGBA texture; any id, not just the default list.</summary>
+        /// <summary>
+        /// Bakes one .SPR as an RGBA texture (alpha from the +0x08 transparent index) and a real Sprite
+        /// that references it.  Both assets get the deterministic GUID of their role, so a scene can put
+        /// the Sprite on a uGUI Image or a SpriteRenderer and is stripped exactly like a mesh.
+        /// </summary>
         public static bool BakeSprite(ContentStore store, ContentId id, PaletteFile fallback, BakeReport report)
         {
             byte[] bytes;
@@ -316,11 +352,55 @@ namespace Slipstream.Editor
             }
 
             var sprite = parsed.Value;
+            if (fallback == null)
+            {
+                fallback = ResolvePaletteSource(store, SpritePaletteTable.SourceFor(id));
+                if (fallback == null) fallback = ResolvePaletteSource(store, SpriteDefaultPalette);
+            }
+            return BakeSprite(id, sprite, fallback, report);
+        }
+
+        static bool BakeSprite(ContentId id, SpriteFile sprite, PaletteFile fallback, BakeReport report)
+        {
             var texture = SpriteTexture.Build(sprite, fallback, id.FileName);
-            string path = ContentPaths.BakedPath("Sprites", id.Value + ".asset");
-            if (!WriteAsset(texture, path, id.Value, id.Value + "#sprite", "sprites", report)) return false;
+            string texturePath = ContentPaths.BakedPath("Sprites", id.Value + ".texture.asset");
+            if (!WriteAsset(texture, texturePath, id.Value, id.Value + "#texture", "sprite textures", report))
+                return false;
+
+            var textureAsset = AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
+            var spriteAsset = SpriteTexture.ToSprite(textureAsset, id.FileName);
+            string spritePath = ContentPaths.BakedPath("Sprites", id.Value + ".asset");
+            if (!WriteAsset(spriteAsset, spritePath, id.Value, id.Value + "#sprite", "sprites", report))
+                return false;
+
             report.Sprites++;
             return true;
+        }
+
+        /// <summary>
+        /// A palette source from <see cref="SpritePaletteTable"/>: a .SPR with an embedded palette, or a
+        /// .PAL.  A missing or unusable source is quiet - the caller falls back to the nearest screen.
+        /// </summary>
+        static PaletteFile ResolvePaletteSource(ContentStore store, string source)
+        {
+            if (string.IsNullOrEmpty(source)) return null;
+
+            ContentId id;
+            if (!ContentId.TryParse(source, out id) || !store.Registry.Contains(id)) return null;
+
+            byte[] bytes;
+            ContentProblem problem;
+            if (!store.TryRead(id, out bytes, out problem)) return null;
+
+            if (HasExtension(id, ".spr"))
+            {
+                var parsed = SpriteFile.Parse(bytes, id.FileName);
+                return parsed.Ok ? parsed.Value.Palette : null;
+            }
+
+            var palette = PaletteFile.ParseTrackPalette(bytes, id.FileName);
+            if (!palette.Ok) palette = PaletteFile.Parse(bytes, id.FileName);
+            return palette.Ok ? palette.Value : null;
         }
 
         /// <summary>

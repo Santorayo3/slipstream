@@ -160,6 +160,53 @@ namespace ContentTests
             Assert.Equal(ContentError.SizeMismatch, bad.Problem.Code);
         }
 
+        [Theory]
+        [InlineData("AMACLD1A", 0x00, 2126, 5187)]
+        [InlineData("CONS_TH1", 0x90, 715, 2496)]
+        [InlineData("SMKBLK1", 0xFF, 795, 2304)]
+        public void TheTransparentIndexIsTheHeaderWord(string name, int index, int transparentPixels, int pixels)
+        {
+            byte[] bytes = Sprite(name);
+            if (bytes == null) { TestContent.Skipped(Archive()); return; }
+
+            var sprite = SpriteFile.Parse(bytes, name + ".SPR").Value;
+            Assert.Equal(index, sprite.TransparentIndex);
+            Assert.Equal(pixels, sprite.PixelBytes);
+
+            int counted = 0;
+            foreach (byte b in sprite.Indices) if (b == index) counted++;
+            Assert.Equal(transparentPixels, counted);
+        }
+
+        [Fact]
+        public void AnOpaqueSpriteHasNoTransparentIndex()
+        {
+            byte[] bytes = Sprite("GREMLOGO");
+            if (bytes == null) { TestContent.Skipped(Archive()); return; }
+
+            var sprite = SpriteFile.Parse(bytes, "GREMLOGO.SPR").Value;
+            Assert.Equal(SpriteFile.OpaqueTransparentWord, sprite.TransparentWord);
+            Assert.Equal(-1, sprite.TransparentIndex);
+        }
+
+        [Fact]
+        public void ThePlacementFieldsMatchTheBlitter()
+        {
+            byte[] gremlogo = Sprite("GREMLOGO");
+            byte[] cloud = Sprite("AMACLD1A");
+            if (gremlogo == null || cloud == null) { TestContent.Skipped(Archive()); return; }
+
+            var screen = SpriteFile.Parse(gremlogo, "GREMLOGO.SPR").Value;
+            Assert.Equal(0, screen.DefaultX);
+            Assert.Equal(0, screen.DefaultY);
+            Assert.Equal(0xFA10, screen.PaletteOffset);   // 16 + 320*200
+
+            var scenery = SpriteFile.Parse(cloud, "AMACLD1A.SPR").Value;
+            Assert.Equal(0, scenery.DefaultX);
+            Assert.Equal(178, scenery.DefaultY);
+            Assert.Equal(0, scenery.PaletteOffset);       // no embedded palette
+        }
+
         [Fact]
         public void OnlyTheFullScreenSpritesCarryAPalette()
         {

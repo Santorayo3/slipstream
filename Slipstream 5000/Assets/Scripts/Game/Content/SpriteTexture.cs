@@ -1,13 +1,12 @@
-// A decoded .SPR as a Unity texture (docs/formats/spr.md, docs/asset-pipeline.md).
+// A decoded .SPR as a Unity texture/Sprite (docs/formats/spr.md, docs/asset-pipeline.md).
 //
 // The .SPR is 8-bit indices; the colour comes from the palette the sprite carries (58 of 886 files)
-// or from a fallback track palette.  Two conventions matter and both are deliberate:
+// or from a fallback palette.  Three conventions matter and all are deliberate:
 //   * rows run top-down in the file and bottom-up in a Unity texture, so y is flipped;
-//   * Point filtering, no mipmaps, clamp - the game has no filtering and neither may the port.
-//
-// Transparency is *not* modelled: nothing in the traced blitter proves a transparent index, so every
-// pixel is opaque.  When an index lies outside the palette it stays black, which is what the palette
-// lookup does anyway.
+//   * Point filtering, no mipmaps, clamp - the game has no filtering and neither may the port;
+//   * the header's +0x08 word is the transparent index (0xFFFF = opaque), exactly the byte the
+//     blitter at 0x328e8 skips, so that pixel becomes alpha 0.  When an index lies outside the
+//     palette it stays black, which is what the palette lookup does anyway.
 using Slipstream.Content;
 using UnityEngine;
 
@@ -20,6 +19,7 @@ namespace Slipstream.Game
             if (sprite == null) return null;
 
             byte[] rgb = sprite.ToRgb(fallbackPalette);
+            int transparent = sprite.TransparentIndex;
             var pixels = new Color32[sprite.Width * sprite.Height];
             for (int y = 0; y < sprite.Height; y++)
             {
@@ -27,8 +27,10 @@ namespace Slipstream.Game
                 int targetRow = (sprite.Height - 1 - y) * sprite.Width;
                 for (int x = 0; x < sprite.Width; x++)
                 {
-                    int at = (sourceRow + x) * 3;
-                    pixels[targetRow + x] = new Color32(rgb[at], rgb[at + 1], rgb[at + 2], 255);
+                    int pixel = sourceRow + x;
+                    int at = pixel * 3;
+                    byte alpha = transparent >= 0 && sprite.Indices[pixel] == transparent ? (byte)0 : (byte)255;
+                    pixels[targetRow + x] = new Color32(rgb[at], rgb[at + 1], rgb[at + 2], alpha);
                 }
             }
 
@@ -43,12 +45,16 @@ namespace Slipstream.Game
             return texture;
         }
 
-        /// <summary>A sprite for a SpriteRenderer (pivot centred, 100 pixels per unit like the original).</summary>
+        /// <summary>
+        /// A sprite for a SpriteRenderer or a uGUI Image: 100 pixels per unit like the original and the
+        /// pivot at the top-left, because the original blitter places the bitmap's top-left corner at the
+        /// destination X/Y (docs/formats/spr.md).
+        /// </summary>
         public static Sprite ToSprite(Texture2D texture, string spriteName = null)
         {
             if (texture == null) return null;
             var sprite = Sprite.Create(texture, new Rect(0f, 0f, texture.width, texture.height),
-                                       new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect);
+                                       new Vector2(0f, 1f), 100f, 0, SpriteMeshType.FullRect);
             sprite.name = string.IsNullOrEmpty(spriteName) ? texture.name : spriteName;
             return sprite;
         }

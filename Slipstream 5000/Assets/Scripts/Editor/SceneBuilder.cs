@@ -23,6 +23,7 @@ namespace Slipstream.Editor
         public const string ShipPreviewScene = Folder + "/30_ShipPreview.unity";
         public const string UiPreviewScene = Folder + "/31_UiPreview.unity";
         public const string CutscenePreviewScene = Folder + "/32_CutscenePreview.unity";
+        public const string SpritePreviewScene = Folder + "/33_SpritePreview.unity";
         public const string ContentSetupScene = Folder + "/90_ContentSetup.unity";
 
         [MenuItem("Slipstream/Rebuild scenes")]
@@ -36,6 +37,7 @@ namespace Slipstream.Editor
             BuildShipPreview();
             BuildUiPreview();
             BuildCutscenePreview();
+            BuildSpritePreview();
             Build(ContentSetupScene, "ContentSetup", withBootstrap: true);
 
             EditorBuildSettings.scenes = new List<EditorBuildSettingsScene>
@@ -46,12 +48,13 @@ namespace Slipstream.Editor
                 new EditorBuildSettingsScene(ShipPreviewScene, true),
                 new EditorBuildSettingsScene(UiPreviewScene, true),
                 new EditorBuildSettingsScene(CutscenePreviewScene, true),
+                new EditorBuildSettingsScene(SpritePreviewScene, true),
                 new EditorBuildSettingsScene(ContentSetupScene, true),
             }.ToArray();
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("Slipstream: 7 scenes rebuilt under " + Folder);
+            Debug.Log("Slipstream: 8 scenes rebuilt under " + Folder);
         }
 
         /// <summary>
@@ -184,10 +187,10 @@ namespace Slipstream.Editor
         }
 
         /// <summary>
-        /// The UI preview: a real Canvas with a uGUI RawImage showing a .SPR screen
-        /// (docs/asset-pipeline.md section 9).  The baked texture is assigned when it exists, so the
+        /// The UI preview: a real Canvas with a uGUI Image showing a .SPR screen
+        /// (docs/asset-pipeline.md section 9).  The baked Sprite is assigned when it exists, so the
         /// Canvas is authored like any Unity UI; the build strip nulls that reference and SpriteHydrator
-        /// rebuilds the texture from the user's archive.
+        /// rebuilds the Sprite from the user's archive.
         /// </summary>
         [MenuItem("Slipstream/Rebuild UI preview scene")]
         public static void BuildUiPreview()
@@ -213,7 +216,7 @@ namespace Slipstream.Editor
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
 
             var screen = new GameObject("Gremlin logo", typeof(RectTransform), typeof(CanvasRenderer),
-                                        typeof(RawImage), typeof(SpriteHydrator));
+                                        typeof(Image), typeof(SpriteHydrator));
             screen.transform.SetParent(canvasObject.transform, false);
             var rect = (RectTransform)screen.transform;
             rect.anchorMin = Vector2.zero;
@@ -221,10 +224,11 @@ namespace Slipstream.Editor
             rect.offsetMin = Vector2.zero;
             rect.offsetMax = Vector2.zero;
 
-            var image = screen.GetComponent<RawImage>();
-            image.texture = AssetDatabase.LoadAssetAtPath<Texture2D>(
+            var image = screen.GetComponent<Image>();
+            image.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(
                 ContentPaths.BakedPath("Sprites", "gremlogo.spr.asset"));
             image.color = Color.white;
+            image.preserveAspect = false;
 
             screen.GetComponent<SpriteHydrator>().Configure("gremlogo.spr");
 
@@ -273,7 +277,42 @@ namespace Slipstream.Editor
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, UiPreviewScene);
             Debug.Log("Slipstream: UI preview written to " + UiPreviewScene +
-                      (image.texture != null ? " with the baked sprite" : " - no baked sprite"));
+                      (image.sprite != null ? " with the baked sprite" : " - no baked sprite"));
+        }
+
+        /// <summary>
+        /// The world sprite preview: a SpriteRenderer with a transparent .SPR over the camera's own
+        /// background, so the alpha is visible.  The baked Sprite is the authored reference; the strip
+        /// removes it and SpriteHydrator rebuilds it from the user's archive.
+        /// </summary>
+        [MenuItem("Slipstream/Rebuild sprite preview scene")]
+        public static void BuildSpritePreview()
+        {
+            Directory.CreateDirectory(Folder);
+            UnityEngine.SceneManagement.Scene scene =
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var camera = new GameObject("Main Camera");
+            var cam = camera.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.12f, 0.18f, 0.32f);
+            cam.orthographic = true;
+            cam.orthographicSize = 1f;
+            camera.tag = "MainCamera";
+            camera.transform.position = new Vector3(0f, 0f, -10f);
+
+            var smoke = new GameObject("Smoke", typeof(SpriteRenderer), typeof(SpriteHydrator));
+            // the Sprite's pivot is its top-left; centre the 48x48 bitmap at 100 pixels per unit
+            smoke.transform.position = new Vector3(-0.24f, 0.24f, 0f);
+            var renderer = smoke.GetComponent<SpriteRenderer>();
+            renderer.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(
+                ContentPaths.BakedPath("Sprites", "smkblk1.spr.asset"));
+            smoke.GetComponent<SpriteHydrator>().Configure("smkblk1.spr", "norway.pal");
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, SpritePreviewScene);
+            Debug.Log("Slipstream: sprite preview written to " + SpritePreviewScene +
+                      (renderer.sprite != null ? " with the baked sprite" : " - no baked sprite"));
         }
 
         /// <summary>

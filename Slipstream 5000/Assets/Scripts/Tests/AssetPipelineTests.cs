@@ -5,6 +5,7 @@
 // The parity test is the load-bearing one.  It compares *state* - vertex count, submesh count, bounds,
 // per-group palette index - between the mesh read back from Assets/Generated/ and the mesh
 // ShipMeshHydrator builds from the archive, because both go through ShpMeshBuilder.
+using System.IO;
 using NUnit.Framework;
 using Slipstream.Content;
 using Slipstream.Editor;
@@ -205,15 +206,26 @@ namespace Slipstream.Tests
         public void TheBakedSpriteEqualsTheDecodedPixels()
         {
             const string bakedSpritePath = "Assets/Generated/Sprites/gremlogo.spr.asset";
-            var baked = AssetDatabase.LoadAssetAtPath<Texture2D>(bakedSpritePath);
-            if (baked == null)
+            const string bakedTexturePath = "Assets/Generated/Sprites/gremlogo.spr.texture.asset";
+            var bakedSprite = AssetDatabase.LoadAssetAtPath<Sprite>(bakedSpritePath);
+            var baked = AssetDatabase.LoadAssetAtPath<Texture2D>(bakedTexturePath);
+            if (bakedSprite == null || baked == null)
                 Assert.Ignore("no baked sprites - run Slipstream > Bake original content first");
             if (!OpenContent())
                 Assert.Ignore("no content source (res/game or the settings asset)");
 
             Assert.That(AssetDatabase.AssetPathToGUID(bakedSpritePath),
                         Is.EqualTo(ContentId.GuidFor("gremlogo.spr#sprite").ToString("N")),
-                        "the baked sprite's GUID comes from its id and role");
+                        "the baked Sprite's GUID comes from its id and role");
+            Assert.That(AssetDatabase.AssetPathToGUID(bakedTexturePath),
+                        Is.EqualTo(ContentId.GuidFor("gremlogo.spr#texture").ToString("N")),
+                        "the baked texture's GUID comes from its id and role");
+            Assert.That(bakedSprite.texture, Is.SameAs(baked), "the Sprite references the baked texture");
+            Assert.That(bakedSprite.rect.width, Is.EqualTo(320));
+            Assert.That(bakedSprite.rect.height, Is.EqualTo(200));
+            Assert.That(bakedSprite.pivot.x, Is.EqualTo(0f));
+            Assert.That(bakedSprite.pivot.y, Is.EqualTo(bakedSprite.rect.height),
+                        "the original blitter places the top-left corner");
             Assert.That(baked.width, Is.EqualTo(320));
             Assert.That(baked.height, Is.EqualTo(200));
             Assert.That(baked.filterMode, Is.EqualTo(FilterMode.Point));
@@ -235,6 +247,106 @@ namespace Slipstream.Tests
                 if (expected[i].r != actual[i].r || expected[i].g != actual[i].g ||
                     expected[i].b != actual[i].b || expected[i].a != actual[i].a) differing++;
             Assert.That(differing, Is.EqualTo(0), "the baked texture and the runtime texture must be identical");
+
+            Object.DestroyImmediate(runtime);
+        }
+
+        [Test]
+        public void TheBakeExportsEverySprite()
+        {
+            string manifestPath = ContentPaths.BakedPath("bake.json");
+            if (!File.Exists(manifestPath))
+                Assert.Ignore("no bake manifest - run Slipstream > Bake original content first");
+
+            string manifest = File.ReadAllText(manifestPath);
+            Assert.That(CountKind(manifest, "sprites"), Is.EqualTo(886), "one Sprite asset per .SPR");
+            Assert.That(CountKind(manifest, "sprite textures"), Is.EqualTo(886),
+                        "each Sprite has its texture as a separate deterministic asset");
+        }
+
+        static int CountKind(string manifest, string kind)
+        {
+            string needle = "\"kind\": \"" + kind + "\"";
+            int count = 0, at = 0;
+            while ((at = manifest.IndexOf(needle, at, System.StringComparison.Ordinal)) >= 0)
+            {
+                count++;
+                at += needle.Length;
+            }
+            return count;
+        }
+
+        [Test]
+        public void ThePaletteTableNamesTheScreenAndTrackSources()
+        {
+            Assert.That(SpritePaletteTable.SourceFor(ContentId.Parse("bestf1.spr")),
+                        Is.EqualTo("bestback.spr"), "BESTF* belong to the BESTBACK screen");
+            Assert.That(SpritePaletteTable.SourceFor(ContentId.Parse("mainbt_1.spr")),
+                        Is.EqualTo("mainmenu.spr"));
+            Assert.That(SpritePaletteTable.SourceFor(ContentId.Parse("driver3b.spr")),
+                        Is.EqualTo("driver3.spr"), "the driver label follows its DRIVERn picture");
+            Assert.That(SpritePaletteTable.SourceFor(ContentId.Parse("nycl01.spr")),
+                        Is.EqualTo("newyork.pal"), "track scenery uses the track palette");
+            Assert.That(SpritePaletteTable.SourceFor(ContentId.Parse("smkblk1.spr")),
+                        Is.Null, "generic effects take the scene's track palette");
+        }
+
+        [Test]
+        public void TheBakedFacesUseTheirScreenPalette()
+        {
+            const string bakedTexturePath = "Assets/Generated/Sprites/bestf1.spr.texture.asset";
+            var baked = AssetDatabase.LoadAssetAtPath<Texture2D>(bakedTexturePath);
+            if (baked == null)
+                Assert.Ignore("no baked sprites - run Slipstream > Bake original content first");
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            var spriteRead = ContentRuntime.Store.Read(ContentId.Parse("bestf1.spr"));
+            var backdropRead = ContentRuntime.Store.Read(ContentId.Parse("bestback.spr"));
+            Assert.That(spriteRead.Ok && backdropRead.Ok, "both entries are in the user's archive");
+            var face = SpriteFile.Parse(spriteRead.Value, "BESTF1.SPR").Value;
+            var backdrop = SpriteFile.Parse(backdropRead.Value, "BESTBACK.SPR").Value;
+            Assert.That(backdrop.Palette, Is.Not.Null);
+
+            var runtime = SpriteTexture.Build(face, backdrop.Palette, "runtime");
+            var expected = runtime.GetPixels32();
+            var actual = baked.GetPixels32();
+            int differing = 0;
+            for (int i = 0; i < expected.Length; i++)
+                if (expected[i].r != actual[i].r || expected[i].g != actual[i].g ||
+                    expected[i].b != actual[i].b || expected[i].a != actual[i].a) differing++;
+            Assert.That(differing, Is.EqualTo(0), "BESTF1 must bake through BESTBACK's palette");
+
+            Object.DestroyImmediate(runtime);
+        }
+
+        [Test]
+        public void TheBakedSpriteCarriesTheTransparentIndexAsAlpha()
+        {
+            const string bakedTexturePath = "Assets/Generated/Sprites/amacld1a.spr.texture.asset";
+            var baked = AssetDatabase.LoadAssetAtPath<Texture2D>(bakedTexturePath);
+            if (baked == null)
+                Assert.Ignore("no baked sprites - run Slipstream > Bake original content first");
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            var read = ContentRuntime.Store.Read(ContentId.Parse("amacld1a.spr"));
+            Assert.That(read.Ok);
+            var parsed = SpriteFile.Parse(read.Value, "AMACLD1A.SPR");
+            Assert.That(parsed.Ok, parsed.Problem?.ToString());
+            Assert.That(parsed.Value.TransparentIndex, Is.EqualTo(0));
+
+            var runtime = SpriteTexture.Build(parsed.Value, null, "runtime");
+            int transparent = 0;
+            foreach (var pixel in runtime.GetPixels32())
+                if (pixel.a == 0) transparent++;
+            Assert.That(transparent, Is.EqualTo(2126), "the measured transparent pixel count");
+            Assert.That(baked.GetPixels32().Length, Is.EqualTo(runtime.GetPixels32().Length));
+
+            int bakedTransparent = 0;
+            foreach (var pixel in baked.GetPixels32())
+                if (pixel.a == 0) bakedTransparent++;
+            Assert.That(bakedTransparent, Is.EqualTo(transparent));
 
             Object.DestroyImmediate(runtime);
         }

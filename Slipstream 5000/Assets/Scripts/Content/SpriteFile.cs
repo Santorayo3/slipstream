@@ -43,10 +43,28 @@ namespace Slipstream.Content
         /// <summary>The palette the sprite carries (58 of 886 files), or null.</summary>
         public PaletteFile Palette { get; }
 
-        /// <summary>The six words at +0x04..+0x0F, kept verbatim: the drawer reads +0x04/+0x06.</summary>
+        /// <summary>The six words at +0x04..+0x0F, kept verbatim.</summary>
         public int[] HeaderWords { get; }
 
+        /// <summary>The default screen X the blitter uses when its caller passes 0x7FFF; +0x04.</summary>
+        public int DefaultX => HeaderWords[0];
+
+        /// <summary>The default screen Y for the same path; +0x06.</summary>
+        public int DefaultY => HeaderWords[1];
+
+        /// <summary>The raw transparent-index word at +0x08; <see cref="OpaqueTransparentWord"/> means opaque.</summary>
+        public int TransparentWord => HeaderWords[2];
+
+        /// <summary>The palette index the blitter skips, or -1 when the sprite is opaque (the word is 0xFFFF).</summary>
+        public int TransparentIndex => TransparentWord == OpaqueTransparentWord ? -1 : (TransparentWord & 0xFF);
+
+        /// <summary>The palette block's offset in the entry (+0x0E), or 0 when no palette follows the pixels.</summary>
+        public int PaletteOffset => HeaderWords[5];
+
         public int PixelBytes => Indices.Length;
+
+        /// <summary>The word +0x08 uses to mean "every pixel is opaque".</summary>
+        public const int OpaqueTransparentWord = 0xFFFF;
 
         /// <summary>The index at (x, y), origin top-left.</summary>
         public byte IndexAt(int x, int y)
