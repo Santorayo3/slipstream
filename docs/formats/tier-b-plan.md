@@ -40,9 +40,9 @@ localised UI strings, [st.md](./st.md)) / `.ART` (done - [art.md](./art.md)) →
 both files decode - container, frame codec and sound - and both play with their audio in the Editor's
 cutscene scene; the sound is accepted by playback, the deeper state proof is optional)
 → `.HMP` (done - the music exports to General MIDI, [hmp.md](./hmp.md))
-→ `.SMP` (done - [smp.md](./smp.md)) → `.TRC` geometry → `.TRK` / `.CAM` /
-`.ANN` (scenery, camera, annotations - the riskiest and the least necessary; the plan allows them to
-ship as "not decoded" in v1).
+→ `.SMP` (done - [smp.md](./smp.md)) → `.TRC` geometry (done - [trc-geometry.md](./trc-geometry.md))
+→ `.TRK` (done - [trk.md](./trk.md)) → `.CAM` / `.ANN` (camera, annotations - the riskiest and the
+least necessary; the plan allows them to ship as "not decoded" in v1).
 
 ## `.PAL` - the palette (768 bytes, trivial? - measured 748) - **done, [pal.md](./pal.md)**
 
@@ -173,10 +173,17 @@ interpreter at the selector-relative offset.
   the ten tracks and every 2-byte panel entry indexes its own pool.  The 6-byte panel entries and
   two panel fields are **measured as not decoded** (their readings were refuted), so no track mesh is
   baked yet - a mesh needs the wide panels' meaning.  The header is 0x0C bytes, not 0x12.
-* `.TRK` (scenery; `0x658` on NORWAY, count word `0x2B` = 43 at `+0x02`), `.CAM` (60 × 12-byte 16.16
-  points: `0x2D0` exactly divides by 12, and the values are in the slot-origin world scale) and
-  `.ANN` (annotations; `CAN` has none) are **last**.  They are the ones the plan allows to ship
-  undecoded if the geometry already reads correctly.
+* `.TRK` - **done** (2026-12-08, [trk.md](./trk.md)): not scenery meshes but the **tree the renderer
+  culls with** - a 0x13C header (the two table offsets, a unit facing vector, the ten grid positions,
+  the start-line pair) and then two tables that tile each of the ten entries exactly: a `u16 count` +
+  24-byte nodes (kind `-1` = leaf, two children, a draw entry, eight corners) and a `u16 count` +
+  8-byte vertex records (three lattice indices plus two per-frame bytes).  650 nodes, 650 reached
+  once, 650 exact 2 x 2 x 2 lattice boxes; `+0x02` (43) and the 32 bytes at `+0x90` stay undecoded and
+  are documented as such.  Nothing is baked: the polygons live in the `.TRC` and the vertex lattice is
+  resolved through a table the renderer builds per frame.
+* `.CAM` (60 × 12-byte 16.16 points: `0x2D0` exactly divides by 12, and the values are in the
+  slot-origin world scale) and `.ANN` (annotations; `CAN` has none) are **last**.  They are the ones
+  the plan allows to ship undecoded if the geometry already reads correctly.
 
 ## What each commit must leave behind
 

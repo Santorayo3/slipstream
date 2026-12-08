@@ -123,6 +123,9 @@ vertex out of `word[box+2]`, and every 2-byte panel entry indexes that pool - 0 
 ten tracks.  The full byte map, the panel records and the measured limits are in
 [trc-geometry.md](./trc-geometry.md).
 
+What culls those boxes is the `.TRK`: a binary tree of lattice boxes whose leaves name what to draw -
+[trk.md](./trk.md) has the byte map and the proof.
+
 ## Proof
 
 1. **`.TRC` is what the game holds.** An attract race on NORWAY leaves the entry at `0x8A8DA4`;

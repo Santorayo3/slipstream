@@ -232,6 +232,34 @@ components in 1/16384, a flags byte and a word, then the entries at `+0x0C`.  Tw
 are measured as *not* indices, and their meaning is still open - see
 [formats/trc-geometry.md](./formats/trc-geometry.md), which is why no track mesh is baked yet.
 
+### `TrackTree` - the `.TRK` scenery tree
+
+The fourth track file is the binary tree the renderer culls:
+[formats/trk.md](./formats/trk.md).
+
+```csharp
+public static ContentResult<TrackTree> TrackTree.Parse(byte[] trk, string label = "track scenery");
+
+public sealed class TrackTree
+{
+    public int Size, BoxTableOffset, VertexTableOffset;
+    public int Unknown02, Unknown04, Unknown06, Unknown08, Unknown0A, Unknown10;   // kept verbatim
+    public TrackVector3 Facing;                 // +0x12: unit vector in 1/16384
+    public IReadOnlyList<TrackVector3> Grid;    // +0x18: the ten 16.16 starting positions
+    public byte[] UnknownMid;                   // +0x90: 32 bytes, not decoded
+    public IReadOnlyList<TrackVector3> StartLine;  // +0xB0: the segment through grid slot 0
+    public IReadOnlyList<TrackTreeNode> Nodes;  // 24-byte records, in file order
+    public IReadOnlyList<TrackVertex> Vertices; // 8-byte records, in file order
+    public TrackTreeNode NodeAt(int offset);
+    public IReadOnlyList<TrackVertex> CornersOf(TrackTreeNode node);
+}
+```
+
+`Parse` refuses a tree that does not tile the entry, a corner that is not a vertex record, and a node
+that a branch reaches twice or not at all - the three assumptions the game's own walkers make.  The
+vertices are **lattice indices**, not positions: the renderer resolves them through a table it builds
+per frame, so the reader hands back the indices and never invents world coordinates.
+
 ### Records - `0x4E` driver, `0xAE` entity
 
 ```csharp
