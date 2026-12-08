@@ -188,14 +188,24 @@ namespace Slipstream.Tests
                 var soundHydrator = speaker.AddComponent<SoundHydrator>();
                 soundHydrator.Configure("blaster.smp");
 
-                Assert.That(GeneratedAssets.CountContentIds(scene), Is.EqualTo(3),
-                            "three hydrators; the text uses TMP, whose font asset is not a ContentHydrator");
+                // an assembly: the baked part mesh sits a level down, as the prefab's parts do
+                var assemblyRoot = new GameObject("assembly probe");
+                assemblyRoot.SetActive(false);
+                assemblyRoot.transform.SetParent(host.transform, false);
+                var part = new GameObject("bank1[0] RACER0");
+                part.transform.SetParent(assemblyRoot.transform, false);
+                part.AddComponent<MeshFilter>().sharedMesh = AssetDatabase.LoadAssetAtPath<Mesh>(BakedMeshPath);
+                var assemblyHydrator = assemblyRoot.AddComponent<ShipAssemblyHydrator>();
+                assemblyHydrator.Configure("racer0.art");
+
+                Assert.That(GeneratedAssets.CountContentIds(scene), Is.EqualTo(4),
+                            "four hydrators; the text uses TMP, whose font asset is not a ContentHydrator");
 
                 int stripped = GeneratedAssets.StripScene(scene);
 
-                Assert.That(stripped, Is.EqualTo(5),
+                Assert.That(stripped, Is.EqualTo(6),
                             "the generated material, the sprite texture, the baked font and its material, " +
-                            "and the AudioClip are removed");
+                            "the AudioClip and the assembly's part mesh are removed");
                 Assert.That(renderer.sharedMaterials[0], Is.Null, "the baked material is gone from the build copy");
                 Assert.That(renderer.sharedMaterials[1], Is.SameAs(notGenerated), "a runtime material is not touched");
                 Assert.That(rawImage.texture, Is.Null, "an Image/RawImage loses its baked sprite the same way");
@@ -208,6 +218,10 @@ namespace Slipstream.Tests
                             "and the font's id, which is what the player rebuilds it from");
                 Assert.That(soundHydrator.AssetId, Is.EqualTo("blaster.smp"),
                             "and the sound's id, which is what the player rebuilds it from");
+                Assert.That(part.GetComponent<MeshFilter>().sharedMesh, Is.Null,
+                            "a part mesh inside the hierarchy is stripped like the root's");
+                Assert.That(assemblyHydrator.AssetId, Is.EqualTo("racer0.art"),
+                            "and the model's id, which is what the player assembles from");
             }
             finally
             {
@@ -355,6 +369,140 @@ namespace Slipstream.Tests
 
             string manifest = File.ReadAllText(manifestPath);
             Assert.That(CountKind(manifest, "sounds"), Is.EqualTo(980), "one AudioClip (WAV) per .SMP");
+        }
+
+        /// <summary>
+        /// The .ART bake: the prefab is the assembly the reader describes - every node, every placed mesh
+        /// and every mount anchor, at the position the file gives - and the runtime hydrator, the path the
+        /// player takes after the strip, builds the same hierarchy.
+        /// </summary>
+        [Test]
+        public void TheBakedAssemblyEqualsTheRuntimeBuild()
+        {
+            const string bakedAssemblyPath = "Assets/Generated/Assemblies/racer0.art.prefab";
+            var baked = AssetDatabase.LoadAssetAtPath<GameObject>(bakedAssemblyPath);
+            if (baked == null)
+                Assert.Ignore("no baked assemblies - run Slipstream > Bake original content first");
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            Assert.That(AssetDatabase.AssetPathToGUID(bakedAssemblyPath),
+                        Is.EqualTo(ContentId.GuidFor("racer0.art#assembly").ToString("N")),
+                        "the prefab's GUID comes from its id and role");
+
+            // the baked hierarchy, in the order the builder writes it
+            var bakedParts = Collect(baked.transform, new System.Collections.Generic.List<string>());
+            Assert.That(bakedParts.Count, Is.EqualTo(21),
+                        "17 placements on main, 2 on fan1, 1 on shld, 1 on drv1");
+            Assert.That(bakedParts, Does.Contain("main/bank1[0] RACER0"));
+            Assert.That(bakedParts, Does.Contain("main/shld/drv1/bank1[0] RACER0H"));
+            Assert.That(bakedParts.Count, Is.EqualTo(21));
+            Assert.That(baked.GetComponentsInChildren<MeshFilter>(true).Length, Is.EqualTo(21),
+                        "every placement carries a mesh in the baked prefab");
+            var bakedNames = new System.Collections.Generic.List<string>();
+            foreach (var child in Flatten(baked.transform, new System.Collections.Generic.List<Transform>()))
+                bakedNames.Add(child.name);
+            Assert.That(bakedNames, Does.Contain("mount[1] lasr"), "the mount tail is authored as anchors");
+            Assert.That(bakedNames, Does.Contain("mount[5] (empty)"),
+                        "the sixth slot keeps its place even though its tag is empty");
+
+            // the shipping path: the same model assembled in memory, with the same names and positions
+            var host = new GameObject("assembly parity probe");
+            host.SetActive(false);
+            try
+            {
+                var hydrator = host.AddComponent<ShipAssemblyHydrator>();
+                hydrator.ForceRuntimePath = true;
+                hydrator.Configure("racer0.art");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+
+                Assert.That(hydrator.Assembly, Is.Not.Null, "the runtime path assembled nothing: " + hydrator.LastProblem);
+                Assert.That(hydrator.Problems, Is.Empty, string.Join("; ", hydrator.Problems));
+                Assert.That(hydrator.Assembly.Placements.Count, Is.EqualTo(21));
+
+                var runtimeParts = Collect(host.transform, new System.Collections.Generic.List<string>());
+                Assert.That(runtimeParts.Count, Is.EqualTo(bakedParts.Count));
+
+                for (int i = 0; i < runtimeParts.Count; i++)
+                    Assert.That(runtimeParts[i], Is.EqualTo(bakedParts[i]),
+                                "placement " + i + " differs between the bake and the runtime build");
+
+                // positions: same transform, within float noise
+                var bakedTransforms = Flatten(baked.transform, new System.Collections.Generic.List<Transform>());
+                var runtimeTransforms = Flatten(host.transform, new System.Collections.Generic.List<Transform>());
+                Assert.That(runtimeTransforms.Count, Is.EqualTo(bakedTransforms.Count));
+                for (int i = 0; i < bakedTransforms.Count; i++)
+                {
+                    Assert.That(runtimeTransforms[i].localPosition.x, Is.EqualTo(bakedTransforms[i].localPosition.x).Within(1e-4f));
+                    Assert.That(runtimeTransforms[i].localPosition.y, Is.EqualTo(bakedTransforms[i].localPosition.y).Within(1e-4f));
+                    Assert.That(runtimeTransforms[i].localPosition.z, Is.EqualTo(bakedTransforms[i].localPosition.z).Within(1e-4f));
+                }
+
+                // the anchors the mounts give: a laser sits at the file's own mirrored pair
+                var lasl = runtimeTransforms.Find(t => t.name == "mount[0] lasl");
+                var lasr = runtimeTransforms.Find(t => t.name == "mount[1] lasr");
+                Assert.That(lasl, Is.Not.Null);
+                Assert.That(lasr, Is.Not.Null);
+                Assert.That(lasl.localPosition.x, Is.EqualTo(-lasr.localPosition.x).Within(1e-4f));
+                Assert.That(lasl.localPosition.y, Is.EqualTo(lasr.localPosition.y).Within(1e-4f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void TheBakeExportsEveryAssembly()
+        {
+            string manifestPath = ContentPaths.BakedPath("bake.json");
+            if (!File.Exists(manifestPath))
+                Assert.Ignore("no bake manifest - run Slipstream > Bake original content first");
+
+            string manifest = File.ReadAllText(manifestPath);
+            Assert.That(CountKind(manifest, "assemblies"), Is.EqualTo(11), "one prefab per .ART entry");
+        }
+
+        /// <summary>"main/bank1[0] RACER0" for every object with a mesh, in depth-first order.</summary>
+        static System.Collections.Generic.List<string> Collect(Transform root, System.Collections.Generic.List<string> into)
+        {
+            return CollectFrom(root, root, into);
+        }
+
+        static System.Collections.Generic.List<string> CollectFrom(Transform root, Transform node,
+                                                                   System.Collections.Generic.List<string> into)
+        {
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                if (child.GetComponent<MeshFilter>() != null) into.Add(PathOf(child, root));
+                CollectFrom(root, child, into);
+            }
+            return into;
+        }
+
+        static System.Collections.Generic.List<Transform> Flatten(Transform root, System.Collections.Generic.List<Transform> into)
+        {
+            return FlattenFrom(root, into);
+        }
+
+        static System.Collections.Generic.List<Transform> FlattenFrom(Transform node,
+                                                                      System.Collections.Generic.List<Transform> into)
+        {
+            for (int i = 0; i < node.childCount; i++)
+            {
+                var child = node.GetChild(i);
+                into.Add(child);
+                FlattenFrom(child, into);
+            }
+            return into;
+        }
+
+        static string PathOf(Transform value, Transform root)
+        {
+            var names = new System.Collections.Generic.List<string>();
+            for (var at = value; at != null && at != root; at = at.parent) names.Insert(0, at.name);
+            return string.Join("/", names);
         }
 
         static int CountKind(string manifest, string kind)

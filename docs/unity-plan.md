@@ -761,9 +761,9 @@ are zero and unread.
   nulls the sprite exactly like a mesh.  A `.MAT` texture name that points at a `.SPR` is the
   mesh-texture path, not a `Sprite`; that stays with `PaletteLit` and the material work.
 * **Verified** - a full bake reports `280 meshes, 10 palettes, 40 materials, 143 prefabs, 886 sprites,
-  18 fonts, 980 sounds, 7 music`; `AssetPipelineTests` checks the baked Sprite/texture GUIDs, the 320×200 shape,
+  18 fonts, 980 sounds, 7 music` plus 11 assemblies; `AssetPipelineTests` checks the baked Sprite/texture GUIDs, the 320×200 shape,
   the top-left pivot, the alpha count and the 886-entry manifest, and compares `blaster.smp`'s baked clip, its decode and its runtime rebuild sample by sample; the UGUI and world previews render
-  in Play Mode; `contenttests` 137/137, EditMode 34/34, and the build audit stay green.
+  in Play Mode; `contenttests` 139/139, EditMode 35/35, and the build audit stay green.
 
 ### Sound completion - done (2026-12-08)
 
@@ -794,6 +794,29 @@ rehydrate.
   checks the manifest count, and the strip probe now also asserts that an `AudioSource` loses its baked
   clip while the hydrator keeps `blaster.smp`.
 
+### Assembly completion - done (2026-12-08)
+
+The `.ART` decode was already proved ([formats/art.md](formats/art.md)); what was missing was the
+ship.  `ArtAssembly` (engine-free) turns a model into placements and mounts with accumulated world
+positions - **47 nodes, 253 placements, 60 mounts** over the eleven entries - and the bake now writes
+`Assemblies/<id>.prefab` for each (node transforms, a `MeshFilter`/`MeshRenderer` per placed mesh, an
+empty transform per mount tag), with `ShipAssemblyHydrator` rebuilding the same hierarchy in the
+player from the user's archive.
+
+* **Reader/API** - `ArtAssembly.Create` (engine-free) plus `ShipAssemblyBuilder` in `Slipstream.Game`;
+  positions stay in the file's integers until Unity needs a float.
+* **The two decisions** - a node's position is relative to its parent's (the data: `RACER8`'s two
+  drivers are both at `(0, 205, 0)` under shields at different places), and positions are divided by
+  the measured 1.199 unit factor between the `.ART` box and the body mesh's box.  Both are written
+  down in [assemblies.md](assemblies.md).
+* **Parity** - `AssetPipelineTests.TheBakedAssemblyEqualsTheRuntimeBuild` compares the two hierarchies
+  path by path (21 placements on `RACER0`), then every local position, then the mirrored `lasl`/`lasr`
+  pair; the strip probe also asserts a part mesh inside the hierarchy is removed and the model id kept.
+* **Scene** - `34_AssemblyPreview.unity` (built by `SceneBuilder.BuildAssemblyPreview`) shows the
+  assembled `RACER0`; it instantiates the baked prefab when it exists and a bare hydrator otherwise.
+* **Verified** - the bake reports `41 materials, 11 assemblies`, `contenttests` 139/139 and EditMode
+  35/35 stay green, and the build audit stays clean (the prefabs live under `Assets/Generated/`, which
+  the strip owns).
 ### Step 3 — Track, entities, and the vertical slice
 
 **Why.** One complete race on one track proves the whole stack: content → sim → presentation →

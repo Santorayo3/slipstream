@@ -29,6 +29,7 @@ namespace Slipstream.Editor
         public int Palettes;
         public int Materials;
         public int Prefabs;
+        public int Assemblies;
         public int Sprites;
         public int Fonts;
         public int Sounds;
@@ -44,7 +45,8 @@ namespace Slipstream.Editor
                 text.Append("bake: ").Append(Ok ? "ok" : "failed")
                     .Append(" (").Append(Meshes).Append(" meshes, ").Append(Palettes).Append(" palettes, ")
                     .Append(Materials).Append(" materials, ").Append(Prefabs).Append(" prefabs, ")
-                    .Append(Sprites).Append(" sprites, ").Append(Fonts).Append(" fonts, ")
+                    .Append(Assemblies).Append(" assemblies, ").Append(Sprites).Append(" sprites, ")
+                    .Append(Fonts).Append(" fonts, ")
                     .Append(Sounds).Append(" sounds, ").Append(Music).Append(" music)");
                 foreach (string problem in Problems) text.Append("\n  ").Append(problem);
                 return text.ToString();
@@ -129,7 +131,7 @@ namespace Slipstream.Editor
             paletteIds.Sort();
             meshIds.Sort();
 
-            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Sprites", "Fonts", "Sounds", "Music" })
+            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Assemblies", "Sprites", "Fonts", "Sounds", "Music" })
                 EnsureFolder(ContentPaths.BakedPath(folder));
 
             var palettes = new Dictionary<ContentId, PaletteFile>();
@@ -160,6 +162,8 @@ namespace Slipstream.Editor
             luts.TryGetValue(paletteContentId, out shipLut);
 
             var materialSlots = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
+            var builtMeshes = new Dictionary<string, ShpMeshResult>(StringComparer.OrdinalIgnoreCase);
+            var meshAssets = new Dictionary<string, Mesh>(StringComparer.OrdinalIgnoreCase);
 
             foreach (ContentId id in meshIds)
             {
@@ -184,6 +188,9 @@ namespace Slipstream.Editor
                 string meshPath = ContentPaths.BakedPath("Meshes", id.Value + ".asset");
                 if (WriteAsset(mesh, meshPath, id.Value, id.Value, "meshes", report)) report.Meshes++;
 
+                builtMeshes[id.Name] = built;
+                meshAssets[id.Name] = mesh;
+
                 if (!IsRaceShip(id)) continue;
 
                 var meshAsset = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
@@ -204,6 +211,9 @@ namespace Slipstream.Editor
 
                 BakePrefab(id, meshAsset, slots, materialId, paletteId, report);
             }
+
+            BakeAssemblies(store, paletteId, materialId, paletteContentId, materialContentId, shipLut,
+                           builtMeshes, meshAssets, materialSlots, report);
 
             PaletteFile defaultSpritePalette = ResolvePaletteSource(store, SpriteDefaultPalette);
             if (defaultSpritePalette == null)
@@ -295,6 +305,80 @@ namespace Slipstream.Editor
         }
 
         /// <summary>
+        /// Bakes every .ART as an assembly prefab under Assemblies/: the node tree the game walks, each
+        /// placed mesh as a MeshFilter/MeshRenderer child and each mount point as an empty transform, all
+        /// built by ShipAssemblyBuilder - the same call ShipAssemblyHydrator makes in the player.
+        /// </summary>
+        static void BakeAssemblies(ContentStore store, string paletteId, string materialId,
+                                   ContentId paletteContentId, ContentId materialContentId, Texture2D lut,
+                                   Dictionary<string, ShpMeshResult> builtMeshes, Dictionary<string, Mesh> meshAssets,
+                                   Dictionary<string, Material> materialSlots, BakeReport report)
+        {
+            foreach (ContentId id in store.Registry.Ids)
+            {
+                if (!HasExtension(id, ".art")) continue;
+
+                byte[] bytes;
+                ContentProblem problem;
+                if (!store.TryRead(id, out bytes, out problem))
+                {
+                    report.Problems.Add(id.Value + ": " + problem);
+                    continue;
+                }
+
+                var parsed = ArtFile.Parse(bytes, id.FileName);
+                if (!parsed.Ok)
+                {
+                    report.Problems.Add(id.Value + ": " + parsed.Problem);
+                    continue;
+                }
+
+                var assembly = ArtAssembly.Create(parsed.Value);
+                var problems = new List<string>();
+
+                Mesh MeshFor(string meshName)
+                {
+                    if (meshAssets.TryGetValue(meshName, out var known)) return known;
+                    return null;
+                }
+
+                Material[] MaterialsFor(string meshName)
+                {
+                    if (!builtMeshes.TryGetValue(meshName, out var built)) return null;
+                    var slots = new Material[built.Groups.Count];
+                    for (int i = 0; i < built.Groups.Count; i++)
+                    {
+                        var group = built.Groups[i];
+                        string key = paletteId + "#" + materialId + "#" + group.Name;
+                        if (!materialSlots.TryGetValue(key, out var material))
+                        {
+                            material = BakeMaterial(paletteContentId, materialContentId, group.Name,
+                                                    group.PaletteIndex, lut, report);
+                            materialSlots[key] = material;
+                        }
+                        slots[i] = material;
+                    }
+                    return slots;
+                }
+
+                var host = ShipAssemblyBuilder.Build(assembly, id.Value, MeshFor, MaterialsFor, problems);
+                foreach (string partProblem in problems) report.Problems.Add(id.Value + ": " + partProblem);
+
+                var hydrator = host.AddComponent<ShipAssemblyHydrator>();
+                hydrator.Configure(id.Value, materialId, paletteId);
+
+                string path = ContentPaths.BakedPath("Assemblies", id.Value + ".prefab");
+                AssetDatabase.DeleteAsset(path);
+                PrefabUtility.SaveAsPrefabAsset(host, path);
+                UnityEngine.Object.DestroyImmediate(host);
+
+                string keyName = id.Value + "#assembly";
+                if (!WriteMetaGuid(path, ContentId.GuidFor(keyName), report)) continue;
+                report.Assemblies++;
+                report.Entries.Add(new BakeEntry(id.Value, "assemblies", path, keyName));
+            }
+        }
+
         /// <summary>
         /// Bakes every .SMP as an AudioClip asset: the clip the game's mixer consumes, at the rate the
         /// game's own driver programs (SoundSample.GameSampleRate, proved in docs/formats/smp.md).  The clip
@@ -360,8 +444,7 @@ namespace Slipstream.Editor
         }
 
         static void BakeMusic(ContentStore store, BakeReport report)
-        {
-            foreach (ContentId id in store.Registry.Ids)
+        {            foreach (ContentId id in store.Registry.Ids)
             {
                 if (!HasExtension(id, ".hmp")) continue;
 

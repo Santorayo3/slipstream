@@ -79,10 +79,11 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Music/<id>.mid` | a General MIDI file (format 1) - a plain file, not a Unity type; `DefaultAsset` import plus the deterministic `.meta` GUID | `HmpFile.ToStandardMidi` over `HmpFile` |
 | `Sounds/<id>.wav` | a RIFF/WAVE copy of the entry (PCM, 8-bit, mono, 11 025 Hz) imported as a **PCM / DecompressOnLoad `AudioClip`**, with the deterministic `.meta` GUID | `SoundSample` + `SoundClip.ToWave` |
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
+| `Assemblies/<id>.prefab` | a whole ship from its `.ART`: node transforms, one `MeshFilter`/`MeshRenderer` per placed mesh, an empty transform per mount tag, and `ShipAssemblyHydrator` on the root | `ArtAssembly` + `ShipAssemblyBuilder` over `ArtFile` ([assemblies.md](./assemblies.md)) |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
-One bake of the current data writes **280 meshes, 10 palettes, 40 materials, 143 ship prefabs,
-886 sprites (a `Sprite` and its texture each), 18 fonts, 980 sounds and 7 music files**.  The 58 sprites that
+One bake of the current data writes **280 meshes, 10 palettes, 41 materials, 143 ship prefabs, 11
+assemblies, 886 sprites (a `Sprite` and its texture each), 18 fonts, 980 sounds and 7 music files**.  The 58 sprites that
 carry a palette bake directly; the 828 that draw over a screen resolve through `SpritePaletteTable`
 (`BESTF*` -> `BESTBACK`, `DRIVER0A` -> `DRIVER0`, track prefixes -> the track `.PAL`) and the nearest
 preceding embedded screen palette, with `norway.pal` as the generic-effect default.  The runtime
@@ -255,7 +256,8 @@ Two traps worth knowing, both hit while building this:
 | text on the Canvas | EditMode test | the hydrator reads `mainmenu.st0`/`OPT1` into "One Player", assigns a 320×120 point-filtered atlas, and the font's advance for `O` is the table's 11 |
 | atlas padding | EditMode test | every cell is the `.FNT` box (pixel for pixel) inside a transparent one-texel border - the border is the 1 px TMP samples past each rect, so a neighbour can never bleed in |
 | the glyph colours | EditMode test | every ink pixel of `'O'` equals the palette colour of its `.FNT` index through `MAINMENU.SPR` (white face, blue shadow, light-blue highlight) and every background pixel stays transparent - the shading of the original is in the atlas, not synthesised |
-| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `Sprite`, the **baked font and its material** and the **baked `AudioClip`**, and keeps a runtime-created material |
+| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `Sprite`, the **baked font and its
+ material** and the **baked `AudioClip`**, and keeps a runtime-created material |
 | player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 Image sprite (own palette)`; the font path logs `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`, and the packed UI scene holds `menufont.fnt`, `One Player` and `mainmenu.st0` and no font asset |
 | fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent tests skip with their reason, like the `MATHS.BIN` oracle tests |
 
@@ -286,8 +288,9 @@ because every reference is derived from an id (section 3).
 5. **audio samples** — done: `.SMP` decodes as raw 8-bit unsigned PCM at the game's 11 025 Hz
    ([formats/smp.md](./formats/smp.md)), bakes as a lossless PCM `AudioClip` under `Sounds/`, and
    `SoundHydrator` rebuilds it in the player through the same `SoundClip.Build` the bake uses;
-6. **ships assembled and scenery** — the `.ART` tree built into whole ships (the parts are already
-   meshes), then `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.
+6. **ships assembled** — done: `ArtAssembly` + `ShipAssemblyBuilder` + `ShipAssemblyHydrator`, eleven
+   `Assemblies/<id>.prefab` and `34_AssemblyPreview.unity` ([assemblies.md](./assemblies.md)); **scenery** —
+   `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary, still open.
 
 ## 10. Limits, stated up front
 

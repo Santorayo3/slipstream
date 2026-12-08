@@ -24,6 +24,7 @@ namespace Slipstream.Editor
         public const string UiPreviewScene = Folder + "/31_UiPreview.unity";
         public const string CutscenePreviewScene = Folder + "/32_CutscenePreview.unity";
         public const string SpritePreviewScene = Folder + "/33_SpritePreview.unity";
+        public const string AssemblyPreviewScene = Folder + "/34_AssemblyPreview.unity";
         public const string ContentSetupScene = Folder + "/90_ContentSetup.unity";
 
         [MenuItem("Slipstream/Rebuild scenes")]
@@ -38,6 +39,7 @@ namespace Slipstream.Editor
             BuildUiPreview();
             BuildCutscenePreview();
             BuildSpritePreview();
+            BuildAssemblyPreview();
             Build(ContentSetupScene, "ContentSetup", withBootstrap: true);
 
             EditorBuildSettings.scenes = new List<EditorBuildSettingsScene>
@@ -49,12 +51,13 @@ namespace Slipstream.Editor
                 new EditorBuildSettingsScene(UiPreviewScene, true),
                 new EditorBuildSettingsScene(CutscenePreviewScene, true),
                 new EditorBuildSettingsScene(SpritePreviewScene, true),
+                new EditorBuildSettingsScene(AssemblyPreviewScene, true),
                 new EditorBuildSettingsScene(ContentSetupScene, true),
             }.ToArray();
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log("Slipstream: 8 scenes rebuilt under " + Folder);
+            Debug.Log("Slipstream: 9 scenes rebuilt under " + Folder);
         }
 
         /// <summary>
@@ -124,6 +127,70 @@ namespace Slipstream.Editor
             }
             AssetDatabase.SaveAssets();
             Debug.Log("Slipstream: cutscene preview written to " + CutscenePreviewScene + " (" + player.FileName + ")");
+        }
+
+        /// <summary>
+        /// The assembly preview (docs/assemblies.md): a whole ship from its .ART tree - hull, pods, rotors,
+        /// shield, driver, the four fragment banks and the mount anchors - so the parts can be walked in
+        /// the hierarchy.  The scene holds the prefab instance (or a bare hydrator when nothing is baked),
+        /// its ids, and nothing from the original bytes.
+        /// </summary>
+        [MenuItem("Slipstream/Rebuild assembly preview scene")]
+        public static void BuildAssemblyPreview()
+        {
+            Directory.CreateDirectory(Folder);
+            UnityEngine.SceneManagement.Scene scene =
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var camera = new GameObject("Main Camera");
+            var cam = camera.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.05f, 0.05f, 0.09f);
+            cam.fieldOfView = 45f;
+            camera.tag = "MainCamera";
+            camera.transform.position = new Vector3(160f, 90f, 230f);
+            camera.transform.LookAt(new Vector3(0f, 0f, 0f));
+
+            var light = new GameObject("Key light");
+            var directional = light.AddComponent<Light>();
+            directional.type = LightType.Directional;
+            directional.intensity = 1f;
+            light.transform.rotation = Quaternion.Euler(35f, -35f, 0f);
+
+            var assembly = BuildAssemblyObject();
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, AssemblyPreviewScene);
+
+            var buildScenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
+            if (!buildScenes.Exists(s => s.path == AssemblyPreviewScene))
+            {
+                int afterSprite = buildScenes.FindIndex(s => s.path == SpritePreviewScene);
+                buildScenes.Insert(afterSprite < 0 ? buildScenes.Count : afterSprite + 1,
+                                   new EditorBuildSettingsScene(AssemblyPreviewScene, true));
+                EditorBuildSettings.scenes = buildScenes.ToArray();
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log("Slipstream: assembly preview written to " + AssemblyPreviewScene + " (" +
+                      assembly.GetComponentsInChildren<MeshFilter>(true).Length + " parts)");
+        }
+
+        /// <summary>The assembled RACER0, from the baked prefab when it exists, from the archive otherwise.</summary>
+        public static GameObject BuildAssemblyObject()
+        {
+            const string prefabPath = "Assets/Generated/Assemblies/racer0.art.prefab";
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab != null)
+            {
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                instance.name = "Racer0Assembly";
+                return instance;
+            }
+
+            var assembly = new GameObject("Racer0Assembly");
+            var hydrator = assembly.AddComponent<ShipAssemblyHydrator>();
+            hydrator.Configure("racer0.art", "cars.mat", "norway.pal");
+            return assembly;
         }
 
         /// <summary>
