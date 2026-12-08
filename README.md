@@ -15,6 +15,7 @@ Refinery / Gremlin Interactive, 1995) into Unity.
 | [docs/assemblies.md](docs/assemblies.md) | **a whole ship from its .ART**: the eleven model trees assembled into node transforms, placed meshes and mount anchors - baked as prefabs, stripped, rebuilt from the user's archive |
 | [docs/formats/trc-geometry.md](docs/formats/trc-geometry.md) | **the track's geometry**: a box's vertex pool and its panel list (2-byte entries are proved vertex indices; the 6-byte ones are measured as not decoded) |
 | [docs/formats/trk.md](docs/formats/trk.md) | **the scenery tree**: the binary tree the renderer culls with - a lattice box per node, a draw entry per leaf, and the starting grid in the header |
+| [docs/formats/cam.md](docs/formats/cam.md) | **the camera stations**: 60 sixteen-sixteenths positions per track, picked by proximity - the race's finished-position camera |
 | `Slipstream 5000/` | the Unity project (6000.3.23f1) |
 | `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, â€¦ |
 | `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness â€” see [tools/README.md](tools/README.md) |

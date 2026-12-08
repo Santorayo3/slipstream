@@ -260,6 +260,13 @@ that a branch reaches twice or not at all - the three assumptions the game's own
 vertices are **lattice indices**, not positions: the renderer resolves them through a table it builds
 per frame, so the reader hands back the indices and never invents world coordinates.
 
+### `CameraFile` - the `.CAM` camera stations
+
+Every track carries 720 bytes: 60 records of three `i32` 16.16 positions, a first dword of `-1` marking
+an empty slot ([formats/cam.md](./formats/cam.md)).  The race view copies the entry to `0x42E1C` with a
+fixed `0x2D0`-byte move and then keeps the station nearest the subject, so the reader is small and
+does the same: `CameraFile.Parse(byte[])` plus `Nearest(x, y, z)`.
+
 ### Records - `0x4E` driver, `0xAE` entity
 
 ```csharp

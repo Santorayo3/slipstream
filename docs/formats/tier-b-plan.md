@@ -41,8 +41,8 @@ both files decode - container, frame codec and sound - and both play with their 
 cutscene scene; the sound is accepted by playback, the deeper state proof is optional)
 → `.HMP` (done - the music exports to General MIDI, [hmp.md](./hmp.md))
 → `.SMP` (done - [smp.md](./smp.md)) → `.TRC` geometry (done - [trc-geometry.md](./trc-geometry.md))
-→ `.TRK` (done - [trk.md](./trk.md)) → `.CAM` / `.ANN` (camera, annotations - the riskiest and the
-least necessary; the plan allows them to ship as "not decoded" in v1).
+→ `.TRK` (done - [trk.md](./trk.md)) → `.CAM` (done - [cam.md](./cam.md)) → `.ANN` (annotations -
+the last one; the plan allows it to ship as "not decoded" in v1).
 
 ## `.PAL` - the palette (768 bytes, trivial? - measured 748) - **done, [pal.md](./pal.md)**
 
@@ -181,9 +181,12 @@ interpreter at the selector-relative offset.
   once, 650 exact 2 x 2 x 2 lattice boxes; `+0x02` (43) and the 32 bytes at `+0x90` stay undecoded and
   are documented as such.  Nothing is baked: the polygons live in the `.TRC` and the vertex lattice is
   resolved through a table the renderer builds per frame.
-* `.CAM` (60 × 12-byte 16.16 points: `0x2D0` exactly divides by 12, and the values are in the
-  slot-origin world scale) and `.ANN` (annotations; `CAN` has none) are **last**.  They are the ones
-  the plan allows to ship undecoded if the geometry already reads correctly.
+* `.CAM` - **done** (2026-12-08, [cam.md](./cam.md)): 720 bytes = 60 records of three 16.16 positions;
+  `FUN_00043b4a` copies exactly 0x2D0 bytes to `0x42E1C` and an attract race on NORWAY leaves the entry
+  there byte for byte, and `FUN_00044ccc` keeps the station nearest the subject (`-1` marks an empty
+  slot).  Nothing to bake - the player reads it.
+* `.ANN` (annotations; `CAN` has none, 32 entries in all) is **last**, and the plan allows it to stay
+  undecoded if the geometry already reads correctly.
 
 ## What each commit must leave behind
 
