@@ -36,6 +36,23 @@ namespace Slipstream.Game
                 return false;
             }
 
+#if UNITY_EDITOR
+            // A checkout keeps the user's copy next to the project (res/game, git-ignored).  When the
+            // settings asset names no source, that folder is the obvious one to try; a runtime copy of
+            // the settings is used so the committed asset is never rewritten.
+            if (string.IsNullOrEmpty(resolved.ResolveSourcePath()))
+            {
+                string guess = System.IO.Path.GetFullPath(
+                    System.IO.Path.Combine(Application.dataPath, "..", "..", "res", "game"));
+                if (System.IO.Directory.Exists(guess) || System.IO.File.Exists(guess))
+                {
+                    var copy = ScriptableObject.CreateInstance<ContentSettings>();
+                    copy.SetPaths(guess, resolved.CacheRootOverride);
+                    resolved = copy;
+                }
+            }
+#endif
+
             var opened = ContentRuntime.Initialize(resolved);
             if (!opened.Ok)
             {

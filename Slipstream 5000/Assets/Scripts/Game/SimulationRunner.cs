@@ -85,7 +85,8 @@ namespace Slipstream.Game
         {
             EnsureRing();
             uint delta = _clock.Advance(_retracesPerStep);
-            var frame = new SimFrame(_clock.Retraces, _clock.Milliseconds, delta, _clock.DeltaScale, _clock.InverseDelta);
+            var frame = new SimFrame(_clock.Retraces, _clock.Milliseconds, delta, _clock.DeltaScale,
+                                     _clock.InverseDelta, _clock.Accumulator);
 
             _head = (_head + 1) % _frames.Length;
             _frames[_head] = frame;

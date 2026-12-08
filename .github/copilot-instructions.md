@@ -46,6 +46,37 @@ starting point and the verified layout facts (DOS/4GW LE, object bases, entry po
 x87, DPMI, VESA) are in `tools/README.md`.  Do not invent a `re/` or `build/` layout
 before `tools/README.md` describes it.
 
+# How to implement (non-negotiable)
+
+The reimplementation is a **transcription of the original**, not an approximation of how the
+game looks or feels.  Before an item goes into the final project, read the original code that
+implements it and write down what it does; then implement that in C#.
+
+* **Read the code first - every time.**  The sources, in order of usefulness: the decompiled C
+  (`tools/ghidra/scripts/DecompileAt.java` through `run-guarded.ps1`, see
+  `re/ghidra-race/decomp-*.args` for the race functions), the p-code translation
+  (`re/recomp32/*.c`, one `fn_XXXXXXXX` per body), the listing (`re/disasm/slipstrm.asm`, for the
+  exact instruction and the bytes), and the decoded data (`docs/formats/*.md`, the `.MAT`/`.SPR`/
+  `.ST`/`.FNT`/`.ART` readers).  The docs name the site for every claim; use those names.
+* **An image is never the source of a rule.**  A screenshot or a play session may tell you *which*
+  item to look at ("there is a minimap", "the race is first person"), never *how* it is built, where
+  it sits, or what it reads.  Those come out of the code and the game's own data files - e.g. the
+  first-person view is a camera the original places and orients in code, the HUD is drawn from
+  `.SPR`/`.FNT` assets at coordinates the code computes, the track's textures are `.SPR` families
+  named by `.MAT` records.  Guessing them from a picture always yields a rough approximation, which
+  is exactly what this project must not ship.
+* **Prototypes are labelled as prototypes.**  A quick visual scaffold is allowed to prove a path
+  (a scene renders, a state streams), but it goes in with a `Prototype` note in the file and in
+  `docs/unity-plan.md`, and it is *replaced* by the code-derived implementation - never refined by
+  eye until it "looks close".
+* **Tier B is about quality, not content.**  Resolution, smoothing, fonts, effects, frame rate are
+  free choices.  *Which* HUD elements exist, what they show, where the original puts them, which
+  asset each one uses, and in what units - that is part of the original's behaviour and is read
+  from the code.
+* **An unknown rule stays unknown.**  If the code for a rule has not been read yet, say so in the
+  doc and leave the rule unimplemented (or behind an explicit flag).  A plausible-looking guess is
+  worse than a visible gap, because it hides the work that is still owed.
+
 # Toolchain (verified paths — don't re-probe)
 
 - **Ghidra 12.2** `H:\Meine Programme\Ghidra\ghidraRun.bat` (headless: `support\analyzeHeadless.bat`); needs JDK 25+.

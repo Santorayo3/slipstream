@@ -31,6 +31,12 @@ namespace Slipstream.Editor
         /// <summary>The track the preview scene shows (the one the format documents are measured on).</summary>
         public const string TrackPreviewTrack = "norway";
 
+        /// <summary>The race scene's track: Arizona, the game's id 6 (the data's CAN).</summary>
+        public const string RaceTrackContent = "can";
+
+        /// <summary>Where the race scene looks for a captured race (relative to the project folder).</summary>
+        public const string RaceTracePath = "build32/practice-arizona-drive.simrec";
+
         [MenuItem("Slipstream/Rebuild scenes")]
         public static void BuildAll()
         {
@@ -38,7 +44,7 @@ namespace Slipstream.Editor
 
             Build(BootScene, "Boot", withBootstrap: true);
             Build(FrontEndScene, "FrontEnd", withBootstrap: true);
-            Build(RaceScene, "Race", withBootstrap: true);
+            BuildRace();
             BuildShipPreview();
             BuildUiPreview();
             BuildCutscenePreview();
@@ -484,8 +490,104 @@ namespace Slipstream.Editor
             return parsed.Value.Get(key) ?? "";
         }
 
-        static void Build(string path, string rootName, bool withBootstrap)        {
-            UnityEngine.SceneManagement.Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        /// <summary>
+        /// The race scene: one track, one craft, the cockpit camera and the HUD, in a scene of its
+        /// own (docs/unity-plan.md Step 3).  The scene stores ids only - <see cref="RaceTrackContent"/>
+        /// through the baked prefab in the Editor and the user's archive in a player - plus the path
+        /// of a captured race to replay until the vehicle update is transcribed.
+        ///
+        /// The sky, the lights and the camera's placement are a PROTOTYPE: the original's own sky,
+        /// fog and view are read from its code before this scene is final (docs/unity-plan.md, the
+        /// Step 3 prototype table).
+        /// </summary>
+        [MenuItem("Slipstream/Rebuild race scene")]
+        public static void BuildRace()
+        {
+            Directory.CreateDirectory(Folder);
+            UnityEngine.SceneManagement.Scene scene =
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var cameraObject = new GameObject("Main Camera");
+            var cam = cameraObject.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.Skybox;
+            cam.backgroundColor = new Color(0.02f, 0.03f, 0.06f);
+            cam.nearClipPlane = 0.05f;
+            cam.farClipPlane = 2000f;
+            cam.fieldOfView = 68f;
+            cameraObject.tag = "MainCamera";
+            var listener = cameraObject.AddComponent<AudioListener>();
+            listener.enabled = true;
+
+            // The original's sky is its own geometry (CAN.MAT's "Sky" record); a scene sky is Tier B and
+            // is what makes the corridor readable - without it the background is the clear colour.
+            var sky = new Material(Shader.Find("Skybox/Procedural"))
+            {
+                name = "Race sky",
+                hideFlags = HideFlags.HideInInspector,
+            };
+            sky.SetFloat("_SunDisk", 2f);
+            sky.SetFloat("_SunSize", 0.03f);
+            sky.SetFloat("_AtmosphereThickness", 0.75f);
+            sky.SetColor("_SkyTint", new Color(0.52f, 0.64f, 0.88f));
+            sky.SetColor("_GroundColor", new Color(0.28f, 0.2f, 0.15f));
+            sky.SetFloat("_Exposure", 1.4f);
+            RenderSettings.skybox = sky;
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.36f, 0.42f, 0.52f);
+            RenderSettings.ambientEquatorColor = new Color(0.26f, 0.28f, 0.3f);
+            RenderSettings.ambientGroundColor = new Color(0.14f, 0.13f, 0.12f);
+
+            var light = new GameObject("Sun");
+            var directional = light.AddComponent<Light>();
+            directional.type = LightType.Directional;
+            directional.intensity = 1.25f;
+            directional.transform.rotation = Quaternion.Euler(48f, -35f, 0f);
+
+            var fill = new GameObject("Fill");
+            var fillLight = fill.AddComponent<Light>();
+            fillLight.type = LightType.Directional;
+            fillLight.intensity = 0.35f;
+            fillLight.color = new Color(0.7f, 0.8f, 1f);
+            fill.transform.rotation = Quaternion.Euler(-25f, 150f, 0f);
+
+            var root = new GameObject("Race");
+            root.AddComponent<GameBootstrap>();
+
+            var track = BuildTrackObject(RaceTrackContent);
+            track.transform.SetParent(root.transform, false);
+
+            var sessionObject = new GameObject("Race Session");
+            sessionObject.transform.SetParent(root.transform, false);
+            var session = sessionObject.AddComponent<RaceSession>();
+            session.Configure(RaceSession.DefaultTrackId, RaceTracePath, "racer0.art", "cars.mat", false);
+
+            var raceCamera = cameraObject.AddComponent<RaceCamera>();
+            raceCamera.Session = session;
+            raceCamera.Chase = false;
+            raceCamera.ChaseDistance = 7f;
+            raceCamera.ChaseHeight = 2.6f;
+
+            var canvasObject = new GameObject("HUD", typeof(Canvas), typeof(CanvasScaler));
+            canvasObject.transform.SetParent(root.transform, false);
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvasObject.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(320f, 200f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+            var hud = canvasObject.AddComponent<RaceHud>();
+            hud.Session = session;
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, RaceScene);
+            Debug.Log("Slipstream: race scene written to " + RaceScene + " (track " + RaceTrackContent +
+                      ", trace " + RaceTracePath + ")");
+        }
+
+        static void Build(string path, string rootName, bool withBootstrap)
+        {
+            UnityEngine.SceneManagement.Scene scene =
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var camera = new GameObject("Main Camera");
             var cam = camera.AddComponent<Camera>();

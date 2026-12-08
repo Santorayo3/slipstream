@@ -1,0 +1,80 @@
+// The track's textured material: a .SPR picture (the .MAT record's texture family) through the mesh's
+// own texture coordinates, shaded by the material record's colour and a single directional light.
+//
+// The `.MAT` record's RGB is how the original shades a surface (the runtime table's shade fields), and
+// the panel's UVs are already in the mesh, so a panel is `texture * record colour * light`.  Indexing
+// the texture through the track palette happens at bake/hydration time (SpriteTexture resolves the
+// palette), because the .SPR is a palette-indexed picture and the palette is a per-track asset.
+Shader "Slipstream/PaletteTexturedLit"
+{
+    Properties
+    {
+        _MainTex ("Texture (.SPR picture)", 2D) = "white" {}
+        _Tint ("Tint", Color) = (1,1,1,1)
+        _Ambient ("Ambient", Range(0,1)) = 0.6
+    }
+    SubShader
+    {
+        Tags { "RenderType"="Opaque" "Queue"="Geometry" }
+        // the original draws both sides of a polygon, and a tunnel is seen from the inside
+        Cull Off
+        Pass
+        {
+            Tags { "LightMode"="ForwardBase" }
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fog
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            float4 _MainTex_ST;
+            fixed4 _Tint;
+            float _Ambient;
+
+            struct appdata
+            {
+                float4 vertex : POSITION;
+                float3 normal : NORMAL;
+                float2 uv : TEXCOORD0;
+                fixed4 color : COLOR;
+            };
+
+            struct v2f
+            {
+                float4 pos : SV_POSITION;
+                float2 uv : TEXCOORD0;
+                float3 worldNormal : TEXCOORD1;
+                fixed4 color : COLOR;
+                UNITY_FOG_COORDS(2)
+            };
+
+            v2f vert (appdata v)
+            {
+                v2f o;
+                o.pos = UnityObjectToClipPos(v.vertex);
+                o.uv = TRANSFORM_TEX(v.uv, _MainTex);
+                o.worldNormal = UnityObjectToWorldNormal(v.normal);
+                o.color = v.color;
+                UNITY_TRANSFER_FOG(o, o.pos);
+                return o;
+            }
+
+            fixed4 frag (v2f i) : SV_Target
+            {
+                fixed4 tex = tex2D(_MainTex, i.uv);
+                float3 lightDir = normalize(_WorldSpaceLightPos0.xyz);
+                // both faces of a panel are drawn, so the light term takes the absolute dot
+                float facing = abs(dot(normalize(i.worldNormal), lightDir));
+                float lit = _Ambient + (1.0 - _Ambient) * facing;
+                // the vertex colour is the .MAT record's RGB (0..255 stored as 0..1 by the builder)
+                fixed3 shade = saturate(i.color.rgb);
+                fixed4 c = fixed4(tex.rgb * shade * lit * _Tint.rgb, tex.a * _Tint.a);
+                UNITY_APPLY_FOG(i.fogCoord, c);
+                return c;
+            }
+            ENDCG
+        }
+    }
+    FallBack Off
+}

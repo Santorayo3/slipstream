@@ -50,6 +50,31 @@ one-player game is at parity.
 
 ---
 
+## 0a. How an item is implemented (decision, 2026-12-08)
+
+**Every item that goes into the final project is transcribed from the original's code.**  Before an
+item is implemented, the function(s) that implement it are read - decompiled C, the p-code translation
+in `re/recomp32`, the listing in `re/disasm/slipstrm.asm`, and the data the original reads - and what
+they do is written down (the addresses, the arithmetic, the order, the assets).  Only then is the C#
+written.
+
+An image or a play session is allowed to name *what* to look at, never *how* it works: that the view
+is first person, that a minimap exists, that the cockpit has damage bars - those are the original's
+behaviour and are read from the code that draws them, at the coordinates and with the assets that code
+uses.  Inferring them from a screenshot produces a rough approximation, and this project does not ship
+approximations.
+
+Consequences, which apply to this document:
+
+* **prototypes are marked as prototypes** - a scaffold that only proves a path (a scene renders, a
+  state streams) is labelled here and in the file, and is replaced by the code-derived version;
+* **Tier B covers quality, not content** - resolution, smoothing, fonts and effects are free, but which
+  HUD element exists, what it shows, where it sits and which asset it uses are the original's;
+* **an unread rule stays unimplemented** - a guess that looks right is worse than a named gap,
+  because it hides the work still owed.
+
+---
+
 ## 1. The shape of the port
 
 ```
@@ -875,6 +900,78 @@ right time; the HUD values come from the snapshot, not from a parallel calculati
 **Artifact.** Vertical slice scene + test.
 **Risk.** Medium.  The first place where fixed-point interpolation and presentation disagree;
 keep interpolation out of the state.
+
+### Step 3 — Track, entities, and the vertical slice (started 2026-12-08)
+
+**Status, precisely.**  The *simulation* half below is transcribed from the original's functions (each
+name is its address) and is what the final project keeps.  The *presentation* half of `20_Race.unity` -
+the camera placement, the HUD layout and styling, the sky, the texture variant choice, the craft scale
+and the model yaw - was built as a **prototype** to prove that a scene can render a measured state
+stream; it is labelled as such and must be replaced by implementations read out of the original's code:
+
+| prototype item | the code to read before it is final |
+|---|---|
+| the first-person camera | how the original builds the view: the camera transform and orientation per frame, the cockpit/nose geometry it draws, the field of view and the clip planes |
+| the HUD | the routine that draws the race screen: every `.SPR`/`.FNT` element, its coordinates, the speed/lap/time/rank formats, the minimap and the rear-view mirror |
+| the cockpit dashboard | which `.SPR` panels exist, how they are placed (the bottom strip, the damage bars, the weapon/BLASTER/TURBO block) |
+| the track's textures | the panel's `+0x09` byte and the material texture family - which family member a panel draws, and the shading the `.MAT` record's factors and shift apply |
+| the sky and the fog | the `.MAT` "Sky" record and the sky geometry, whether the original fogs by distance, and the palette's day-sky entries |
+| the craft scale (1/64) and the model yaw from `head` | the vehicle update's own scale and orientation (item 1 below) - the numbers exist in `FUN_00051B0A` and its transform helpers |
+
+**What is transcribed already.**  `Slipstream.Sim/Race/`, Unity-free, hosted by `tools/simtests`:
+  * `TrackModel` - the `.TRD`/`.TRC` graph with the game's own containment arithmetic: a position is
+    made relative to the slot's 16.16 origin and compared with the box's six `i16` bounds `<< 6`, and a
+    box whose `+0x04` word is zero is not enterable (`FUN_00038524`).  The panel *plane* test that
+    follows the bounds in the same function is not transcribed yet and is not approximated.
+  * `DriverRecordTable` / `EntityRecordTable` - the two record arrays as the game's own bytes (0x4E and
+    0xAE), so the bytes the rules write are the bytes the contract compares.  Only measured fields are
+    exposed (docs/formats/records.md).
+  * `RaceRules` - the lap transition (`last -> first` increments the counter, `first -> last` sets the
+    backwards flag, and a last->first while it is set is swallowed), the countdown state machine, and
+    the contact damage clamp.
+  * `RaceSimulation` - the frame order: input copy, countdown gate + countdown, the per-entity update,
+    then each driver record's slot and crossing.  The vehicle update is a seam
+    (`IRaceVehicleModel`), because `FUN_00051B0A` is 277 instructions over a global 3D transform
+    library; with no model attached the craft does not move and the transcribed parts still run.
+  * `RaceTrace` - reads the version-2 state stream back (`SLIP_SIM_SNAPSHOT`), which is how the scene
+    shows a measured race today and how a test compares a replay with a capture.
+
+**Prototype presentation (marked as such, to be replaced).**  A scene of its own - `20_Race.unity`,
+`SceneBuilder.BuildRace` - shows the Arizona track (the data's `CAN`, id 6) as the baked prefab with the
+player's craft assembled from `RACER0.ART`, a first-person camera and a HUD whose values come from the
+state.  `RaceSession` steps the state; `RaceCamera` and `RaceHud` only read it.  What is *not* yet read
+from the original is listed in the table above: the camera, the HUD layout and the dashboard, the sky,
+the texture member per panel, and the craft's scale and yaw (the `1/64` scale and the `head`-derived yaw
+are measured from the model, not from the game).
+
+* **Measured, not invented**: `build32/capture-practice.ps1` and `capture-practice-drive.ps1` run the
+  translation through the documented menu script (Practice at `(60,38)`, Arizona row 1, Start Race) and
+  write `practice-arizona-drive.simrec` + `.tape`.  The driven capture flies the harness's closed-loop
+  keyboard driver from the spawn slot `0x1EB2` round the `.TRD` walk: 1 535 records, the craft passes
+  slots `0x0AA0`, `0x1234`, `0x19C8`, the lap counter reaches **1**, damage 2.0/1.0 from contacts.
+  `tools/simtests` pins the spawn (`slot 0x1EB2`, handle `0xAE`, vehicle type 7, cash 750, index 1,
+  rank 1, best-lap words `0xFFFF`), the finish pair, and the trace's own first driven record.
+* **Textures (half derived, half open)**: a `.MAT` record names a texture *family* (`canpan*.spr`) - that
+  is the data - and `TextureFamily` resolves it to an archive entry, `TrackMaterialBuilder` builds either
+  a textured material (`Slipstream/PaletteTexturedLit`, the picture through the panel's own UVs times the
+  record's colour) or a flat palette surface.  Which family *member* a panel draws is not proved; the
+  resolver picks the first member deterministically and the panel's `+0x09` byte is the candidate.
+
+**What Step 3 still needs, in order.**
+
+1. `FUN_00051B0A` and its transform library (`0x134BC`, `0x2723A`, `0x2708F`, `0x228A0`, …): the axis
+   ramps, the thrust curve, the track-class table, the velocity damping and the position integration, as
+   integer C# - then `IRaceVehicleModel` has a real implementation and the craft moves on its own.
+2. The panel plane test of `FUN_00038524` (needs the `.TRC` normals `FUN_00021DC8` builds) so a craft
+   behind a wall is not "in" the slot.
+3. The lap-time arithmetic of `FUN_0005A4EC` (`+0x0E`/`+0x12`/`+0x16`), and `FUN_0003BD0D`'s progress.
+4. The entity's own orientation and vehicle type, so the camera can use the `head` mount and the
+   opponents get their own ships.
+5. The per-panel texture selector, once `+0x09` is proved.
+6. Then the exit criterion: a tape of the whole Practice run whose every v2 snapshot step is identical.
+
+**Artifact.** `20_Race.unity`, the two capture scripts, the driven capture, and the ten race tests in
+`tools/simtests`.
 
 ### Step 4 — Race completeness
 

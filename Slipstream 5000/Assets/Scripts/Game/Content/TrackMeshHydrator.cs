@@ -117,7 +117,8 @@ namespace Slipstream.Game
             }
 
             var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value,
-                                               id.FileName + " track");
+                                               id.FileName + " track",
+                                               family => ResolveTexture(family));
             Built = built;
             BuiltMesh = built.Mesh;
             Groups = built.Groups;
@@ -128,7 +129,8 @@ namespace Slipstream.Game
 
             var renderer = GetComponent<MeshRenderer>();
             if (renderer == null) renderer = gameObject.AddComponent<MeshRenderer>();
-            renderer.sharedMaterials = BuildMaterials(built.Groups, palette.Value, id.FileName);
+            renderer.sharedMaterials = TrackMaterialBuilder.Build(
+                built.Groups, palette.Value, id.FileName, ReadTextureBytes);
 
             Debug.Log("TrackMeshHydrator: " + id.FileName + " -> " + built.Slots + " slot(s), " + built.Panels +
                       " panels, " + built.Mesh.vertexCount + " corners, " + built.Mesh.subMeshCount +
@@ -137,6 +139,24 @@ namespace Slipstream.Game
 
         /// <summary>The same track's other file: the .TRD id is the base, so norway.trd -> norway.trc.</summary>
         static string TrackId(ContentId id, string extension) => id.Name + extension;
+
+        /// <summary>A material record's texture family resolved against the archive's own entries.</summary>
+        string ResolveTexture(string family)
+        {
+            if (ContentRuntime.Store == null) return null;
+            var resolved = TextureFamily.Resolve(ContentRuntime.Store.Registry, family);
+            return resolved.HasValue ? resolved.Value.Value : null;
+        }
+
+        /// <summary>One archive entry's bytes by id, for the texture builder.</summary>
+        byte[] ReadTextureBytes(string id)
+        {
+            ContentId parsed;
+            if (ContentRuntime.Store == null || !ContentId.TryParse(id, out parsed)) return null;
+            byte[] bytes;
+            ContentProblem problem;
+            return ContentRuntime.Store.TryRead(parsed, out bytes, out problem) ? bytes : null;
+        }
 
         bool TryRead(string source, out byte[] bytes, out ContentProblem problem)
         {
@@ -162,27 +182,6 @@ namespace Slipstream.Game
                     .Append(" @").Append(group.PaletteIndex);
             }
             return text.ToString();
-        }
-
-        Material[] BuildMaterials(IReadOnlyList<TrackMeshGroup> groups, PaletteFile palette, string trackName)
-        {
-            var shader = Shader.Find("Slipstream/PaletteLit");
-            if (shader == null)
-            {
-                Debug.LogError("TrackMeshHydrator: the Slipstream/PaletteLit shader is missing", this);
-                shader = Shader.Find("Unlit/Color");
-            }
-
-            var lut = ShpMeshBuilder.PaletteTexture(palette, trackName + " palette");
-            var built = new Material[groups.Count];
-            for (int i = 0; i < groups.Count; i++)
-            {
-                var material = new Material(shader) { name = trackName + " " + groups[i].MaterialName };
-                material.SetTexture("_MainTex", lut);
-                material.SetFloat("_PaletteIndex", groups[i].PaletteIndex);
-                built[i] = material;
-            }
-            return built;
         }
     }
 }

@@ -16,6 +16,7 @@
     <Compile Include="ClockTests.cs" />
     <Compile Include="TapeTests.cs" />
     <Compile Include="MathTests.cs" />
+    <Compile Include="RaceTests.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationClock.cs" Link="Sim\SimulationClock.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimFrame.cs" Link="Sim\SimFrame.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
@@ -23,6 +24,20 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\IntegerMath.cs" Link="Sim\IntegerMath.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\GameplayTables.cs" Link="Sim\GameplayTables.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\GameplayConstants.cs" Link="Sim\GameplayConstants.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\TrackModel.cs" Link="Sim\TrackModel.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceRecords.cs" Link="Sim\RaceRecords.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceRules.cs" Link="Sim\RaceRules.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceState.cs" Link="Sim\RaceState.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceSimulation.cs" Link="Sim\RaceSimulation.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceTrace.cs" Link="Sim\RaceTrace.cs" />
+
+    <!-- The track graph and the archive reader the track model is parsed from (engine-free, the
+         same sources the Unity project compiles). -->
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentError.cs" Link="Content\ContentError.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentFormats.cs" Link="Content\ContentFormats.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ContentId.cs" Link="Content\ContentId.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ResArchive.cs" Link="Content\ResArchive.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackData.cs" Link="Content\TrackData.cs" />
   </ItemGroup>
 
   <ItemGroup>

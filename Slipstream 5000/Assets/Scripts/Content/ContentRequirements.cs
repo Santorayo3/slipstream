@@ -16,6 +16,25 @@ namespace Slipstream.Content
             "CHICAGO", "CAN", "NEWYORK", "AMAZON", "EGYPT", "LONDON", "NORWAY", "HAWAII", "TOKYO", "CAVE",
         };
 
+        /// <summary>
+        /// The ten tracks by the game's own id (1..10), in the archive's spelling.  The mapping is the
+        /// measured Choose Track permutation (docs/formats/constants.md section 10 - row 1 returns
+        /// track 6 and so on) applied to the screen's labels, which differ from the entry names:
+        /// the screen shows *Arizona* where the data says CAN, and *France* where it says CAVE.
+        /// </summary>
+        public static readonly string[] TrackNamesById =
+        {
+            "CHICAGO", "HAWAII", "TOKYO", "NORWAY", "CAVE", "CAN", "AMAZON", "LONDON", "EGYPT", "NEWYORK",
+        };
+
+        /// <summary>The archive name of game track id <paramref name="id"/> (1..10).</summary>
+        public static string TrackName(int id)
+        {
+            if (id < 1 || id > TrackNamesById.Length)
+                throw new System.ArgumentOutOfRangeException(nameof(id), "a track id is 1.." + TrackNamesById.Length);
+            return TrackNamesById[id - 1];
+        }
+
         /// <summary>The six per-track gameplay files every track must have.</summary>
         public static readonly string[] TrackExtensions = { ".TRD", ".TRC", ".TRK", ".CAM", ".MAT", ".PAL" };
 

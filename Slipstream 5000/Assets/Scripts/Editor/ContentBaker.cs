@@ -430,7 +430,12 @@ namespace Slipstream.Editor
                 if (!materials.Ok) { report.Problems.Add(trackId.Value + ": " + materials.Problem); continue; }
 
                 var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette,
-                                                   trackId.FileName);
+                                                   trackId.FileName,
+                                                   family =>
+                                                   {
+                                                       var resolved = TextureFamily.Resolve(store.Registry, family);
+                                                       return resolved.HasValue ? resolved.Value.Value : null;
+                                                   });
                 var mesh = built.Mesh;
                 mesh.name = trackId.FileName;
                 string meshPath = ContentPaths.BakedPath("Meshes", trackId.Value + ".asset");
@@ -447,7 +452,7 @@ namespace Slipstream.Editor
                     if (!byName.TryGetValue(group.MaterialName, out material))
                     {
                         material = BakeMaterial(paletteId, materialId, group.MaterialName, group.PaletteIndex, lut,
-                                                report);
+                                                report, group.TextureId);
                         byName[group.MaterialName] = material;
                     }
                     slots[i] = material;
@@ -806,8 +811,29 @@ namespace Slipstream.Editor
         }
 
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
-                                     Texture2D lut, BakeReport report)
+                                     Texture2D lut, BakeReport report, string textureId = null)
         {
+            // A .MAT record that names a texture family gets the baked picture; the rest stay flat
+            // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
+            if (!string.IsNullOrEmpty(textureId))
+            {
+                var textureShader = Shader.Find("Slipstream/PaletteTexturedLit");
+                var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    ContentPaths.BakedPath("Sprites", textureId + ".texture.asset"));
+                if (textureShader != null && texture != null)
+                {
+                    var textured = new Material(textureShader) { name = name };
+                    textured.SetTexture("_MainTex", texture);
+                    string texturedPath = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
+                                                                 SanitizeFileName(name + " " + textureId) + ".mat");
+                    string texturedKey = paletteId.Value + "#" + materialId.Value + "#" + name + "#" + textureId;
+                    EnsureFolder(ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value));
+                    if (WriteAsset(textured, texturedPath, texturedKey, texturedKey, "materials", report))
+                        report.Materials++;
+                    return AssetDatabase.LoadAssetAtPath<Material>(texturedPath);
+                }
+            }
+
             var shader = Shader.Find("Slipstream/PaletteLit");
             if (shader == null)
             {

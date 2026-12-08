@@ -2951,3 +2951,33 @@ loads the HMI sound driver, reaches its frame loop and reads every frame's audio
 video into its ring buffer - but the decode itself runs in the sound driver's block callback, and
 the SB16 model does not complete DMA transfers yet, so no frame is decoded.  That, and the codec
 that was recovered from the now-reachable second code object, is the state of the work.
+
+
+### Step 3: the race scene and its captures (2026-12-08)
+
+The Unity side's first race (docs/unity-plan.md, Step 3) needs a race to look at before the vehicle
+update is transcribed, so the captures are made from the translation and the scene replays them.  Two
+scripts, both in `build32\` (git-ignored, they read the user's copy):
+
+```powershell
+build32\capture-practice.ps1            # Practice on Arizona, no input: the spawn state
+build32\capture-practice-drive.ps1      # ... flown by the harness's closed-loop driver
+```
+
+They run the documented menu script - the credits/menu `Enter`s, One Player, **Practice at (60,38)**,
+the blue vehicle, Accept, **Arizona** (Choose Track row 1, which returns track 6, the data's `CAN`),
+Start Race - with `SLIP_POKE=3200000:50254:2:1,3200000:5440e:2:1` (the in-game autopilot flag and the
+lap count) and write `practice-arizona*.simrec` + `.tape` at the `0x10000`-poll cadence.
+
+The driven run also sets `SLIP_AUTO_SLOTS` to the `.TRD` walk from the spawn slot
+(`1eb2,087a,0858,...`, produced by `tools\formats\track-read.ps1 -Track CAN -Route`), `SLIP_AUTO_AT` to
+just after the race load and `SLIP_AUTO_LOG=1`.  Measured (100 663 296 polls): 1 535 records, the craft
+leaves the spawn `0x1EB2`, passes slots `0x0AA0`, `0x1234`, `0x19C8`, the lap counter reaches **1**, and
+the driver record carries engine 2.0 / control 1.0 damage from contacts.  Every record is the state the
+translation held; the tape is the input it was given.
+
+`dotnet run --project tools\simtests` pins what the scene and the simulation rely on: the CAN finish
+pair (`0x087A`/`0x1EB2`), the containment bounds, the spawn record (`slot 0x1EB2`, handle `0xAE`,
+vehicle 7, cash 750, index 1), the lap transition and the backwards flag, the countdown's 72-frame
+second, the damage clamp, the state round trip through the contract, and the trace's own first driven
+record.

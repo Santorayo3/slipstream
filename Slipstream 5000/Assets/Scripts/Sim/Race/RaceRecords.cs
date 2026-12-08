@@ -1,0 +1,241 @@
+// The race's two record arrays as *live* state (docs/formats/records.md), kept in the game's own
+// byte layout rather than in a parallel C# struct.
+//
+// That is not a style choice: the simulation-state contract (docs/sim-contract.md) carries the
+// driver and entity records byte for byte, so the bytes the rules read are the bytes the parity
+// stream compares.  A field added to the layout is therefore already in the snapshot.
+//
+//   driver records: [0x592D0] = 0x54444 - a u16 count, then 0x4E-byte records from 0x54446
+//   entity list   : [0x26628] = 0x8C32F0 - a head record, then 0xAE-byte records; a handle is a
+//                   record's byte offset (0xAE = entity 1) and the list is circular
+//
+// Only fields the project has measured are exposed (docs/formats/records.md); everything else stays
+// bytes.  The offsets are relative to the start of a record.
+using System;
+
+namespace Slipstream.Sim
+{
+    /// <summary>The ten driver records, in the game's 0x4E-byte layout.</summary>
+    public sealed class DriverRecordTable
+    {
+        public const int MaxRecords = 10;
+        public const int Stride = 0x4E;
+        public const int Bytes = MaxRecords * Stride;      // 780, exactly the contract's array
+
+        readonly byte[] _records = new byte[Bytes];
+
+        /// <summary>The record count word at 0x54444 (1 in Practice, 10 in a full field).</summary>
+        public ushort Count { get; set; }
+
+        /// <summary>The raw array as the snapshot carries it (from 0x54446, 780 bytes).</summary>
+        public byte[] Raw => _records;
+
+        public int OffsetOf(int record)
+        {
+            if (record < 0 || record >= MaxRecords) throw new ArgumentOutOfRangeException(nameof(record));
+            return record * Stride;
+        }
+
+        // --- the measured fields -------------------------------------------------------------------
+
+        /// <summary>+0x00: the vehicle type in the low word (7 for the player's car), flags above.</summary>
+        public uint Flags(int r) => U32(r, 0x00);
+        public int VehicleType(int r) => (ushort)(Flags(r) & 0xFFFF);
+
+        /// <summary>+0x04: cash, 750 in the shipped profile.</summary>
+        public uint Cash(int r) => U32(r, 0x04);
+
+        /// <summary>+0x0A: index in the field, 1-based (the player is 1 in Practice, 10 of 10).</summary>
+        public ushort FieldIndex(int r) => U16(r, 0x0A);
+
+        /// <summary>+0x0D: the finished byte, written by 0x5A676 and tested by 0x51549.</summary>
+        public bool Finished(int r) => _records[OffsetOf(r) + 0x0D] != 0;
+
+        /// <summary>+0x0E: lap time, ms.</summary>
+        public ushort LapMs(int r) => U16(r, 0x0E);
+
+        /// <summary>+0x12: total time, ms.</summary>
+        public uint TotalMs(int r) => U32(r, 0x12);
+
+        /// <summary>+0x16: best lap, ms.</summary>
+        public ushort BestLapMs(int r) => U16(r, 0x16);
+
+        /// <summary>+0x1A: the racer's entity handle (0xAE in Practice).</summary>
+        public int EntityHandle(int r) => U16(r, 0x1A);
+
+        /// <summary>+0x1C: progress along the course, from FUN_0003BD0D.</summary>
+        public uint Progress(int r) => U32(r, 0x1C);
+
+        /// <summary>+0x20: the lap counter, 0 -> 1 at the line.</summary>
+        public ushort Lap(int r) => U16(r, 0x20);
+
+        /// <summary>+0x22: the backwards-over-the-line flag (swallows a first -> last transition).</summary>
+        public ushort Backwards(int r) => U16(r, 0x22);
+
+        /// <summary>+0x24 and +0x26: the rank, carried twice by the game.</summary>
+        public ushort Rank(int r) => U16(r, 0x24);
+        public ushort Rank2(int r) => U16(r, 0x26);
+
+        /// <summary>+0x28: the driver record's current track slot offset.</summary>
+        public ushort Slot(int r) => U16(r, 0x28);
+
+        /// <summary>+0x2A: engine damage, 16.16.</summary>
+        public int EngineDamage(int r) => I32(r, 0x2A);
+
+        /// <summary>+0x2E: control damage, 16.16.</summary>
+        public int ControlDamage(int r) => I32(r, 0x2E);
+
+        /// <summary>+0x32..+0x39: the four "no best lap" words, 0xFFFF until a lap is set.</summary>
+        public ushort BestLapWord(int r, int index)
+        {
+            if (index < 0 || index > 3) throw new ArgumentOutOfRangeException(nameof(index));
+            return U16(r, 0x32 + 2 * index);
+        }
+
+        // --- the writes the rules make -------------------------------------------------------------
+
+        public void SetFinished(int r, bool value) => _records[OffsetOf(r) + 0x0D] = value ? (byte)1 : (byte)0;
+        public void SetLapMs(int r, ushort ms) => W16(r, 0x0E, ms);
+        public void SetTotalMs(int r, uint ms) => W32(r, 0x12, ms);
+        public void SetBestLapMs(int r, ushort ms) => W16(r, 0x16, ms);
+        public void SetEntityHandle(int r, int handle) => W16(r, 0x1A, (ushort)handle);
+        public void SetProgress(int r, uint progress) => W32(r, 0x1C, progress);
+        public void SetLap(int r, ushort lap) => W16(r, 0x20, lap);
+        public void SetBackwards(int r, ushort flag) => W16(r, 0x22, flag);
+        public void SetRank(int r, ushort rank)
+        {
+            W16(r, 0x24, rank);
+            W16(r, 0x26, rank);
+        }
+
+        public void SetSlot(int r, int slotOffset) => W16(r, 0x28, (ushort)slotOffset);
+        public void SetEngineDamage(int r, int value) => W32(r, 0x2A, (uint)value);
+        public void SetControlDamage(int r, int value) => W32(r, 0x2E, (uint)value);
+
+        public void SetVehicleType(int r, int type) => W32(r, 0x00, (uint)type);
+        public void SetCash(int r, uint cash) => W32(r, 0x04, cash);
+        public void SetFieldIndex(int r, ushort index) => W16(r, 0x0A, index);
+        public void SetBestLapWordsAbsent(int r)
+        {
+            for (int i = 0; i < 4; i++) W16(r, 0x32 + 2 * i, 0xFFFF);
+        }
+
+        /// <summary>The whole array from bytes, e.g. one of the contract's 780-byte blocks.</summary>
+        public void Load(byte[] block, int offset, ushort count)
+        {
+            if (block == null) throw new ArgumentNullException(nameof(block));
+            if (offset < 0 || offset + Bytes > block.Length)
+                throw new ArgumentOutOfRangeException(nameof(offset), "the block is " + block.Length + " bytes");
+            Buffer.BlockCopy(block, offset, _records, 0, Bytes);
+            Count = count;
+        }
+
+        ushort U16(int r, int off) => (ushort)(_records[OffsetOf(r) + off] | (_records[OffsetOf(r) + off + 1] << 8));
+        uint U32(int r, int off) => (uint)(_records[OffsetOf(r) + off] | (_records[OffsetOf(r) + off + 1] << 8) |
+                                           (_records[OffsetOf(r) + off + 2] << 16) | (_records[OffsetOf(r) + off + 3] << 24));
+        int I32(int r, int off) => (int)U32(r, off);
+
+        void W16(int r, int off, ushort value)
+        {
+            _records[OffsetOf(r) + off] = (byte)value;
+            _records[OffsetOf(r) + off + 1] = (byte)(value >> 8);
+        }
+
+        void W32(int r, int off, uint value)
+        {
+            _records[OffsetOf(r) + off] = (byte)value;
+            _records[OffsetOf(r) + off + 1] = (byte)(value >> 8);
+            _records[OffsetOf(r) + off + 2] = (byte)(value >> 16);
+            _records[OffsetOf(r) + off + 3] = (byte)(value >> 24);
+        }
+    }
+
+    /// <summary>The twenty entity records the contract carries, in the game's 0xAE-byte layout.</summary>
+    public sealed class EntityRecordTable
+    {
+        public const int Records = 20;
+        public const int Stride = 0xAE;
+        public const int Bytes = Records * Stride;        // 3480, exactly the contract's array
+
+        readonly byte[] _records = new byte[Bytes];
+
+        /// <summary>The raw array as the snapshot carries it: the list head, then 19 records.</summary>
+        public byte[] Raw => _records;
+
+        /// <summary>A handle is the record's byte offset in the list (0xAE = entity 1).</summary>
+        public static int HandleOf(int record) => record * Stride;
+
+        public int OffsetOf(int record)
+        {
+            if (record < 0 || record >= Records) throw new ArgumentOutOfRangeException(nameof(record));
+            return record * Stride;
+        }
+
+        // --- the list head (record 0) --------------------------------------------------------------
+
+        /// <summary>The head's live count word.</summary>
+        public ushort HeadLive => U16(0, 0x00);
+
+        /// <summary>The head's next pointer: the first live record's address in guest RAM.</summary>
+        public int HeadNext => I32(0, 0x04);
+
+        // --- a record ------------------------------------------------------------------------------
+
+        /// <summary>+0x04: the next record's guest address (0 in the last one).</summary>
+        public int Next(int record) => I32(record, 0x04);
+
+        /// <summary>+0x08: the previous record's guest address.</summary>
+        public int Previous(int record) => I32(record, 0x08);
+
+        /// <summary>+0x14/+0x18/+0x1C: the world position, raw 16.16.</summary>
+        public int X(int record) => I32(record, 0x14);
+        public int Y(int record) => I32(record, 0x18);
+        public int Z(int record) => I32(record, 0x1C);
+
+        /// <summary>+0x2C: speed, as the vehicle update leaves it.</summary>
+        public int Speed(int record) => I32(record, 0x2C);
+
+        /// <summary>+0x38: the per-frame handler (0x5047C the player's car, 0x42BD5 an AI opponent).</summary>
+        public uint Handler(int record) => U32(record, 0x38);
+
+        /// <summary>+0x3C: the handler's EDX argument.</summary>
+        public uint HandlerArgument(int record) => U32(record, 0x3C);
+
+        /// <summary>+0x6C: the engine power the vehicle update writes.</summary>
+        public int Power(int record) => I32(record, 0x6C);
+
+        /// <summary>+0x90 and +0x9C: the fire state.</summary>
+        public uint Fire1(int record) => U32(record, 0x90);
+        public uint Fire2(int record) => U32(record, 0x9C);
+
+        public void SetX(int record, int value) => W32(record, 0x14, (uint)value);
+        public void SetY(int record, int value) => W32(record, 0x18, (uint)value);
+        public void SetZ(int record, int value) => W32(record, 0x1C, (uint)value);
+        public void SetSpeed(int record, int value) => W32(record, 0x2C, (uint)value);
+        public void SetHandler(int record, uint handler) => W32(record, 0x38, handler);
+        public void SetHandlerArgument(int record, uint value) => W32(record, 0x3C, value);
+        public void SetPower(int record, int value) => W32(record, 0x6C, (uint)value);
+
+        /// <summary>The whole array from bytes, e.g. one of the contract's 3480-byte blocks.</summary>
+        public void Load(byte[] block, int offset)
+        {
+            if (block == null) throw new ArgumentNullException(nameof(block));
+            if (offset < 0 || offset + Bytes > block.Length)
+                throw new ArgumentOutOfRangeException(nameof(offset), "the block is " + block.Length + " bytes");
+            Buffer.BlockCopy(block, offset, _records, 0, Bytes);
+        }
+
+        ushort U16(int r, int off) => (ushort)(_records[OffsetOf(r) + off] | (_records[OffsetOf(r) + off + 1] << 8));
+        uint U32(int r, int off) => (uint)(_records[OffsetOf(r) + off] | (_records[OffsetOf(r) + off + 1] << 8) |
+                                           (_records[OffsetOf(r) + off + 2] << 16) | (_records[OffsetOf(r) + off + 3] << 24));
+        int I32(int r, int off) => (int)U32(r, off);
+
+        void W32(int r, int off, uint value)
+        {
+            _records[OffsetOf(r) + off] = (byte)value;
+            _records[OffsetOf(r) + off + 1] = (byte)(value >> 8);
+            _records[OffsetOf(r) + off + 2] = (byte)(value >> 16);
+            _records[OffsetOf(r) + off + 3] = (byte)(value >> 24);
+        }
+    }
+}

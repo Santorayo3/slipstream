@@ -23,11 +23,12 @@ namespace Slipstream.Game
     /// <summary>One material slot of a built track mesh: a .MAT record and the palette entry it samples.</summary>
     public sealed class TrackMeshGroup
     {
-        public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex)
+        public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
             PaletteIndex = paletteIndex;
+            TextureId = textureId;
         }
 
         /// <summary>The panel's +0x0A value: the .MAT record index.</summary>
@@ -36,9 +37,15 @@ namespace Slipstream.Game
         public string MaterialName { get; }
         /// <summary>The nearest track-palette entry to the record's RGB (0 when it has no record).</summary>
         public int PaletteIndex { get; }
+        /// <summary>
+        /// The record's texture family resolved to one archive entry ("candk11.spr"), or null when the
+        /// record names no texture and the panel is a flat palette surface.
+        /// </summary>
+        public string TextureId { get; }
         /// <summary>How many triangles the group holds (for logging and tests).</summary>
         public int TriangleCount { get; set; }
-        public override string ToString() => MaterialName + " x" + TriangleCount + " @" + PaletteIndex;
+        public override string ToString() => MaterialName + " x" + TriangleCount + " @" + PaletteIndex +
+                                             (string.IsNullOrEmpty(TextureId) ? "" : " " + TextureId);
     }
 
     public sealed class TrackMeshResult
@@ -81,7 +88,8 @@ namespace Slipstream.Game
         /// every panel falls back to record 0 and the group is named "NONE").
         /// </summary>
         public static TrackMeshResult Build(TrackSlotGraph graph, TrackGeometry geometry, MaterialFile materials,
-                                            PaletteFile palette, string meshName = "track")
+                                            PaletteFile palette, string meshName = "track",
+                                            Func<string, string> resolveTexture = null)
         {
             if (graph == null) throw new ArgumentNullException(nameof(graph));
             if (geometry == null) throw new ArgumentNullException(nameof(geometry));
@@ -90,6 +98,7 @@ namespace Slipstream.Game
             // the submesh order follows the course)
             var groupOfMaterial = new Dictionary<int, int>();
             var groupMaterials = new List<int>();
+            var textureOfMaterial = new Dictionary<int, string>();
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
             var placements = new List<KeyValuePair<TrackSlot, TrackBoxGeometry>>();
 
@@ -112,6 +121,9 @@ namespace Slipstream.Game
                     if (groupOfMaterial.ContainsKey(material)) continue;
                     groupOfMaterial.Add(material, groupMaterials.Count);
                     groupMaterials.Add(material);
+                    if (materials != null && resolveTexture != null &&
+                        !string.IsNullOrEmpty(materials.Materials[material].TextureName))
+                        textureOfMaterial[material] = resolveTexture(materials.Materials[material].TextureName);
                 }
             }
 
@@ -143,6 +155,8 @@ namespace Slipstream.Game
                     tintByGroup[group] = materials != null
                         ? new Color32((byte)record.Red, (byte)record.Green, (byte)record.Blue, 255)
                         : new Color32(255, 255, 255, 255);
+                    if (textureOfMaterial.ContainsKey(material))
+                        tintByGroup[group] = Normalise(record);
 
                     var normal = new Vector3(panel.NormalX * DirectionScale, panel.NormalY * DirectionScale,
                                              panel.NormalZ * DirectionScale);
@@ -179,8 +193,10 @@ namespace Slipstream.Game
                 int paletteIndex = materials != null && palette != null
                     ? ShpMeshBuilder.NearestPaletteIndex(palette, record.Red, record.Green, record.Blue)
                     : 0;
-                groups.Add(new TrackMeshGroup(material, name, paletteIndex) { TriangleCount = triangles[g].Count / 3 });
-                submeshes.Add(triangles[g]);
+                string textureId = null;
+                if (materials != null && resolveTexture != null && !string.IsNullOrEmpty(record.TextureName))
+                    textureId = resolveTexture(record.TextureName);
+                groups.Add(new TrackMeshGroup(material, name, paletteIndex, textureId) { TriangleCount = triangles[g].Count / 3 });                submeshes.Add(triangles[g]);
             }
 
             var mesh = new Mesh { name = meshName };
@@ -206,6 +222,13 @@ namespace Slipstream.Game
         /// without a triangle (303 panels have one, so a fan would emit slivers), and a polygon ear clipping
         /// cannot finish (self-intersecting, which none of the shipped panels are) falls back to a fan.
         /// </summary>
+        static Color32 Normalise(MaterialRecord record)
+        {
+            int max = Mathf.Max(1, Mathf.Max(record.Red, Mathf.Max(record.Green, record.Blue)));
+            return new Color32((byte)(record.Red * 255 / max), (byte)(record.Green * 255 / max),
+                               (byte)(record.Blue * 255 / max), 255);
+        }
+
         static void Triangulate(List<int> list, Vector3[] positions, int first, int count, Vector3 normal)
         {
             var n = normal.normalized;
