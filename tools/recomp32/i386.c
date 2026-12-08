@@ -1092,6 +1092,12 @@ static int step(cpu *c)
     if (traced) {
         unsigned k = (g_ring_n - 1) % CPU_RING;
         if (g_trace > 0) g_trace--;
+        if (getenv("SLIP_TRACE_SEG"))
+            fprintf(stderr, "seg: cs=%04x base=%08x ds=%04x dsbase=%08x real=%d lin=%08x bytes=%02x %02x %02x %02x\n",
+                    (unsigned)c->s[S_CS], sbase(c, S_CS), (unsigned)c->s[S_DS],
+                    sbase(c, S_DS), c->real_mode, sbase(c, S_CS) + start_eip,
+                    g_mem[sbase(c, S_CS) + start_eip], g_mem[sbase(c, S_CS) + start_eip + 1],
+                    g_mem[sbase(c, S_CS) + start_eip + 2], g_mem[sbase(c, S_CS) + start_eip + 3]);
         fprintf(stderr, "cpu: %04x:%08x  %02x %02x %02x %02x  os=%d as=%d\n", c->s[S_CS],
                 (unsigned)start_eip, g_ring[k].b[0], g_ring[k].b[1], g_ring[k].b[2],
                 g_ring[k].b[3], c->os, c->as);
@@ -2089,6 +2095,8 @@ int i386_probe(uint32_t offset)
 }
 
 /* ---- entry point -------------------------------------------------------------- */
+static int g_cpu_quiet;                 /* a handler delivery: no entry/return banner */
+
 static int run_cpu(uint32_t offset, uint16_t selector, int opsize)
 {
     cpu c;
@@ -2103,15 +2111,17 @@ static int run_cpu(uint32_t offset, uint16_t selector, int opsize)
      * restores CS from the return frame, and the program relies on it (`PUSH CS; POP ES`
      * hands the *program's* code selector to INT 33h 000Ch, not the last module's). */
     uint16_t saved_cs = R16(0x102);
-    fprintf(stderr, "cpu: enter %04x:%08x eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x"
-            " edi=%08x esp=%08x ds=%04x fs=%04x%s\n", selector, (unsigned)offset, c.r[EAX],
-            c.r[EBX], c.r[ECX], c.r[EDX], c.r[ESI], c.r[EDI], c.r[ESP], c.s[S_DS], c.s[S_FS],
-            opsize == 2 ? " (16-bit)" : "");
+    if (!g_cpu_quiet)
+        fprintf(stderr, "cpu: enter %04x:%08x eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x"
+                " edi=%08x esp=%08x ds=%04x fs=%04x%s\n", selector, (unsigned)offset, c.r[EAX],
+                c.r[EBX], c.r[ECX], c.r[EDX], c.r[ESI], c.r[EDI], c.r[ESP], c.s[S_DS], c.s[S_FS],
+                opsize == 2 ? " (16-bit)" : "");
     while (step(&c)) {
         if ((long)g_steps >= g_budget) cpu_stop(&c, "step budget exhausted");
     }
-    fprintf(stderr, "cpu: return to caller eax=%08x edx=%08x ebx=%08x ecx=%08x esp=%08x"
-            " (steps %lu)\n", c.r[EAX], c.r[EDX], c.r[EBX], c.r[ECX], c.r[ESP], g_steps);
+    if (!g_cpu_quiet)
+        fprintf(stderr, "cpu: return to caller eax=%08x edx=%08x ebx=%08x ecx=%08x esp=%08x"
+                " (steps %lu)\n", c.r[EAX], c.r[EDX], c.r[EBX], c.r[ECX], c.r[ESP], g_steps);
     cpu_store(&c);
     R16(0x102) = saved_cs;
     return 1;
@@ -2120,6 +2130,22 @@ static int run_cpu(uint32_t offset, uint16_t selector, int opsize)
 int i386_call_far(uint32_t offset, uint16_t selector)
 {
     return run_cpu(offset, selector, 4);
+}
+
+/* A hardware interrupt whose handler is module code: the frame the deliverer pushed is
+ * the handler's own return frame (IRETD pops EFLAGS/CS/EIP and the run ends when the
+ * returned CS is the interrupted one), and no banner is printed - a sound driver's
+ * terminal-count IRQ fires thousands of times in a run.
+ *
+ * `linear` is the address the vector resolved to; the interpreter enters the module at the
+ * selector-relative offset (the descriptor adds the base itself). */
+int i386_call_handler(uint32_t linear, uint16_t selector)
+{
+    int saved = g_cpu_quiet, ok;
+    g_cpu_quiet = 1;
+    ok = run_cpu(linear - dos32_seg_base(selector), selector, 4);
+    g_cpu_quiet = saved;
+    return ok;
 }
 
 /* Real-mode code: a 16-bit code segment (the input module the program copies into a DOS
@@ -2367,12 +2393,21 @@ int i386_run_foreign(uint32_t entry)
  * tick was delivered. */
 int i386_enter(uint32_t entry)
 {
+    return i386_enter_seg(entry, R16(0x102));
+}
+
+/* Enter a handler with the selector its gate names.  A hardware interrupt enters the
+ * handler's *own* code selector while the frame on the stack carries the interrupted one;
+ * a driver module installed its handler through INT 31h 0205h with its own selector, so
+ * delivery has to pass it here or the module's code runs under the flat client CS. */
+int i386_enter_seg(uint32_t entry, uint16_t selector)
+{
     cpu c;
     runctx r;
     int ok;
 
     if (guest_machine_handler(entry)) return 1;
-    run_begin(&c, entry, R16(0x102), &r);
+    run_begin(&c, entry, selector, &r);
     ok = run_loop(&c, &r);
     cpu_store(&c);
     g_active_cpu = 0;

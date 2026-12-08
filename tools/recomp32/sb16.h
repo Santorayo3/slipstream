@@ -21,5 +21,8 @@ void     sb16_out(uint16_t port, uint8_t value);
 void     sb16_init(void);
 /* The IRQ line the card was told to use (CONFIG.INI: SoundIRQ), for the PIC model. */
 int      sb16_irq(void);
+/* Advances a running transfer against the virtual clock: a block lasts len/rate seconds of
+ * guest time, and its end raises the card's IRQ (the terminal count). */
+void     sb16_tick(unsigned long long vt_us);
 
 #endif /* SLIPSTREAM_SB16_H */

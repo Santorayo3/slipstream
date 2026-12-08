@@ -16,13 +16,14 @@
 #include "state32.h"
 #include "recomp32.h"
 #include "oracle32.h"
+#include "dma32.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define STATE_MAGIC   "SLIPST32"
-#define STATE_VERSION 1u
+#define STATE_VERSION 2u
 #define STATE_REGS    0x1400u
 
 /* the RAM block of a fixture: 64 MiB of zeros is a handful of tokens */
@@ -78,6 +79,7 @@ int state_save_file(const char *path, uint32_t entry, uint32_t target)
     ids[n] = "VGA ";   sizes[n] = vga_state_size;  savers[n] = vga_state_save;  n++;
     ids[n] = "OPL ";   sizes[n] = opl_state_size;  savers[n] = opl_state_save;  n++;
     ids[n] = "SB16";   sizes[n] = sb16_state_size; savers[n] = sb16_state_save; n++;
+    ids[n] = "DMA ";   sizes[n] = dma_state_size;  savers[n] = dma_state_save;  n++;
     ids[n] = "DOS ";   sizes[n] = dos32_state_size; savers[n] = dos32_state_save; n++;
     nblk = (uint32_t)n;
     iflag = g_iflag ? 1u : 0u;
@@ -245,6 +247,7 @@ int state_apply(const guest_state *st)
     ok &= blk_apply(st, "VGA ", vga_state_size, vga_state_load);
     ok &= blk_apply(st, "OPL ", opl_state_size, opl_state_load);
     ok &= blk_apply(st, "SB16", sb16_state_size, sb16_state_load);
+    ok &= blk_apply(st, "DMA ", dma_state_size, dma_state_load);
     ok &= blk_apply(st, "DOS ", dos32_state_size, dos32_state_load);
     return ok;
 }

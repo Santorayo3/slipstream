@@ -40,6 +40,8 @@ uint32_t dos32_seg_base(uint16_t selector);
  * 0204h/0205h.  A vector is a linear address (every selector the loader built has base
  * 0), which is exactly what the delivery path in runtime32.c needs. */
 uint32_t dos32_vector(uint8_t n);
+/* The code selector the installed far pointer named (0 for a flat client vector). */
+uint16_t dos32_vector_sel(uint8_t n);
 void     dos32_set_vector(uint8_t n, uint32_t off);
 
 /* The *real-mode* vector table: INT 31h 0200h/0201h are a separate namespace from the

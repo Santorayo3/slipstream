@@ -48,5 +48,10 @@ int  i386_run_foreign(uint32_t entry);
  * the body it was entered at returns (the emitted body's RET/IRET).  Deliveries use it
  * instead of call_near().  Returns 1 when it returned. */
 int  i386_enter(uint32_t entry);
+/* The same, under a selector the caller names: a module's interrupt handler runs with the
+ * module's CS while the pushed frame keeps the interrupted one. */
+int  i386_enter_seg(uint32_t entry, uint16_t selector);
+/* A hardware interrupt into module code (the SOS driver's IRQ handler). */
+int  i386_call_handler(uint32_t offset, uint16_t selector);
 
 #endif /* SLIPSTREAM_I386_H */

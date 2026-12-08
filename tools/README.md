@@ -208,7 +208,8 @@ ground truth, an interpretation of it is not.
 | `recomp32/simstate.h`, `recomp32/tape.h` | the wire formats: the simulation-state contract (v2) and the input/time tape (v1) |
 | `recomp32/dos32.c` | DOS/DPMI/BIOS service models: file I/O, descriptors, memory blocks, the PSP and its environment |
 | `recomp32/i386.c` | the 386 interpreter: it runs the driver modules the program loads at run time *and*, with `--oracle`, the whole program - the differential oracle (see below) |
-| `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model (the handshake the sound driver performs) |
+| `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model: the documented SB16 command lengths (0x41 takes 2 bytes and carries the rate itself, 0xB0..0xCF take 3), the transfer the driver starts (length from the command, source from the 8237), completion on the poll clock and the terminal-count IRQ |
+| `recomp32/dma32.c` | the 8237 DMA controller: per-channel address/count (two bytes through the shared flip-flop), page, mode and mask; `dma_source()` resolves the armed transfer so the card model - and the harness - can name the block the guest is playing |
 | `recomp32/vga.c` | the VGA: the status register at 0x3DA (vertical retrace) on a poll-driven raster, the mode state (INT 10h 00h/0Fh/13h), the DAC at 0x3C7..0x3C9, and the mode 13h framebuffer - the guest's own bytes in guest RAM, dumpable through the DAC it programmed |
 | `recomp32/pit.c` | the 8253's channel 0 (0x40/0x43), the counter the guest's delay loops latch and read - ported from the 16-bit project's timer, on the poll clock |
 | `recomp32/intr.c` | the 8259A pair (mask/request/in-service, EOI, 0x20/0x21/0xA0/0xA1) and the vector table the guest installs, so the timer tick reaches its handler |
@@ -423,6 +424,11 @@ SLIP_TRACE_ENTRY=192700:40                   # ... or a window: 40 entries start
 SLIP_TRACE_REGS=1                            # ... and the whole register file, per entry
 SLIP_RUN_AT=0x5bb6e                          # run that region in the interpreter instead
 --port-report                                # the twelve busiest ports at exit
+SLIP_TRACE_SB16=1                            # every DSP/mixer port access and each block the card starts
+SLIP_TRACE_DMA=1                             # the 8237 registers the driver programs (mode/page/address/count/mask)
+SLIP_DMA_CAPTURE=build32\dma\cap             # write each block the card is given (<prefix>-NNN.bin) and a log
+SLIP_DMA_MAX=64                              # ... at most this many blocks (default 64)
+SLIP_SMP_HEAP=build32\smp-proof\heap.bin      # where SoundSampleTests looks for the guest-RAM proof dump
 --dump-fb fb.ppm                             # the mode 13h framebuffer through the DAC
 ```
 
@@ -1731,6 +1737,22 @@ SOS install (`FUN_00010AA4` returns 0 immediately for a zero card id) and goes o
   With that fixed the guest opens `SLIPSTRM.RES` and reads it.
 
 ### Where the run stands (measured)
+
+> **The 8237 and the sample path (2026-12-08).**  The measurements above ("the 8237 is written but
+> idle", "the SB16 only ever sees its reset port") are what the machine said before the controller
+> existed.  It does now: `recomp32/dma32.c` holds the channel registers the driver programs, and
+> `sb16.c` uses the documented SB16 command lengths - the previous table gave `0x41` one parameter
+> where the card takes two (`0x41 <hi> <lo>`, the rate itself), so every byte after it was
+> consumed as a command and the transfer command never arrived.  With both fixed the driver's
+> dialogue completes (rate `0x2B11` = 11 025 Hz, then `0xC4 00 FF 03` = an 8-bit auto-init
+> transfer of 1 024 bytes) and the card plays the block it is given: the source is the 8237 page
+> and address, the length the command's count, and completion is charged against the poll clock
+> so the terminal-count IRQ arrives after `len / rate` seconds of guest time.  The IRQ handler is
+> module code, so delivery enters the interpreter at the selector-relative offset (`i386_call_handler`)
+> instead of `call_near`; the pushed frame still carries the interrupted CS/EIP/EFLAGS and the
+> handler's IRETD returns through it.  That is what unblocked `.SMP` (docs/formats/smp.md) - the
+> game's own copies in RAM and the card's blocks are now comparable byte for byte.
+
 
 With the SB16 selected - the configuration the GOG install ships - the guest now:
 

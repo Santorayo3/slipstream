@@ -23,6 +23,7 @@
 #include "pit.h"
 #include "intr.h"
 #include "sb16.h"
+#include "dma32.h"
 #include "slipstrm_recomp.h"
 #include "simstate.h"
 #include "tape.h"
@@ -66,9 +67,14 @@ static uint32_t g_pc_hint;
  * under --oracle.  Every delivery path goes through this, so the guest is entered in
  * whichever implementation is the program - that is what makes the two builds the same
  * machine with two CPUs. */
-static void machine_enter(uint32_t handler)
+static void machine_enter(uint32_t handler, uint16_t cs)
 {
-    if (oracle_active()) i386_enter(handler);
+    /* A handler that is module code is not part of the translation: the SOS driver
+     * installed its IRQ7 body through INT 31h 0205h with *its own selector* (base 0x800000),
+     * and the body table has no entry for it.  The selector's base is the reliable test -
+     * every client vector is a flat one - and the interpreter is what runs it. */
+    if (dos32_seg_base(cs) != 0) i386_call_handler(handler, cs);
+    else if (oracle_active()) i386_enter(handler);
     else call_near(handler);
 }
 
@@ -363,6 +369,7 @@ uint8_t port_in(uint16_t port)
     if (port == 0x388) v = opl_in(port);            /* the OPL2 status register */
     else if (port == 0x389) v = opl_in(port);       /* write-only: open bus */
     else if (sb16_has_port(port)) v = sb16_in(port);
+    else if (dma_has_port(port)) v = dma_in(port);  /* 8237 address/count/status */
     else if (vga_has_port(port)) v = vga_in(port);  /* 0x3DA retrace, 0x3C7..0x3C9 DAC */
     else if (pit_has_port(port)) v = pit_in(port);  /* 0x40: the delay counter */
     else if (intr_has_port(port)) v = intr_in(port); /* 0x20/0x21, 0xA0/0xA1: the PICs */
@@ -377,6 +384,7 @@ void port_out(uint16_t port, uint8_t value)
     g_port_hits[port & 0xffff]++;
     if (port == 0x388 || port == 0x389) opl_out(port, value);
     else if (sb16_has_port(port)) sb16_out(port, value);
+    else if (dma_has_port(port)) dma_out(port, value);
     else if (vga_has_port(port)) vga_out(port, value);
     else if (pit_has_port(port)) pit_out(port, value);
     else if (intr_has_port(port)) intr_out(port, value);
@@ -448,8 +456,10 @@ static void deliver_vector(uint8_t vec, int irq)
     uint32_t handler = dos32_vector(vec);
     uint32_t esp_in = R32(0x010);
     if (getenv("SLIP_TRACE_VEC"))
-        fprintf(stderr, "vec: deliver %02x irq=%d handler=%08x (in_isr=%d pc=%08x)\n",
-                vec, irq, handler, g_in_isr, g_pc_hint);
+        fprintf(stderr, "vec: deliver %02x irq=%d handler=%08x (in_isr=%d pc=%08x sel=%04x base=%08x code=%02x %02x %02x %02x)\n",
+                vec, irq, handler, g_in_isr, g_pc_hint, dos32_vector_sel(vec),
+                dos32_seg_base(dos32_vector_sel(vec)),
+                g_mem[handler], g_mem[handler + 1], g_mem[handler + 2], g_mem[handler + 3]);
     if (!handler) return;
     /* a 32-bit interrupt gate pushes EFLAGS, CS and EIP as *dwords* - IRETD pops twelve
      * bytes, so the CS slot must be a full dword or every interrupt leaks two bytes of the
@@ -468,7 +478,7 @@ static void deliver_vector(uint8_t vec, int irq)
      * broke it, instead of leaving a wild pointer to be found later. */
     uint32_t regs_in[8];
     for (int i = 0; i < 8; i++) regs_in[i] = R32((uint32_t)i * 4);
-    machine_enter(handler);
+    machine_enter(handler, dos32_vector_sel(vec));
     g_in_isr--;
     if (vec == 8) {
         static const char *nm[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
@@ -784,7 +794,7 @@ static void machine_mouse(int event, int dx, int dy)
      * back from `saved` below either way. */
     uint32_t regs_in[8];
     for (int i = 0; i < 8; i++) regs_in[i] = R32((uint32_t)i * 4);
-    machine_enter(handler);
+    machine_enter(handler, R16(0x102));
     static const char *nm[8] = { "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi" };
     static int logged;
     for (int i = 0; i < 8 && logged < 3; i++) {
@@ -1534,6 +1544,7 @@ void host_poll(void)
     g_vt_us += VIRTUAL_US_PER_POLL;
     opl_tick((uint32_t)g_polls);
     vga_tick(g_vt_us);
+    sb16_tick(g_vt_us);
     int ticked = pit_tick(g_vt_us);
 
     /* The timer is delivered as DOS/4GW delivers it, not through the PIC: the extender
@@ -2310,6 +2321,7 @@ int main(int argc, char **argv)
         }
     }
     sb16_init();
+    dma_init();
     intr_init();
     watch_init();
     dos32_init();

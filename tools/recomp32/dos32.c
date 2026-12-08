@@ -58,6 +58,7 @@ unsigned long long host_virtual_us(void);
 
 static uint32_t g_psp_selector = PSP_SEG;
 static uint32_t g_ivt[256];               /* vectors the guest installed */
+static uint16_t g_ivt_sel[256];           /* the code selector each far pointer named */
 static char     g_root[512] = "res/game";
 static int      g_exited;
 static uint32_t g_dos_next = DOS_MEM_BASE, g_dos_end = DOS_MEM_END;
@@ -267,7 +268,7 @@ void dos32_kbd_pop(void)
 static void vector_far(uint8_t n, uint16_t *sel, uint32_t *off)
 {
     if (g_ivt[n] == MACHINE_BIOS_TICK) { *sel = rm_alias(BIOS_TICK_SEG); *off = BIOS_TICK_OFF; }
-    else { *sel = 0; *off = g_ivt[n]; }
+    else { *sel = g_ivt_sel[n]; *off = g_ivt[n] - dos32_seg_base(g_ivt_sel[n]); }
 }
 
 /* SLIP_TRACE_VEC=1: every interrupt-vector write, with the base the model believed the
@@ -468,7 +469,7 @@ void dos32_set_root(const char *dir)
 
 void dos32_init(void)
 {
-    for (int i = 0; i < 256; i++) g_ivt[i] = 0;
+    for (int i = 0; i < 256; i++) { g_ivt[i] = 0; g_ivt_sel[i] = 0; }
     memset(g_rm_ivt, 0, sizeof g_rm_ivt);
     /* Two bytes of ROM: the BIOS INT 15h the input module's keyboard hook chains to when a
      * request is not its own.  STC (the function is not supported) then IRET - a far jump
@@ -499,7 +500,8 @@ int dos32_exited(void) { return g_exited; }
 uint32_t dos32_seg_base(uint16_t selector) { return seg_base(selector); }
 
 uint32_t dos32_vector(uint8_t n) { return g_ivt[n]; }
-void     dos32_set_vector(uint8_t n, uint32_t off) { g_ivt[n] = off; }
+uint16_t dos32_vector_sel(uint8_t n) { return g_ivt_sel[n]; }
+void     dos32_set_vector(uint8_t n, uint32_t off) { g_ivt[n] = off; g_ivt_sel[n] = 0; }
 
 /* ---- INT 21h ------------------------------------------------------------------- */
 static int int21(void)
@@ -547,6 +549,7 @@ static int int21(void)
              * inside any translated function`, 23.4 M polls into the accept path. */
             vec_note("INT 21h 25h", (uint8_t)(AX() & 0xff), R32(0x008), DS());
             g_ivt[AX() & 0xff] = dos32_seg_base(DS()) + R32(0x008);
+            g_ivt_sel[AX() & 0xff] = DS();
             set_cf(0);
             return 1;
         case 0x3500: {                      /* get interrupt vector -> ES:BX */
@@ -850,6 +853,7 @@ static int int31(void)
         case 0x0205:                        /* set protected-mode vector: BL, CX:EDX */
             vec_note("INT 31h 0205h", (uint8_t)(BX() & 0xff), R32(0x008), CX());
             g_ivt[BX() & 0xff] = dos32_seg_base(CX()) + R32(0x008);
+            g_ivt_sel[BX() & 0xff] = CX();
             set_cf(0);
             return 1;
         case 0x0300: {                      /* simulate real-mode interrupt: BL = number */
