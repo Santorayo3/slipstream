@@ -79,11 +79,24 @@ the first object page decodes as Watcom code (`CC EB FD 90â€¦` then a `push 
 prologue).
 
 **Fixups.** The fixup page table is 106 dwords at `LE+0x2BD` (its last entry is the record
-table size, 0x241E7); the records start at `LE+0x465`, 7 or 9 bytes each.  All 17,665 are
-source type 7 (OFFSET32) with an internal target: 5,521 with a 16-bit target offset,
-12,144 with a 32-bit one.  The value stored in the file at a fixup location is the plain
-*target offset*; the loader adds the target object's base and the module load address.
+table size, 0x241E7); the records start at `LE+0x465`, 7 or 9 bytes each.  All 17,665 of
+SLIPSTRM's are source type 7 (OFFSET32) with an internal target: 5,521 with a 16-bit target
+offset, 12,144 with a 32-bit one.  The value stored in the file at a fixup location is the
+plain *target offset*; the loader adds the target object's base and the module load address.
 `le-image.ps1` adds the object base, i.e. it produces the program "loaded at address 0".
+
+**Source type 8 (32-bit self-relative) is the cross-object `CALL`/`JMP`, and it has to be
+applied too.**  PLAYGDV.EXE has 91 of them (90 after the straddling duplicate); the file
+stores `E8 00 00 00 00` at each and the loader writes `target - (field + 4)`.  An image that
+skips them (as `le-image.ps1` did, because "only offset32 occurs") turns every cross-object
+call into a call to its own next instruction: the pushed return address is never popped and
+later `RET`s return into whatever the stack holds.  In PLAYGDV that hid the entire video
+**codec**: object 2 (`0x30000`) was only ever reached through two such calls
+(`0x11709 → 0x30000`, `0x1171D → 0x30071`), so the codec read as unreachable data.  The
+first one to fix is `0x10344`, which must be `E8 EB FC 02 00` (`CALL 0x40034`, the screen
+driver's VESA wrapper).  A self-relative record's stored value is *not* the target offset
+(PLAYGDV's are all 0), which is why the page-area locator only uses offset32 records as
+evidence.
 
 The **source offset is a signed 16-bit displacement from the page start**, and ten records
 use that: a 32-bit field whose last bytes fall past the page end is recorded twice, once in
@@ -2889,8 +2902,29 @@ Three machine-model gaps surfaced while running it, all fixed in the models rath
 * **The DPMI answers** - the host probe at `0x15452` asks `INT 2Fh AX=1686h` and, if that says "no
   host", takes its no-DPMI path.  `1686h` now answers `AX=0` (a host is here) and `INT 31h AX=0400h`
   returns DPMI 0.90 (`AX=0x005A`, `CL`=3 = 80386), because the machine *does* answer `INT 31h`.
+* **A VESA BIOS** - `FUN_00010810` asks `INT 10h AX=4F03h` "which mode is set?" and refuses the
+  cutscene unless the answer is the mode it wants, so the machine needs a VBE it can ask.  `vga.c`
+  now answers `4F00h..4F09h` as VBE 1.2 with **one** mode - 13h, 320x200x8, window A at `0xA0000`,
+  64 KB granularity - because mode 13h is the video hardware this model has; a BIOS that claimed a
+  mode whose framebuffer does not exist would send the guest into memory that is not there.  The
+  controller/mode information blocks are filled at `ES:DI`; the OEM string and the mode list are
+  materialised in the video ROM window (`0xC000:0x1000`) on the first `4F00h`, so a program that
+  never asks a VESA question (SLIPSTRM) sees the bytes it always saw.
+* **The x87 transcendentals** - the player's timer set-up takes a logarithm, so `FUN_00012438`'s
+  `FLDLG2`/`FLD1`/`FLDLN2` + `FYL2X` needs `FYL2X`; it also needed `DD /7` (FNSTSW m16, the encoding
+  Watcom emits as `9B DD 7D F0`) for its `FSTSW + SAHF` comparison.  `F2XM1`, `FPATAN`, `FSIN`,
+  `FCOS`, `FPTAN`, `FSINCOS`, `FPREM`/`FPREM1` and `FYL2XP1` are in the same switch, all through
+  the shared `fpu_*` helpers in `runtime32.c` so the interpreter and any translated copy compute the
+  same bits.
+
+`SLIP_VGA_MODE=0x13` starts a run in a display other than the BIOS default.  It exists because
+`PLAYGDV` is the *second* program of `SLIP.BAT` and does not set a mode itself: it checks that the
+mode it needs is up and refuses otherwise, since on the original machine `logo.exe` has just left
+mode 13h behind.
 
 What the player does today, and where it stops, is recorded in
-[docs/formats/gdv.md](../docs/formats/gdv.md) - it opens and reads `INTRO.GDV`, reads `CONFIG.INI`,
-and then spends its polls inside its own INI reader (`FUN_00012C80`, the `while (*p != '=')` scan at
-`0x12D27`) before it ever sets a video mode.
+[docs/formats/gdv.md](../docs/formats/gdv.md): it opens and reads `INTRO.GDV`, reads `CONFIG.INI`,
+loads the HMI sound driver, reaches its frame loop and reads every frame's audio and compressed
+video into its ring buffer - but the decode itself runs in the sound driver's block callback, and
+the SB16 model does not complete DMA transfers yet, so no frame is decoded.  That, and the codec
+that was recovered from the now-reachable second code object, is the state of the work.

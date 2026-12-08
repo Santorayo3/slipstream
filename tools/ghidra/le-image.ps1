@@ -24,9 +24,14 @@
     in the header states it - e32_datapage says 0x27200, which is 0x2A50 bytes past the
     end of the file).
 
-    Applying the fixups means: value += e32_vbase[target object].  All 17,665 records of
-    SLIPSTRM.EXE are source type 7 (OFFSET32) with an internal target, so the source is a
-    32-bit value and no addend, chain or import case occurs.  The source offset is a *signed*
+    Applying the fixups means: value += e32_vbase[target object].  Two source types occur,
+    both with an internal target and a 32-bit field: type 7 (OFFSET32), whose field becomes
+    the target's linear address, and type 8 (32-bit self-relative), whose field becomes the
+    distance from the field to the target - this is how the linker encodes a `CALL`/`JMP`
+    to another object, and in the file the displacement is zero (`E8 00 00 00 00`): the
+    loader fills it in, so an image that leaves it at zero turns every cross-object call
+    into a call to its own next instruction, which pushes a return address that the callee
+    never pops.  No addend, chain or import case occurs.  The source offset is a *signed*
     16-bit displacement from the page start: ten records use the negative form, where the
     32-bit field starts in the page before the one the record names (the linker records a
     field that straddles a page end in both pages it touches).  Those resolve to an address
@@ -147,8 +152,10 @@ $owner = @{}
 foreach ($pg in $pages) { $owner[$pg.MapIndex] = $pg }
 
 # --- fixup records ------------------------------------------------------------------
-# Only the offset32 -> internal shape occurs in this program; anything else is reported
-# and left alone (the image would then contain a stale offset rather than an address).
+# Two source shapes occur, both with an internal target and a 32-bit field: type 7
+# (OFFSET32) and type 8 (32-bit self-relative, the cross-object CALL/JMP).  Anything else
+# is reported and left alone (the image would then contain a stale offset rather than an
+# address).
 $records = New-Object System.Collections.ArrayList
 $skipped = 0
 for ($p = 0; $p -lt $pageCount; $p++) {
@@ -174,22 +181,29 @@ for ($p = 0; $p -lt $pageCount; $p++) {
             for ($r = 0; $r -lt $repeat; $r++) { $targets += [int](U16 $q); $q += 2 }
         }
         else { $targets += $source }
-        $simple = ($src -band 0xF) -eq 7 -and ($tgt -band 0xF) -eq 0 -and $target -ge 0
+        $kind = $src -band 0xF
+        $simple = ($kind -eq 7 -or $kind -eq 8) -and ($tgt -band 0xF) -eq 0 -and $target -ge 0
         foreach ($s in $targets) {
             if (-not $simple) { $skipped++; continue }
             [void]$records.Add([pscustomobject]@{
-                    Page = $p; Offset = $s; TargetObject = $obj; TargetOffset = $target; Addend = $addend
+                    Page = $p; Offset = $s; Kind = $kind
+                    TargetObject = $obj; TargetOffset = $target; Addend = $addend
                 })
         }
     }
 }
 
 # --- page area: the offset where the fixup records all agree -------------------------
+# Only the offset32 records can be used as evidence here: their field *is* the target's
+# offset in the file, so it has to equal what the record names.  A self-relative record's
+# field holds a displacement the linker never wrote (it is computed by the loader), so it
+# says nothing about where the pages are.
 function TestPageBase([int]$candidate, [int]$sample) {
     $step = [Math]::Max(1, [Math]::Floor($records.Count / $sample))
     $ok = 0; $n = 0
     for ($i = 0; $i -lt $records.Count; $i += $step) {
         $r = $records[$i]
+        if ($r.Kind -ne 7) { continue }
         $off = [long]$r.Offset
         if ($off -ge 0x8000) { $off -= 0x10000 }     # signed: see the note at the fixups
         $fo = $le + $candidate + $r.Page * $pageSize + $off
@@ -261,6 +275,8 @@ foreach ($pg in $pages) {
 # instead of `E8 ED FC FE FF`, and the Single Race run called 0x01034CED - an address no
 # loader ever produced.
 $patched = 0
+$patchedOffset = 0
+$patchedRel = 0
 $unpatched = 0
 $straddling = 0
 $patchedAt = @{}
@@ -277,10 +293,15 @@ foreach ($r in $records) {
     if ($patchedAt.ContainsKey($addr)) { $straddling++; continue }
     $patchedAt[$addr] = $true
     $delta = [long]$objects[$r.TargetObject - 1].Base + $r.Addend
-    $v = [long]([BitConverter]::ToUInt32($image, [int]$addr)) + $delta
+    # type 7: the field becomes the target's linear address.  type 8: it becomes the
+    # distance from the *field* to the target (the field's own address is `$addr`, and a
+    # relative displacement is measured from the end of the 32-bit field).
+    if ($r.Kind -eq 8) { $v = $delta + $r.TargetOffset - ($addr + 4) }
+    else { $v = [long]([BitConverter]::ToUInt32($image, [int]$addr)) + $delta }
     $v = $v % 4294967296
     if ($v -lt 0) { $v += 4294967296 }
     [Array]::Copy([BitConverter]::GetBytes([uint32]$v), 0, $image, [int]$addr, 4)
+    if ($r.Kind -eq 8) { $patchedRel++ } else { $patchedOffset++ }
     $patched++
 }
 
@@ -319,7 +340,8 @@ foreach ($o in $objects) {
 
 Write-Host ("{0}: LE at 0x{1:X}, {2} objects, {3} pages of 0x{4:X} at file 0x{5:X} ({6} copied)" -f `
     $base, $le, $objectCount, $pageCount, $pageSize, $pageBase, $copied)
-Write-Host ("  fixups : {0} applied, {1} skipped, {2} straddling duplicate(s)" -f $patched, ($unpatched + $skipped), $straddling)
+Write-Host ("  fixups : {0} applied ({1} offset32, {2} self-relative), {3} skipped, {4} straddling duplicate(s)" -f `
+    $patched, $patchedOffset, $patchedRel, ($unpatched + $skipped), $straddling)
 if ($fromEnd -ne $pageBase) {
     Write-Host ("  note   : pages end 0x{0:X} bytes past the end of the file (e32_datapage says 0x{1:X})" -f `
         ($pageBase - $fromEnd), $dataPageField)

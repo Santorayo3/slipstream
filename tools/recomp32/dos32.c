@@ -1026,6 +1026,8 @@ static int int10(void)
         case 0x1200:                        /* EGA/VGA: return "not EGA BIOS" */
             BX() = 0xff10;
             return 1;
+        case 0x4f00:                        /* VESA: the subfunction is in AL */
+            return vga_vesa();
         default:
             return 0;
     }

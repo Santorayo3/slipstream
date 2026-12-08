@@ -152,6 +152,13 @@ fpu_t fpu_ceil(fpu_t v);
 fpu_t fpu_floor(fpu_t v);
 int   fpu_isnan(fpu_t v);
 fpu_t fpu_scale(fpu_t v, fpu_t st1);   /* FSCALE */
+fpu_t fpu_log2(fpu_t v);               /* the log2 the transcendentals are built from */
+fpu_t fpu_exp2m1(fpu_t v);             /* F2XM1: 2^v - 1 */
+fpu_t fpu_atan2(fpu_t y, fpu_t x);     /* FPATAN: atan2(st1, st0) */
+fpu_t fpu_sin(fpu_t v);                /* FSIN */
+fpu_t fpu_cos(fpu_t v);                /* FCOS */
+fpu_t fpu_tan(fpu_t v);                /* FPTAN: the tangent, then a 1.0 push */
+fpu_t fpu_fmod(fpu_t a, fpu_t b);      /* FPREM/FPREM1 */
 void  fpu_free(void);              /* FFREE: tag word bookkeeping only */
 void  fpu_store80(fpu_t v, uint32_t a);
 fpu_t fpu_load80(uint32_t a);

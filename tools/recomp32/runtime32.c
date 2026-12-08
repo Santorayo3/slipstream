@@ -2057,12 +2057,26 @@ uint32_t seg_base(uint16_t selector) { return dos32_seg_base(selector); }
 #  define FPU_SCALE ldexp
 #  define FPU_CEIL  ceil
 #  define FPU_FLOOR floor
+#  define FPU_LOG2  log2
+#  define FPU_EXP2  exp2
+#  define FPU_ATAN2 atan2
+#  define FPU_SIN   sin
+#  define FPU_COS   cos
+#  define FPU_TAN   tan
+#  define FPU_FMOD  fmod
 #else
 #  define FPU_SQRT  sqrtl
 #  define FPU_ROUND roundl
 #  define FPU_SCALE ldexpl
 #  define FPU_CEIL  ceill
 #  define FPU_FLOOR floorl
+#  define FPU_LOG2  log2l
+#  define FPU_EXP2  exp2l
+#  define FPU_ATAN2 atan2l
+#  define FPU_SIN   sinl
+#  define FPU_COS   cosl
+#  define FPU_TAN   tanl
+#  define FPU_FMOD  fmodl
 #endif
 
 fpu_t fpu_from_i32(int32_t v)   { return (fpu_t)v; }
@@ -2097,6 +2111,18 @@ fpu_t fpu_scale(fpu_t v, fpu_t st1)
 {
     return (fpu_t)FPU_SCALE((double)v, (int)st1);
 }
+
+/* The transcendentals, computed with the host's own library so that the interpreter and
+ * any translated copy of the same instruction produce the same bits.  They are the
+ * operations Watcom's floating-point library needs: PLAYGDV's log (FUN_00012438) is
+ * FLDLG2/FLD1/FLDLN2 + FYL2X, i.e. log2(x) = log2(e) * ln(x). */
+fpu_t fpu_log2(fpu_t v)     { return (fpu_t)FPU_LOG2((double)v); }
+fpu_t fpu_exp2m1(fpu_t v)   { return (fpu_t)(FPU_EXP2((double)v) - 1.0); }
+fpu_t fpu_atan2(fpu_t y, fpu_t x) { return (fpu_t)FPU_ATAN2((double)y, (double)x); }
+fpu_t fpu_sin(fpu_t v)      { return (fpu_t)FPU_SIN((double)v); }
+fpu_t fpu_cos(fpu_t v)      { return (fpu_t)FPU_COS((double)v); }
+fpu_t fpu_tan(fpu_t v)      { return (fpu_t)FPU_TAN((double)v); }
+fpu_t fpu_fmod(fpu_t a, fpu_t b) { return (fpu_t)FPU_FMOD((double)a, (double)b); }
 
 void fpu_free(void)
 {
@@ -2287,6 +2313,7 @@ int main(int argc, char **argv)
     intr_init();
     watch_init();
     dos32_init();
+    vga_boot();                              /* SLIP_VGA_MODE: the display the run starts in */
 
     /* The program's own far pointers are `(CS, linear offset)` - `MOV EBX,0x10F08; MOV
      * ECX,CS` at 0x10FE1 and `MOV EAX,0x672BB; MOV EDX,CS` at 0x61D29 both register a

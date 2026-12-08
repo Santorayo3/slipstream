@@ -812,6 +812,42 @@ static int x87(cpu *c, uint8_t op, uint32_t linear)
                     case 0xfa: g_st[0] = fpu_sqrt(g_st[0]); return 1;      /* fsqrt */
                     case 0xfc: g_st[0] = fpu_round(g_st[0]); return 1;     /* frndint */
                     case 0xfd: g_st[0] = fpu_scale(g_st[0], g_st[1]); return 1; /* fscale */
+                    /* the transcendentals: Watcom's floating-point library is built out of
+                     * FYL2X (its log), F2XM1/FPATAN (exp and the inverse functions) and
+                     * FSIN/FCOS/FPTAN, so a program that logs a number needs the first one
+                     * before it can print anything. */
+                    case 0xf0: g_st[0] = fpu_exp2m1(g_st[0]); return 1;    /* f2xm1 */
+                    case 0xf1:                                             /* fyl2x */
+                        g_st[1] = (fpu_t)(g_st[1] * fpu_log2(g_st[0]));
+                        (void)fpu_pop();
+                        return 1;
+                    case 0xf2:                                             /* fptan: st0 = tan, push 1 */
+                        g_st[0] = fpu_tan(g_st[0]);
+                        fpu_push((fpu_t)1.0);
+                        return 1;
+                    case 0xf3:                                             /* fpatan */
+                        g_st[1] = fpu_atan2(g_st[1], g_st[0]);
+                        (void)fpu_pop();
+                        return 1;
+                    case 0xf8:                                             /* fprem */
+                    case 0xf5: {                                           /* fprem1 */
+                        fpu_t q = fpu_fmod(g_st[0], g_st[1]);
+                        g_st[0] = q;
+                        fpu_set_cc(0, 0, (q < 0) ? 1 : 0, 0);
+                        return 1;
+                    }
+                    case 0xf9:                                             /* fyl2xp1 */
+                        g_st[1] = (fpu_t)(g_st[1] * fpu_log2((fpu_t)(g_st[0] + 1.0)));
+                        (void)fpu_pop();
+                        return 1;
+                    case 0xfe: g_st[0] = fpu_sin(g_st[0]); return 1;       /* fsin */
+                    case 0xff: g_st[0] = fpu_cos(g_st[0]); return 1;       /* fcos */
+                    case 0xfb: {                                           /* fsincos: push sin, cos */
+                        fpu_t s = fpu_sin(g_st[0]), c = fpu_cos(g_st[0]);
+                        g_st[0] = s;
+                        fpu_push(c);
+                        return 1;
+                    }
                     default: break;
                 }
                 cpu_stop(c, "x87 d9 register form"); return 0;
@@ -909,6 +945,9 @@ static int x87(cpu *c, uint8_t op, uint32_t linear)
                         R16(0x10a4) = 0xffff;
                         return 1;
                     }
+                    case 7:                                          /* fnstsw m16 */
+                        MEMW16(sbase(c, m.seg) + m.off, R16(0x10a2));
+                        return 1;
                     default: break;
                 }
             } else {
