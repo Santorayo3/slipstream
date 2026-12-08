@@ -83,6 +83,14 @@ namespace Slipstream.Game
         public const float DirectionScale = 1f / 16384f;
 
         /// <summary>
+        /// The panel's texture coordinate as Unity samples it.  The panel's V counts down the picture from
+        /// its top row - the order the .SPR files are stored in and the one the original's blitter uses -
+        /// while <see cref="SpriteTexture.Build"/> uploads row 0 at the top of the texture, i.e. V = 1, so V
+        /// is flipped here.  U needs no change: the panel's U counts rightwards, as the picture does.
+        /// </summary>
+        public static Vector2 TextureCoordinate(TrackTexCoord uv) => new Vector2(uv.TextureU, 1f - uv.TextureV);
+
+        /// <summary>
         /// The panels that become triangles.  Two kinds are the *closure* of a cell rather than scenery and
         /// are left out (docs/race-screen.md section 9, provisional until the renderer's gate is read): the
         /// placeholder material `Dummy`, and a downward-facing panel with no texture - the cell's lid,
@@ -184,11 +192,16 @@ namespace Slipstream.Game
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
                     int group = groupOfMaterial[material];
                     var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
-                    tintByGroup[group] = materials != null
-                        ? new Color32((byte)record.Red, (byte)record.Green, (byte)record.Blue, 255)
-                        : new Color32(255, 255, 255, 255);
-                    if (textureOfMaterial.ContainsKey(material))
-                        tintByGroup[group] = Normalise(record);
+                    // A textured panel shows its picture, not the record's colour: the .MAT RGB is how the
+                    // original shades a *flat* panel (mat.md, the runtime table's shade fields), and tinting
+                    // a picture by it turns CAN's water green - the record is (166,170,9), the water texture
+                    // is blue.  So the vertex colour of a textured group is white; a flat group carries the
+                    // nearest palette index instead (see the group list below).
+                    tintByGroup[group] = textureOfMaterial.ContainsKey(material)
+                        ? new Color32(255, 255, 255, 255)
+                        : materials != null
+                            ? new Color32((byte)record.Red, (byte)record.Green, (byte)record.Blue, 255)
+                            : new Color32(255, 255, 255, 255);
 
                     var normal = new Vector3(panel.NormalX * DirectionScale, panel.NormalY * DirectionScale,
                                              panel.NormalZ * DirectionScale);
@@ -203,7 +216,11 @@ namespace Slipstream.Game
                         if (panel.HasWideEntries && v < panel.TextureCoordinates.Count)
                         {
                             var uv = panel.TextureCoordinates[v];
-                            uvs[at] = new Vector2(uv.TextureU, uv.TextureV);
+                            // The panel's V counts down the picture from its top row (the same top-down order
+                            // the original's blitter uses), and SpriteTexture uploads row 0 at the top of the
+                            // Unity texture, so V is flipped here.  Without it every textured surface is
+                            // mirrored vertically.
+                            uvs[at] = TextureCoordinate(uv);
                         }
                         else uvs[at] = Vector2.zero;
                         at++;
@@ -254,13 +271,6 @@ namespace Slipstream.Game
         /// without a triangle (303 panels have one, so a fan would emit slivers), and a polygon ear clipping
         /// cannot finish (self-intersecting, which none of the shipped panels are) falls back to a fan.
         /// </summary>
-        static Color32 Normalise(MaterialRecord record)
-        {
-            int max = Mathf.Max(1, Mathf.Max(record.Red, Mathf.Max(record.Green, record.Blue)));
-            return new Color32((byte)(record.Red * 255 / max), (byte)(record.Green * 255 / max),
-                               (byte)(record.Blue * 255 / max), 255);
-        }
-
         static void Triangulate(List<int> list, Vector3[] positions, int first, int count, Vector3 normal)
         {
             var n = normal.normalized;

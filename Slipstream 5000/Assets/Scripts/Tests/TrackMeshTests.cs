@@ -31,7 +31,7 @@ namespace Slipstream.Tests
             }
         }
 
-        static TrackMeshResult BuildTrack(string name)
+        static TrackMeshResult BuildTrack(string name, bool withTextures = false)
         {
             var graph = TrackSlotGraph.Parse(Entry(name, ".TRD"), name + ".TRD");
             Assert.IsTrue(graph.Ok, graph.Problem?.ToString());
@@ -45,7 +45,9 @@ namespace Slipstream.Tests
             var palette = PaletteFile.ParseTrackPalette(Entry(name, ".PAL"), name + ".PAL");
             Assert.IsTrue(palette.Ok, palette.Problem?.ToString());
 
-            return TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value, name);
+            // with a resolver the groups carry their texture id, which is what the hydration and the bake do
+            Func<string, string> resolve = withTextures ? family => family : (Func<string, string>)null;
+            return TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value, name, resolve);
         }
 
         /// <summary>
@@ -183,6 +185,62 @@ namespace Slipstream.Tests
             {
                 UnityEngine.Object.DestroyImmediate(built.Mesh);
             }
+        }
+
+        [Test]
+        public void ATexturedPanelShowsItsPictureUntinted()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // CAN's water is the case that made this visible: the record is (166,170,9) - yellow-green - and
+            // its picture is blue, so tinting the picture by the record turned the water green.
+            var built = BuildTrack("CAN", true);
+            try
+            {
+                var colors = built.Mesh.colors32;
+                int textured = 0, flat = 0;
+                for (int g = 0; g < built.Groups.Count; g++)
+                {
+                    var group = built.Groups[g];
+                    if (group.TriangleCount == 0) continue;
+                    var indices = built.Mesh.GetIndices(g);
+                    if (group.TextureId != null)
+                    {
+                        textured++;
+                        foreach (int index in indices)
+                        {
+                            Assert.AreEqual(255, colors[index].r, group.MaterialName);
+                            Assert.AreEqual(255, colors[index].g, group.MaterialName);
+                            Assert.AreEqual(255, colors[index].b, group.MaterialName);
+                        }
+                    }
+                    else
+                    {
+                        flat++;
+                        // a flat surface keeps the record's colour as its vertex colour
+                        Assert.That(colors[indices[0]].r + colors[indices[0]].g + colors[indices[0]].b,
+                                    Is.GreaterThan(0), group.MaterialName);
+                    }
+                }
+
+                Assert.Greater(textured, 5, "CAN has textured surfaces");
+                Assert.Greater(flat, 5, "CAN has flat surfaces too");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        [Test]
+        public void PanelTextureCoordinatesFlipVForUnity()
+        {
+            // the panel counts V down from the picture's top row; the uploaded texture has row 0 at V = 1
+            var mapped = TrackMeshBuilder.TextureCoordinate(new TrackTexCoord(0x2000, 0x1000));
+            Assert.AreEqual(0.5f, mapped.x, 1e-6f);
+            Assert.AreEqual(0.75f, mapped.y, 1e-6f);
+            var corner = TrackMeshBuilder.TextureCoordinate(new TrackTexCoord(0, 0));
+            Assert.AreEqual(1f, corner.y, 1e-6f);
         }
 
         [Test]

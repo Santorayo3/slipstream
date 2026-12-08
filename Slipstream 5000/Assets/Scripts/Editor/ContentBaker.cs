@@ -217,8 +217,6 @@ namespace Slipstream.Editor
             BakeAssemblies(store, paletteId, materialId, paletteContentId, materialContentId, shipLut,
                            builtMeshes, meshAssets, materialSlots, report);
 
-            BakeTracks(store, palettes, luts, report);
-
             PaletteFile defaultSpritePalette = ResolvePaletteSource(store, SpriteDefaultPalette);
             if (defaultSpritePalette == null)
                 report.Problems.Add("the default sprite palette " + SpriteDefaultPalette + " is missing");
@@ -262,6 +260,12 @@ namespace Slipstream.Editor
 
             foreach (ContentId id in store.Registry.Ids)
                 if (HasExtension(id, ".fnt")) BakeFont(store, id, report);
+
+            // Tracks last: a track material is a `.SPR` picture (docs/formats/mat.md, the texture field),
+            // and BakeMaterial loads that picture's baked texture asset.  With the track pass before the
+            // sprite pass every textured surface of every track fell back to its flat palette colour - the
+            // water came out plain green - until a second bake happened to find the textures there.
+            BakeTracks(store, palettes, luts, report);
 
             BakeSounds(store, report);
 
