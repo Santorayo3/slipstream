@@ -487,6 +487,16 @@ namespace Slipstream.Tests
                 Assert.That(runtime, Is.Not.Null, "the runtime path built no mesh: " + hydrator.LastProblem);
                 Assert.That(runtime.vertexCount, Is.EqualTo(baked.vertexCount));
                 Assert.That(runtime.subMeshCount, Is.EqualTo(baked.subMeshCount));
+                for (int submesh = 0; submesh < baked.subMeshCount; submesh++)
+                {
+                    var bakedTriangles = baked.GetTriangles(submesh);
+                    var runtimeTriangles = runtime.GetTriangles(submesh);
+                    Assert.That(runtimeTriangles.Length, Is.EqualTo(bakedTriangles.Length),
+                                "submesh " + submesh + " has a different triangle count");
+                    for (int i = 0; i < bakedTriangles.Length; i++)
+                        Assert.That(runtimeTriangles[i], Is.EqualTo(bakedTriangles[i]),
+                                    "submesh " + submesh + " index " + i);
+                }
                 Assert.That(runtime.bounds.min.x, Is.EqualTo(baked.bounds.min.x).Within(1e-3f));
                 Assert.That(runtime.bounds.min.y, Is.EqualTo(baked.bounds.min.y).Within(1e-3f));
                 Assert.That(runtime.bounds.min.z, Is.EqualTo(baked.bounds.min.z).Within(1e-3f));
