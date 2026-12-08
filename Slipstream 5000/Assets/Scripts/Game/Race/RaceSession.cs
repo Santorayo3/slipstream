@@ -437,7 +437,15 @@ namespace Slipstream.Game
         /// <summary>Where the player's craft faces: the movement direction, else the slot's own.</summary>
         public Vector3 PlayerForward => _forward;
 
-        /// <summary>The player entity's speed word, as the state carries it.</summary>
+        /// <summary>
+        /// The craft's own rotation - the matrix the cockpit view copies into the camera
+        /// (FUN_00027152, docs/race-screen.md section 3).  Only the heading is reconstructed so far: the
+        /// pitch and roll come out of the vehicle update (FUN_00051B0A), which is still to be read.
+        /// </summary>
+        public Quaternion PlayerRotation =>
+            _forward.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(_forward, Vector3.up) : transform.rotation;
+
+        /// <summary>The player entity's speed word, as the state carries it (the HUD divides it: 715 metric, 444 imperial).</summary>
         public int PlayerSpeed
         {
             get
@@ -445,6 +453,22 @@ namespace Slipstream.Game
                 if (State == null) return 0;
                 int entity = RaceSimulation.EntityIndexOf(State.Drivers.EntityHandle(RaceSimulation.PlayerRecord));
                 return entity >= 0 ? State.Entities.Speed(entity) : 0;
+            }
+        }
+
+        /// <summary>
+        /// The cockpit console number, 0..9: the race screen builds `CON&lt;n&gt;_...` from
+        /// `'0' + [0x543F8]` (0x43CF8) and the vehicle select screen only ever stores 1..10 there
+        /// (0x5587A..0x5588E), so the sprite family is the one-based vehicle number minus one.  The
+        /// record's own vehicle word is one-based too (the Practice record carries 7).
+        /// </summary>
+        public int PlayerConsoleIndex
+        {
+            get
+            {
+                if (State == null) return 0;
+                int vehicle = State.Drivers.VehicleType(RaceSimulation.PlayerRecord);
+                return Mathf.Clamp(vehicle - 1, 0, 9);
             }
         }
 

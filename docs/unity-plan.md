@@ -911,12 +911,14 @@ stream; it is labelled as such and must be replaced by implementations read out 
 
 | prototype item | the code to read before it is final |
 |---|---|
-| the first-person camera | how the original builds the view: the camera transform and orientation per frame, the cockpit/nose geometry it draws, the field of view and the clip planes |
-| the HUD | the routine that draws the race screen: every `.SPR`/`.FNT` element, its coordinates, the speed/lap/time/rank formats, the minimap and the rear-view mirror |
-| the cockpit dashboard | which `.SPR` panels exist, how they are placed (the bottom strip, the damage bars, the weapon/BLASTER/TURBO block) |
+| the first-person camera | **read (2026-12-08)** - `FUN_00044AF6`: the camera is the world position of the model node `head` of model `main` (`FUN_00011D36`) with the craft's own rotation (`FUN_000270ED`/`FUN_00027152`).  Implemented in `RaceCamera`; the screen's start camera (mode 0, `FUN_00044B85`) is implemented too, and Chase (4, `FUN_00044DFE` - its distance needs `FUN_00034CED`, a track query), Rear (5), TV (6), External (7) and Dropped (8) are **not**, so selecting them keeps the last pose |
+| the HUD | **read (2026-12-08)** - `FUN_000453B8` (text and bars) and `FUN_0004429D`/`FUN_00044557` (console and gauges): every element, its asset, its colour index and its coordinate, in [race-screen.md](./race-screen.md) sections 4-6.  Implemented in `RaceHud`; the weapon value and the two sights (`FUN_000521E4`/`FUN_000522C0`) are **not** (section 7) |
+| the cockpit dashboard | **read** - `CON<n>_TN1` bottom-anchored on the viewport and `CON<n>_BN1` at `(4, y1+1)`, `n` from `[0x543F8]`; the labels (ENGINE DAMAGE …) are the sprite's own pixels, the numbers come from the record's `+0x2A`/`+0x2E` |
 | the track's textures | the panel's `+0x09` byte and the material texture family - which family member a panel draws, and the shading the `.MAT` record's factors and shift apply |
 | the sky and the fog | the `.MAT` "Sky" record and the sky geometry, whether the original fogs by distance, and the palette's day-sky entries |
 | the craft scale (1/64) and the model yaw from `head` | the vehicle update's own scale and orientation (item 1 below) - the numbers exist in `FUN_00051B0A` and its transform helpers |
+| the `Dummy` box shells | the renderer's gate.  Material 0 of every track is the placeholder `Dummy` (CAN: rgb 250,250,0, no texture, 181 of 1166 panels); the port leaves those panels out of the mesh until the gate is read ([race-screen.md](./race-screen.md) section 9) |
+| the baked track's textures | **open**: a full `ContentBaker.BakeAll` run leaves the track materials' `_MainTex` empty in the saved prefab (the runtime build assigns it), so the baked race scene shows flat surfaces.  The bake path, not the race screen |
 
 **What is transcribed already.**  `Slipstream.Sim/Race/`, Unity-free, hosted by `tools/simtests`:
   * `TrackModel` - the `.TRD`/`.TRC` graph with the game's own containment arithmetic: a position is
@@ -938,11 +940,17 @@ stream; it is labelled as such and must be replaced by implementations read out 
 
 **Prototype presentation (marked as such, to be replaced).**  A scene of its own - `20_Race.unity`,
 `SceneBuilder.BuildRace` - shows the Arizona track (the data's `CAN`, id 6) as the baked prefab with the
-player's craft assembled from `RACER0.ART`, a first-person camera and a HUD whose values come from the
-state.  `RaceSession` steps the state; `RaceCamera` and `RaceHud` only read it.  What is *not* yet read
-from the original is listed in the table above: the camera, the HUD layout and the dashboard, the sky,
-the texture member per panel, and the craft's scale and yaw (the `1/64` scale and the `head`-derived yaw
-are measured from the model, not from the game).
+player's craft assembled from `RACER0.ART`, and a camera and HUD whose values come from the state.
+`RaceSession` steps the state; `RaceCamera` and `RaceHud` only read it.  Since 2026-12-08 the camera
+and the HUD are transcribed from the original's own code instead of guessed - see
+[race-screen.md](./race-screen.md) - so what is left in the scene as a prototype is the sky, the craft
+scale and yaw, and the parts of the HUD and the view table that are still unread (the table above says
+which).
+
+**Still unread, in the order the plan needs them:** the panel *plane* test of `FUN_00038524`
+(`FUN_00021DC8`), the renderer's gate for the `Dummy` shells, the vehicle update `FUN_00051B0A` with its
+transform helpers (which replaces the craft-scale prototype), the lap-time arithmetic of `FUN_0005A4EC`,
+and the rear/TV/external camera routines.
 
 * **Measured, not invented**: `build32/capture-practice.ps1` and `capture-practice-drive.ps1` run the
   translation through the documented menu script (Practice at `(60,38)`, Arizona row 1, Start Race) and

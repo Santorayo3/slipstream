@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using Slipstream.Content;
 using Slipstream.Game;
+using TMPro;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -36,6 +37,10 @@ namespace Slipstream.Editor
 
         /// <summary>Where the race scene looks for a captured race (relative to the project folder).</summary>
         public const string RaceTracePath = "build32/practice-arizona-drive.simrec";
+
+        /// <summary>The baked TMP fonts the race HUD draws with (docs/race-screen.md section 5).</summary>
+        public const string TimeFontAsset = "Assets/Generated/Fonts/time.fnt.asset";
+        public const string SpeedFontAsset = "Assets/Generated/Fonts/spd.fnt.asset";
 
         [MenuItem("Slipstream/Rebuild scenes")]
         public static void BuildAll()
@@ -563,9 +568,6 @@ namespace Slipstream.Editor
 
             var raceCamera = cameraObject.AddComponent<RaceCamera>();
             raceCamera.Session = session;
-            raceCamera.Chase = false;
-            raceCamera.ChaseDistance = 7f;
-            raceCamera.ChaseHeight = 2.6f;
 
             var canvasObject = new GameObject("HUD", typeof(Canvas), typeof(CanvasScaler));
             canvasObject.transform.SetParent(root.transform, false);
@@ -573,10 +575,14 @@ namespace Slipstream.Editor
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             var scaler = canvasObject.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(320f, 200f);
+            scaler.referenceResolution = new Vector2(RaceHud.ScreenWidth, RaceHud.ScreenHeight);
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             var hud = canvasObject.AddComponent<RaceHud>();
             hud.Session = session;
+            hud.View = raceCamera;
+            hud.PaletteId = ContentRequirements.TrackName(session.TrackId) + ".pal";
+            hud.TimeFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(TimeFontAsset);
+            hud.SpeedFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(SpeedFontAsset);
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, RaceScene);

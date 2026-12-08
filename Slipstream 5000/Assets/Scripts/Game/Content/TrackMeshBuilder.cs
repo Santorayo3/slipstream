@@ -102,6 +102,18 @@ namespace Slipstream.Game
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
             var placements = new List<KeyValuePair<TrackSlot, TrackBoxGeometry>>();
 
+            // Every track's material 0 is the placeholder `Dummy` (CAN: rgb 250,250,0, no texture, 181 of
+            // its 1166 panels; NORWAY: 623 of 976) - the panels that close each track segment's box.  They
+            // are collision shells, not scenery: the original's Arizona screen shows no such surface, and
+            // the renderer's own gate for them is not read yet (docs/race-screen.md section 9).  The mesh
+            // therefore leaves them out, while the *box* stays intact because containment
+            // (FUN_00038524) still tests it.
+            var hidden = new HashSet<int>();
+            if (materials != null)
+                for (int i = 0; i < materials.Count; i++)
+                    if (string.Equals(materials.Materials[i].Name, "Dummy", StringComparison.OrdinalIgnoreCase))
+                        hidden.Add(i);
+
             foreach (var slot in graph.Slots)
             {
                 TrackBoxGeometry box;
@@ -109,7 +121,7 @@ namespace Slipstream.Game
                 placements.Add(new KeyValuePair<TrackSlot, TrackBoxGeometry>(slot, box));
                 foreach (var panel in box.Panels)
                 {
-                    if (panel.Indices.Count < 3) { skipped++; continue; }
+                    if (panel.Indices.Count < 3 || hidden.Contains(panel.MaterialIndex)) { skipped++; continue; }
                     panels++;
                     corners += panel.Indices.Count;
                     int material = panel.MaterialIndex;
@@ -146,7 +158,7 @@ namespace Slipstream.Game
                 foreach (var panel in box.Panels)
                 {
                     int n = panel.Indices.Count;
-                    if (n < 3) continue;
+                    if (n < 3 || hidden.Contains(panel.MaterialIndex)) continue;
 
                     int material = panel.MaterialIndex;
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
