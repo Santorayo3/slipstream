@@ -6,13 +6,16 @@
 // 768-byte palette of 6-bit DAC values, then per frame: an audio block of
 // `audioBytesPerSecond / fps` bytes, an 8-byte record header {u16 0x1305, u16 len, u16 type 2, u16 0}
 // and `len` bytes of compressed video.  Walking INTRO.GDV that way reaches frame 385 of 385 at exactly
-// the end of the file; LOGO_S.GDV needs two more audio bytes per frame than the arithmetic says, so a
-// walk by record magic is offered as well and the deviation is reported rather than hidden.
+// the end of the file.  LOGO_S.GDV carries one extra field per record (see RecordAppendix) and walks
+// to the end the same way once it is skipped.
 //
 // The pixels are a delta against the frame already in the buffer: an unchanged run is *skipped*, not
 // written, so a frame cannot be decoded on its own - GdvVideoBuffer keeps the previous one.  The
 // decoder is the player's second code object (0x30071 for version 1, byte oriented; 0x30000 for
 // version 2, word oriented); what it does is written out in DecodeFrame.
+//
+// The audio is 8-bit unsigned mono PCM, one block per frame, interleaved into the stream: CopyAudio
+// hands the blocks out as one run of samples at the rate the frames advance.
 //
 // Nothing here is committed or embedded: the caller hands in the extracted file bytes.
 using System;
@@ -41,10 +44,15 @@ namespace Slipstream.Content
         public int AudioBytes { get; }
         /// <summary>Where the compressed video payload starts (after the 8-byte record header).</summary>
         public int PayloadOffset { get; }
+        /// <summary>
+        /// The payload's declared length.  A repeat record declares 8 and its bytes are zeros - it carries no
+        /// picture (see <see cref="IsRepeat"/>), but it does occupy the file, which is what makes the walk tile
+        /// to the last byte.
+        /// </summary>
         public int PayloadBytes { get; }
         /// <summary>
         /// How many bytes this frame's audio block is longer than `audioBytesPerSecond / fps`.  Zero for
-        /// every frame of INTRO.GDV; LOGO_S.GDV is +2 from its second frame on (an open detail).
+        /// every frame of both files, which is one of the two things that pins the record layout down.
         /// </summary>
         public int GapDeviation { get; }
         /// <summary>
@@ -80,12 +88,21 @@ namespace Slipstream.Content
         /// <summary>How far a record may sit from where the audio arithmetic expects it.</summary>
         const int RecordSearch = 0x40;
 
+        /// <summary>
+        /// The record layouts that ship, as the bytes between the 8-byte record header and the payload:
+        /// INTRO.GDV has none, LOGO_S.GDV has two (a u16 0x2800 on every record, the repeats included).
+        /// A file is walked under both and the layout that leaves every audio block at its declared size
+        /// wins; the wrong one puts the payload two bytes off and shows as ±2 bytes of "audio" per frame.
+        /// </summary>
+        static readonly int[] RecordLayouts = { 0, 2 };
+
         readonly byte[] _palette;
         readonly GdvFrame[] _frames;
 
         GdvFile(int headerOffset, int modeIndex, int frameCount, int fps, int readAhead,
                 int audioBytesPerSecond, int version, int videoBytesPerFrame, byte videoType, byte audioType,
-                byte[] palette, GdvFrame[] frames)
+                byte[] palette, GdvFrame[] frames, int recordAppendix, int width, int height, int modeFrameSize,
+                int audioGapDeviation)
         {
             HeaderOffset = headerOffset;
             ModeIndex = modeIndex;
@@ -99,8 +116,11 @@ namespace Slipstream.Content
             AudioType = audioType;
             _palette = palette;
             _frames = frames;
-            Width = ModeWidth[modeIndex] << (version >= 2 ? 1 : 0);
-            Height = ModeHeight[modeIndex];
+            RecordAppendix = recordAppendix;
+            Width = width;
+            Height = height;
+            ModeFrameSize = modeFrameSize;
+            AudioGapDeviation = audioGapDeviation;
         }
 
         /// <summary>Where the 24-byte header sits (0 for INTRO.GDV, 0x34 for LOGO_S.GDV's preamble).</summary>
@@ -123,12 +143,49 @@ namespace Slipstream.Content
         public int Height { get; }
         public int FrameSize => Width * Height;
 
+        /// <summary>
+        /// Bytes between the 8-byte record header and the payload: 0 in INTRO.GDV, 2 in LOGO_S.GDV (a u16
+        /// 0x2800 on every record).  What the field means is not known; what is measured is that the payload
+        /// begins after it, that the stream then consumes exactly its declared length, and that the file
+        /// tiles to its last byte only with it skipped.
+        /// </summary>
+        public int RecordAppendix { get; }
+
+        /// <summary>
+        /// The picture size the player's own mode tables imply, <c>(width &lt;&lt; shift) * height</c>.  It is
+        /// what INTRO.GDV's payloads cover; LOGO_S.GDV's cover 64 000 bytes where its mode index would say
+        /// 128 000, so <see cref="FrameSize"/> is measured from the payloads and this is only the comparison.
+        /// </summary>
+        public int ModeFrameSize { get; }
+
+        /// <summary>How far the audio blocks are off their declared size, summed over every frame.</summary>
+        public int AudioGapDeviation { get; }
+
         /// <summary>The 768 bytes of 6-bit DAC values, three per entry.</summary>
         public byte[] Palette => _palette;
         public GdvFrame[] Frames => _frames;
 
         /// <summary>Audio bytes per frame as the player computes it (integer division).</summary>
         public int AudioBytesPerFrame => Fps > 0 ? AudioBytesPerSecond / Fps : 0;
+
+        /// <summary>
+        /// The rate the picture's audio plays at: one frame's block times the frame rate, i.e. the rate at
+        /// which a block fills exactly 1/fps.  INTRO.GDV: 1 837 x 12 = 22 044 Hz against the header's nominal
+        /// 22 050 (the writer dropped the half sample); LOGO_S.GDV: 2 450 x 9 = 22 050, exact.  Playing at the
+        /// block-derived rate keeps sound and pictures on one clock instead of 0.03 % apart.
+        /// </summary>
+        public int AudioSampleRate => AudioBytesPerFrame * Fps;
+
+        /// <summary>The clip's audio as one run of samples: every frame's block, in order.</summary>
+        public int AudioSampleCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < _frames.Length; i++) n += _frames[i].AudioBytes;
+                return n;
+            }
+        }
 
         /// <summary>The bytes in front of the pixels that a back-reference can reach into.</summary>
         public int Window => Version >= 2 ? 0x2000 : 0x1000;
@@ -170,6 +227,29 @@ namespace Slipstream.Content
                 rgb[i] = (byte)((v << 2) | (v >> 4));
             }
             return rgb;
+        }
+
+        /// <summary>
+        /// Copies the clip's sound into <paramref name="pcm"/> as one run of samples in frame order - 8-bit
+        /// unsigned mono at <see cref="AudioSampleRate"/>, centred on 0x80, which is what the blocks hold -
+        /// and returns the count.  <paramref name="bytes"/> is the array this file was parsed from.
+        /// </summary>
+        public int CopyAudio(byte[] bytes, byte[] pcm, int pcmOffset = 0)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (pcm == null) throw new ArgumentNullException(nameof(pcm));
+            int count = AudioSampleCount;
+            if (pcm.Length < pcmOffset + count)
+                throw new ArgumentException("pcm needs " + (pcmOffset + count) + " bytes", nameof(pcm));
+
+            int at = pcmOffset;
+            for (int i = 0; i < _frames.Length; i++)
+            {
+                var frame = _frames[i];
+                Buffer.BlockCopy(bytes, frame.AudioOffset, pcm, at, frame.AudioBytes);
+                at += frame.AudioBytes;
+            }
+            return count;
         }
 
         public static ContentResult<GdvFile> Parse(byte[] bytes, string label = "cutscene")
@@ -228,12 +308,48 @@ namespace Slipstream.Content
                     "the header has " + audioPerSecond + " audio bytes per second at " + fps +
                     " frames per second, i.e. no audio block per frame", label);
 
-            int width = ModeWidth[mode] << (version >= 2 ? 1 : 0);
-            int frameSize = width * ModeHeight[mode];
+            ContentProblem rejected = null;
+            GdvFile chosen = null;
+            int fewestOff = int.MaxValue;
+            foreach (int appendix in RecordLayouts)
+            {
+                var attempt = Walk(bytes, label, header, mode, frameCount, fps, readAhead, audioPerSecond,
+                                   version, videoPerFrame, videoType, audioType, palette, audioPerFrame, appendix);
+                if (!attempt.Ok)
+                {
+                    if (rejected == null) rejected = attempt.Problem;
+                    continue;
+                }
+                if (attempt.Value.AudioGapDeviation < fewestOff)
+                {
+                    fewestOff = attempt.Value.AudioGapDeviation;
+                    chosen = attempt.Value;
+                }
+            }
+
+            if (chosen != null) return ContentResult<GdvFile>.Success(chosen);
+            return ContentResult<GdvFile>.Fail(rejected ??
+                new ContentProblem(ContentError.BadFormat, "neither record layout walks the frame stream", label));
+        }
+
+        /// <summary>
+        /// Walks the frame stream under one record layout (<see cref="RecordLayouts"/>): the frames, the
+        /// picture size their payloads cover, and the container's own tile - or the first thing that did not fit.
+        /// </summary>
+        static ContentResult<GdvFile> Walk(byte[] bytes, string label, int header, int mode, int frameCount,
+                                           int fps, int readAhead, int audioPerSecond, int version,
+                                           int videoPerFrame, byte videoType, byte audioType, byte[] palette,
+                                           int audioPerFrame, int appendix)
+        {
+            int paletteOffset = header + HeaderBytes;
+            int height = ModeHeight[mode];
             int window = version >= 2 ? 0x2000 : 0x1000;
+            int modeFrameSize = (ModeWidth[mode] << (version >= 2 ? 1 : 0)) * height;
 
             var frames = new GdvFrame[frameCount];
             int pos = paletteOffset + PaletteBytes;
+            int pictureBytes = -1;
+
             for (int i = 0; i < frameCount; i++)
             {
                 int expected = pos + audioPerFrame;
@@ -255,31 +371,50 @@ namespace Slipstream.Content
                         "frame " + i + "'s payload is " + length + " bytes, more than the header's " +
                         videoPerFrame + " bytes per frame", label, entryIndex: i);
 
-                int payload = record + RecordHeaderBytes;
+                int payload = record + RecordHeaderBytes + appendix;
                 if ((long)payload + length > bytes.Length)
                     return ContentResult<GdvFile>.Fail(ContentError.TooShort,
                         "frame " + i + "'s payload runs " + ((long)payload + length - bytes.Length) +
                         " bytes past the end of the entry", label, entryIndex: i);
 
                 bool repeat = type == RepeatRecordType;
-                frames[i] = new GdvFrame(i, pos, record - pos, payload, repeat ? 0 : length, record - expected, repeat);
+                frames[i] = new GdvFrame(i, pos, record - pos, payload, length, record - expected, repeat);
                 pos = payload + length;
 
                 if (repeat) continue;
 
-                /* Every shipped frame's payload has to account for the whole frame: the decoder stops when it
-                 * has written or skipped its way to the end, so a payload that ends before that is a
-                 * truncated stream rather than a short frame. */
-                int covered = DecodeFrame(bytes, frames[i].PayloadOffset, frames[i].PayloadBytes, null,
-                                          frameSize, version, window + frameSize, out _, out _);
-                if (covered < window + frameSize)
+                /* The payload's own end marker says where the picture ends, so it is decoded with no picture
+                 * limit and the size falls out of the walk.  Every picture in a file has to cover the same
+                 * number of bytes: that keeps the size a property of the container rather than of whichever
+                 * frame happened to decode.  A byte reaches at most 257 picture bytes (a skip), so the bound
+                 * below is the furthest any legal stream of this length can go. */
+                int bound = 257 * length + 4;
+                int reached = DecodeFrame(bytes, payload, length, null, bound, version, window + bound,
+                                          out _, out _) - window;
+                if (reached <= 0)
                     return ContentResult<GdvFile>.Fail(ContentError.SizeMismatch,
-                        "frame " + i + "'s payload covers only " + (covered - window) + " of the frame's " +
-                        frameSize + " bytes", label, entryIndex: i);
+                        "frame " + i + "'s payload covers no picture bytes", label, entryIndex: i);
+                if (pictureBytes < 0) pictureBytes = reached;
+                else if (reached != pictureBytes)
+                    return ContentResult<GdvFile>.Fail(ContentError.SizeMismatch,
+                        "frame " + i + "'s payload covers " + reached + " bytes; the frames before it cover " +
+                        pictureBytes, label, entryIndex: i);
             }
 
+            /* A file whose records are all repeats carries no picture of its own; it still needs a size, and
+             * the mode tables are the only thing saying what it would have been. */
+            if (pictureBytes <= 0) pictureBytes = modeFrameSize;
+            if (pictureBytes % height != 0)
+                return ContentResult<GdvFile>.Fail(ContentError.SizeMismatch,
+                    "the pictures cover " + pictureBytes + " bytes, which is not a whole number of " + height +
+                    "-pixel rows", label);
+
+            int off = 0;
+            for (int i = 0; i < frames.Length; i++) off += Math.Abs(frames[i].GapDeviation);
+
             return ContentResult<GdvFile>.Success(new GdvFile(header, mode, frameCount, fps, readAhead,
-                audioPerSecond, version, videoPerFrame, videoType, audioType, palette, frames));
+                audioPerSecond, version, videoPerFrame, videoType, audioType, palette, frames, appendix,
+                pictureBytes / height, height, modeFrameSize, off));
         }
 
         static int FindHeader(byte[] bytes)
@@ -405,7 +540,7 @@ namespace Slipstream.Content
         {
             _file = file ?? throw new ArgumentNullException(nameof(file));
             _buffer = new byte[file.BufferSize];
-            CurrentFrame = -1;
+            Reset();
         }
 
         /// <summary>The file this buffer decodes.</summary>
@@ -414,12 +549,39 @@ namespace Slipstream.Content
         public int CurrentFrame { get; private set; }
         /// <summary>The pixels: <see cref="GdvFile.Width"/> x <see cref="GdvFile.Height"/> palette indices.</summary>
         public ArraySegment<byte> Pixels => new ArraySegment<byte>(_buffer, _file.Window, _file.FrameSize);
+        /// <summary>The ramp in front of the picture, which a back-reference near the top reads into.</summary>
+        public ArraySegment<byte> Prefix => new ArraySegment<byte>(_buffer, 0, _file.Window);
 
-        /// <summary>Forgets the frames decoded so far, i.e. the next one starts from black.</summary>
+        /// <summary>Forgets the frames decoded so far, i.e. the next one starts from the player's empty buffer.</summary>
         public void Reset()
         {
             Array.Clear(_buffer, 0, _buffer.Length);
+            FillPrefix(_buffer, _file.Window, _file.Version);
             CurrentFrame = -1;
+        }
+
+        /// <summary>
+        /// The bytes in front of the picture are **not zero**: the player ramps them before the first frame
+        /// (`FUN_00010E50`, the version-1 branch - `16` bytes of 0, `16` of 1, ... `16` of 0xFF, 4 096 bytes
+        /// in all).  A back-reference near the top of the frame reads that ramp instead of running off the
+        /// block, so decoding over zeros writes black wherever the encoder meant the ramp, and the delta chain
+        /// then carries those pixels forward for the rest of the clip.
+        /// </summary>
+        static void FillPrefix(byte[] buffer, int window, int version)
+        {
+            for (int i = 0; i < window; i++)
+            {
+                if (version >= 2)
+                {
+                    /* the word codec's branch (0x10EFB) stores four 16-bit words per step and steps the value
+                     * by 0x20; no version 2 file ships, so this mirrors the instructions without a sample */
+                    int value = (i / 8) * 0x20;
+                    buffer[i] = (byte)((i & 1) == 0 ? value & 0xFF : (value >> 8) & 0xFF);
+                    continue;
+                }
+                int perStep = window / 256;
+                buffer[i] = (byte)(perStep > 0 ? i / perStep : 0);
+            }
         }
 
         /// <summary>
