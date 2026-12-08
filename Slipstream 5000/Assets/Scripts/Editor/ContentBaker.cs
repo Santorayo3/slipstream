@@ -31,6 +31,7 @@ namespace Slipstream.Editor
         public int Prefabs;
         public int Sprites;
         public int Fonts;
+        public int Sounds;
         public int Music;
 
         public bool Ok => Problems.Count == 0;
@@ -44,7 +45,7 @@ namespace Slipstream.Editor
                     .Append(" (").Append(Meshes).Append(" meshes, ").Append(Palettes).Append(" palettes, ")
                     .Append(Materials).Append(" materials, ").Append(Prefabs).Append(" prefabs, ")
                     .Append(Sprites).Append(" sprites, ").Append(Fonts).Append(" fonts, ")
-                    .Append(Music).Append(" music)");
+                    .Append(Sounds).Append(" sounds, ").Append(Music).Append(" music)");
                 foreach (string problem in Problems) text.Append("\n  ").Append(problem);
                 return text.ToString();
             }
@@ -128,7 +129,7 @@ namespace Slipstream.Editor
             paletteIds.Sort();
             meshIds.Sort();
 
-            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Sprites", "Fonts", "Music" })
+            foreach (string folder in new[] { "", "Meshes", "Palettes", "Materials", "Prefabs", "Sprites", "Fonts", "Sounds", "Music" })
                 EnsureFolder(ContentPaths.BakedPath(folder));
 
             var palettes = new Dictionary<ContentId, PaletteFile>();
@@ -248,6 +249,8 @@ namespace Slipstream.Editor
             foreach (ContentId id in store.Registry.Ids)
                 if (HasExtension(id, ".fnt")) BakeFont(store, id, report);
 
+            BakeSounds(store, report);
+
             BakeMusic(store, report);
 
             if (report.Ok) WriteBakeManifest(store, report);
@@ -289,6 +292,71 @@ namespace Slipstream.Editor
             {
                 settings.SetPaths(previousSource, previousCache);
             }
+        }
+
+        /// <summary>
+        /// <summary>
+        /// Bakes every .SMP as an AudioClip asset: the clip the game's mixer consumes, at the rate the
+        /// game's own driver programs (SoundSample.GameSampleRate, proved in docs/formats/smp.md).  The clip
+        /// goes through SoundClip.Build - the same call SoundHydrator makes in the player - and gets the
+        /// deterministic GUID of its role, so a scene references it and the build strip nulls it like any
+        /// other generated asset.
+        /// </summary>
+        static void BakeSounds(ContentStore store, BakeReport report)
+        {
+            foreach (ContentId id in store.Registry.Ids)
+            {
+                if (!HasExtension(id, ".smp")) continue;
+
+                byte[] bytes;
+                ContentProblem problem;
+                if (!store.TryRead(id, out bytes, out problem))
+                {
+                    report.Problems.Add(id.Value + ": " + problem);
+                    continue;
+                }
+
+                var parsed = SoundSample.Parse(bytes, id.FileName);
+                if (!parsed.Ok)
+                {
+                    report.Problems.Add(id.Value + ": " + parsed.Problem);
+                    continue;
+                }
+
+                string path = ContentPaths.BakedPath("Sounds", id.Value + ".wav");
+                if (!WriteBakedFile(SoundClip.ToWave(parsed.Value), path, id.Value, id.Value + "#sound", "sounds", report))
+                    continue;
+
+                ConfigureSoundImport(path, report);
+                report.Sounds++;
+            }
+        }
+
+        /// <summary>
+        /// Pins the importer of a baked .SMP WAV: uncompressed PCM, decompressed on load, no mono
+        /// down-mix and no resampling - the samples the clip returns must be the entry's bytes, which
+        /// is what the bake/strip parity test reads back.
+        /// </summary>
+        static void ConfigureSoundImport(string path, BakeReport report)
+        {
+            var importer = AssetImporter.GetAtPath(path) as AudioImporter;
+            if (importer == null)
+            {
+                report.Problems.Add(path + ": no AudioImporter was created for the WAV");
+                return;
+            }
+
+            var settings = importer.defaultSampleSettings;
+            bool changed = importer.forceToMono || !settings.preloadAudioData ||
+                           settings.loadType != AudioClipLoadType.DecompressOnLoad ||
+                           settings.compressionFormat != AudioCompressionFormat.PCM;
+            importer.forceToMono = false;
+            settings.loadType = AudioClipLoadType.DecompressOnLoad;
+            settings.compressionFormat = AudioCompressionFormat.PCM;
+            settings.preloadAudioData = true;
+            importer.defaultSampleSettings = settings;
+
+            if (changed) importer.SaveAndReimport();
         }
 
         static void BakeMusic(ContentStore store, BakeReport report)

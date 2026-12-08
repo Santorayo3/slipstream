@@ -761,9 +761,38 @@ are zero and unread.
   nulls the sprite exactly like a mesh.  A `.MAT` texture name that points at a `.SPR` is the
   mesh-texture path, not a `Sprite`; that stays with `PaletteLit` and the material work.
 * **Verified** - a full bake reports `280 meshes, 10 palettes, 40 materials, 143 prefabs, 886 sprites,
-  18 fonts, 7 music`; `AssetPipelineTests` checks the baked Sprite/texture GUIDs, the 320×200 shape,
-  the top-left pivot, the alpha count and the 886-entry manifest; the UGUI and world previews render
-  in Play Mode; `contenttests` 127/127, EditMode 32/32, and the build audit stay green.
+  18 fonts, 980 sounds, 7 music`; `AssetPipelineTests` checks the baked Sprite/texture GUIDs, the 320×200 shape,
+  the top-left pivot, the alpha count and the 886-entry manifest, and compares `blaster.smp`'s baked clip, its decode and its runtime rebuild sample by sample; the UGUI and world previews render
+  in Play Mode; `contenttests` 137/137, EditMode 34/34, and the build audit stay green.
+
+### Sound completion - done (2026-12-08)
+
+The `.SMP` decode is proved (980 entries, [formats/smp.md](formats/smp.md)) and the export matches it.
+The one open Tier B format with no reader turned out to have no header at all - raw 8-bit unsigned
+PCM at the game's own 11 025 Hz - and the export has the same shape as the sprites': bake, strip,
+rehydrate.
+
+* **Reader/API** - `SoundSample.Parse` (engine-free): the entry's bytes as `Pcm`, `Length`,
+  `Duration` at `GameSampleRate` (11 025, measured from the driver's `0x41` command and the game's
+  own field at `0x79610`) and `ToFloatSamples()`.  `SoundSampleTests` pins the archive's arithmetic
+  (980 entries, 2 439..379 315 bytes, 44 639 506 in all, every mean on 128), four decode hashes, and
+  the guest-RAM proof.
+* **The state proof** - the game's own in-heap copies (`BLASTER.SMP` 9 445 bytes at `0x9748b4`,
+  `MINEDROP.SMP` 8 500 at `0x9844e0` in an attract race) are byte-identical to the archive entries at
+  exactly the entry length.  `TheGameOwnCopyIsTheDecodedEntry` redoes the comparison from
+  `build32/smp-proof/heap.bin`.
+* **All 980, as real clips** - `ContentBaker` bakes every `.SMP` as `Sounds/<id>.wav` (a RIFF/WAVE
+  copy: PCM, 8-bit, mono, 11 025 Hz) imported with PCM/DecompressOnLoad and the deterministic `.meta`
+  GUID, so the asset *is* an `AudioClip` whose samples are the decode.  An `AudioClip` made with
+  `AudioClip.Create` was tried first and rejected: Unity serialises no sample data for one (the asset
+  file was ~600 bytes).
+* **Runtime** - `SoundHydrator` (a `ContentHydrator` on an `AudioSource`) rebuilds the clip through the
+  same `SoundClip.Build` the bake uses; the strip removes the baked clip by the folder rule like any
+  other generated asset and keeps the id.
+* **Verified** - the bake reports `980 sounds`; `AssetPipelineTests.TheBakedSoundEqualsTheDecodedEntry`
+  compares the baked clip, the decode and the runtime rebuild sample by sample, `TheBakeExportsEverySound`
+  checks the manifest count, and the strip probe now also asserts that an `AudioSource` loses its baked
+  clip while the hydrator keeps `blaster.smp`.
 
 ### Step 3 — Track, entities, and the vertical slice
 

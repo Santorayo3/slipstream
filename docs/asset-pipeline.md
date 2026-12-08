@@ -11,9 +11,11 @@ Status: **ships and all 886 sprites verified 2026-12-07/08** - baked, stripped (
 `RACER0.SHP -> 866 vertices, 9 material slots` and the Canvas logs `GREMLOGO.SPR -> 320x200 Image
 sprite`, with the same palette indices the Editor shows.  Every `.SPR` now bakes as a real `Sprite`
 plus its RGBA texture, with the `+0x08` transparent index as alpha; the runtime hydrator selects the
-track/menu palette through `paletteId` (a `.PAL` or a `.SPR`'s embedded palette).  The `.ST0`/
-`.ST1`/`.ST2`/`.ART` screens and the fonts arrive with their decoders
-([tier-b-plan.md](./formats/tier-b-plan.md)).
+track/menu palette through `paletteId` (a `.PAL` or a `.SPR`'s embedded palette).  Every `.SMP` bakes
+as a PCM `AudioClip` (a WAV imported lossless) at the game's own 11 025 Hz, and
+`AssetPipelineTests.TheBakedSoundEqualsTheDecodedEntry` compares the baked clip, the decode and the
+runtime hydrator sample by sample.  The `.ST0`/`.ST1`/`.ST2`/`.ART` screens and the fonts arrive with
+their decoders ([tier-b-plan.md](./formats/tier-b-plan.md)).
 
 ## 1. The rule that shapes everything
 
@@ -75,11 +77,12 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Sprites/<id>.texture.asset` | RGBA32 `Texture2D`, point-sampled, rows flipped, alpha 0 for the `+0x08` transparent index | `SpriteFile` + `SpriteTexture.Build` |
 | `Fonts/<id>.asset` | a complete TextMeshPro **bitmap** font asset: one glyph per character (rect, metrics, the `.FNT` table's advance), the material, and the glyph atlas as a sub-asset | `TmpFontBuilder.BuildComplete` over `FontFile` |
 | `Music/<id>.mid` | a General MIDI file (format 1) - a plain file, not a Unity type; `DefaultAsset` import plus the deterministic `.meta` GUID | `HmpFile.ToStandardMidi` over `HmpFile` |
+| `Sounds/<id>.wav` | a RIFF/WAVE copy of the entry (PCM, 8-bit, mono, 11 025 Hz) imported as a **PCM / DecompressOnLoad `AudioClip`**, with the deterministic `.meta` GUID | `SoundSample` + `SoundClip.ToWave` |
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
 One bake of the current data writes **280 meshes, 10 palettes, 40 materials, 143 ship prefabs,
-886 sprites (a `Sprite` and its texture each), 18 fonts and 7 music files**.  The 58 sprites that
+886 sprites (a `Sprite` and its texture each), 18 fonts, 980 sounds and 7 music files**.  The 58 sprites that
 carry a palette bake directly; the 828 that draw over a screen resolve through `SpritePaletteTable`
 (`BESTF*` -> `BESTBACK`, `DRIVER0A` -> `DRIVER0`, track prefixes -> the track `.PAL`) and the nearest
 preceding embedded screen palette, with `norway.pal` as the generic-effect default.  The runtime
@@ -252,7 +255,7 @@ Two traps worth knowing, both hit while building this:
 | text on the Canvas | EditMode test | the hydrator reads `mainmenu.st0`/`OPT1` into "One Player", assigns a 320×120 point-filtered atlas, and the font's advance for `O` is the table's 11 |
 | atlas padding | EditMode test | every cell is the `.FNT` box (pixel for pixel) inside a transparent one-texel border - the border is the 1 px TMP samples past each rect, so a neighbour can never bleed in |
 | the glyph colours | EditMode test | every ink pixel of `'O'` equals the palette colour of its `.FNT` index through `MAINMENU.SPR` (white face, blue shadow, light-blue highlight) and every background pixel stays transparent - the shading of the original is in the atlas, not synthesised |
-| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `Sprite`, the **baked font and its material**, and keeps a runtime-created material |
+| strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `Sprite`, the **baked font and its material** and the **baked `AudioClip`**, and keeps a runtime-created material |
 | player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 Image sprite (own palette)`; the font path logs `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`, and the packed UI scene holds `menufont.fnt`, `One Player` and `mainmenu.st0` and no font asset |
 | fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent tests skip with their reason, like the `MATHS.BIN` oracle tests |
 
@@ -280,8 +283,9 @@ because every reference is derived from an id (section 3).
    of [video.md](./video.md) so a licensed upscale or an own clip drops in without a code change; the
    sound is accepted by playback.  The `.HMP` music is exported as General MIDI for listening and
    arranging - Unity has no MIDI importer, so it is not a baked asset;
-5. **audio samples** — `.SMP` (980 entries) is the one Tier B format with no decoder yet; it needs the
-   same bake/strip as the sprites and the proof the SB16 path gives it;
+5. **audio samples** — done: `.SMP` decodes as raw 8-bit unsigned PCM at the game's 11 025 Hz
+   ([formats/smp.md](./formats/smp.md)), bakes as a lossless PCM `AudioClip` under `Sounds/`, and
+   `SoundHydrator` rebuilds it in the player through the same `SoundClip.Build` the bake uses;
 6. **ships assembled and scenery** — the `.ART` tree built into whole ships (the parts are already
    meshes), then `.TRK` / `.CAM` / `.ANN`, the riskiest and least necessary.
 

@@ -147,6 +147,11 @@ namespace Slipstream.Tests
             if (probeFont == null)
                 Assert.Ignore("no baked fonts - run Slipstream > Bake original content first");
 
+            var probeClip = AssetDatabase.LoadAssetAtPath<AudioClip>(
+                ContentPaths.BakedPath("Sounds", "blaster.smp.wav"));
+            if (probeClip == null)
+                Assert.Ignore("no baked sounds - run Slipstream > Bake original content first");
+
             // a preview scene: the strip is exercised without touching the scene the user has open
             var scene = EditorSceneManager.NewPreviewScene();
             try
@@ -175,22 +180,34 @@ namespace Slipstream.Tests
                 var fontHydrator = label.AddComponent<TmpFontHydrator>();
                 fontHydrator.Configure("menufont.fnt", "One Player");
 
-                Assert.That(GeneratedAssets.CountContentIds(scene), Is.EqualTo(2),
-                            "two hydrators; the text uses TMP, whose font asset is not a ContentHydrator");
+                var speaker = new GameObject("sound probe", typeof(AudioSource));
+                speaker.SetActive(false);
+                speaker.transform.SetParent(host.transform, false);
+                var audioSource = speaker.GetComponent<AudioSource>();
+                audioSource.clip = probeClip;
+                var soundHydrator = speaker.AddComponent<SoundHydrator>();
+                soundHydrator.Configure("blaster.smp");
+
+                Assert.That(GeneratedAssets.CountContentIds(scene), Is.EqualTo(3),
+                            "three hydrators; the text uses TMP, whose font asset is not a ContentHydrator");
 
                 int stripped = GeneratedAssets.StripScene(scene);
 
-                Assert.That(stripped, Is.EqualTo(4),
-                            "the generated material, the sprite texture, the baked font and its material are removed");
+                Assert.That(stripped, Is.EqualTo(5),
+                            "the generated material, the sprite texture, the baked font and its material, " +
+                            "and the AudioClip are removed");
                 Assert.That(renderer.sharedMaterials[0], Is.Null, "the baked material is gone from the build copy");
                 Assert.That(renderer.sharedMaterials[1], Is.SameAs(notGenerated), "a runtime material is not touched");
                 Assert.That(rawImage.texture, Is.Null, "an Image/RawImage loses its baked sprite the same way");
+                Assert.That(audioSource.clip, Is.Null, "an AudioSource loses its baked clip the same way");
                 Assert.That(tmp.font, Is.Not.SameAs(probeFont),
                             "the text no longer uses the baked font; TMP falls back to its project default");                Assert.That(hydrator.AssetId, Is.EqualTo("racer0.shp"),
                             "the id is what the player rehydrates from, so the strip must keep it");
                 Assert.That(spriteHydrator.AssetId, Is.EqualTo("gremlogo.spr"));
                 Assert.That(fontHydrator.FontId, Is.EqualTo("menufont.fnt"),
                             "and the font's id, which is what the player rebuilds it from");
+                Assert.That(soundHydrator.AssetId, Is.EqualTo("blaster.smp"),
+                            "and the sound's id, which is what the player rebuilds it from");
             }
             finally
             {
@@ -262,6 +279,82 @@ namespace Slipstream.Tests
             Assert.That(CountKind(manifest, "sprites"), Is.EqualTo(886), "one Sprite asset per .SPR");
             Assert.That(CountKind(manifest, "sprite textures"), Is.EqualTo(886),
                         "each Sprite has its texture as a separate deterministic asset");
+        }
+
+        /// <summary>
+        /// The .SMP bake: the baked AudioClip is the decoded entry at the game's own rate, and the runtime
+        /// hydrator - the path the player takes after the strip - rebuilds the same samples.
+        /// </summary>
+        [Test]
+        public void TheBakedSoundEqualsTheDecodedEntry()
+        {
+            const string bakedSoundPath = "Assets/Generated/Sounds/blaster.smp.wav";
+            var baked = AssetDatabase.LoadAssetAtPath<AudioClip>(bakedSoundPath);
+            if (baked == null)
+                Assert.Ignore("no baked sounds - run Slipstream > Bake original content first");
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            Assert.That(AssetDatabase.AssetPathToGUID(bakedSoundPath),
+                        Is.EqualTo(ContentId.GuidFor("blaster.smp#sound").ToString("N")),
+                        "the baked WAV's GUID comes from its id and role");
+            Assert.That(baked.frequency, Is.EqualTo(SoundSample.GameSampleRate),
+                        "the clip runs at the rate the game's driver programs");
+            Assert.That(baked.channels, Is.EqualTo(1));
+            Assert.That(baked.samples, Is.EqualTo(9445), "the entry's length is the sample count");
+
+            var read = ContentRuntime.Store.Read(ContentId.Parse("blaster.smp"));
+            Assert.That(read.Ok, read.Problem?.ToString());
+            var sample = SoundSample.Parse(read.Value, "BLASTER.SMP");
+            Assert.That(sample.Ok, sample.Problem?.ToString());
+            Assert.That(sample.Value.Length, Is.EqualTo(9445));
+
+            var bakedData = new float[baked.samples];
+            baked.GetData(bakedData, 0);
+            var decoded = sample.Value.ToFloatSamples();
+            int differing = 0;
+            for (int i = 0; i < decoded.Length; i++)
+                if (decoded[i] != bakedData[i]) differing++;
+            Assert.That(differing, Is.EqualTo(0), "the baked clip's samples must be the decoded bytes");
+
+            // the shipping path: the strip nulled the AudioSource's clip, the hydrator rebuilds it
+            var host = new GameObject("sound parity probe", typeof(AudioSource));
+            host.SetActive(false);
+            try
+            {
+                var hydrator = host.AddComponent<SoundHydrator>();
+                hydrator.ForceRuntimePath = true;
+                hydrator.Configure("blaster.smp");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+
+                var runtime = hydrator.BuiltClip;
+                Assert.That(runtime, Is.Not.Null, "the runtime path built no clip: " + hydrator.LastProblem);
+                Assert.That(runtime.frequency, Is.EqualTo(baked.frequency));
+                Assert.That(runtime.channels, Is.EqualTo(baked.channels));
+                Assert.That(runtime.samples, Is.EqualTo(baked.samples));
+
+                var runtimeData = new float[runtime.samples];
+                runtime.GetData(runtimeData, 0);
+                int runtimeDiffering = 0;
+                for (int i = 0; i < decoded.Length; i++)
+                    if (decoded[i] != runtimeData[i]) runtimeDiffering++;
+                Assert.That(runtimeDiffering, Is.EqualTo(0), "the player rebuilds the same samples");
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void TheBakeExportsEverySound()
+        {
+            string manifestPath = ContentPaths.BakedPath("bake.json");
+            if (!File.Exists(manifestPath))
+                Assert.Ignore("no bake manifest - run Slipstream > Bake original content first");
+
+            string manifest = File.ReadAllText(manifestPath);
+            Assert.That(CountKind(manifest, "sounds"), Is.EqualTo(980), "one AudioClip (WAV) per .SMP");
         }
 
         static int CountKind(string manifest, string kind)
