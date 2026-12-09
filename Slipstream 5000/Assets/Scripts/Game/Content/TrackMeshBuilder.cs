@@ -30,12 +30,13 @@ namespace Slipstream.Game
     {
         public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null,
                               int overlayOrder = 0, bool isCovered = false, bool isOverlayLayer = false,
-                              int paletteTop = -1)
+                              int paletteTop = -1, int paletteOffset = 0)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
             PaletteIndex = paletteIndex;
             PaletteTop = paletteTop >= 0 ? paletteTop : paletteIndex;
+            PaletteOffset = paletteOffset;
             TextureId = textureId;
             OverlayOrder = overlayOrder;
             IsCovered = isCovered;
@@ -57,6 +58,12 @@ namespace Slipstream.Game
         /// `R + clamp(G - R) - (2^shift - 1)` (MaterialRecord.ShadeGreen).
         /// </summary>
         public int PaletteTop { get; }
+        /// <summary>
+        /// A step inside that ramp, applied to the shaded index: +1 or -1 for the spans of a strip fill
+        /// (`FUN_00040FAA` draws them with `[0x3f06c]`/`[0x3f068]`, measured 8 and 6 around a body of 7 on
+        /// TrackFloor1), and 0 for every ordinary surface.
+        /// </summary>
+        public int PaletteOffset { get; }
         /// <summary>
         /// The record's texture family resolved to one archive entry ("candk11.spr"), or null when the
         /// record names no texture and the panel is a flat palette surface.
@@ -438,9 +445,14 @@ namespace Slipstream.Game
 
             // pass 1: the material slots, in the order the slots first name them (the file's own order, so
             // the submesh order follows the course)
-            var groupOfVariant = new Dictionary<(int Material, bool Covered), int>();
-            var groupOfTexture = new Dictionary<(int Material, string Texture), int>();
+            //
+            // A strip panel (TrackPatternTable) needs two more colour slots of its material: its spans are
+            // drawn in the panel's colour stepped by +1 or -1 inside the same shade ramp, so the group key
+            // carries that offset (`_PaletteOffset` in PaletteLit.shader).  An ordinary panel is offset 0.
+            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset), int>();
+            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset), int>();
             var groupMaterials = new List<int>();
+            var groupOffsets = new List<int>();
             var groupTextures = new List<string>();
             var groupCovered = new List<bool>();
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
@@ -452,6 +464,32 @@ namespace Slipstream.Game
             var drawnOfGroup = new List<int>();
             var overlayOfGroup = new List<int>();
             var coveredOfGroup = new List<int>();
+            int borderMaterial = FindBorderMaterial(materials);
+
+            int Group(int material, bool covered, int offset)
+            {
+                var variant = (material, covered, offset);
+                if (groupOfVariant.TryGetValue(variant, out int existing)) return existing;
+                string textureName = materials != null ? materials.Materials[material].TextureName : null;
+                // a span is a flat fill inside the panel's ramp, so it never takes the panel's picture
+                string textureId = offset == 0 && resolveTexture != null && !string.IsNullOrEmpty(textureName)
+                    ? resolveTexture(textureName, covered) : null;
+                var byTexture = (material, textureId, offset);
+                if (!groupOfTexture.TryGetValue(byTexture, out int group))
+                {
+                    group = groupMaterials.Count;
+                    groupOfTexture.Add(byTexture, group);
+                    groupMaterials.Add(material);
+                    groupTextures.Add(textureId);
+                    groupCovered.Add(covered);
+                    groupOffsets.Add(offset);
+                    drawnOfGroup.Add(0);
+                    overlayOfGroup.Add(0);
+                    coveredOfGroup.Add(0);
+                }
+                groupOfVariant.Add(variant, group);
+                return group;
+            }
 
             // Which panels are drawn is the renderer's own gate: `FUN_0003948C` skips a panel whose flag byte
             // `+0x08` has bit 0 or bit 2 (0x394B8: TEST AL,0x5), which is the collision shells (`Dummy`,
@@ -472,13 +510,16 @@ namespace Slipstream.Game
                         continue;
                     }
                     panels++;
-                    corners += panel.Indices.Count;
                     int material = panel.MaterialIndex;
                     if (materials == null || material < 0 || material >= materials.Count)
                     {
                         if (materials != null) clamped++;
                         material = 0;
                     }
+                    // A strip panel does not draw its own polygon at close range: it draws the mode's pass
+                    // polygons and spans out of the slot block, so it contributes a different vertex count.
+                    var pattern = PatternFor(panel, materials, borderMaterial);
+                    corners += pattern != null ? pattern.VertexCount : panel.Indices.Count;
 
                     // A *record* is one layer: the data tags a whole surface as the one laid on another (CAN's
                     // river is 37 of its 38 panels over the floor; the floor is 1 of its 49 over its twin).
@@ -492,30 +533,13 @@ namespace Slipstream.Game
                     // different pictures and then form a group each.  When both resolve to the same picture
                     // (every family with a single member, and the river itself) they stay one group.
                     bool coveredPanel = coveredPanels.Contains(panel);
-                    var variant = (material, coveredPanel);
-                    int group;
-                    if (!groupOfVariant.TryGetValue(variant, out group))
+                    int group = Group(material, coveredPanel, 0);
+                    if (pattern != null)
                     {
-                        string textureName = materials != null ? materials.Materials[material].TextureName : null;
-                        string textureId = resolveTexture != null && !string.IsNullOrEmpty(textureName)
-                            ? resolveTexture(textureName, coveredPanel) : null;
-                        var byTexture = (material, textureId);
-                        if (groupOfTexture.TryGetValue(byTexture, out int samePicture))
-                        {
-                            group = samePicture;
-                        }
-                        else
-                        {
-                            group = groupMaterials.Count;
-                            groupOfTexture.Add(byTexture, group);
-                            groupMaterials.Add(material);
-                            groupTextures.Add(textureId);
-                            groupCovered.Add(coveredPanel);
-                            drawnOfGroup.Add(0);
-                            overlayOfGroup.Add(0);
-                            coveredOfGroup.Add(0);
-                        }
-                        groupOfVariant.Add(variant, group);
+                        // the border passes take the block's second material, the spans the panel's +-1
+                        Group(borderMaterial, false, 0);
+                        for (int s = 0; s < pattern.Spans.Count; s++)
+                            Group(material, coveredPanel, pattern.Spans[s].Offset);
                     }
 
                     panelGroup[panel] = group;
@@ -597,7 +621,9 @@ namespace Slipstream.Game
 
                     int material = panel.MaterialIndex;
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
-                    int group = groupOfVariant[(material, coveredPanels.Contains(panel))];
+                    bool coveredPanel = coveredPanels.Contains(panel);
+                    var pattern = PatternFor(panel, materials, borderMaterial);
+                    int group = Group(material, coveredPanel, 0);
                     var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
                     // A textured panel shows its picture, not the record's colour, so its vertex colour is
                     // white (the textured shader multiplies by it).  A flat panel takes its palette index
@@ -614,6 +640,66 @@ namespace Slipstream.Game
                     // CAN's slot 0x1d32), and the original separates them by painting order, not by lifting
                     // one of them (docs/formats/trc-geometry.md, "a surface laid on another").
                     int first = at;
+                    if (pattern != null)
+                    {
+                        // The strip fill: the block's pass polygons, then its spans.  A pass vertex is the
+                        // weighted sum of the panel's own corners (TrackPatternTable.Lambda: every slot
+                        // after the corners is the midpoint of two earlier slots), so the strip is part of
+                        // the mesh and moves with the model exactly like the panel it replaces.
+                        var cornerPos = new Vector3[n];
+                        for (int v = 0; v < n; v++)
+                        {
+                            var vertex = box.Pool.Vertices[panel.Indices[v]];
+                            cornerPos[v] = new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
+                                                       originZ + vertex.WorldZ);
+                        }
+                        for (int passIndex = 0; passIndex < pattern.Passes.Count; passIndex++)
+                        {
+                            var pass = pattern.Passes[passIndex];
+                            int passGroup = pass.Border ? Group(borderMaterial, false, 0) : group;
+                            tintByGroup[passGroup] = new Color32(255, 255, 255, 255);
+                            int passFirst = at;
+                            for (int s = 0; s < pass.Slots.Count; s++)
+                            {
+                                int slotNumber = pass.Slots[s];
+                                var lambda = pattern.Lambda(slotNumber);
+                                var position = Vector3.zero;
+                                for (int j = 0; j < n; j++) position += cornerPos[j] * lambda[j];
+                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, position,
+                                    normal, Vector2.zero, tintByGroup[passGroup], new Vector2(panelIndex, 0f),
+                                    slotIndex, slot, panelIndex, panel, slotNumber, material);
+                            }
+                            Triangulate(triangles[passGroup], positions, passFirst, pass.Slots.Count, normal);
+                        }
+
+                        // A span is one thin quad along the line between its two slots.  Its colours are the
+                        // panel's own index +1 / -1, and it is drawn after the body it lies on, so it takes
+                        // the next paint step and wins the coincident tie in the depth test.
+                        float half = TrackPatternTable.SpanThickness * LongestEdge(cornerPos) * 0.5f;
+                        for (int s = 0; s < pattern.Spans.Count; s++)
+                        {
+                            var span = pattern.Spans[s];
+                            var from = PatternPoint(pattern, span.From, cornerPos, n);
+                            var to = PatternPoint(pattern, span.To, cornerPos, n);
+                            var delta = to - from;
+                            if (delta.sqrMagnitude < 1e-10f) continue;
+                            var side = Vector3.Cross(normal, delta);
+                            if (side.sqrMagnitude < 1e-10f) continue;
+                            side = side.normalized * half;
+                            int spanGroup = Group(material, coveredPanel, span.Offset);
+                            tintByGroup[spanGroup] = new Color32(255, 255, 255, 255);
+                            int spanFirst = at;
+                            var paint = new Vector2(panelIndex + 0.5f, 0f);
+                            var quad = new[] { from - side, to - side, to + side, from + side };
+                            for (int q = 0; q < 4; q++)
+                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, quad[q],
+                                    normal, Vector2.zero, tintByGroup[spanGroup], paint, slotIndex, slot, panelIndex,
+                                    panel, span.From, material);
+                            Triangulate(triangles[spanGroup], positions, spanFirst, 4, normal);
+                        }
+                        continue;
+                    }
+
                     for (int v = 0; v < n; v++)
                     {
                         var vertex = box.Pool.Vertices[panel.Indices[v]];
@@ -671,7 +757,7 @@ namespace Slipstream.Game
                 // then applies to the whole sheet, which is what the river needs (one continuous surface)
                 int order = rankOfGroup[g];
                 groups.Add(new TrackMeshGroup(material, name, paletteIndex, groupTextures[g], order, coveredOfGroup[g] > 0,
-                                            overlayOfGroup[g] * 2 > drawnOfGroup[g], paletteTop)
+                                            overlayOfGroup[g] * 2 > drawnOfGroup[g], paletteTop, groupOffsets[g])
                            { TriangleCount = triangles[g].Count / 3 });
                 submeshes.Add(triangles[g]);
             }
@@ -690,6 +776,69 @@ namespace Slipstream.Game
             mesh.RecalculateBounds();
 
             return new TrackMeshResult(mesh, groups, placements.Count, panels, corners, skipped, clamped, cornerSources);
+        }
+
+        /// <summary>
+        /// The strip table a panel's flag byte `+0x09` names, or null when the panel is an ordinary one -
+        /// its mode has no strip fill in the code, its table has not been read yet, or its corner count is
+        /// not the one the block expects.  A panel that is not understood stays an ordinary flat surface
+        /// (never an invented pattern).
+        /// </summary>
+        public static TrackPatternTable PatternFor(TrackPanel panel, MaterialFile materials, int borderMaterial)
+        {
+            if (panel == null || borderMaterial < 0) return null;
+            var pattern = TrackPatternTable.For(panel.Unknown09);
+            if (pattern == null || pattern.CornerCount != panel.Indices.Count) return null;
+            return pattern;
+        }
+
+        /// <summary>
+        /// The index of the .MAT record a strip fill searches its material table for by name
+        /// (`FUN_0001A05F`: four dwords of each 0x54-byte runtime entry compared against a constant; measured
+        /// 15 = "SDYellow" on every strip panel of a CAN race), or -1 when the library has no such record -
+        /// then the strips are not built and those panels keep their ordinary flat fill.
+        /// </summary>
+        public static int FindBorderMaterial(MaterialFile materials)
+        {
+            if (materials == null) return -1;
+            for (int i = 0; i < materials.Count; i++)
+                if (string.Equals(materials.Materials[i].Name, TrackPatternTable.BorderMaterialName,
+                                  StringComparison.OrdinalIgnoreCase))
+                    return i;
+            return -1;
+        }
+
+        static Vector3 PatternPoint(TrackPatternTable pattern, int slot, Vector3[] corners, int count)
+        {
+            var lambda = pattern.Lambda(slot);
+            var position = Vector3.zero;
+            for (int j = 0; j < count; j++) position += corners[j] * lambda[j];
+            return position;
+        }
+
+        static float LongestEdge(Vector3[] corners)
+        {
+            float longest = 0f;
+            for (int i = 0; i < corners.Length; i++)
+                for (int j = i + 1; j < corners.Length; j++)
+                    longest = Math.Max(longest, (corners[j] - corners[i]).magnitude);
+            return longest;
+        }
+
+        static void Put(ref int at, Vector3[] positions, Vector3[] normals, Vector2[] uvs, Color32[] colors,
+                        List<Vector2> paintOrder, TrackCornerSource[] cornerSources, Vector3 position,
+                        Vector3 normal, Vector2 uv, Color32 tint, Vector2 paint, int slotIndex, TrackSlot slot,
+                        int panelIndex, TrackPanel panel, int cornerIndex, int material)
+        {
+            positions[at] = position;
+            normals[at] = normal;
+            uvs[at] = uv;
+            colors[at] = tint;
+            paintOrder.Add(paint);
+            cornerSources[at] = new TrackCornerSource(slotIndex, slot.Offset, slot.BoxOffset, panelIndex,
+                                                      panel.Offset, cornerIndex, material, panel.Flags,
+                                                      panel.Unknown09);
+            at++;
         }
 
         /// <summary>

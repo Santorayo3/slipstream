@@ -216,7 +216,7 @@ ground truth, an interpretation of it is not.
 | `recomp32/oracle32.c` | the oracle's plumbing: the poll-site/body tables (gen-oracle-tables.ps1 regenerates uild32\oracle_tables.c from the emitted C on every build), --state*/--diff-state option parsing, fixture recording |
 | `recomp32/state32.c` | the fixture container and the state diff: registers, x87 stack, RLE-packed 64 MiB RAM, every device model, the clock |
 | `recomp32/gen-oracle-tables.ps1` | derives the 3 833 body ranges and the poll sites from the emitted C (the interpreter's clock, exactly) |
-| `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` + the generated tables into `build32\slipstrm32.exe` (MSVC x86) |
+| `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` + the generated tables into `build32\slipstrm32.exe` (MSVC x86); it stops at a compile error instead of linking the previous run's objects, which is how a broken `runtime32.c` once shipped a stale `.exe` |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
 | `ghidra/run-ghidra-16bit.ps1` | the old 16-bit runner â€” the template for the new one |
@@ -390,6 +390,10 @@ SLIP_WATCH_VALUE=a0a00000:a0afffff           # report stores *of* a value in a r
 SLIP_WATCH_MAX=8                             # print only the first 8 hits (the count keeps going)
 SLIP_FILL_LOG=31c0000:3210000                # the renderer's own fill path, in a poll window (hex lo:hi)
 SLIP_FILL_MAX=240                            # ... how many lines (default 200)
+                                             # the same window also traces the strip fills:
+                                             #   `pat:` the mode's pass table and the slots' records,
+                                             #   `gen:`/`genw:` FUN_0001DCF7's count and source words,
+                                             #   `rec:`/`rA:`/`rB:` the projected slot block itself
 SLIP_AUTO_PATH="69.2,16.7,67;72.5,17.1,73.9"  # keyboard driver: the course line, x,y,z per point
 SLIP_AUTO_SLOTS=1eb2,87a,858,...             # ... or a slot route: follow the track's slot graph
 SLIP_AUTO_AT=2400000                         # ... first poll (default 2400000)

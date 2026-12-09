@@ -173,9 +173,69 @@ void fill_probe(const char *tag, unsigned a, unsigned b, unsigned c)
              MEM32(0x0003f051), MEM32(0x0003f055),
              MEM32(0x00018228), MEM32(0x0001822c), MEM32(0x00018230), MEM32(0x0001825c),
              MEM32(0x00018238), MEM32(0x00018250), MEM32(0x00018254), MEM32(0x00018258), g_polls);
+
     fputs(line, stderr);
 }
+/* The pattern probe: a pass's table is a flat u16 array of indices into the projected-vertex
+ * array at [0x18884] (64-byte records - the same array FUN_00019354 walks for the depth).
+ * Emits, per index, the record's *source* coordinates (+0x24/+0x26/+0x28, the box-pool vertex
+ * before projection) and the projected ones (+0x00/+0x04/+0x08), so a pass can be matched to
+ * the .TRC's vertex pool without guessing.  Same window and cap as fill_probe. */
+void pattern_probe(unsigned table, unsigned count)
+{
+    char line[512];
+    unsigned k, idx, rec, base;
+    if (!g_fill_on) return;
+    if (g_polls < g_fill_lo || g_polls > g_fill_hi) return;
+    if (g_fill_n >= (unsigned)g_fill_max) return;
+    g_fill_n++;
+    base = MEM32(0x00018884);
+    snprintf(line, sizeof line, "pat: table=%08x count=%u base=%08x polls=%llu\n", table, count, base,
+             g_polls);
+    fputs(line, stderr);
+    for (k = 0; k < count && k < 16; k++) {
+        idx = MEM16(table + k * 2);
+        rec = base + idx * 0x40;
+        snprintf(line, sizeof line, "pat:   %u idx=%u src=%08x,%08x,%08x proj=%08x,%08x,%08x\n", k, idx,
+                 MEM32(rec + 0x24), MEM32(rec + 0x26), MEM32(rec + 0x28),
+                 MEM32(rec + 0x00), MEM32(rec + 0x04), MEM32(rec + 0x08));
+        fputs(line, stderr);
+    }
+    if (table == 0x410ae) {
+        /* after the two border passes and the body pass the lattice is projected: the block's
+         * 29 slots with their words, their projected flag and their projected position */
+        for (k = 0; k < 29; k++) {
+            rec = base + k * 0x40;
+            snprintf(line, sizeof line, "rA: %2u w24=%04x w26=%04x w28=%04x f=%x\n", k,
+                     MEM16(rec + 0x24), MEM16(rec + 0x26), MEM16(rec + 0x28), MEM32(rec + 0x14) & 0xff);
+            fputs(line, stderr);
+            snprintf(line, sizeof line, "rB: %2u x=%08x y=%08x z=%08x\n", k, MEM32(rec + 0x00),
+                     MEM32(rec + 0x04), MEM32(rec + 0x08));
+            fputs(line, stderr);
+        }
+    }
+}
 
+/* The generator probe (fn_0001dcf7): the routine that fills a block of 64-byte vertex records in
+ * the frame's vertex store from a caller table of source words.  Only the tunnel-floor mode
+ * (0x89) is traced, so the lines are the geometry of the panel being asked about. */
+void gen_probe(unsigned edi, unsigned esi, unsigned eax_, unsigned ecx, unsigned ebx)
+{
+    char line[512];
+    unsigned k, w[16];
+    if (!g_fill_on) return;
+    if (g_polls < g_fill_lo || g_polls > g_fill_hi) return;
+    if (g_fill_n >= (unsigned)g_fill_max) return;
+    if (MEM16(0x0003f061) != 17) return;
+    g_fill_n++;
+    snprintf(line, sizeof line, "gen: mat=%u n=%u esi=%08x cb1=%08x cb2=%08x rb=%d state=%08x\n",
+             (unsigned)MEM16(0x0003f061), ecx, esi, edi, eax_, (int)ebx, MEM32(0x00018174));
+    fputs(line, stderr);
+    for (k = 0; k < 16; k++) w[k] = MEM16(esi + k * 2);
+    snprintf(line, sizeof line, "genw: %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x\n",
+             w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
+    fputs(line, stderr);
+}
 static void watch_init(void)
 {
     const char *s;

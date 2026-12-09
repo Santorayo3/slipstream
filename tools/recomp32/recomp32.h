@@ -193,6 +193,8 @@ static inline double   bits_f64(uint64_t u) { double d;   memcpy(&d, &u, 8); ret
 void guest_entry(uint32_t addr);
 /* the track fill probe (runtime32.c): called from the generated bodies at the fill sites */
 void fill_probe(const char *tag, unsigned a, unsigned b, unsigned c);
+void pattern_probe(unsigned table, unsigned count);
+void gen_probe(unsigned edi, unsigned esi, unsigned eax_, unsigned ecx, unsigned ebx);
 #define ENTRY(a) guest_entry(a)
 
 /* A store made by anything other than the translated code (the driver interpreter, the

@@ -344,11 +344,58 @@ Measured on NORWAY: 82 slots, 976 panels, 3 852 corners, 40 material slots, boun
 player rebuilds the same mesh from the archive through `TrackMeshHydrator` - which
 `AssetPipelineTests.TheBakedTrackEqualsTheRuntimeBuild` compares field by field.
 
+## The strip pattern: `+0x09` modes 0x86..0x8A
+
+`+0x09` is the *fill mode*: `FUN_0003F2C8` (`0x3F2DF`: `AND EBX,0xFF`) indexes the table at `0x3F10C`
+(modes >= 0x80) or `0x3F080` (below) and calls the mode's routine.  Most modes fill the panel's own
+polygon; the six strip modes fill **three slot polygons and a list of spans out of a block of
+vertices** the mode builds from the panel first.  This is what draws the tunnel floor and the start
+line, and it is why they have no texture: the mode never blits a picture, it fills shapes.
+
+The block (`FUN_0003F32A`): the panel's own corners are projected and stored in the first slots
+(`FUN_00019750` writes `+0x14 = 1`, the projected `+0x00/+0x04/+0x08`, slot = the panel's index
+order), then `FUN_0001DCF7` fills the rest from a word table in the code segment.  **Every generated
+slot is the midpoint of two earlier slots** (`FUN_0003F4F2` projects both and halves the sum), so the
+block is a dyadic subdivision of the panel: the records are 64 bytes, `+0x14` is the projected flag,
+`+0x00/+0x04/+0x08` the projected position and `+0x24/+0x28` the two parent slots.  Measured on CAN's
+tunnel floor (slot `0x87A`, box `0x6543`, panel 9, `+0x09` = `0x89`) in the running game: slot 3 is
+`midpoint(0, 1)` and the record's projected x was `(-59164 + 62864)/2 = 1850 = 0x073A`, exactly the
+value; slots 4, 5, 10 and 11 check out the same way.
+
+The mode routine then fills, in order, `FUN_0003F53B` per pass and `FUN_00019F48` per span:
+
+| mode | routine | block | passes | spans |
+|---|---|---|---|---|
+| `0x86` | `FUN_00040AB8` | `0x40C18`: 4 corners, 44 slots | `0x40BA4` (0,1,11,6), `0x40BAC` (8,13,2), `0x40BB4` (6,11,13,8) | `0x40BBC`, 15 records |
+| `0x89` | `FUN_00040FAA` | `0x410DE`: 3 corners, 29 slots | `0x410A0` (12,2,0,7), `0x410A8` (1,14,5), `0x410AE` (5,14,12,7) | `0x410B8`, 6 records |
+| `0x8A` | `FUN_00041156` | the same `0x410DE` | `0x4124C`, `0x41254`, `0x4125A` - a copy of `0x89`'s | `0x41264`, the same 6 records |
+
+The first two passes take the block's **second material** and the third the panel's.  The second
+material is looked up by name: `FUN_0001A05F` compares four dwords of each 0x54-byte runtime entry
+against a constant, and on every strip panel of a CAN race the index it stores in `[0x3F034]` is
+**15 = "SDYellow"** (ramp 80..92, so index 83 at the measured shade).  The spans alternate the panel
+colour `+1` and `-1` (`[0x3F06C]`/`[0x3F068]`, measured 8 and 6 around TrackFloor1's 7).
+
+For the 3-corner mode the six spans come out at constant barycentric `lambda0` = 1/8 .. 6/8, each
+running from `lambda1` = 1/8 to the edge `lambda0 + lambda1 = 1`; the three passes are the bands
+`lambda1 <= 1/8` (border, 15/64 of the panel), `lambda1 >= 7/8` (border, 1/64) and the trapezoid
+between them (body, 48/64) - areas measured from the emitted mesh, so the transcription is checked
+against the panel it replaces, not against a picture.
+
+Beyond a projected depth of `0x29B300` (~41.7 units) the mode takes its far branch (`0x41080`) and
+fills the panel flat with the panel material's ramp instead; the port always draws the near form,
+because the port's own resolution keeps the bands visible further out (a documented choice, not a
+rule).
+
+`0x87`, `0x88` and `0x8B` use the same machinery with their own tables, which are **not transcribed
+yet**: a panel of an untranscribed mode keeps the ordinary flat fill (`TrackPatternTable.For` returns
+null), so the gap is visible in the code and in the docs rather than hidden behind a guess.
+
 ## What is *not* decoded
 
 Written down rather than guessed - each of these was a plausible reading that the data refuted:
 
-* **`+0x09`** and the meaning of the flag bits in `+0x08` (which bits say what).
+* **`+0x08`** and the meaning of its flag bits (which bits say what); `+0x09` is the fill mode (above).
 * **`box+0x06`** (0 on NORWAY's boxes) and the header word at `+0x0A`.
 * **NEWYORK's one panel word** (`0x8048` at box `0x125c` panel 4, above).
 * **the entry order inside a panel list**: the walker keys panels by their file offset, not their

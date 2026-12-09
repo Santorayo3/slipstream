@@ -601,15 +601,17 @@ namespace Slipstream.Editor
                 {
                     var group = built.Groups[i];
                     // the overlay variant of a record is a material of its own: same picture, offset depth;
-                    // the covered and uncovered variants differ in the picture the family resolved to
-                    string label = group.MaterialName + (group.IsDecal ? " (overlay " + group.OverlayOrder + ")" : "");
+                    // the covered and uncovered variants differ in the picture the family resolved to; and a
+                    // strip fill's spans are the same record one ramp entry up or down (PaletteOffset)
+                    string label = group.MaterialName + (group.IsDecal ? " (overlay " + group.OverlayOrder + ")" : "") +
+                                   (group.PaletteOffset == 0 ? "" : " (" + group.PaletteOffset.ToString("+0;-0") + ")");
                     string key = label + (string.IsNullOrEmpty(group.TextureId) ? "" : " [" + group.TextureId + "]");
                     Material material;
                     if (!byName.TryGetValue(key, out material))
                     {
                         material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
                                                 report, group.TextureId, TrackMeshBuilder.LayerDepthBias,
-                                                group.PaletteTop);
+                                                group.PaletteTop, group.PaletteOffset);
                         byName[key] = material;
                     }
                     slots[i] = material;
@@ -983,7 +985,7 @@ namespace Slipstream.Editor
 
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
                                      Texture2D lut, BakeReport report, string textureId = null,
-                                     float layerDepthBias = 0f, int paletteTop = -1)
+                                     float layerDepthBias = 0f, int paletteTop = -1, int paletteOffset = 0)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -1025,6 +1027,7 @@ namespace Slipstream.Editor
             if (paletteTop >= paletteIndex)
             {
                 material.SetFloat("_PaletteTop", paletteTop);
+                material.SetFloat("_PaletteOffset", paletteOffset);
                 material.SetFloat("_UseShadeRamp", 1f);
                 material.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
             }

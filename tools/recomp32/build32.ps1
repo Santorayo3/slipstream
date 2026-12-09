@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Compiles the 32-bit translation emitted by EmitC32.java.
 
@@ -69,6 +69,10 @@ try {
     $lines.Add('call "' + $VcVars + '" >nul')
     $lines.Add('cd /d "' + $root + '"')
     $lines.Add($clLine)
+    # a compile error must stop the build: the link below would otherwise succeed from the
+    # previous run's objects and ship a stale executable (that is how a broken runtime32.c went
+    # unnoticed once).
+    $lines.Add('if errorlevel 1 exit /b 1')
     if (-not $CompileOnly) {
         # object names come from the source list, never from what happens to be in the
         # output directory (a stale or missing .obj would otherwise go unnoticed)

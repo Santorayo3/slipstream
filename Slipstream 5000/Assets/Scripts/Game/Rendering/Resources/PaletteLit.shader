@@ -27,6 +27,7 @@ Shader "Slipstream/PaletteLit"
         _MainTex ("Palette LUT (256x1)", 2D) = "white" {}
         _PaletteIndex ("Palette index (the ramp's base)", Float) = 0
         _PaletteTop ("Palette index (the ramp's top)", Float) = 0
+        _PaletteOffset ("Steps inside the ramp (a strip span is +1 or -1)", Float) = 0
         _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
         _Shade ("The shade the panel is painted at (2.14)", Range(0,1)) = 0.25
         _Tint ("Tint", Color) = (1,1,1,1)
@@ -52,6 +53,7 @@ Shader "Slipstream/PaletteLit"
             sampler2D _MainTex;
             float _PaletteIndex;
             float _PaletteTop;            float _UseShadeRamp;
+            float _PaletteOffset;
             float _Shade;
             float _LayerDepthBias;
             fixed4 _Tint;
@@ -66,12 +68,9 @@ Shader "Slipstream/PaletteLit"
                 float4 paint : TEXCOORD1;
             };
 
-            // The span pattern the fill's three colours are mixed with is NOT reproduced here: the mode's
-            // filler walks the triangle's spans and gives each one either the shade or a ramp neighbour from
-            // a table in the routine (0x40bbc: a count, then 6-byte records, `word[ESI+4]` picking
-            // colour+1 or colour-1), and that table's structure is not decoded yet.  An invented pattern
-            // would be a rule the original does not have, so the flat surface keeps its single ramp colour
-            // until the fill path is transcribed.
+            // The strip fills (the tunnel floor and the start line) are geometry, not a shader pattern: the
+            // mode's pass polygons and spans are transcribed in TrackPatternTable and built into the mesh,
+            // and a span's colour is this surface's index stepped by +-1 through _PaletteOffset.
 
             struct v2f
             {
@@ -111,6 +110,10 @@ Shader "Slipstream/PaletteLit"
                     // base + (top - base)/4).  The fog is off during the race, so the depth does not move it.
                     float index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * _Shade + 1e-4);
                     index = clamp(index, _PaletteIndex, _PaletteTop);
+                    // A strip fill's spans step one entry inside the same ramp (`[0x3f06c]`/`[0x3f068]` in
+                    // FUN_00040FAA - measured 8 and 6 around TrackFloor1's 7).  The step is applied after the
+                    // shade, which is where the original applies it too, and stays inside the palette.
+                    index = clamp(index + _PaletteOffset, 0.0, 255.0);
                     // the centre of the texel the palette index names, through the point-filtered LUT
                     lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));
                     fixed4 c = fixed4(lut.rgb * _Tint.rgb, lut.a * _Tint.a);

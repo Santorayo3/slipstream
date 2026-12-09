@@ -82,7 +82,10 @@ namespace Slipstream.Tests
                     totalPanels++;
                     if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials.Value)) continue;
                     keptPanels++;
-                    keptCorners += panel.Indices.Count;
+                    // a strip panel draws the pass polygons of its slot block instead of its own polygon
+                    var pattern = TrackMeshBuilder.PatternFor(panel, materials.Value,
+                                                              TrackMeshBuilder.FindBorderMaterial(materials.Value));
+                    keptCorners += pattern != null ? pattern.VertexCount : panel.Indices.Count;
                 }
             }
         }
@@ -145,6 +148,191 @@ namespace Slipstream.Tests
                 }
                 Assert.IsTrue(sawFullUv, "a wide panel's corners reach the far side of its texture");
                 Assert.IsTrue(sawZeroUv, "a flat panel has no texture coordinates");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// A strip panel (the tunnel floor and the start line, mode 0x89/0x8A) is not drawn as its own
+        /// polygon: the mode fills three slot polygons out of a 29-slot block whose slots are a dyadic
+        /// subdivision of the panel, then six spans.  The fractions below are the ones the running game was
+        /// measured on (docs/formats/trc-geometry.md, "the strip pattern").
+        /// </summary>
+        [Test]
+        public void TheStripBlockIsThePanelsDyadicSubdivision()
+        {
+            var pattern = TrackPatternTable.For(0x89);
+            Assert.IsNotNull(pattern, "mode 0x89 is transcribed");
+            Assert.AreSame(pattern, TrackPatternTable.For(0x8A), "0x8A's tables are a copy of 0x89's");
+            Assert.AreEqual(3, pattern.CornerCount);
+            Assert.AreEqual(29, pattern.BlockSize);
+            Assert.AreEqual(3, pattern.Passes.Count);
+            Assert.AreEqual(6, pattern.Spans.Count);
+
+            // slot 3 is the midpoint of the panel's first two corners: measured in the running game, the
+            // record's projected x was (-59164 + 62864)/2 = 1850 = the projected midpoint of corners 0 and 1
+            var midpoint = pattern.Lambda(3);
+            Assert.That(midpoint[0], Is.EqualTo(0.5f).Within(1e-6f));
+            Assert.That(midpoint[1], Is.EqualTo(0.5f).Within(1e-6f));
+            Assert.That(midpoint[2], Is.EqualTo(0f).Within(1e-6f));
+
+            // every slot is a weight over the three corners summing to one
+            for (int slot = 0; slot < pattern.BlockSize; slot++)
+            {
+                var lambda = pattern.Lambda(slot);
+                Assert.That(lambda[0] + lambda[1] + lambda[2], Is.EqualTo(1f).Within(1e-5f), "slot " + slot);
+                Assert.That(lambda[0], Is.InRange(-1e-5f, 1f + 1e-5f), "slot " + slot);
+                Assert.That(lambda[1], Is.InRange(-1e-5f, 1f + 1e-5f), "slot " + slot);
+                Assert.That(lambda[2], Is.InRange(-1e-5f, 1f + 1e-5f), "slot " + slot);
+            }
+
+            // the two border passes are the bands at lambda1 <= 1/8 (along the edge corner0-corner2) and at
+            // lambda1 >= 7/8 (the sliver at corner 1); the body is what lies between them
+            for (int p = 0; p < pattern.Passes.Count; p++)
+            {
+                var pass = pattern.Passes[p];
+                for (int s = 0; s < pass.Slots.Count; s++)
+                {
+                    float l1 = pattern.Lambda(pass.Slots[s])[1];
+                    if (!pass.Border) Assert.That(l1, Is.InRange(1f / 8f - 1e-5f, 7f / 8f + 1e-5f),
+                                                  "body slot " + s);
+                    else if (p == 0) Assert.That(l1, Is.InRange(-1e-5f, 1f / 8f + 1e-5f), "first border slot " + s);
+                    else Assert.That(l1, Is.InRange(7f / 8f - 1e-5f, 1f + 1e-5f), "second border slot " + s);
+                }
+            }
+
+            // the six spans are the transverse lines at lambda0 = k/8, each running from lambda1 = 1/8 to the
+            // edge corner1-corner2 (lambda0 + lambda1 = 1): the staircase that reads as the "ramp" on screen
+            for (int s = 0; s < pattern.Spans.Count; s++)
+            {
+                var span = pattern.Spans[s];
+                var from = pattern.Lambda(span.From);
+                var to = pattern.Lambda(span.To);
+                Assert.That(from[0], Is.EqualTo((s + 1) / 8f).Within(1e-5f), "span " + s);
+                Assert.That(to[0], Is.EqualTo((s + 1) / 8f).Within(1e-5f), "span " + s);
+                Assert.That(Math.Min(from[1], to[1]), Is.EqualTo(1f / 8f).Within(1e-5f), "span " + s);
+                Assert.That(Math.Max(from[1], to[1]), Is.EqualTo(1f - (s + 1) / 8f).Within(1e-5f), "span " + s);
+                Assert.AreEqual(s % 2 == 0 ? 1 : -1, span.Offset, "the spans alternate the ramp step");
+            }
+        }
+
+        /// <summary>
+        /// The strip fills cover the panel they replace: CAN's tunnel floor panel (slot 0x87A, box 0x6543,
+        /// panel 9, `+0x09` = 0x89) is a triangle, and the mode splits it into the band along the
+        /// corner0-corner2 edge (lambda1 &lt;= 1/8, border, SDYellow), the sliver at corner 1
+        /// (lambda1 &gt;= 7/8, border) and the trapezoid between them (body, TrackFloor1).  Their areas are
+        /// 15/64, 1/64 and 48/64 of the panel's, which is what this measures from the emitted mesh - so this
+        /// is the check that the slot geometry lands on the panel, in the right proportions.
+        /// </summary>
+        [Test]
+        public void TheStripPassesCoverThePanelTheyReplace()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("CAN");
+            try
+            {
+                var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+                var offsets = new List<int>();
+                foreach (var slot in graph.Slots)
+                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
+                var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
+
+                // the panel's own corners, as the mesh composes them
+                TrackSlot floorSlot = default(TrackSlot);
+                bool foundFloor = false;
+                foreach (var slot in graph.Slots)
+                    if (slot.Offset == 0x087A) { floorSlot = slot; foundFloor = true; }
+                Assert.IsTrue(foundFloor, "CAN has the tunnel floor's slot");
+                var box = geometry.Boxes[floorSlot.BoxOffset];
+                Assert.AreEqual(0x6543, floorSlot.BoxOffset, "the tunnel floor's box");
+                var panel = box.Panels[9];
+                Assert.AreEqual(0x89, panel.Unknown09, "the floor panel runs the strip mode");
+                Assert.AreEqual(3, panel.Indices.Count, "a triangular panel");
+                var corners = new Vector3[3];
+                for (int v = 0; v < 3; v++)
+                {
+                    var vertex = box.Pool.Vertices[panel.Indices[v]];
+                    corners[v] = new Vector3((float)(floorSlot.Origin.X + vertex.WorldX),
+                                             (float)(floorSlot.Origin.Y + vertex.WorldY),
+                                             (float)(floorSlot.Origin.Z + vertex.WorldZ));
+                }
+                float panelArea = Vector3.Cross(corners[1] - corners[0], corners[2] - corners[0]).magnitude * 0.5f;
+                Assert.Greater(panelArea, 1f, "the floor panel is a real piece of the road");
+
+                float body = 0f, border = 0f;
+                var vertices = built.Mesh.vertices;
+                for (int g = 0; g < built.Groups.Count; g++)
+                {
+                    var group = built.Groups[g];
+                    if (group.PaletteOffset != 0) continue;          // the spans are lines, not coverage
+                    bool isBorder = group.MaterialName == TrackPatternTable.BorderMaterialName;
+                    int[] triangles = built.Mesh.GetTriangles(g);
+                    for (int t = 0; t < triangles.Length; t += 3)
+                    {
+                        var source = built.CornerSources[triangles[t]];
+                        if (source.BoxOffset != floorSlot.BoxOffset || source.PanelIndex != 9) continue;
+                        var a = vertices[triangles[t]];
+                        var b = vertices[triangles[t + 1]];
+                        var c = vertices[triangles[t + 2]];
+                        float area = Vector3.Cross(b - a, c - a).magnitude * 0.5f;
+                        if (isBorder) border += area; else body += area;
+                    }
+                }
+                Assert.That(border, Is.EqualTo(panelArea * 16f / 64f).Within(panelArea * 0.002f),
+                            "the band along one edge (15/64) and the sliver at the far corner (1/64)");
+                Assert.That(body, Is.EqualTo(panelArea * 48f / 64f).Within(panelArea * 0.01f),
+                            "the body is the trapezoid between them");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// The four-corner strip (mode 0x86) has its own block: 44 slots over a quad panel, 15 spans; its
+        /// table is transcribed the same way, and building CAN shows the fills reaching the mesh as groups.
+        /// </summary>
+        [Test]
+        public void TheFourCornerStripAndTheMeshesStripGroups()
+        {
+            var quad = TrackPatternTable.For(0x86);
+            Assert.IsNotNull(quad, "mode 0x86 is transcribed");
+            Assert.AreEqual(4, quad.CornerCount);
+            Assert.AreEqual(44, quad.BlockSize);
+            Assert.AreEqual(15, quad.Spans.Count);
+            for (int slot = 0; slot < quad.BlockSize; slot++)
+            {
+                var lambda = quad.Lambda(slot);
+                float sum = lambda[0] + lambda[1] + lambda[2] + lambda[3];
+                Assert.That(sum, Is.EqualTo(1f).Within(1e-5f), "slot " + slot);
+            }
+
+            // a mode whose fill has not been read yet is not invented
+            Assert.IsNull(TrackPatternTable.For(0x87), "0x87's tables are not transcribed");
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("CAN");
+            try
+            {
+                var groups = new List<TrackMeshGroup>(built.Groups);
+                var border = groups.FindIndex(g => g.MaterialName == TrackPatternTable.BorderMaterialName);
+                Assert.GreaterOrEqual(border, 0, "the strip panels' second material is a group of its own");
+                Assert.Greater(groups[border].TriangleCount, 0);
+                Assert.IsTrue(groups.Exists(g => g.PaletteOffset == 1), "the +1 ramp step is a group");
+                Assert.IsTrue(groups.Exists(g => g.PaletteOffset == -1), "the -1 ramp step is a group");
+                // a stepped group is the *same* record as an ordinary one, one entry up or down in its ramp
+                var plain = new HashSet<int>();
+                foreach (var group in groups)
+                    if (group.PaletteOffset == 0) plain.Add(group.MaterialIndex);
+                foreach (var group in groups)
+                    if (group.PaletteOffset != 0)
+                        Assert.IsTrue(plain.Contains(group.MaterialIndex),
+                                      group.MaterialName + ": the ramp step belongs to a record the body uses");
             }
             finally
             {
@@ -480,6 +668,7 @@ namespace Slipstream.Tests
                     if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
                 var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
                 var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
+                int borderMaterial = TrackMeshBuilder.FindBorderMaterial(materials);
                 foreach (var slot in graph.Slots)
                 {
                     TrackBoxGeometry box;
@@ -487,6 +676,16 @@ namespace Slipstream.Tests
                     foreach (var panel in box.Panels)
                     {
                         if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials)) continue;
+                        // A strip panel's corners are not the file's: it draws the pass polygons of its slot
+                        // block, whose corners are weighted sums of the panel's (TrackPatternTable, checked
+                        // by TheStripBlockIsThePanelsDyadicSubdivision).  Its vertex count still has to be
+                        // the one the builder reserves, which the end-of-test length check holds.
+                        var pattern = TrackMeshBuilder.PatternFor(panel, materials, borderMaterial);
+                        if (pattern != null)
+                        {
+                            for (int k = 0; k < pattern.VertexCount; k++) expected.Add(new Vector3(float.NaN, 0f, 0f));
+                            continue;
+                        }
                         foreach (int index in panel.Indices)
                         {
                             var vertex = box.Pool.Vertices[index];
@@ -501,6 +700,7 @@ namespace Slipstream.Tests
                 Assert.AreEqual(expected.Count, drawn.Length, "one corner per drawn panel corner");
                 for (int i = 0; i < drawn.Length; i++)
                 {
+                    if (float.IsNaN(expected[i].x)) continue;   // a strip panel's weighted corners
                     Assert.AreEqual(expected[i].x, drawn[i].x, 1e-3f, "corner " + i + " x is the file's");
                     Assert.AreEqual(expected[i].y, drawn[i].y, 1e-3f, "corner " + i + " y is the file's");
                     Assert.AreEqual(expected[i].z, drawn[i].z, 1e-3f, "corner " + i + " z is the file's");
@@ -583,6 +783,7 @@ namespace Slipstream.Tests
                     if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
                 var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
                 var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
+                int borderMaterial = TrackMeshBuilder.FindBorderMaterial(materials);
                 foreach (var slot in graph.Slots)
                 {
                     TrackBoxGeometry box;
@@ -591,6 +792,14 @@ namespace Slipstream.Tests
                     {
                         var panel = box.Panels[i];
                         if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials)) continue;
+                        var pattern = TrackMeshBuilder.PatternFor(panel, materials, borderMaterial);
+                        if (pattern != null)
+                        {
+                            // a strip panel: its passes carry the panel's own index and its spans the next
+                            // paint step, which is the order the mode fills them in
+                            for (int k = 0; k < pattern.VertexCount; k++) expected.Add(new Vector2(float.NaN, 0f));
+                            continue;
+                        }
                         for (int corner = 0; corner < panel.Indices.Count; corner++)
                             expected.Add(new Vector2(i, 0f));
                     }
@@ -599,7 +808,10 @@ namespace Slipstream.Tests
                 var paint = built.Mesh.uv2;
                 Assert.AreEqual(expected.Count, paint.Length, "one paint index per corner");
                 for (int i = 0; i < paint.Length; i++)
+                {
+                    if (float.IsNaN(expected[i].x)) continue;   // a strip panel's passes
                     Assert.AreEqual(expected[i].x, paint[i].x, "corner " + i + " carries its panel's index");
+                }
 
                 // the index is per box and starts at 0, so a box's panels are told apart by it
                 Assert.Greater(paint.Max(v => v.x), 5f, "a box draws more than five panels");

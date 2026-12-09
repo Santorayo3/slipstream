@@ -73,6 +73,7 @@ namespace Slipstream.Game
                 // computes the light term from the panel's normal against the track's own constant light
                 flat.SetFloat("_PaletteIndex", group.PaletteIndex);
                 flat.SetFloat("_PaletteTop", group.PaletteTop);
+                flat.SetFloat("_PaletteOffset", group.PaletteOffset);
                 flat.SetFloat("_UseShadeRamp", 1f);
                 flat.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
                 flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
