@@ -376,40 +376,68 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void TheOverlayLayersAreLiftedOffTheSurfacesTheyCover()
+        public void TheTrackKeepsTheOriginalsVertexPositions()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
 
-            // The original has no depth buffer: it paints the later record over the earlier one.  CAN's river
-            // and the bank that carries its sand fringe are *coincident* (both at y = 16.000), so the mesh
-            // separates them by a real step per overlay rank - otherwise the river always wins the depth test
-            // and the bank is never seen.
+            // The original composes every corner as `(i16 pool value << 6) + slot origin` in 16.16
+            // (FUN_00038709 adds [0x33D70..78], which FUN_00039ACA/FUN_00039E67 set from the slot's
+            // +0x12/+0x16/+0x1A) and nothing else.  A layer is *not* moved off the surface under it - the
+            // file's river and the bank drawn over it are both at y = 16.000, and the running game computes
+            // 16.000 for both too (traced through 0x38709 on an Arizona lap) - so the mesh must reproduce the
+            // file's positions exactly, layer rank or not.
             var built = BuildTrack("CAN", true);
             try
             {
-                int water = -1, bank = -1;
-                for (int g = 0; g < built.Groups.Count; g++)
+                var expected = new List<Vector3>();
+                var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+                var offsets = new List<int>();
+                foreach (var slot in graph.Slots)
+                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
+                var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
+                foreach (var slot in graph.Slots)
                 {
-                    var group = built.Groups[g];
-                    if (!group.IsDecal) continue;
-                    if (group.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0 && water < 0)
-                        water = g;
-                    if (group.MaterialName.StartsWith("TRNCBank")) bank = g;
+                    TrackBoxGeometry box;
+                    if (slot.BoxOffset == 0 || !geometry.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
+                    foreach (var panel in box.Panels)
+                    {
+                        if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials)) continue;
+                        foreach (int index in panel.Indices)
+                        {
+                            var vertex = box.Pool.Vertices[index];
+                            expected.Add(new Vector3((float)(slot.Origin.X + vertex.WorldX),
+                                                     (float)(slot.Origin.Y + vertex.WorldY),
+                                                     (float)(slot.Origin.Z + vertex.WorldZ)));
+                        }
+                    }
                 }
-                Assert.GreaterOrEqual(water, 0, "the river is an overlay");
-                Assert.GreaterOrEqual(bank, 0, "the bank is an overlay");
-                Assert.Less(built.Groups[water].OverlayOrder, built.Groups[bank].OverlayOrder, "the bank is the later layer");
 
-                var vertices = built.Mesh.vertices;
-                float waterLift = MinHeight(built.Mesh, vertices, water) - 16f;
-                float bankLift = MinHeight(built.Mesh, vertices, bank) - 16f;
-                Assert.AreEqual(TrackMeshBuilder.OverlayStep * built.Groups[water].OverlayOrder, waterLift, 0.001f);
-                Assert.AreEqual(TrackMeshBuilder.OverlayStep * built.Groups[bank].OverlayOrder, bankLift, 0.001f);
-                Assert.Greater(bankLift, waterLift, "the later layer sits above the earlier one");
-                Assert.Less(bankLift, 1f, "the lift is a separation, not scenery");
+                var drawn = built.Mesh.vertices;
+                Assert.AreEqual(expected.Count, drawn.Length, "one corner per drawn panel corner");
+                for (int i = 0; i < drawn.Length; i++)
+                {
+                    Assert.AreEqual(expected[i].x, drawn[i].x, 1e-3f, "corner " + i + " x is the file's");
+                    Assert.AreEqual(expected[i].y, drawn[i].y, 1e-3f, "corner " + i + " y is the file's");
+                    Assert.AreEqual(expected[i].z, drawn[i].z, 1e-3f, "corner " + i + " z is the file's");
+                }
 
-                // and it must stay an exception: the track's ordinary surfaces are not moved
-                Assert.Less(built.Groups.Count(g => g.IsDecal), built.Groups.Count / 3);
+                // the two river levels the file holds, unaltered: the main channel at 16.000 (the canyon
+                // floor's height, ±the file's 1/1024 quantum) and the pool behind the dam at 16.705
+                // (slot 0x1cee) - a layer rank must never show up as a height
+                var riverHeights = new List<float>();
+                for (int submesh = 0; submesh < built.Groups.Count; submesh++)
+                {
+                    if (built.Groups[submesh].MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    var indices = built.Mesh.GetIndices(submesh);
+                    Assert.Greater(indices.Length, 0, built.Groups[submesh].MaterialName + " has triangles");
+                    foreach (int index in indices) riverHeights.Add(drawn[index].y);
+                }
+                Assert.Greater(riverHeights.Count, 0, "CAN carries its river");
+                float lowest = riverHeights.Min();
+                Assert.AreEqual(16f, lowest, 0.002f, "the river is level with the canyon floor, not lifted off it");
+                float highest = riverHeights.Max();
+                Assert.AreEqual(16.705f, highest, 0.002f, "the pool behind the dam is the only higher level");
             }
             finally
             {
@@ -417,12 +445,38 @@ namespace Slipstream.Tests
             }
         }
 
-        /// <summary>The lowest vertex of one submesh: the overlay layers all start from the floor's 16.0.</summary>
-        static float MinHeight(Mesh mesh, Vector3[] vertices, int submesh)
+        [Test]
+        public void TheLayersAreInTheMeshesDrawOrder()
         {
-            float lowest = 1e9f;
-            foreach (int index in mesh.GetIndices(submesh)) lowest = Math.Min(lowest, vertices[index].y);
-            return lowest;
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // The original has no depth buffer: it settles two coincident surfaces by painting the later
+            // panel over the earlier one.  The mesh reproduces that as the submesh order (one renderer draws
+            // its submeshes in index order, and the track material keeps `ZTest LEqual`, so the later layer
+            // wins the tie), which is why a rank is a draw order and not a displacement.
+            var built = BuildTrack("CAN", true);
+            try
+            {
+                for (int i = 1; i < built.Groups.Count; i++)
+                    Assert.LessOrEqual(built.Groups[i - 1].OverlayOrder, built.Groups[i].OverlayOrder,
+                                       "submesh " + i + " (" + built.Groups[i].MaterialName + ") draws after " +
+                                       built.Groups[i - 1].MaterialName);
+
+                var water = built.Groups.First(g => g.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0);
+                var bank = built.Groups.Last(g => g.MaterialName.StartsWith("TRNCBank"));
+                Assert.Less(IndexOf(built.Groups, water), IndexOf(built.Groups, bank),
+                            "the bank is painted after the river it carries the fringe of");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        static int IndexOf(IReadOnlyList<TrackMeshGroup> groups, TrackMeshGroup group)
+        {
+            for (int i = 0; i < groups.Count; i++) if (ReferenceEquals(groups[i], group)) return i;
+            return -1;
         }
 
         [Test]

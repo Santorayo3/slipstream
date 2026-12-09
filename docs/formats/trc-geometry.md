@@ -197,17 +197,25 @@ a **rank** per material group:
   its water band removed), and it is what gives the river a ragged coast: the shore's alpha cuts the water
   quad instead of the other way round.
 
-Each rank is lifted off the surface under it by a real **5 cm per rank** along its own normal
-(`TrackMeshBuilder.OverlayStep`; the overlays take ranks 1, 3, 5, … so a covered surface fits between two
-of them).  The lift is tiny enough to be invisible and real enough for the depth buffer.
+Each rank is the group's **draw order**, and it is carried by the mesh itself: one renderer draws its
+submeshes in index order, so `TrackMeshBuilder` sorts the submeshes by rank.  The track material keeps
+Unity's default `ZTest LEqual`, so where two layers coincide the one drawn later passes the test and
+paints over the earlier one - the depth buffer's equivalent of the original's painter's order.
+
+**A rank never moves a vertex.**  The original composes every corner as `(i16 pool value << 6) + slot
+origin` in 16.16 (`FUN_00038709` adds `[0x33D70..78]`, which `FUN_00039ACA`/`FUN_00039E67` set from the
+slot's `+0x12`/`+0x16`/`+0x1A`) and nothing else, so the river and the bank over it are coincident in the
+running game as well.  An earlier build lifted each rank by 5 cm along its normal to separate the layers;
+that displaced the mesh the user drives through - the river floated up to 45 cm above the canyon floor -
+and it was not what the original does at all.
 
 Measured, not assumed:
 
 | what | measurement |
 |---|---|
-| the tie is exact | the vertical stack at CAN's bank panel (54.22, 93.03) is two surfaces, both at y = 16.000: `WaterTRRF` and `TRNCBank` |
+| the tie is exact | the vertical stack at CAN's bank panel (54.22, 93.03) is two surfaces, both at y = 16.000: `WaterTRRF` and `TRNCBank` - and the running game computes 16.000 for both (`0x38709` traced on an Arizona lap: the river's corners are 1 048 576 and the pool behind the dam 1 094 784 = 16.000 and 16.705, exactly the file's `slot.origin + pool vertex`, with no rank in either) |
 | a raster offset cannot fix it | at `Offset 0,-4` (the bank) against `0,-1` (the river) the bank painted **0 px** of the frame; only `0,-1000` made it visible (a 3 181 px patch) - and where the two surfaces are a fraction of a unit apart (`WaterTRRF` spans y 16.0..16.7 across the track) a unit offset never wins.  The `Offset` properties are gone |
-| the ranks do fix it | from a camera over that panel the bank paints **5 657 px** on its own, and with the layers lifted the sand strip sits on the river with the water showing through its holes - reference frames in `build32/reference/` |
+| the draw order fixes it | from a camera over that panel the bank paints **5 657 px** on its own; with the ranks as the submesh order the sand strip sits on the river with the water showing through its holes - reference frames in `build32/reference/` |
 
 An earlier reading of this section claimed the offset reproduced the painter's result.  That was wrong:
 the river was visible *because the floor under it used the cut-out family member* (see "the texture

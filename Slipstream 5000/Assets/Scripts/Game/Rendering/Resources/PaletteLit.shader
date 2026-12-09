@@ -16,6 +16,9 @@ Shader "Slipstream/PaletteLit"
         _PaletteIndex ("Palette index", Float) = 0
         _Tint ("Tint", Color) = (1,1,1,1)
         _Ambient ("Ambient", Range(0,1)) = 0.62
+        // The layer's depth-buffer nudge in NDC (TrackMeshBuilder.LayerDepthBias x overlay rank): the later
+        // submesh wins a coincident tie, which is the original's painter's order; no vertex moves.
+        _LayerDepthBias ("Layer depth bias", Float) = 0
     }
     SubShader
     {
@@ -32,6 +35,7 @@ Shader "Slipstream/PaletteLit"
 
             sampler2D _MainTex;
             float _PaletteIndex;
+            float _LayerDepthBias;
             fixed4 _Tint;
             float _Ambient;
 
@@ -54,6 +58,9 @@ Shader "Slipstream/PaletteLit"
             {
                 v2f o;
                 o.pos = UnityObjectToClipPos(v.vertex);
+                // a layer leans towards the camera by its rank, so the later submesh wins a coincident tie
+                // in the depth test (no vertex moves - the bias is in clip space only)
+                o.pos.z -= _LayerDepthBias * o.pos.w;
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
                 UNITY_TRANSFER_FOG(o, o.pos);

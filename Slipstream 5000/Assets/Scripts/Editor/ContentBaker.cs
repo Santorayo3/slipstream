@@ -604,7 +604,7 @@ namespace Slipstream.Editor
                     if (!byName.TryGetValue(key, out material))
                     {
                         material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
-                                                report, group.TextureId);
+                                                report, group.TextureId, group.DepthBias);
                         byName[key] = material;
                     }
                     slots[i] = material;
@@ -977,7 +977,8 @@ namespace Slipstream.Editor
         }
 
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
-                                     Texture2D lut, BakeReport report, string textureId = null)
+                                     Texture2D lut, BakeReport report, string textureId = null,
+                                     float layerDepthBias = 0f)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -990,8 +991,10 @@ namespace Slipstream.Editor
                 {
                     var textured = new Material(textureShader) { name = name };
                     textured.SetTexture("_MainTex", texture);
-                    // no depth offset: the overlay layers are lifted in the mesh itself
-                    // (TrackMeshBuilder.OverlayStep), which a depth buffer can separate
+                    // the layer order is the mesh's submesh order; the rank leans the layer towards the
+                    // camera in the depth buffer only, so a later layer still wins when the file puts it a
+                    // hair below the one before it (no vertex moves)
+                    textured.SetFloat("_LayerDepthBias", layerDepthBias);
                     string texturedPath = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
                                                                  SanitizeFileName(name + " " + textureId) + ".mat");
                     string texturedKey = paletteId.Value + "#" + materialId.Value + "#" + name + "#" + textureId;
@@ -1012,6 +1015,7 @@ namespace Slipstream.Editor
             var material = new Material(shader) { name = name };
             if (lut != null) material.SetTexture("_MainTex", lut);
             material.SetFloat("_PaletteIndex", paletteIndex);
+            material.SetFloat("_LayerDepthBias", layerDepthBias);
 
             string folder = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value);
             EnsureFolder(folder);

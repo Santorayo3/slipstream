@@ -16,6 +16,9 @@ Shader "Slipstream/PaletteTexturedLit"
         // uploads those pixels with alpha 0 and the fragment is dropped below this cutoff, exactly as the
         // original's blitter skips them.  -1 keeps every pixel (used to compare a frame with and without).
         _Cutoff ("Alpha cutoff", Float) = 0.5
+        // The layer's depth-buffer nudge in NDC (TrackMeshBuilder.LayerDepthBias x overlay rank): the later
+        // submesh wins a coincident tie, which is the original's painter's order; no vertex moves.
+        _LayerDepthBias ("Layer depth bias", Float) = 0
     }
     SubShader
     {
@@ -25,6 +28,11 @@ Shader "Slipstream/PaletteTexturedLit"
         Pass
         {
             Tags { "LightMode"="ForwardBase" }
+            // The original has no depth buffer: a panel drawn later paints over one drawn earlier.  An equal
+            // z passes this test, so the later *submesh* wins a coincident tie - the layer order is the
+            // mesh's submesh order (TrackMeshBuilder sorts the groups by their overlay rank).
+            ZWrite On
+            ZTest LEqual
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
@@ -34,6 +42,7 @@ Shader "Slipstream/PaletteTexturedLit"
             sampler2D _MainTex;
             float4 _MainTex_ST;
             float _Cutoff;
+            float _LayerDepthBias;
             fixed4 _Tint;
             float _Ambient;
 
@@ -58,6 +67,9 @@ Shader "Slipstream/PaletteTexturedLit"
             {
                 v2f o;
                 o.pos = UnityObjectToClipPos(v.vertex);
+                // a layer leans towards the camera by its rank, so the later submesh wins a coincident tie
+                // in the depth test (no vertex moves - the bias is in clip space only)
+                o.pos.z -= _LayerDepthBias * o.pos.w;
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
