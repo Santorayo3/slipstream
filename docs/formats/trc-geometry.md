@@ -186,17 +186,26 @@ So the river is the overlay, the floor it lies on is what is covered, and the 37
 ones that must win the tie.  (The two floor panels that also contain a centre are a floor laid over its
 own twin where the river's floor is doubled - the same decal situation, and they get the same treatment.)
 
-**What the port does with it**: a depth buffer cannot separate two surfaces at the same depth, so
-`TrackMeshBuilder.FindOverlays` finds the overlay panels of the whole track (a river runs across several
-slots, so the test must see the whole track, not one box) and a material with an overlay among its panels
-is drawn offset towards the camera by one depth unit (`TrackMaterialBuilder.DecalOffsetFactor`, the
-`Offset [_OffsetFactor], [_OffsetUnits]` in `PaletteTexturedLit`; the bake sets the same values).  That
-reproduces the painter's result - the overlay is seen, the surface under it is not - with no fight.  The
-offset only decides a tie, so the other panels of that material are unaffected.
+**What the port does with it**: `TrackMeshBuilder.FindOverlays`/`FindLayers` find the overlay panels of
+the whole track (a river runs across several slots, so the test must see the whole track, not one box),
+the records that are mostly overlays are ranked in **record order** (`TrackMeshGroup.OverlayOrder`:
+CAN's river is record 30, the bank that carries its sand fringe record 41), and each rank is lifted off
+the surface under it by a real **5 cm per rank** along its own normal (`TrackMeshBuilder.OverlayStep`).
+The lift is tiny enough to be invisible and large enough for the depth buffer to separate the layers in
+the file's order - rank 1 (the river) 5 cm, rank 4 (the bank) 20 cm.
 
-Verified on the frozen camera of the race scene: with the offset on, the river band renders one coherent
-surface; with it off, the same pixels are a brown/blue mixture (8 of 104 sampled points flip, the rest of
-the frame identical).
+Measured, not assumed:
+
+| what | measurement |
+|---|---|
+| the tie is exact | the vertical stack at CAN's bank panel (54.22, 93.03) is two surfaces, both at y = 16.000: `WaterTRRF` and `TRNCBank` |
+| a raster offset cannot fix it | at `Offset 0,-4` (the bank) against `0,-1` (the river) the bank painted **0 px** of the frame; only `0,-1000` made it visible (a 3 181 px patch) - and where the two surfaces are a fraction of a unit apart (`WaterTRRF` spans y 16.0..16.7 across the track) a unit offset never wins |
+| the lift does fix it | with rank 4 lifted 20 cm, the sand patch paints over the river and its transparent pixels let the water through |
+
+An earlier reading of this section claimed the offset reproduced the painter's result.  That was wrong:
+the river was visible *because the floor under it used the cut-out family member* (see "the texture
+pass"), not because the offset worked - and the bank, which has no cut-out twin under it, was never
+drawn at all.
 
 ## What is proved
 
@@ -257,6 +266,15 @@ the frame identical).
   The record's RGB does **not** tint a textured surface - it is the shade of a *flat* one (CAN's water
   record is (166,170,9) while its picture is blue), and the panel's V counts down from the picture's top
   row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling.
+* **Which member of a texture family a panel uses is decided by what lies on it.**  A surface with another
+  layer laid over it draws the family's *cut-out* member, a bare one the ordinary member
+  (`TextureFamily.Resolve(registry, name, prefer)`; the predicate is "this sprite's header names a
+  transparent index", `TrackMeshHydrator.TransparentMember`).  The data proves the pair exists for exactly
+  this reason: CAN's tunnel floor family `canfl1*` holds `canfl12` (the shore picture with an **opaque**
+  blue water band) and `canfl13` (the same picture with that band **transparent**), and `canfl2*` holds
+  `canfl22`/`canfl23` the same way.  CAN's 74 covered floor panels draw `canfl13`, its 21 bare ones
+  `canfl12` - two groups, since they resolve to different pictures.  A family whose members resolve alike
+  stays one group (`TrackMeshBuilder.Build` keys the groups by the resolved picture, not the raw family).
 
 Measured on NORWAY: 82 slots, 976 panels, 3 852 corners, 40 material slots, bounds
 `(63.16, 7.33, 79.62)` world units.  The scene is `Assets/Scenes/35_TrackPreview.unity` (built by

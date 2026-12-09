@@ -19,14 +19,6 @@ namespace Slipstream.Game
 {
     public static class TrackMaterialBuilder
     {
-        /// <summary>
-        /// Slope-scaled depth offset for a decal (a surface laid exactly on another).  One unit of offset
-        /// with a slope factor of -1 is Unity's own recommendation for coplanar decals; it is small enough
-        /// that the decal keeps its position on the surface at any distance.
-        /// </summary>
-        public const float DecalOffsetFactor = -1f;
-        public const float DecalOffsetUnits = -1f;
-
         /// <summary>Builds one material per group.  <paramref name="readTexture"/> may return null.</summary>
         public static Material[] Build(IReadOnlyList<TrackMeshGroup> groups, PaletteFile palette, string trackName,
                                        Func<string, byte[]> readTexture, Vector2? tiling = null)
@@ -61,13 +53,8 @@ namespace Slipstream.Game
                     var material = new Material(shader) { name = trackName + " " + group.MaterialName };
                     material.SetTexture("_MainTex", texture);
                     material.mainTextureScale = tiling ?? Vector2.one;
-                    // a decal lies exactly on the surface beneath it, so it is offset towards the camera -
-                    // the depth buffer cannot separate two surfaces at one depth (TrackMeshBuilder.IsDecal)
-                    if (group.IsDecal)
-                    {
-                        material.SetFloat("_OffsetFactor", DecalOffsetFactor);
-                        material.SetFloat("_OffsetUnits", DecalOffsetUnits);
-                    }
+                    // no depth offset: a layer laid on another is lifted in the *mesh* by a real 5 cm step per
+                    // overlay rank (TrackMeshBuilder.OverlayStep), which a depth buffer can separate
                     built[i] = material;
                     continue;
                 }

@@ -47,7 +47,7 @@ namespace Slipstream.Tests
             Assert.IsTrue(palette.Ok, palette.Problem?.ToString());
 
             // with a resolver the groups carry their texture id, which is what the hydration and the bake do
-            Func<string, string> resolve = withTextures ? family => family : (Func<string, string>)null;
+            Func<string, bool, string> resolve = withTextures ? (family, covered) => family : (Func<string, bool, string>)null;
             return TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value, name, resolve);
         }
 
@@ -234,6 +234,68 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheCoveredFloorDrawsTheCutOutMemberOfItsFamily()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // CAN's tunnel floor family `canfl1*` holds two members that differ in exactly one thing: the
+            // separated picture `canfl12` has the blue water band opaque and `canfl13` has that band
+            // transparent.  The panels the river covers must draw the cut-out member, or the opaque band
+            // paints over the river; the bare floor keeps the ordinary one.
+            using (var archive = ResArchive.Open(Archive()).Value)
+            {
+                var registry = ContentRegistry.FromArchive(archive);
+                Func<ContentId, bool> cutOut = id =>
+                {
+                    var read = archive.Read(id);
+                    if (!read.Ok) return false;
+                    var sprite = SpriteFile.Parse(read.Value, id.FileName);
+                    return sprite.Ok && sprite.Value.TransparentIndex >= 0;
+                };
+                Func<string, bool, string> resolve = (family, preferTransparent) =>
+                {
+                    var resolved = TextureFamily.Resolve(registry, family, preferTransparent ? cutOut : null);
+                    return resolved.HasValue ? resolved.Value.Value : null;
+                };
+
+                var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD");
+                var offsets = new List<int>();
+                foreach (var slot in graph.Value.Slots)
+                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC");
+                var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT");
+                var palette = PaletteFile.ParseTrackPalette(Entry("CAN", ".PAL"), "CAN.PAL");
+
+                var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value,
+                                                   "CAN", resolve);
+                try
+                {
+                    var floor = built.Groups.Where(g => g.MaterialName.StartsWith("TRNCFloor")).ToList();
+                    var covered = floor.Where(g => g.IsCovered).ToList();
+                    var bare = floor.Where(g => !g.IsCovered).ToList();
+                    Assert.Greater(covered.Count, 0, "the river covers part of the floor");
+                    Assert.Greater(bare.Count, 0, "part of the floor is in the open");
+
+                    ContentId id;
+                    foreach (var group in covered)
+                    {
+                        Assert.IsTrue(ContentId.TryParse(group.TextureId, out id), group.TextureId);
+                        Assert.IsTrue(cutOut(id), group.TextureId + " is the cut-out member");
+                    }
+                    foreach (var group in bare)
+                    {
+                        Assert.IsTrue(ContentId.TryParse(group.TextureId, out id), group.TextureId);
+                        Assert.IsFalse(cutOut(id), group.TextureId + " keeps its opaque picture");
+                    }
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(built.Mesh);
+                }
+            }
+        }
+
+        [Test]
         public void PanelTextureCoordinatesFlipVForUnity()
         {
             // the panel counts V down from the picture's top row; the uploaded texture has row 0 at V = 1
@@ -245,26 +307,108 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void TheWaterIsADecalAndItsMaterialIsOffset()
+        public void TheRiverIsDrawnAboveTheFloorItCovers()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
 
-            // the water is laid on the floor under it, so its group must be flagged a decal, and the flag
-            // must stay an exception: a track's ordinary surfaces are not offset
+            // The group split must follow the panels: CAN's river panels are overlays of their own group, and
+            // the floor under them stays in the plain group - offsetting the whole floor material would put
+            // the floor back on top of the river (measured: TRNCFloor1 has 1 overlay panel among 49).
             var built = BuildTrack("CAN", true);
             try
             {
-                TrackMeshGroup water = built.Groups.First(g => g.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0);
-                Assert.IsTrue(water.IsDecal, water.MaterialName);
+                var water = built.Groups.Where(g => g.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                Assert.Greater(water.Count, 0);
+                Assert.IsTrue(water.Any(g => g.IsDecal), "the river is an overlay");
 
-                int decalGroups = built.Groups.Count(g => g.IsDecal);
-                Assert.Greater(decalGroups, 0, "the water's group is offset");
-                Assert.Less(decalGroups, built.Groups.Count / 3, "every ordinary surface keeps the plain material");
+                var floor = built.Groups.Where(g => g.MaterialName.StartsWith("TRNCFloor")).ToList();
+                Assert.Greater(floor.Count, 0);
+                TrackMeshGroup biggestFloor = floor.OrderByDescending(g => g.TriangleCount).First();
+                Assert.IsFalse(biggestFloor.IsDecal, "the floor the river covers is not offset");
+                Assert.Greater(biggestFloor.TriangleCount, floor.Where(g => g.IsDecal).Sum(g => g.TriangleCount),
+                               "most of the floor keeps the plain material");
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(built.Mesh);
             }
+        }
+
+        [Test]
+        public void TheOverlayLayersKeepTheFilesOrder()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // the river is record 30 and the bank whose picture carries its water fringe is record 41, so the
+            // bank must stack above the water - otherwise the river paints over the bank (or the bank's flat
+            // fringe paints over the ripples)
+            var built = BuildTrack("CAN", true);
+            try
+            {
+                var overlays = built.Groups.Where(g => g.IsDecal).OrderBy(g => g.OverlayOrder).ToList();
+                Assert.GreaterOrEqual(overlays.Count, 2, "CAN has more than one overlay layer");
+                for (int i = 1; i < overlays.Count; i++)
+                    Assert.Less(overlays[i - 1].MaterialIndex, overlays[i].MaterialIndex,
+                                "the overlay order follows the record index");
+                int water = overlays.FindIndex(g => g.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0);
+                int bank = overlays.FindIndex(g => g.MaterialName.StartsWith("TRNCBank"));                Assert.GreaterOrEqual(water, 0, "the river is an overlay");
+                Assert.GreaterOrEqual(bank, 0, "the bank is an overlay");
+                Assert.Less(water, bank, "the bank stacks above the river");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        [Test]
+        public void TheOverlayLayersAreLiftedOffTheSurfacesTheyCover()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // The original has no depth buffer: it paints the later record over the earlier one.  CAN's river
+            // and the bank that carries its sand fringe are *coincident* (both at y = 16.000), so the mesh
+            // separates them by a real step per overlay rank - otherwise the river always wins the depth test
+            // and the bank is never seen.
+            var built = BuildTrack("CAN", true);
+            try
+            {
+                int water = -1, bank = -1;
+                for (int g = 0; g < built.Groups.Count; g++)
+                {
+                    var group = built.Groups[g];
+                    if (!group.IsDecal) continue;
+                    if (group.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0 && water < 0)
+                        water = g;
+                    if (group.MaterialName.StartsWith("TRNCBank")) bank = g;
+                }
+                Assert.GreaterOrEqual(water, 0, "the river is an overlay");
+                Assert.GreaterOrEqual(bank, 0, "the bank is an overlay");
+                Assert.Less(built.Groups[water].OverlayOrder, built.Groups[bank].OverlayOrder, "the bank is the later layer");
+
+                var vertices = built.Mesh.vertices;
+                float waterLift = MinHeight(built.Mesh, vertices, water) - 16f;
+                float bankLift = MinHeight(built.Mesh, vertices, bank) - 16f;
+                Assert.AreEqual(TrackMeshBuilder.OverlayStep * built.Groups[water].OverlayOrder, waterLift, 0.001f);
+                Assert.AreEqual(TrackMeshBuilder.OverlayStep * built.Groups[bank].OverlayOrder, bankLift, 0.001f);
+                Assert.Greater(bankLift, waterLift, "the later layer sits above the earlier one");
+                Assert.Less(bankLift, 0.5f, "the lift is a separation, not scenery");
+
+                // and it must stay an exception: the track's ordinary surfaces are not moved
+                Assert.Less(built.Groups.Count(g => g.IsDecal), built.Groups.Count / 3);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>The lowest vertex of one submesh: the overlay layers all start from the floor's 16.0.</summary>
+        static float MinHeight(Mesh mesh, Vector3[] vertices, int submesh)
+        {
+            float lowest = 1e9f;
+            foreach (int index in mesh.GetIndices(submesh)) lowest = Math.Min(lowest, vertices[index].y);
+            return lowest;
         }
 
         [Test]

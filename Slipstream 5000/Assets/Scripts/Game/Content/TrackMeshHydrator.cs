@@ -1,9 +1,10 @@
-// The track hydrator (docs/formats/trc-geometry.md, docs/asset-pipeline.md section 6): the .TRD slot
+﻿// The track hydrator (docs/formats/trc-geometry.md, docs/asset-pipeline.md section 6): the .TRD slot
 // graph, its .TRC geometry and its .MAT library through that track's .PAL, as one MeshRenderer.
 //
 // The scene stores four ids and nothing else - no bytes, no generated assets.  The decode is
 // Slipstream.Content's (TrackSlotGraph, TrackGeometry, MaterialFile, PaletteFile) and the mesh
 // construction is TrackMeshBuilder; this component only connects them to Unity objects.
+using System;
 using System.Collections.Generic;
 using Slipstream.Content;
 using UnityEngine;
@@ -118,7 +119,7 @@ namespace Slipstream.Game
 
             var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value,
                                                id.FileName + " track",
-                                               family => ResolveTexture(family));
+                                               ResolveTexture);
             Built = built;
             BuiltMesh = built.Mesh;
             Groups = built.Groups;
@@ -141,11 +142,25 @@ namespace Slipstream.Game
         static string TrackId(ContentId id, string extension) => id.Name + extension;
 
         /// <summary>A material record's texture family resolved against the archive's own entries.</summary>
-        string ResolveTexture(string family)
+        string ResolveTexture(string family, bool preferTransparent)
         {
             if (ContentRuntime.Store == null) return null;
-            var resolved = TextureFamily.Resolve(ContentRuntime.Store.Registry, family);
+            var resolved = TextureFamily.Resolve(ContentRuntime.Store.Registry, family,
+                                                 preferTransparent ? TransparentMember : (Func<ContentId, bool>)null);
             return resolved.HasValue ? resolved.Value.Value : null;
+        }
+
+        /// <summary>
+        /// True for the family member whose picture carries a transparent index - the variant a surface uses
+        /// when another layer is laid on top of it (docs/formats/trc-geometry.md, "a surface laid on another").
+        /// </summary>
+        static bool TransparentMember(ContentId id)
+        {
+            byte[] bytes;
+            ContentProblem problem;
+            if (!ContentRuntime.Store.TryRead(id, out bytes, out problem)) return false;
+            var parsed = SpriteFile.Parse(bytes, id.FileName);
+            return parsed.Ok && parsed.Value.TransparentIndex >= 0;
         }
 
         /// <summary>One archive entry's bytes by id, for the texture builder.</summary>
@@ -185,3 +200,4 @@ namespace Slipstream.Game
         }
     }
 }
+

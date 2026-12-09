@@ -24,13 +24,14 @@ namespace Slipstream.Game
     public sealed class TrackMeshGroup
     {
         public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null,
-                              bool isDecal = false)
+                              int overlayOrder = 0, bool isCovered = false)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
             PaletteIndex = paletteIndex;
             TextureId = textureId;
-            IsDecal = isDecal;
+            OverlayOrder = overlayOrder;
+            IsCovered = isCovered;
         }
 
         /// <summary>The panel's +0x0A value: the .MAT record index.</summary>
@@ -46,11 +47,25 @@ namespace Slipstream.Game
         public string TextureId { get; }
 
         /// <summary>
-        /// True when every panel of this group is an overlay (<see cref="TrackMeshBuilder.FindOverlays"/>): a
-        /// surface laid exactly on other panels of the track, which the material must offset towards the
-        /// camera - two surfaces at the same depth cannot be told apart by a depth buffer.
+        /// Which overlay layer this group is: 0 for an ordinary surface, 1..N for a surface laid on another.
+        /// Overlays stack in the file's own record order, so a later record is drawn over an earlier one -
+        /// CAN's river is record 30, the bank whose picture carries the river's water fringe is record 41.
+        /// The material is offset towards the camera by that depth (<see cref="TrackMaterialBuilder"/>), which
+        /// is the depth-buffer's stand-in for the original's draw order: two surfaces at one depth cannot be
+        /// told apart otherwise.
         /// </summary>
-        public bool IsDecal { get; }
+        public int OverlayOrder { get; }
+
+        /// <summary>True when this group is one of the overlay layers.</summary>
+        public bool IsDecal => OverlayOrder > 0;
+
+        /// <summary>
+        /// True when another layer is laid on this surface.  Such a group draws the family member whose
+        /// picture is cut out where the layer above shows through - CAN's tunnel floor uses the opaque
+        /// `canfl12` where it is bare and the cut-out `canfl13` where the river covers it, and the two differ
+        /// only in that the cut-out's blue water band is transparent.
+        /// </summary>
+        public bool IsCovered { get; }
         /// <summary>How many triangles the group holds (for logging and tests).</summary>
         public int TriangleCount { get; set; }
         public override string ToString() => MaterialName + " x" + TriangleCount + " @" + PaletteIndex +
@@ -90,6 +105,15 @@ namespace Slipstream.Game
         public const float VertexScale = 1f / 1024f;
         /// <summary>Normals and texture coordinates are in 1/16384.</summary>
         public const float DirectionScale = 1f / 16384f;
+
+        /// <summary>
+        /// How far each overlay rank is lifted off the surface under it, in world units.  A depth buffer
+        /// cannot separate two coincident surfaces (CAN's river and the bank over it are both at y = 16.000),
+        /// and a raster depth offset does not win against a surface a fraction of a unit away, so the file's
+        /// own record order is reproduced as a real separation: rank 1 (the water) rises 5 cm, rank 4 (the
+        /// bank that carries the sand fringe) 20 cm.
+        /// </summary>
+        public const float OverlayStep = 0.05f;
 
         /// <summary>
         /// The panel's texture coordinate as Unity samples it.  The panel's V counts down the picture from
@@ -143,7 +167,21 @@ namespace Slipstream.Game
         /// </summary>
         public static HashSet<TrackPanel> FindOverlays(TrackSlotGraph graph, TrackGeometry geometry)
         {
+            HashSet<TrackPanel> covered;
+            return FindLayers(graph, geometry, out covered);
+        }
+
+        /// <summary>
+        /// The two sides of the same measurement: <paramref name="overlays"/> are the panels that cover
+        /// another coplanar panel, <paramref name="covered"/> the ones that are covered.  A covered surface
+        /// must draw the family member whose picture is cut out where the layer above shows through
+        /// (docs/formats/trc-geometry.md, "a surface laid on another").
+        /// </summary>
+        public static HashSet<TrackPanel> FindLayers(TrackSlotGraph graph, TrackGeometry geometry,
+                                                    out HashSet<TrackPanel> covered)
+        {
             var overlays = new HashSet<TrackPanel>();
+            covered = new HashSet<TrackPanel>();
             if (graph == null || geometry == null) return overlays;
 
             // world corners, bucketed by plane: a river runs across several slots, so the panel it lies on
@@ -174,15 +212,12 @@ namespace Slipstream.Game
                 if (plane.Count < 2) continue;
                 for (int i = 0; i < plane.Count; i++)
                 {
-                    if (overlays.Contains(plane[i].Panel)) continue;
                     for (int j = 0; j < plane.Count; j++)
                     {
                         if (i == j) continue;
-                        if (plane[i].Contains(plane[j].Centroid))
-                        {
-                            overlays.Add(plane[i].Panel);
-                            break;
-                        }
+                        if (!plane[i].Contains(plane[j].Centroid)) continue;
+                        overlays.Add(plane[i].Panel);
+                        covered.Add(plane[j].Panel);
                     }
                 }
             }
@@ -276,21 +311,24 @@ namespace Slipstream.Game
         /// </summary>
         public static TrackMeshResult Build(TrackSlotGraph graph, TrackGeometry geometry, MaterialFile materials,
                                             PaletteFile palette, string meshName = "track",
-                                            Func<string, string> resolveTexture = null)
+                                            Func<string, bool, string> resolveTexture = null)
         {
             if (graph == null) throw new ArgumentNullException(nameof(graph));
             if (geometry == null) throw new ArgumentNullException(nameof(geometry));
 
             // pass 1: the material slots, in the order the slots first name them (the file's own order, so
             // the submesh order follows the course)
-            var groupOfMaterial = new Dictionary<int, int>();
+            var groupOfVariant = new Dictionary<(int Material, bool Covered), int>();
+            var groupOfTexture = new Dictionary<(int Material, string Texture), int>();
             var groupMaterials = new List<int>();
-            var textureOfMaterial = new Dictionary<int, string>();
-            var drawnOfMaterial = new Dictionary<int, int>();
-            var overlayOfMaterial = new Dictionary<int, int>();
+            var groupTextures = new List<string>();
+            var groupCovered = new List<bool>();
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
             var placements = new List<KeyValuePair<TrackSlot, TrackBoxGeometry>>();
-            var overlays = FindOverlays(graph, geometry);
+            HashSet<TrackPanel> coveredPanels;
+            var overlays = FindLayers(graph, geometry, out coveredPanels);
+            var drawnOfMaterial = new Dictionary<int, int>();
+            var overlayOfMaterial = new Dictionary<int, int>();
 
             // Every track's material 0 is the placeholder `Dummy` (CAN: rgb 250,250,0, no texture) - the
             // panels that close each track segment's box - and every cell's top face is a downward-facing
@@ -319,20 +357,53 @@ namespace Slipstream.Game
                         material = 0;
                     }
 
-                    // overlay accounting: a material whose every drawn panel lies on another surface is the
-                    // decal (see FindOverlays); the group's material is offset towards the camera for it
-                    drawnOfMaterial[material] = drawnOfMaterial.TryGetValue(material, out int drawn) ? drawn + 1 : 1;
+                    // A *record* is one layer: the data tags a whole surface as the one laid on another (CAN's
+                    // river is 37 of its 38 panels over the floor; the floor is 1 of its 49 over its twin).
+                    // So the overlay decision is per material and by majority - splitting per panel
+                    // fragmented the river into an offset and a plain half, and the plain half fought again.
+                    drawnOfMaterial[material] = drawnOfMaterial.TryGetValue(material, out int drawnPanels) ? drawnPanels + 1 : 1;
                     if (overlays.Contains(panel))
-                        overlayOfMaterial[material] = overlayOfMaterial.TryGetValue(material, out int decals) ? decals + 1 : 1;
+                        overlayOfMaterial[material] = overlayOfMaterial.TryGetValue(material, out int overlayPanels) ? overlayPanels + 1 : 1;
 
-                    if (groupOfMaterial.ContainsKey(material)) continue;
-                    groupOfMaterial.Add(material, groupMaterials.Count);
+                    // The *texture* decision is per panel: a surface with another layer laid on it draws the
+                    // family member whose picture is cut out where that layer shows through (CAN's `canfl13`,
+                    // not the opaque `canfl12`), so covered and bare panels of one record can resolve to
+                    // different pictures and then form a group each.  When both resolve to the same picture
+                    // (every family with a single member, and the river itself) they stay one group.
+                    bool coveredPanel = coveredPanels.Contains(panel);
+                    var variant = (material, coveredPanel);
+                    if (groupOfVariant.ContainsKey(variant)) continue;
+
+                    string textureName = materials != null ? materials.Materials[material].TextureName : null;
+                    string textureId = resolveTexture != null && !string.IsNullOrEmpty(textureName)
+                        ? resolveTexture(textureName, coveredPanel) : null;
+                    var byTexture = (material, textureId);
+                    if (groupOfTexture.TryGetValue(byTexture, out int samePicture))
+                    {
+                        groupOfVariant.Add(variant, samePicture);
+                        continue;
+                    }
+
+                    groupOfVariant.Add(variant, groupMaterials.Count);
+                    groupOfTexture.Add(byTexture, groupMaterials.Count);
                     groupMaterials.Add(material);
-                    if (materials != null && resolveTexture != null &&
-                        !string.IsNullOrEmpty(materials.Materials[material].TextureName))
-                        textureOfMaterial[material] = resolveTexture(materials.Materials[material].TextureName);
+                    groupTextures.Add(textureId);
+                    groupCovered.Add(coveredPanel);
                 }
             }
+
+            // Which records are the overlay layers, and in which order they stack: the overlays are drawn in
+            // the file's own record order, which is what the artwork expects - CAN's river is record 30 and
+            // the bank that carries its water fringe is record 41, so the bank sits on top.  This has to be
+            // known before the vertices are written, because each layer is lifted off the one below it.
+            var overlayOrder = new Dictionary<int, int>();
+            var overlayMaterials = new List<int>();
+            foreach (int material in groupMaterials)
+                if (drawnOfMaterial.TryGetValue(material, out int drawnPanels2) &&
+                    overlayOfMaterial.TryGetValue(material, out int overlayCount) && overlayCount * 2 > drawnPanels2)
+                    overlayMaterials.Add(material);
+            overlayMaterials.Sort();
+            for (int i = 0; i < overlayMaterials.Count; i++) overlayOrder[overlayMaterials[i]] = i + 1;
 
             var triangles = new List<int>[groupMaterials.Count];
             for (int g = 0; g < triangles.Length; g++) triangles[g] = new List<int>(256);
@@ -357,14 +428,14 @@ namespace Slipstream.Game
 
                     int material = panel.MaterialIndex;
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
-                    int group = groupOfMaterial[material];
+                    int group = groupOfVariant[(material, coveredPanels.Contains(panel))];
                     var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
                     // A textured panel shows its picture, not the record's colour: the .MAT RGB is how the
                     // original shades a *flat* panel (mat.md, the runtime table's shade fields), and tinting
                     // a picture by it turns CAN's water green - the record is (166,170,9), the water texture
                     // is blue.  So the vertex colour of a textured group is white; a flat group carries the
                     // nearest palette index instead (see the group list below).
-                    tintByGroup[group] = textureOfMaterial.ContainsKey(material)
+                    tintByGroup[group] = groupTextures[group] != null
                         ? new Color32(255, 255, 255, 255)
                         : materials != null
                             ? new Color32((byte)record.Red, (byte)record.Green, (byte)record.Blue, 255)
@@ -372,12 +443,21 @@ namespace Slipstream.Game
 
                     var normal = new Vector3(panel.NormalX * DirectionScale, panel.NormalY * DirectionScale,
                                              panel.NormalZ * DirectionScale);
+                    // A layer laid on another surface is lifted off it by a fixed step per overlay rank.  The
+                    // original has no depth buffer and simply paints the later record over the earlier one; a
+                    // depth buffer cannot separate two coincident surfaces (measured on CAN's bank panel: the
+                    // river and the bank are both at y = 16.000), and a raster offset only decides a tie it
+                    // cannot win against a surface a fraction of a unit away.  A real 5 cm lift per layer keeps
+                    // the file's order, cannot fight, and is far too small to be seen.
+                    float lift = 0f;
+                    if (overlayOrder.TryGetValue(material, out int rank)) lift = OverlayStep * rank;
                     int first = at;
                     for (int v = 0; v < n; v++)
                     {
                         var vertex = box.Pool.Vertices[panel.Indices[v]];
-                        positions[at] = new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
-                                                    originZ + vertex.WorldZ);
+                        positions[at] = new Vector3(originX + vertex.WorldX + normal.x * lift,
+                                                    originY + vertex.WorldY + normal.y * lift,
+                                                    originZ + vertex.WorldZ + normal.z * lift);
                         normals[at] = normal;
                         colors[at] = tintByGroup[group];
                         if (panel.HasWideEntries && v < panel.TextureCoordinates.Count)
@@ -398,6 +478,9 @@ namespace Slipstream.Game
                 }
             }
 
+            // Which records are the overlay layers, and in which order they stack: the overlays are drawn in
+            // the file's own record order, which is what the artwork expects - CAN's river is record 30 and
+            // the bank that carries its water fringe in the picture is record 41, so the bank sits on top.
             var groups = new List<TrackMeshGroup>(groupMaterials.Count);
             var submeshes = new List<List<int>>(groupMaterials.Count);
             for (int g = 0; g < groupMaterials.Count; g++)
@@ -409,15 +492,12 @@ namespace Slipstream.Game
                 int paletteIndex = materials != null && palette != null
                     ? ShpMeshBuilder.NearestPaletteIndex(palette, record.Red, record.Green, record.Blue)
                     : 0;
-                string textureId = null;
-                if (materials != null && resolveTexture != null && !string.IsNullOrEmpty(record.TextureName))
-                    textureId = resolveTexture(record.TextureName);
-                // a material with an overlay panel in it is drawn with the offset: the offset only decides a
-                // tie, so the panels of that material which are not themselves coplanar are unaffected
-                groups.Add(new TrackMeshGroup(material, name, paletteIndex, textureId,
-                                              drawnOfMaterial.ContainsKey(material) &&
-                                              overlayOfMaterial.ContainsKey(material))
-                           { TriangleCount = triangles[g].Count / 3 }); submeshes.Add(triangles[g]);
+                // a material is the overlay layer when most of its panels lie on another surface: the offset
+                // then applies to the whole sheet, which is what the river needs (one continuous surface)
+                overlayOrder.TryGetValue(material, out int order);
+                groups.Add(new TrackMeshGroup(material, name, paletteIndex, groupTextures[g], order, groupCovered[g])
+                           { TriangleCount = triangles[g].Count / 3 });
+                submeshes.Add(triangles[g]);
             }
 
             var mesh = new Mesh { name = meshName };
@@ -562,3 +642,8 @@ namespace Slipstream.Game
         }
     }
 }
+
+
+
+
+

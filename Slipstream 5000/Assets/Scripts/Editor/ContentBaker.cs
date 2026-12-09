@@ -1,4 +1,4 @@
-// The bake step of docs/asset-pipeline.md section 4: turn the extracted cache into real Mesh, Texture2D,
+﻿// The bake step of docs/asset-pipeline.md section 4: turn the extracted cache into real Mesh, Texture2D,
 // Material and prefab assets under Assets/Generated/, so a scene references them like any Unity asset.
 //
 // Two rules hold the design together:
@@ -7,8 +7,9 @@
 //   * the geometry comes from ShpMeshBuilder - the same call the runtime hydrator makes - so the Editor
 //     mesh and the player mesh cannot drift.  AssetPipelineTests compares the two.
 //
-//   Slipstream > Bake original content…      (menu)
-//   Slipstream.Editor.ContentBaker.BakeAll() (script / CLI, returns a BakeReport)
+//   Slipstream > Bake > Everything                  (menu)
+//   Slipstream.Editor.ContentBaker.BakeAll()        (script / CLI, returns a BakeReport)
+//   Slipstream.Editor.ContentBaker.Bake(part, ...)  (only what changed: BakeTracks(new[]{"can"}))
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -73,6 +74,25 @@ namespace Slipstream.Editor
         public string Key { get; }
     }
 
+    /// <summary>
+    /// What a bake run covers.  The parts depend on each other (a track material samples the track's
+    /// palette and its `.SPR` pictures), so <see cref="ContentBaker.Bake"/> always bakes the palettes and,
+    /// when it bakes tracks, the pictures those tracks' materials name - the parts only say what the run is
+    /// *about*, not what it is allowed to touch.
+    /// </summary>
+    [Flags]
+    public enum BakePart
+    {
+        None = 0,
+        Sprites = 1,
+        Ships = 2,        // .SHP meshes, the race ships' prefabs and the .ART assemblies
+        Fonts = 4,
+        Tracks = 8,
+        Sounds = 16,
+        Music = 32,
+        All = Sprites | Ships | Fonts | Tracks | Sounds | Music
+    }
+
     public static class ContentBaker
     {
         /// <summary>The .MAT library a ship's material names resolve against.</summary>
@@ -88,10 +108,26 @@ namespace Slipstream.Editor
         /// </summary>
         public const string SpriteDefaultPalette = SpritePaletteTable.DefaultPalette;
 
-        [MenuItem("Slipstream/Bake original content")]
+        [MenuItem("Slipstream/Bake/Everything")]
         public static void BakeFromMenu()
         {
             var report = BakeAll();
+            if (report.Ok) Debug.Log(report.Summary);
+            else Debug.LogError(report.Summary);
+        }
+
+        [MenuItem("Slipstream/Bake/Only the CAN track (the race scene)")]
+        public static void BakeRaceTrackFromMenu()
+        {
+            var report = BakeTracks(new[] { "can" });
+            if (report.Ok) Debug.Log(report.Summary);
+            else Debug.LogError(report.Summary);
+        }
+
+        [MenuItem("Slipstream/Bake/Only the sprites")]
+        public static void BakeSpritesFromMenu()
+        {
+            var report = Bake(BakePart.Sprites);
             if (report.Ok) Debug.Log(report.Summary);
             else Debug.LogError(report.Summary);
         }
@@ -105,13 +141,38 @@ namespace Slipstream.Editor
         }
 
         /// <summary>
-        /// Bakes every .SHP mesh and every .PAL LUT, plus a prefab and its materials for the race ships.
-        /// Needs the extracted cache (Slipstream > Extract original content…) and never reads res/game.
+        /// Bakes everything: every .SHP mesh, every .PAL LUT, the race ships' prefabs and the .ART
+        /// assemblies, every .SPR, .FNT, every track, every .SMP and the .HMP music.  Needs the extracted
+        /// cache (Slipstream > Extract original contentâ€¦) and never reads res/game.
         /// <paramref name="sourcePath"/> is for tools and tests: it overrides the settings for this call
         /// only and is not saved, so a machine path never lands in the committed settings asset.
         /// </summary>
         public static BakeReport BakeAll(string materialId = ShipMaterialLibrary, string paletteId = ShipPalette,
-                                         string sourcePath = null)
+                                         string sourcePath = null) =>
+            Bake(BakePart.All, materialId, paletteId, sourcePath);
+
+        /// <summary>
+        /// Bakes the tracks named in <paramref name="tracks"/> ("can", "norway"), each with the palette it
+        /// samples and the `.SPR` pictures its .MAT records name - nothing else.  This is the run a mesh or
+        /// material change needs, and it is a fraction of <see cref="BakeAll"/>.
+        /// </summary>
+        public static BakeReport BakeTracks(string[] tracks, string sourcePath = null) =>
+            Bake(BakePart.Tracks, ShipMaterialLibrary, ShipPalette, sourcePath, tracks);
+
+        /// <summary>
+        /// Bakes the parts named by <paramref name="parts"/>.  The palettes are always baked (every other
+        /// part samples them and there are a dozen), and when the run includes tracks, the pictures those
+        /// tracks' materials name are baked too - a track material is a baked `.SPR` texture asset, so a
+        /// track baked without them falls back to its flat palette colour.
+        ///
+        /// <paramref name="names"/> narrows the run to content whose file name matches ("can" bakes CAN's
+        /// track and CAN's sprites, not NORWAY's); null or empty means every entry of those parts.  Only a
+        /// full run (<see cref="BakePart.All"/>, no names) rewrites the bake manifest, because that record
+        /// describes the whole generated tree.
+        /// </summary>
+        public static BakeReport Bake(BakePart parts, string materialId = ShipMaterialLibrary,
+                                      string paletteId = ShipPalette, string sourcePath = null,
+                                      string[] names = null)
         {
             var report = new BakeReport();
 
@@ -155,6 +216,42 @@ namespace Slipstream.Editor
             ContentId.TryParse(materialId, out materialContentId);
             ContentId.TryParse(paletteId, out paletteContentId);
 
+            if ((parts & BakePart.Ships) != 0)
+                BakeShipMeshes(store, meshIds, paletteId, materialId, paletteContentId, materialContentId,
+                               palettes, luts, parts, report);
+
+            if ((parts & BakePart.Fonts) != 0)
+                foreach (ContentId id in store.Registry.Ids)
+                    if (HasExtension(id, ".fnt") && MatchesName(id, names)) BakeFont(store, id, report);
+
+            // The sprites come before the tracks: a track material is a baked `.SPR` texture asset.  A run
+            // that is only about tracks bakes exactly the pictures those tracks' .MAT records name; a run
+            // that includes the sprites bakes all of them.
+            var tracks = (parts & BakePart.Tracks) != 0 ? SelectTracks(store, names) : null;
+            if ((parts & BakePart.Sprites) != 0 || tracks != null)
+                BakeSprites(store, (parts & BakePart.Sprites) != 0 ? null : TrackTextureIds(store, tracks, report),
+                            report);
+
+            if (tracks != null) BakeTracks(store, palettes, luts, tracks, report);
+
+            if ((parts & BakePart.Sounds) != 0) BakeSounds(store, report);
+
+            if ((parts & BakePart.Music) != 0) BakeMusic(store, report);
+
+            bool full = parts == BakePart.All && (names == null || names.Length == 0);
+            if (full && report.Ok) WriteBakeManifest(store, report);
+            return report;
+        }
+
+        /// <summary>
+        /// Every .SHP mesh and the race ships: their prefabs, their materials and the .ART assemblies built
+        /// on those meshes.
+        /// </summary>
+        static void BakeShipMeshes(ContentStore store, List<ContentId> meshIds, string paletteId, string materialId,
+                                   ContentId paletteContentId, ContentId materialContentId,
+                                   Dictionary<ContentId, PaletteFile> palettes, Dictionary<ContentId, Texture2D> luts,
+                                   BakePart parts, BakeReport report)
+        {
             MaterialFile materials = store.Registry.Contains(materialContentId)
                 ? ReadMaterials(store, materialContentId, report)
                 : null;
@@ -216,7 +313,16 @@ namespace Slipstream.Editor
 
             BakeAssemblies(store, paletteId, materialId, paletteContentId, materialContentId, shipLut,
                            builtMeshes, meshAssets, materialSlots, report);
+        }
 
+        /// <summary>
+        /// Bakes the .SPR entries, either all of them (<paramref name="only"/> null) or just those ids.  The
+        /// walk is over the whole archive even when a handful is baked, because a picture's palette is the
+        /// palette of the screen it belongs to: the nearest preceding sprite that carries one.  Filtering
+        /// before that walk would give the same picture a different palette than the full bake.
+        /// </summary>
+        static void BakeSprites(ContentStore store, HashSet<ContentId> only, BakeReport report)
+        {
             PaletteFile defaultSpritePalette = ResolvePaletteSource(store, SpriteDefaultPalette);
             if (defaultSpritePalette == null)
                 report.Problems.Add("the default sprite palette " + SpriteDefaultPalette + " is missing");
@@ -248,31 +354,64 @@ namespace Slipstream.Editor
                 if (sprite.Palette != null)
                 {
                     nearestScreenPalette = sprite.Palette;
-                    BakeSprite(id, sprite, null, report);
+                    if (only == null || only.Contains(id)) BakeSprite(id, sprite, null, report);
                     continue;
                 }
 
+                if (only != null && !only.Contains(id)) continue;
                 PaletteFile palette = ResolvePaletteSource(store, SpritePaletteTable.SourceFor(id));
                 if (palette == null) palette = nearestScreenPalette;
                 if (palette == null) palette = defaultSpritePalette;
                 BakeSprite(id, sprite, palette, report);
             }
+        }
 
-            foreach (ContentId id in store.Registry.Ids)
-                if (HasExtension(id, ".fnt")) BakeFont(store, id, report);
+        /// <summary>
+        /// The tracks a run is about: the ten the game races (<see cref="ContentRequirements.TrackNames"/>),
+        /// narrowed to those whose name matches.  The archive holds the tracks by entry name, but the table
+        /// of "which ten exist" is the game's, so it stays the source of the list.
+        /// </summary>
+        static List<ContentId> SelectTracks(ContentStore store, string[] names)
+        {
+            var tracks = new List<ContentId>();
+            foreach (string trackName in ContentRequirements.TrackNames)
+            {
+                var id = ContentId.FromEntry(trackName, ".TRD");
+                if (!store.Registry.Contains(id) || !MatchesName(id, names)) continue;
+                tracks.Add(id);
+            }
+            return tracks;
+        }
 
-            // Tracks last: a track material is a `.SPR` picture (docs/formats/mat.md, the texture field),
-            // and BakeMaterial loads that picture's baked texture asset.  With the track pass before the
-            // sprite pass every textured surface of every track fell back to its flat palette colour - the
-            // water came out plain green - until a second bake happened to find the textures there.
-            BakeTracks(store, palettes, luts, report);
+        /// <summary>
+        /// The .SPR entries a track's materials name, resolved to the member the mesh picks - the pictures
+        /// that must exist as baked textures before the track's materials can use them.
+        /// </summary>
+        static HashSet<ContentId> TrackTextureIds(ContentStore store, List<ContentId> tracks, BakeReport report)
+        {
+            var wanted = new HashSet<ContentId>();
+            foreach (ContentId track in tracks)
+            {
+                var materials = ReadMaterials(store, ContentId.FromEntry(track.Name, ".MAT"), report);
+                if (materials == null) continue;
+                foreach (var record in materials.Materials)
+                {
+                    if (string.IsNullOrEmpty(record.TextureName)) continue;
+                    var member = TextureFamily.Resolve(store.Registry, record.TextureName);
+                    if (member.HasValue) wanted.Add(member.Value);
+                }
+            }
+            return wanted;
+        }
 
-            BakeSounds(store, report);
-
-            BakeMusic(store, report);
-
-            if (report.Ok) WriteBakeManifest(store, report);
-            return report;
+        static bool MatchesName(ContentId id, string[] names)
+        {
+            if (names == null || names.Length == 0) return true;
+            foreach (string name in names)
+                if (string.Equals(id.Name, name, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(id.FileName, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
         }
 
         /// <summary>
@@ -388,16 +527,17 @@ namespace Slipstream.Editor
         }
 
         /// <summary>
-        /// Bakes every track as one Mesh, its .MAT materials and a prefab under Tracks/: the slot graph of
-        /// the .TRD, the geometry of the .TRC and the library of the .MAT, all through
+        /// Bakes each selected track as one Mesh, its .MAT materials and a prefab under Tracks/: the slot
+        /// graph of the .TRD, the geometry of the .TRC and the library of the .MAT, all through
         /// TrackMeshBuilder - the same call TrackMeshHydrator makes in the player, so the Editor mesh and
         /// the player mesh cannot drift (docs/formats/trc-geometry.md, "the mesh").
         /// </summary>
         static void BakeTracks(ContentStore store, Dictionary<ContentId, PaletteFile> palettes,
-                               Dictionary<ContentId, Texture2D> luts, BakeReport report)
+                               Dictionary<ContentId, Texture2D> luts, List<ContentId> tracks, BakeReport report)
         {
-            foreach (string trackName in ContentRequirements.TrackNames)
+            foreach (ContentId trackFile in tracks)
             {
+                string trackName = trackFile.Name;
                 var trackId = ContentId.FromEntry(trackName, ".TRD");
                 var geometryId = ContentId.FromEntry(trackName, ".TRC");
                 var materialId = ContentId.FromEntry(trackName, ".MAT");
@@ -435,9 +575,13 @@ namespace Slipstream.Editor
 
                 var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette,
                                                    trackId.FileName,
-                                                   family =>
+                                                   (family, preferTransparent) =>
                                                    {
-                                                       var resolved = TextureFamily.Resolve(store.Registry, family);
+                                                       var resolved = TextureFamily.Resolve(
+                                                           store.Registry, family,
+                                                           preferTransparent
+                                                               ? (Func<ContentId, bool>)(id => IsTransparentMember(store, id))
+                                                               : null);
                                                        return resolved.HasValue ? resolved.Value.Value : null;
                                                    });
                 var mesh = built.Mesh;
@@ -452,12 +596,16 @@ namespace Slipstream.Editor
                 for (int i = 0; i < built.Groups.Count; i++)
                 {
                     var group = built.Groups[i];
+                    // the overlay variant of a record is a material of its own: same picture, offset depth;
+                    // the covered and uncovered variants differ in the picture the family resolved to
+                    string label = group.MaterialName + (group.IsDecal ? " (overlay " + group.OverlayOrder + ")" : "");
+                    string key = label + (string.IsNullOrEmpty(group.TextureId) ? "" : " [" + group.TextureId + "]");
                     Material material;
-                    if (!byName.TryGetValue(group.MaterialName, out material))
+                    if (!byName.TryGetValue(key, out material))
                     {
-                        material = BakeMaterial(paletteId, materialId, group.MaterialName, group.PaletteIndex, lut,
-                                                report, group.TextureId, group.IsDecal);
-                        byName[group.MaterialName] = material;
+                        material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
+                                                report, group.TextureId);
+                        byName[key] = material;
                     }
                     slots[i] = material;
                 }
@@ -615,6 +763,20 @@ namespace Slipstream.Editor
                 if (fallback == null) fallback = ResolvePaletteSource(store, SpriteDefaultPalette);
             }
             return BakeSprite(id, sprite, fallback, report);
+        }
+
+        /// <summary>
+        /// True for the family member whose picture carries a transparent palette index - the variant a
+        /// surface uses when another layer is laid on top of it (docs/formats/trc-geometry.md, "a surface laid
+        /// on another").  The runtime path asks the same question in TrackMeshHydrator.TransparentMember.
+        /// </summary>
+        static bool IsTransparentMember(ContentStore store, ContentId id)
+        {
+            byte[] bytes;
+            ContentProblem problem;
+            if (!store.TryRead(id, out bytes, out problem)) return false;
+            var parsed = SpriteFile.Parse(bytes, id.FileName);
+            return parsed.Ok && parsed.Value.TransparentIndex >= 0;
         }
 
         static bool BakeSprite(ContentId id, SpriteFile sprite, PaletteFile fallback, BakeReport report)
@@ -815,7 +977,7 @@ namespace Slipstream.Editor
         }
 
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
-                                     Texture2D lut, BakeReport report, string textureId = null, bool isDecal = false)
+                                     Texture2D lut, BakeReport report, string textureId = null)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -828,11 +990,8 @@ namespace Slipstream.Editor
                 {
                     var textured = new Material(textureShader) { name = name };
                     textured.SetTexture("_MainTex", texture);
-                    if (isDecal)
-                    {
-                        textured.SetFloat("_OffsetFactor", TrackMaterialBuilder.DecalOffsetFactor);
-                        textured.SetFloat("_OffsetUnits", TrackMaterialBuilder.DecalOffsetUnits);
-                    }
+                    // no depth offset: the overlay layers are lifted in the mesh itself
+                    // (TrackMeshBuilder.OverlayStep), which a depth buffer can separate
                     string texturedPath = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
                                                                  SanitizeFileName(name + " " + textureId) + ".mat");
                     string texturedKey = paletteId.Value + "#" + materialId.Value + "#" + name + "#" + textureId;
@@ -1021,3 +1180,7 @@ namespace Slipstream.Editor
             string.IsNullOrEmpty(value) ? "" : value.Replace("\\", "\\\\").Replace("\"", "\\\"");
     }
 }
+
+
+
+

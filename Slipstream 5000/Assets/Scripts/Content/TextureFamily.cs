@@ -25,7 +25,20 @@ namespace Slipstream.Content
         /// family's prefix and whose extension matches ("canrc1a*.spr" -> CANRC1A1.SPR).  A name without
         /// a wildcard resolves to itself when the registry holds it.
         /// </summary>
-        public static ContentId? Resolve(ContentRegistry registry, string name)
+        public static ContentId? Resolve(ContentRegistry registry, string name) =>
+            Resolve(registry, name, null);
+
+        /// <summary>
+        /// Resolves a family, asking <paramref name="preferTransparent"/> which members are acceptable: a
+        /// surface that lies *under* another one must use the family's cut-out member, because the picture's
+        /// opaque fringe would otherwise paint over the layer above it.  Measured on CAN: the tunnel floor's
+        /// family `canfl1*` holds `canfl12` (brown shore with an opaque blue water band) and `canfl13` (the
+        /// same shore with that band transparent), and the river covers the band.
+        ///
+        /// With no predicate this is the first member, which is what it has always been; with one, the first
+        /// member that satisfies it, falling back to the first member.
+        /// </summary>
+        public static ContentId? Resolve(ContentRegistry registry, string name, Func<ContentId, bool> prefer)
         {
             if (registry == null) throw new ArgumentNullException(nameof(registry));
             if (string.IsNullOrEmpty(name)) return null;
@@ -43,16 +56,25 @@ namespace Slipstream.Content
             if (extension[0] != '.') extension = "." + extension;
 
             ContentId best = default;
-            bool found = false;
+            ContentId preferred = default;
+            bool found = false, foundPreferred = false;
             for (int i = 0; i < registry.Ids.Count; i++)
             {
                 var id = registry.Ids[i];
                 if (!string.Equals(id.Extension, extension, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!id.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                if (found && string.CompareOrdinal(id.Name, best.Name) >= 0) continue;
-                best = id;
-                found = true;
+                if (!found || string.CompareOrdinal(id.Name, best.Name) < 0)
+                {
+                    best = id;
+                    found = true;
+                }
+                if (prefer != null && prefer(id) && (!foundPreferred || string.CompareOrdinal(id.Name, preferred.Name) < 0))
+                {
+                    preferred = id;
+                    foundPreferred = true;
+                }
             }
+            if (foundPreferred) return preferred;
             return found ? best : (ContentId?)null;
         }
     }
