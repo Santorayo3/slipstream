@@ -351,6 +351,9 @@ namespace Slipstream.Tests
                     .FindIndex(g => g.IsCeilingLight);
                 Assert.GreaterOrEqual(group, 0, "the lights are a group of their own");
                 Assert.AreEqual(TrackLightTable.BaseIndex, built.Groups[group].PaletteIndex);
+                // they lie *on* the panel they light, and must be drawn after it: a coplanar pair is settled
+                // by the draw order (the original paints the quads last), not by the paint lean
+                Assert.Greater(built.Groups[group].OverlayOrder, 1, "the light group is drawn after the roof");
                 // the panel behind them is drawn in its own material, so the sky cannot show through: the
                 // original paints only the quads and its cleared screen (black) is what shows behind them
                 var roofGroup = new List<TrackMeshGroup>(built.Groups)
@@ -363,14 +366,18 @@ namespace Slipstream.Tests
                 // the panel's own bounding box, so a quad that escaped it would be caught
                 var min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 var max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                var panelCorners = new List<Vector3>(4);
                 foreach (int index in panel.Indices)
                 {
                     var v = roof[index];
                     var p = new Vector3((float)(roofSlot.Origin.X + v.WorldX), (float)(roofSlot.Origin.Y + v.WorldY),
                                         (float)(roofSlot.Origin.Z + v.WorldZ));
+                    panelCorners.Add(p);
                     min = Vector3.Min(min, p);
                     max = Vector3.Max(max, p);
                 }
+                var planeNormal = Vector3.Cross(panelCorners[1] - panelCorners[0],
+                                                panelCorners[2] - panelCorners[0]).normalized;
                 for (int t = 0; t < triangles.Length; t += 3)
                 {
                     var source = built.CornerSources[triangles[t]];
@@ -381,6 +388,10 @@ namespace Slipstream.Tests
                         var p = vertices[triangles[t + k]];
                         Assert.That(p.x, Is.InRange(min.x - 1e-3f, max.x + 1e-3f), "a light lies inside the panel");
                         Assert.That(p.z, Is.InRange(min.z - 1e-3f, max.z + 1e-3f), "a light lies inside the panel");
+                        // and in the panel's own plane: the quads are lit *on* the roof, never above it (the
+                        // tolerance is the file's own bend - panels measured up to 1/16 unit off-plane)
+                        Assert.That(Vector3.Dot(p - panelCorners[0], planeNormal), Is.EqualTo(0f).Within(0.02f),
+                                    "a light lies on the roof's plane");
                     }
                 }
                 Assert.GreaterOrEqual(quads, 24 * 2 - 4, "24 quads of two triangles each");

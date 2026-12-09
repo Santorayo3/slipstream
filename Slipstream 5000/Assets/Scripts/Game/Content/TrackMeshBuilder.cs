@@ -598,6 +598,13 @@ namespace Slipstream.Game
                 ? groupMaterials[a].CompareTo(groupMaterials[b]) : a.CompareTo(b));
             for (int i = 0; i < overlayGroups.Count; i++) rankOfGroup[overlayGroups[i]] = 2 * i + 1;
 
+            // The ceiling lights lie *on* the roof panel they light, and a coplanar pair cannot be settled by
+            // the half-step paint lean alone (the depth difference it buys is a few ulps at tunnel distance).
+            // The original paints them after the panel, so their group is drawn last: with an equal-depth test
+            // the later draw wins, which keeps the quads in front of the roof from either side.
+            for (int g = 0; g < groupMaterials.Count; g++)
+                if (groupLights[g]) rankOfGroup[g] = 1000;
+
             for (int g = 0; g < groupMaterials.Count; g++)
             {
                 if (coveredOfGroup[g] == 0) continue;
