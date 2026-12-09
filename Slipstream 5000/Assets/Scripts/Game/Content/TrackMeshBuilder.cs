@@ -193,6 +193,16 @@ namespace Slipstream.Game
         /// No vertex moves: the mesh keeps the original's positions exactly.
         /// </summary>
         public const float LayerDepthBias = 1e-6f;
+
+        /// <summary>
+        /// How far the ceiling-light quads lean towards the camera, in units of the paint step.  They lie on a
+        /// roof panel that is a non-planar quad (up to 1/16 unit of warp), so the panel's surface and theirs
+        /// differ by millimetres: one paint step (1e-6 in NDC) is not enough and the quads lost the depth test
+        /// from inside the tunnel, while winning it from above.  1 000 steps is ~1e-3 in NDC, centimetres at
+        /// tunnel distance - enough to clear the warp without moving a vertex (the original has no depth
+        /// buffer and simply paints the quads after the panel).
+        /// </summary>
+        public const float LightQuadsPaintStep = 1000f;
         /// <summary>
         /// The mesh UV channel that carries a panel's paint order - its position in its box's panel list,
         /// 0 for the first panel the box draws.  The track shaders read it as `TEXCOORD1.x` and lean the
@@ -697,8 +707,13 @@ namespace Slipstream.Game
                         {
                             var quad = lights.Quads[q];
                             int quadFirst = at;
-                            // one paint step later, so the quads win the coincident tie with the panel
-                            var paint = new Vector2(panelIndex + 0.5f, quad.State);
+                            // Painted after the panel *and* leaned far enough to beat the panel's own warp: a
+                            // roof panel is a non-planar quad (the project measured panels bending up to 1/16
+                            // unit), so the two surfaces differ by millimetres and the half-step lean of a
+                            // coincident pair (5e-7 in NDC) cannot settle it - the lights won the depth test from
+                            // above the roof and lost it from inside the tunnel.  LightQuadsPaintStep is the
+                            // clip-space lean that clears that warp; no vertex moves.
+                            var paint = new Vector2(panelIndex + LightQuadsPaintStep, quad.State);
                             for (int s = 0; s < quad.Slots.Count; s++)
                             {
                                 var position = PatternPoint(lights, quad.Slots[s], cornerPos, n);
