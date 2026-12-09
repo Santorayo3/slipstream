@@ -1,19 +1,35 @@
-// The palette-lit material the decoders feed (docs/unity-plan.md, section 4; docs/formats/pal.md).
+// The flat-surface material the track feeds (docs/unity-plan.md section 4; docs/formats/pal.md,
+// docs/formats/mat.md "the shade ramp").
 //
 // A 256x1 LUT built from PaletteFile.ToEightBitImage() is the whole colour source, exactly as the
 // original hardware maps an index through the DAC: a palette swap is a texture upload, not a material
-// rebuild.  _PaletteIndex names the entry this material draws with.
+// rebuild.
 //
-// The original shades a solid with Gouraud lighting against its own light direction; this shader does
-// the same with a single directional light, because a craft made only of a flat palette colour has no
-// readable form (docs/unity-plan.md section 4: presentation is Tier B).  Both faces are drawn - the
-// ship and track winding is not decoded - so the light term takes the absolute dot product.
+// A .MAT record's three bytes are NOT a colour - they are a *shade ramp* of palette indices
+// (`+0x10` base, `+0x11` top, built into the runtime entry's `+0x10`/`+0x14`).  The renderer paints a
+// flat panel by picking an index inside that ramp:
+//
+//   FUN_0001a290  0x1a313:  EAX = mat[+0x14] - mat[+0x10]
+//                  0x1a319:  MUL BP                     ; BP = the light term, 0..0x4000
+//                  0x1a31c:  SHRD AX,DX,0xe             ; >> 14, so the product truncates
+//                  0x1a321:  ADD EAX,mat[+0x10]
+//
+// and the light term is `ambient + diffuse * dot(normal, light)` (FUN_00019571/0x19560/0x1958f).  The
+// track's own light is a constant: FUN_00034caa is called from 0x595dd with direction (0, 0xC000, 0) -
+// straight up - ambient 0x4000 and diffuse 0x1000, which FUN_0001958f normalises to 0x3333/0x0CCC.
+// So a floor panel reaches the ramp's top, a roof reaches its bottom, and a wall sits at the ambient.
+// This is why CAN's tunnel floor is a light grey in the original and not the near-black a nearest-RGB
+// read of (4,18,3) gives.
 Shader "Slipstream/PaletteLit"
 {
     Properties
     {
         _MainTex ("Palette LUT (256x1)", 2D) = "white" {}
-        _PaletteIndex ("Palette index", Float) = 0
+        _PaletteIndex ("Palette index (the ramp's base)", Float) = 0
+        _PaletteTop ("Palette index (the ramp's top)", Float) = 0
+        _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
+        _ShadeAmbient ("Ambient of the light term (2.14)", Range(0,1)) = 0.7999
+        _ShadeDiffuse ("Diffuse of the light term (2.14)", Range(0,1)) = 0.1999
         _Tint ("Tint", Color) = (1,1,1,1)
         _Ambient ("Ambient", Range(0,1)) = 0.62
         // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
@@ -36,6 +52,10 @@ Shader "Slipstream/PaletteLit"
 
             sampler2D _MainTex;
             float _PaletteIndex;
+            float _PaletteTop;
+            float _UseShadeRamp;
+            float _ShadeAmbient;
+            float _ShadeDiffuse;
             float _LayerDepthBias;
             fixed4 _Tint;
             float _Ambient;
@@ -79,15 +99,31 @@ Shader "Slipstream/PaletteLit"
 
             fixed4 frag (v2f i) : SV_Target
             {
-                // the centre of the texel the palette index names, through the point-filtered LUT
+                fixed4 lut;
+                if (_UseShadeRamp > 0.5)
+                {
+                    // the light term the renderer computes for this panel: ambient + diffuse * the normal
+                    // against the track's own light direction, which points straight up
+                    float light = saturate(_ShadeAmbient + _ShadeDiffuse * normalize(i.worldNormal).y);
+                    // and the ramp step: base + trunc((top - base) * light), the original's MUL/SHRD/ADD
+                    float index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * light + 1e-4);
+                    // the centre of the texel the palette index names, through the point-filtered LUT
+                    lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));
+                    fixed4 c = fixed4(lut.rgb * _Tint.rgb, lut.a * _Tint.a);
+                    UNITY_APPLY_FOG(i.fogCoord, c);
+                    return c;
+                }
+                // the same LUT entry, shaded by the scene's light: used where the content has no ramp of
+                // its own (the .SHP solids), because a craft made only of a flat palette colour has no
+                // readable form (docs/unity-plan.md section 4: presentation is Tier B)
                 float u = (_PaletteIndex + 0.5) / 256.0;
-                fixed4 lut = tex2D(_MainTex, float2(u, 0.5));
+                lut = tex2D(_MainTex, float2(u, 0.5));
                 float3 lightDir = normalize(_WorldSpaceLightPos0.xyz);
                 float facing = abs(dot(normalize(i.worldNormal), lightDir));
                 float lit = _Ambient + (1.0 - _Ambient) * facing;
-                fixed4 c = fixed4(lut.rgb * lit * _Tint.rgb, lut.a * _Tint.a);
-                UNITY_APPLY_FOG(i.fogCoord, c);
-                return c;
+                fixed4 flat = fixed4(lut.rgb * lit * _Tint.rgb, lut.a * _Tint.a);
+                UNITY_APPLY_FOG(i.fogCoord, flat);
+                return flat;
             }
             ENDCG
         }

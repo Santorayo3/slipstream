@@ -608,7 +608,8 @@ namespace Slipstream.Editor
                     if (!byName.TryGetValue(key, out material))
                     {
                         material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
-                                                report, group.TextureId, TrackMeshBuilder.LayerDepthBias);
+                                                report, group.TextureId, TrackMeshBuilder.LayerDepthBias,
+                                                group.PaletteTop);
                         byName[key] = material;
                     }
                     slots[i] = material;
@@ -982,7 +983,7 @@ namespace Slipstream.Editor
 
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
                                      Texture2D lut, BakeReport report, string textureId = null,
-                                     float layerDepthBias = 0f)
+                                     float layerDepthBias = 0f, int paletteTop = -1)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -1018,6 +1019,16 @@ namespace Slipstream.Editor
             var material = new Material(shader) { name = name };
             if (lut != null) material.SetTexture("_MainTex", lut);
             material.SetFloat("_PaletteIndex", paletteIndex);
+            // a track record's bytes are a shade ramp, not a colour: the panel is painted with an index
+            // inside [base, top] chosen by its normal (TrackMeshBuilder.ShadeIndex).  A .SHP solid has no
+            // ramp - paletteTop is -1 - and keeps the scene-light shading.
+            if (paletteTop >= paletteIndex)
+            {
+                material.SetFloat("_PaletteTop", paletteTop);
+                material.SetFloat("_UseShadeRamp", 1f);
+                material.SetFloat("_ShadeAmbient", TrackMeshBuilder.ShadeAmbient / 16384f);
+                material.SetFloat("_ShadeDiffuse", TrackMeshBuilder.ShadeDiffuse / 16384f);
+            }
             material.SetFloat("_LayerDepthBias", layerDepthBias);
 
             string folder = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value);

@@ -20,9 +20,9 @@ record size is not a guess - `CAN.MAT` is 2 764 = 4 + 60 * 46, `LONDON.MAT` 5 43
 
 ```
 +0x00  char[16]  name                 the loader stores it uppercased
-+0x10  u8        R
-+0x11  u8        G
-+0x12  u8        B
++0x10  u8        ramp base            a palette index, the bottom of the shade ramp
++0x11  u8        ramp top             a palette index, the top of the shade ramp
++0x12  u8        ?                     copied verbatim to the runtime entry's +0x50
 +0x13  u8        flag                 0 or 1 in the shipped data
 +0x14  u8        flag                 0 or 1
 +0x15  u8        flag                 0 or 1
@@ -35,8 +35,28 @@ record size is not a guess - `CAN.MAT` is 2 764 = 4 + 60 * 46, `LONDON.MAT` 5 43
 +0x22  char[12]  texture              an .SPR name ("nrtri*.spr"), or 0xFF padding when none
 ```
 
-The colour is **RGB**, not a palette index: the loader computes an 8-bit green shade from it, which only
-makes sense for a colour.
+The three bytes are **not an RGB colour**: they are the two ends of a *shade ramp* of palette indices,
+plus one byte the renderer copies to `+0x50` and no read of which is decoded.  `FUN_0001a290` paints an
+untextured panel by picking an index inside the ramp:
+
+```
+0x1a313  EAX = mat[+0x14] - mat[+0x10]     ; the ramp's top minus its base
+0x1a319  MUL BP                            ; BP = the light term, 0 .. 0x4000
+0x1a31c  SHRD AX,DX,0xe                    ; >> 14, so the product truncates
+0x1a321  ADD EAX,mat[+0x10]                ; + the base
+```
+
+and the light term is `ambient + diffuse * dot(normal, light)` (`FUN_00019571` sets the direction and
+the ambient, `FUN_00019560` the diffuse, `FUN_0001958f` renormalises the two to sum to 0x4000).  The
+track mode fixes it: `0x595dd` calls `FUN_00034caa` with direction (0, 0xC000, 0) - straight up -
+ambient 0x4000 and diffuse 0x1000, i.e. **0x3333/0x0CCC** after the renormalisation.  So a floor panel
+reaches the top of its ramp and a roof reaches its base.
+
+That is why every track palette's entries 0..186 are a grey ramp: the flat surfaces are shaded *inside
+the palette*, and the artist picked the two ends per material.  CAN's `TrackFloor1` is 4 -> 18, so the
+tunnel floor is palette 17 = (22,22,22) in 6-bit, a light grey - not the near-black a nearest-RGB read
+of (4,18,3) produces.  `TrackMeshBuilder.ShadeIndex` is this formula and
+`TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it.
 
 ### The runtime table (0x54 bytes per material, built by `FUN_00018D0F`)
 
@@ -45,8 +65,8 @@ a face's `+0x2F`/`+0x30` remap indexes).
 
 ```
 +0x00  char[16]  name, uppercased
-+0x10  u32       R
-+0x14  u32       (R + clamp(G-R, 0..0x70)) - (2^shift - 1)
++0x10  u32       the ramp's base (source +0x10)
++0x14  u32       the ramp's top: (base + clamp(G-base, 0..0x70)) - (2^shift - 1)
 +0x18  u16       sign-extended flag (+0x14)
 +0x1A  u16       sign-extended flag (+0x15)
 +0x1C  u32       factor (+0x16)

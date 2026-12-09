@@ -237,6 +237,48 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // A .MAT record's three bytes are not a colour: +0x10 is the ramp's base and +0x11 its top, and
+            // `FUN_0001a290` paints a flat panel with an index between them:
+            //   0x1a313  EAX = mat[+0x14] - mat[+0x10]   ; the two ends of the ramp
+            //   0x1a319  MUL BP                          ; BP = ambient + diffuse * dot(normal, light)
+            //   0x1a31c  SHRD AX,DX,0xe                  ; >> 14 (truncating)
+            //   0x1a321  ADD EAX,mat[+0x10]
+            // The track's light is a constant of the mode: 0x595dd calls FUN_00034caa with direction
+            // (0, 0xC000, 0) - straight up - ambient 0x4000 and diffuse 0x1000, which FUN_0001958f
+            // normalises to 0x3333/0x0CCC.
+            Assert.AreEqual(0x3333 + 0x0CCC, 0x3FFF, "the two halves of the light term sum to just under 1");
+
+            var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT");
+            Assert.IsTrue(materials.Ok);
+            var floor = materials.Value.Materials[17];
+            Assert.AreEqual("TrackFloor1", floor.Name);
+            Assert.AreEqual(4, floor.ShadeBase, "TrackFloor1's ramp starts at palette 4");
+            Assert.AreEqual(18, floor.ShadeTop, "and ends at 18 (the loader's rounded green)");
+            Assert.IsTrue(string.IsNullOrEmpty(floor.TextureName), "the record names no texture at all");
+
+            // a floor faces the light, so it lands at the top of its ramp - the grey the original shows
+            Assert.AreEqual(17, TrackMeshBuilder.ShadeIndex(floor.ShadeBase, floor.ShadeTop, 16264 / 16384f),
+                            "a panel facing the light sits at the ramp's top");
+            // a horizontal wall sits at the ambient: 4 + (14 * 0x3333 >> 14) = 15.  On a record whose ramp
+            // is 2..16 (TrackWall1) the same term gives 13, and 12..15 are the indices the original's own
+            // tunnel view is mostly made of.
+            Assert.AreEqual(15, TrackMeshBuilder.ShadeIndex(floor.ShadeBase, floor.ShadeTop, 0f),
+                            "a wall is lit by the ambient alone");
+            Assert.AreEqual(13, TrackMeshBuilder.ShadeIndex(2, 16, 0f),
+                            "TrackWall1's ramp lands on the grey the original's walls show");
+            // and a downward face sits near the ramp's base, which is why the tunnel's ceiling is black
+            var roof = materials.Value.Materials[32];
+            Assert.AreEqual("TrackRoof1", roof.Name);
+            Assert.AreEqual(8, roof.ShadeTop, "TrackRoof1's ramp is 2..8");
+            Assert.LessOrEqual(TrackMeshBuilder.ShadeIndex(roof.ShadeBase, roof.ShadeTop, -16334 / 16384f), 5,
+                               "the ceiling stays at the dark end of its ramp");
+        }
+
+        [Test]
         public void TheRendererGateKeepsTheTunnelRoofsAndDropsTheSkyLids()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");

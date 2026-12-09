@@ -69,7 +69,13 @@ namespace Slipstream.Game
                 }
                 var flat = new Material(flatShader) { name = trackName + " " + group.MaterialName };
                 if (lut != null) flat.SetTexture("_MainTex", lut);
+                // a flat panel is a shade inside the record's ramp (TrackMeshBuilder.ShadeIndex); the shader
+                // computes the light term from the panel's normal against the track's own constant light
                 flat.SetFloat("_PaletteIndex", group.PaletteIndex);
+                flat.SetFloat("_PaletteTop", group.PaletteTop);
+                flat.SetFloat("_UseShadeRamp", 1f);
+                flat.SetFloat("_ShadeAmbient", TrackMeshBuilder.ShadeAmbient / 16384f);
+                flat.SetFloat("_ShadeDiffuse", TrackMeshBuilder.ShadeDiffuse / 16384f);
                 flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                 built[i] = flat;
             }

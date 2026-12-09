@@ -38,6 +38,15 @@ namespace Slipstream.Editor
         int _triangle = -1;
         int _vertex = -1;
         Vector3[] _outline = new Vector3[0];
+        readonly List<Hit> _stack = new List<Hit>();
+
+        /// <summary>One surface the click ray crosses, named by the panel it belongs to.</summary>
+        sealed class Hit
+        {
+            public int Corner;      // the panel's first corner in emission order = the original's paint order
+            public float Distance;
+            public TrackCornerSource Source;
+        }
 
         void OnEnable()
         {
@@ -85,6 +94,24 @@ namespace Slipstream.Editor
                 return;
             }
 
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Surfaces the ray crosses", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("The original has no depth buffer: a box's panels are painted in file order " +
+                                    "and a later panel overwrites an earlier one whatever its depth.  The last " +
+                                    "entry below is therefore the panel the original shows at this ray.", MessageType.None);
+            for (int i = 0; i < _stack.Count; i++)
+            {
+                var hit = _stack[i];
+                var label = (i == _stack.Count - 1 ? "WINNER  " : "") + Describe(hit.Source) +
+                            "   d " + hit.Distance.ToString("0.00") + "   paint #" + hit.Corner;
+                if (i == _stack.Count - 1)
+                    EditorGUILayout.LabelField(label, EditorStyles.boldLabel);
+                else
+                    EditorGUILayout.LabelField(label);
+            }
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Picked panel (topmost in the mesh)", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("slot record", "0x" + source.SlotOffset.ToString("x") + "   (slot index " +
                                                       source.SlotIndex + ")");
             EditorGUILayout.LabelField("box in .TRC", "0x" + source.BoxOffset.ToString("x"));
@@ -96,10 +123,11 @@ namespace Slipstream.Editor
                                                          source.Unknown09.ToString("x2"));
             var record = Record(source.MaterialIndex);
             if (record.HasValue)
-                EditorGUILayout.LabelField("record colour / texture",
-                                           record.Value.Red + "," + record.Value.Green + "," + record.Value.Blue +
-                                           "   " + (string.IsNullOrEmpty(record.Value.TextureName)
-                                               ? "(no texture)" : record.Value.TextureName));
+                EditorGUILayout.LabelField("record shade ramp / texture",
+                                           record.Value.ShadeBase + ".." + record.Value.ShadeTop + "   " +
+                                           (string.IsNullOrEmpty(record.Value.TextureName)
+                                               ? "(no texture: the panel is a shade inside the ramp)"
+                                               : record.Value.TextureName));
 
             EditorGUILayout.Space();
             if (GUILayout.Button("Copy identifier")) EditorGUIUtility.systemCopyBuffer = Identifier(source);
@@ -128,10 +156,63 @@ namespace Slipstream.Editor
             var indices = meshRenderer.GetComponent<MeshFilter>().sharedMesh.GetIndices(submesh);
             _vertex = indices[triangle * 3];
             _outline = Outline(_vertex);
+            _stack.Clear();
+            _stack.AddRange(Stack(meshRenderer, ray));
             Event.current.Use();
             Repaint();
             SceneView.RepaintAll();
         }
+
+        /// <summary>
+        /// Every panel the ray crosses, in the order the original paints them (one entry per panel, its first
+        /// corner in emission order).  A panel's corners are emitted in file order, so the corner index is the
+        /// original's paint order - and the original keeps no depth buffer, so the last one is what it shows.
+        /// </summary>
+        List<Hit> Stack(MeshRenderer meshRenderer, Ray worldRay)
+        {
+            var hits = new List<Hit>();
+            var filter = meshRenderer.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null) return hits;
+            var mesh = filter.sharedMesh;
+            var toLocal = meshRenderer.transform.worldToLocalMatrix;
+            var origin = toLocal.MultiplyPoint3x4(worldRay.origin);
+            var tip = toLocal.MultiplyPoint3x4(worldRay.origin + worldRay.direction * 10000f);
+            var direction = (tip - origin).normalized;
+            float far = (tip - origin).magnitude;
+            var vertices = mesh.vertices;
+            var seen = new Dictionary<string, Hit>();
+
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                var indices = mesh.GetIndices(s);
+                for (int t = 0; t + 2 < indices.Length; t += 3)
+                {
+                    int vertex = indices[t];
+                    if (vertex < 0 || vertex >= _built.CornerSources.Count) continue;
+                    var source = _built.CornerSources[vertex];
+                    if (!RayTriangle(origin, direction, vertices[indices[t]], vertices[indices[t + 1]],
+                                     vertices[indices[t + 2]], out float distance)) continue;
+                    if (distance > far) continue;
+                    string key = source.SlotOffset + "/" + source.PanelOffset;
+                    Hit known;
+                    if (seen.TryGetValue(key, out known))
+                    {
+                        if (distance < known.Distance) known.Distance = distance;
+                        continue;
+                    }
+                    var hit = new Hit { Corner = vertex, Distance = distance, Source = source };
+                    seen[key] = hit;
+                    hits.Add(hit);
+                }
+            }
+            hits.Sort((a, b) => a.Corner.CompareTo(b.Corner));
+            return hits;
+        }
+
+        string Describe(TrackCornerSource source) =>
+            "box 0x" + source.BoxOffset.ToString("x") + " panel " + source.PanelIndex +
+            " mat " + source.MaterialIndex + " \"" + MaterialName(source.MaterialIndex) + "\"" +
+            " flags 0x" + source.Flags.ToString("x2") + " +09 0x" + source.Unknown09.ToString("x2");
 
         TrackCornerSource Source(int vertex)
         {

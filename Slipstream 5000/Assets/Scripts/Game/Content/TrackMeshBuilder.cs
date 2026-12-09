@@ -29,11 +29,13 @@ namespace Slipstream.Game
     public sealed class TrackMeshGroup
     {
         public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null,
-                              int overlayOrder = 0, bool isCovered = false, bool isOverlayLayer = false)
+                              int overlayOrder = 0, bool isCovered = false, bool isOverlayLayer = false,
+                              int paletteTop = -1)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
             PaletteIndex = paletteIndex;
+            PaletteTop = paletteTop >= 0 ? paletteTop : paletteIndex;
             TextureId = textureId;
             OverlayOrder = overlayOrder;
             IsCovered = isCovered;
@@ -44,8 +46,17 @@ namespace Slipstream.Game
         public int MaterialIndex { get; }
         /// <summary>The record's name ("Rock 1 Bottom", "TrackFloor1", ...).</summary>
         public string MaterialName { get; }
-        /// <summary>The nearest track-palette entry to the record's RGB (0 when it has no record).</summary>
+        /// <summary>
+        /// The bottom of the record's shade ramp: the .MAT byte at +0x10, which the loader copies to the
+        /// runtime entry's +0x10.  A flat panel is painted with an index inside [PaletteIndex, PaletteTop]
+        /// (TrackMeshBuilder.ShadeIndex), not with a colour.
+        /// </summary>
         public int PaletteIndex { get; }
+        /// <summary>
+        /// The top of the record's shade ramp: the runtime entry's +0x14, which the loader computes as
+        /// `R + clamp(G - R) - (2^shift - 1)` (MaterialRecord.ShadeGreen).
+        /// </summary>
+        public int PaletteTop { get; }
         /// <summary>
         /// The record's texture family resolved to one archive entry ("candk11.spr"), or null when the
         /// record names no texture and the panel is a flat palette surface.
@@ -167,13 +178,46 @@ namespace Slipstream.Game
         /// No vertex moves: the mesh keeps the original's positions exactly.
         /// </summary>
         public const float LayerDepthBias = 1e-6f;
-
         /// <summary>
         /// The mesh UV channel that carries a panel's paint order - its position in its box's panel list,
         /// 0 for the first panel the box draws.  The track shaders read it as `TEXCOORD1.x` and lean the
         /// fragment towards the camera by `x * _LayerDepthBias`.
         /// </summary>
         public const int PaintChannel = 1;
+
+        /// <summary>
+        /// The ambient half of the light term the renderer shades a flat panel by, in 2.14: the track mode
+        /// calls `FUN_00034caa` (0x595dd) with ambient 0x4000 and diffuse 0x1000, and `FUN_0001958f`
+        /// normalises the two so they sum to 0x4000 - which is these values.
+        /// </summary>
+        public const int ShadeAmbient = 0x3333;
+        /// <summary>The diffuse half of the same light term (see <see cref="ShadeAmbient"/>).</summary>
+        public const int ShadeDiffuse = 0x0CCC;
+        /// <summary>The light the track mode sets: `FUN_00034caa` is called with direction (0, 0xC000, 0).</summary>
+        public static readonly Vector3 ShadeDirection = Vector3.up;
+
+        /// <summary>
+        /// The palette index a flat panel is painted with.  `FUN_0001a290` lerps the record's ramp by the
+        /// panel's light term, truncating the product:
+        /// <code>
+        ///   0x1a313  EAX = mat[+0x14] - mat[+0x10]     ; the ramp's top minus its base
+        ///   0x1a319  MUL BP                            ; BP = the light term, 0..0x4000
+        ///   0x1a31c  SHRD AX,DX,0xe                    ; >> 14
+        ///   0x1a321  ADD EAX,mat[+0x10]                ; + the base
+        /// </code>
+        /// The light term is `ambient + diffuse * dot(normal, light)`, clamped to 0..0x4000.  CAN's tunnel
+        /// floor (TrackFloor1, ramp 4..18) comes out at 17 because its normal faces the light; the same
+        /// record's roof comes out near its base.
+        /// </summary>
+        public static int ShadeIndex(int baseIndex, int topIndex, float normalY)
+        {
+            int shade = (int)(ShadeAmbient + ShadeDiffuse * normalY);
+            if (shade < 0) shade = 0;
+            else if (shade > 0x4000) shade = 0x4000;
+            int delta = topIndex - baseIndex;
+            if (delta <= 0) return baseIndex;
+            return baseIndex + (delta * shade >> 14);
+        }
 
         /// <summary>
         /// The panel's texture coordinate as Unity samples it.  The panel's V counts down the picture from
@@ -560,16 +604,11 @@ namespace Slipstream.Game
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
                     int group = groupOfVariant[(material, coveredPanels.Contains(panel))];
                     var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
-                    // A textured panel shows its picture, not the record's colour: the .MAT RGB is how the
-                    // original shades a *flat* panel (mat.md, the runtime table's shade fields), and tinting
-                    // a picture by it turns CAN's water green - the record is (166,170,9), the water texture
-                    // is blue.  So the vertex colour of a textured group is white; a flat group carries the
-                    // nearest palette index instead (see the group list below).
-                    tintByGroup[group] = groupTextures[group] != null
-                        ? new Color32(255, 255, 255, 255)
-                        : materials != null
-                            ? new Color32((byte)record.Red, (byte)record.Green, (byte)record.Blue, 255)
-                            : new Color32(255, 255, 255, 255);
+                    // A textured panel shows its picture, not the record's colour, so its vertex colour is
+                    // white (the textured shader multiplies by it).  A flat panel takes its palette index
+                    // from the record's ramp in the shader, so its vertex colour is white too - the record's
+                    // three bytes are a *shade ramp* of palette indices, never a colour to tint with.
+                    tintByGroup[group] = new Color32(255, 255, 255, 255);
 
                     var normal = new Vector3(panel.NormalX * DirectionScale, panel.NormalY * DirectionScale,
                                              panel.NormalZ * DirectionScale);
@@ -627,14 +666,17 @@ namespace Slipstream.Game
                 int material = groupMaterials[g];
                 string name = materials != null ? materials.Materials[material].Name : "NONE";
                 var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
-                int paletteIndex = materials != null && palette != null
-                    ? ShpMeshBuilder.NearestPaletteIndex(palette, record.Red, record.Green, record.Blue)
-                    : 0;
+                // A flat surface is a shade *inside the record's ramp*: base = the byte at +0x10, top = the
+                // runtime entry's +0x14 (the loader's rounded green).  The shade itself is the light term the
+                // shader computes from the panel normal (see PaletteLit.shader), because the original's light
+                // is a constant of the track mode and not a scene light.
+                int paletteIndex = materials != null ? record.Red : 0;
+                int paletteTop = materials != null ? record.ShadeGreen : 0;
                 // a material is the overlay layer when most of its panels lie on another surface: the rank
                 // then applies to the whole sheet, which is what the river needs (one continuous surface)
                 int order = rankOfGroup[g];
                 groups.Add(new TrackMeshGroup(material, name, paletteIndex, groupTextures[g], order, coveredOfGroup[g] > 0,
-                                            overlayOfGroup[g] * 2 > drawnOfGroup[g])
+                                            overlayOfGroup[g] * 2 > drawnOfGroup[g], paletteTop)
                            { TriangleCount = triangles[g].Count / 3 });
                 submeshes.Add(triangles[g]);
             }

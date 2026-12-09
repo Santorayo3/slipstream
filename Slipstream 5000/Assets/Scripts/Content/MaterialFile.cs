@@ -6,9 +6,9 @@
 //
 // Source record (46 bytes):
 //   +0x00  char[16]  name (the loader stores it uppercased)
-//   +0x10  u8        R
-//   +0x11  u8        G
-//   +0x12  u8        B
+//   +0x10  u8        the shade ramp's base - a palette index, not an R component
+//   +0x11  u8        the shade ramp's top (the loader's `ShadeGreen` below)
+//   +0x12  u8        B - copied verbatim to the runtime entry's +0x50; no read of it is decoded yet
 //   +0x13  u8        flag  (0/1 in the shipped files)
 //   +0x14  u8        flag  (0/1)
 //   +0x15  u8        flag  (0/1)
@@ -22,8 +22,8 @@
 //
 // Runtime entry (0x54 bytes, the table the renderer reads):
 //   +0x00  char[16]  name, uppercased
-//   +0x10  u32       R
-//   +0x14  u32       (R + clamp(G-R)) - (2^shift - 1)
+//   +0x10  u32       the ramp's base (source +0x10)
+//   +0x14  u32       the ramp's top: (base + clamp(G - base)) - (2^shift - 1)
 //   +0x18  u16       sign-extended flag (+0x14)
 //   +0x1A  u16       sign-extended flag (+0x15)
 //   +0x1C  u32       factor (+0x16)
@@ -37,7 +37,10 @@
 //
 // The green shade is what the loader computes: `delta = G - R` (a byte subtraction); a negative delta
 // or one above 0x70 becomes 0x70; the entry stores `R + delta - (2^shift - 1)`, the rounding-down
-// the renderer's shift by `shift` needs.  The colour is therefore RGB, not a palette index.
+// the renderer's shift by `shift` needs.  So +0x10 and +0x14 are the two ends of a *palette ramp*: the
+// renderer picks an index between them (FUN_0001a290, see TrackMeshBuilder.ShadeIndex), which is why
+// CAN's TrackFloor1 (4 -> 18) is a grey floor and not a "dark green" one.  The three source bytes are
+// therefore a ramp pair plus one undecoded byte, not an RGB triple.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -74,6 +77,16 @@ namespace Slipstream.Content
         public int Red { get; }
         public int Green { get; }
         public int Blue { get; }
+
+        /// <summary>
+        /// The bottom of the record's shade ramp: the byte at +0x10, which the loader copies to the runtime
+        /// entry's +0x10.  These three bytes are *not* a colour - the renderer paints an untextured panel
+        /// with a palette index inside [ShadeBase, ShadeTop] chosen by the panel's light term
+        /// (TrackMeshBuilder.ShadeIndex, mat.md "the shade ramp").
+        /// </summary>
+        public int ShadeBase => Red;
+        /// <summary>The top of the shade ramp, as the runtime entry holds it at +0x14.</summary>
+        public int ShadeTop => ShadeGreen;
 
         public int Flag13 { get; }
         public int Flag14 { get; }

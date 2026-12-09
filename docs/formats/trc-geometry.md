@@ -293,9 +293,10 @@ drawn at all.
   concave (a fan would cover area outside them) and 303 have a collinear corner (a fan emits a sliver
   there).  Each triangle is wound to agree with the stored normal - the file does not say which side is
   front, and the palette material draws both.
-* **One submesh per `.MAT` record** the panels name, in the order the course first names them; the
-  material samples the track's own `.PAL` LUT at the nearest entry to the record's RGB, exactly like the
-  ship materials.  A panel whose material word is not an index (NEWYORK's one panel) uses record 0.
+* **One submesh per `.MAT` record** the panels name, in the order the course first names them; a
+  flat panel samples the track's own `.PAL` LUT at an index **inside the record's shade ramp**, which is
+  what its three bytes really are - see "a flat panel is a shade, not a colour" below.  A panel whose
+  material word is not an index (NEWYORK's one panel) uses record 0.
   The textures themselves are a later pass ([tier-b-plan.md](./tier-b-plan.md)): the UVs are in the mesh
   and the record names its `.SPR`.
 * **A textured surface is its picture, cut out where the picture says so.**  The `.SPR` header names a
@@ -307,9 +308,21 @@ drawn at all.
   show the water through their holes.  Without the cut-out they painted a solid blue slab across the
   river, because an opaque material ignores alpha.  Measured on the race scene's frozen camera: turning
   the cutoff off changes 484 of 64 000 pixels, all inside the river band.
-  The record's RGB does **not** tint a textured surface - it is the shade of a *flat* one (CAN's water
-  record is (166,170,9) while its picture is blue), and the panel's V counts down from the picture's top
-  row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling.
+  The record's three bytes do **not** tint a textured surface either - they are the shade ramp of a
+  *flat* one (CAN's water record is (166,170,9) while its picture is blue), and the panel's V counts down
+  from the picture's top row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up
+  sampling.
+* **A flat panel is a shade, not a colour.**  A `.MAT` record's bytes at +0x10/+0x11 are the two ends of
+  a ramp of *palette indices*, and the renderer paints an untextured panel with an index inside it:
+  `FUN_0001a290` does `EAX = mat[+0x14] - mat[+0x10]; MUL BP; SHRD AX,DX,0xe; ADD EAX,mat[+0x10]`
+  (`0x1a313`..`0x1a321`), where `BP` is the panel's light term - `ambient + diffuse * dot(normal, light)`
+  from `FUN_00019571`/`FUN_00019560`/`FUN_0001958f`.  The track mode fixes the light: `0x595dd` calls
+  `FUN_00034caa` with direction (0, 0xC000, 0) - straight up - ambient 0x4000 and diffuse 0x1000, which
+  the renormalisation turns into 0x3333/0x0CCC ([mat.md](./mat.md) "the shade ramp").  That is why every
+  track palette's entries 0..186 are a grey ramp and why CAN's tunnel floor (`TrackFloor1`, ramp 4..18,
+  normal facing up) is palette **17** = (22,22,22) 6-bit, a light grey: a nearest-RGB read of (4,18,3)
+  painted it near-black, which is what the race scene showed as a black floor.  TrackMeshBuilder.ShadeIndex
+  is that formula and `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it.
 * **Which member of a texture family a panel uses is decided by what lies on it.**  A surface with another
   layer laid over it draws the family's *cut-out* member, a bare one the ordinary member
   (`TextureFamily.Resolve(registry, name, prefer)`; the predicate is "this sprite's header names a
