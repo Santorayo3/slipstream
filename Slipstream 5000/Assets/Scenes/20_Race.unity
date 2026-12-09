@@ -119,6 +119,94 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
+--- !u!4 &251378262 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 8176090085112201555, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
+  m_PrefabInstance: {fileID: 878984823}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &790134433
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 790134435}
+  - component: {fileID: 790134434}
+  m_Layer: 0
+  m_Name: BugViewCam
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!20 &790134434
+Camera:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 790134433}
+  m_Enabled: 1
+  serializedVersion: 2
+  m_ClearFlags: 1
+  m_BackGroundColor: {r: 0.19215687, g: 0.3019608, b: 0.4745098, a: 0}
+  m_projectionMatrixMode: 1
+  m_GateFitMode: 2
+  m_FOVAxisMode: 0
+  m_Iso: 200
+  m_ShutterSpeed: 0.005
+  m_Aperture: 16
+  m_FocusDistance: 10
+  m_FocalLength: 50
+  m_BladeCount: 5
+  m_Curvature: {x: 2, y: 11}
+  m_BarrelClipping: 0.25
+  m_Anamorphism: 0
+  m_SensorSize: {x: 36, y: 24}
+  m_LensShift: {x: 0, y: 0}
+  m_NormalizedViewPortRect:
+    serializedVersion: 2
+    x: 0
+    y: 0
+    width: 1
+    height: 1
+  near clip plane: 0.3
+  far clip plane: 1000
+  field of view: 60
+  orthographic: 0
+  orthographic size: 5
+  m_Depth: 5
+  m_CullingMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  m_RenderingPath: -1
+  m_TargetTexture: {fileID: 0}
+  m_TargetDisplay: 0
+  m_TargetEye: 3
+  m_HDR: 1
+  m_AllowMSAA: 1
+  m_AllowDynamicResolution: 0
+  m_ForceIntoRT: 0
+  m_OcclusionCulling: 1
+  m_StereoConvergence: 10
+  m_StereoSeparation: 0.022
+--- !u!4 &790134435
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 790134433}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0.0009970262, y: -0.99955225, z: 0.026995402, w: -0.012869044}
+  m_LocalPosition: {x: 23.713285, y: 17.072575, z: 49.288597}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1001 &878984823
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -176,11 +264,6 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
---- !u!4 &878984824 stripped
-Transform:
-  m_CorrespondingSourceObject: {fileID: 282845584810839347, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
-  m_PrefabInstance: {fileID: 878984823}
-  m_PrefabAsset: {fileID: 0}
 --- !u!21 &887877678
 Material:
   serializedVersion: 8
@@ -369,7 +452,7 @@ MonoBehaviour:
   timeFont: {fileID: 11400000, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
   speedFont: {fileID: 11400000, guid: a88207dc68e12152a1ff2703007c8dbb, type: 2}
   paletteId: CAN.pal
-  imperialUnits: 0
+  kilometres: 0
   showStatus: 0
 --- !u!114 &1677238371
 MonoBehaviour:
@@ -556,9 +639,9 @@ Transform:
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
-  - {fileID: 878984824}
   - {fileID: 2088158169}
   - {fileID: 1677238369}
+  - {fileID: 251378262}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &2088158167
@@ -727,3 +810,4 @@ SceneRoots:
   - {fileID: 1477749899}
   - {fileID: 1769266602}
   - {fileID: 1949871412}
+  - {fileID: 790134435}
