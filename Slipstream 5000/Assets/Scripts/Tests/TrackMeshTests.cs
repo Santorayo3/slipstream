@@ -237,6 +237,60 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheRendererGateKeepsTheTunnelRoofsAndDropsTheSkyLids()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // The renderer's own gate, read off `FUN_0003948C`: a box's panel list is walked and a panel
+            // whose flag byte +0x08 has bit 0 or bit 2 is skipped (0x394B8: MOV AL,[EDI+0x8] / TEST AL,0x5 /
+            // JNZ the next-panel label).  In CAN's data both populations are untextured and face down, so
+            // only the flag byte tells them apart: the 37 sky lids over the open canyon carry 0x0C and must
+            // stay out of the mesh, the tunnel roofs (and the start area's) carry 0x00 and must be in it.
+            var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD");
+            var offsets = new List<int>();
+            foreach (var slot in graph.Value.Slots)
+                if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+            var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC");
+            var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT");
+            Assert.IsTrue(geometry.Ok && materials.Ok);
+
+            int lids = 0, roofs = 0, lidKept = 0, roofKept = 0;
+            var seen = new HashSet<int>();
+            foreach (var slot in graph.Value.Slots)
+            {
+                if (slot.BoxOffset == 0 || !geometry.Value.Boxes.TryGetValue(slot.BoxOffset, out var box)) continue;
+                if (!seen.Add(slot.BoxOffset)) continue;
+                foreach (var panel in box.Panels)
+                {
+                    if (panel.Indices.Count < 3 || panel.NormalY > -11469) continue;
+                    var record = materials.Value.Materials[panel.MaterialIndex];
+                    if (!string.IsNullOrEmpty(record.TextureName)) continue;      // a textured roof is scenery
+                    if ((panel.Flags & 0x01) != 0) continue;                      // the collision shell
+                    bool kept = TrackMeshBuilder.IsDrawn(panel, materials.Value);
+                    if ((panel.Flags & 0x04) != 0) { lids++; if (kept) lidKept++; }
+                    else { roofs++; if (kept) roofKept++; }
+                }
+            }
+            Assert.Greater(lids, 20, "CAN's sky lids carry bit 2");
+            Assert.AreEqual(0, lidKept, "bit 2 is the renderer's skip, so no lid is drawn");
+            Assert.Greater(roofs, 50, "CAN's tunnel roofs carry no gate bit");
+            Assert.AreEqual(roofs, roofKept, "a tunnel roof is drawn");
+
+            // and the mesh carries them: they are its only untextured downward surface
+            var built = BuildTrack("CAN");
+            try
+            {
+                var roof = built.Groups.FirstOrDefault(g => g.MaterialName.StartsWith("TrackRoof1"));
+                Assert.IsNotNull(roof, "the tunnel's roof is a material group of the mesh");
+                Assert.Greater(roof.TriangleCount, 30, "the tunnel's roof is more than a token triangle");
+            }
+            finally
+            {
+                if (built != null) UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        [Test]
         public void TheShoreAlwaysDrawsTheCutOutMemberOfItsFamily()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");

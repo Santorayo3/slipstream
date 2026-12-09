@@ -4,9 +4,10 @@ The `.TRC` is the track's second half.  [track.md](./track.md) covers the box ta
 (`slot+0x02`) and what the containment test reads; this page is the geometry **after** the bounds: the
 vertices a box owns and the panels drawn in it - and the mesh the two of them become.
 
-**Status: container, pools, both panel layouts and the panel's material index are decoded and proved;
-one panel word (`+0x09`), the meaning of the flag bits and one panel of the shipped data are not**
-(measured, not guessed - see "What is not decoded").
+**Status: container, pools, both panel layouts, the panel's material index and the two gate bits of the
+flag byte (0x01 shell, 0x04 wall/lid) are decoded and proved; one panel word (`+0x09`), the rest of the
+flag bits and one panel of the shipped data are not** (measured, not guessed - see "What is not
+decoded").
 
 ## Where it starts: the header is 0x0A bytes, the word at +0x06 points at the box table
 

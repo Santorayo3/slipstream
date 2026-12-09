@@ -141,25 +141,35 @@ namespace Slipstream.Game
         public static Vector2 TextureCoordinate(TrackTexCoord uv) => new Vector2(uv.TextureU, 1f - uv.TextureV);
 
         /// <summary>
-        /// The panels that become triangles.  Two kinds are the *closure* of a cell rather than scenery and
-        /// are left out (docs/race-screen.md section 9, provisional until the renderer's gate is read): the
-        /// placeholder material `Dummy`, and a downward-facing panel with no texture - the cell's lid,
-        /// where the sky is.  A textured roof is scenery and stays.
+        /// The panels that become triangles - the renderer's own gate, read off the original: `FUN_0003948C`
+        /// walks a box's panel list and skips a panel whose flag byte `+0x08` has bit 0 or bit 2
+        /// (`0x394B8: MOV AL,[EDI+0x8] / TEST AL,0x5 / JNZ 0x396A7`, the same skip the screen-space
+        /// rejection jumps to).  Measured on CAN's 180 downward-facing panels: the 37 cell lids carry `0x0C`
+        /// and are skipped, the 5 `Dummy` shells carry `0x01` and are skipped, and the 134 tunnel ceilings
+        /// carry `0x00` and are *drawn* - they are the black roof of the covered sections (the start area's
+        /// and the tunnel's), which is why facing or texture is the wrong test: a lid and a tunnel roof are
+        /// both untextured and both face down.
+        ///
+        /// The bits say what kind of closure a panel is: bit 0 is the collision shell (`Dummy`, 250,250,0 -
+        /// the original's race screen shows no such surface), bit 2 the collision wall and the sky lid
+        /// (`TrackWall1`, `TrackRoof1` at y = 18.25).  A *visible* wall is an ordinary panel: CAN's tunnel
+        /// walls are `Dark Wall 1A` with `0x00`, and its canyon walls are rock with `0x02`/`0x08`.
+        ///
+        /// <paramref name="materials"/> is kept for the callers that judge a panel without a flag byte of
+        /// its own; the gate itself no longer needs it.
         /// </summary>
         public static bool IsDrawn(TrackPanel panel, MaterialFile materials)
         {
             if (panel == null) return false;
+            if ((panel.Flags & 0x05) != 0) return false;
 
-            if (materials != null && panel.MaterialIndex >= 0 && panel.MaterialIndex < materials.Count)
-            {
-                var record = materials.Materials[panel.MaterialIndex];
-                if (string.Equals(record.Name, "Dummy", StringComparison.OrdinalIgnoreCase)) return false;
-                if (panel.NormalY <= -11469 && string.IsNullOrEmpty(record.TextureName)) return false;
-                return true;
-            }
-
-            // no material library: only the facing can be judged
-            return panel.NormalY > -11469;
+            // The placeholder record `Dummy` is the shell of the cell, not scenery, and five tracks flag some
+            // of its panels without bit 0 (AMAZON 10, CAVE 2, HAWAII 3, NEWYORK 4, TOKYO 1), so the gate alone
+            // would draw their 250,250,0 colour - which the original's screen never shows.
+            if (materials != null && panel.MaterialIndex >= 0 && panel.MaterialIndex < materials.Count &&
+                string.Equals(materials.Materials[panel.MaterialIndex].Name, "Dummy", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return true;
         }
 
         /// <summary>
@@ -361,12 +371,12 @@ namespace Slipstream.Game
             var overlayOfGroup = new List<int>();
             var coveredOfGroup = new List<int>();
 
-            // Every track's material 0 is the placeholder `Dummy` (CAN: rgb 250,250,0, no texture) - the
-            // panels that close each track segment's box - and every cell's top face is a downward-facing
-            // panel with no texture (CAN's `TrackRoof1`, rgb 2,8,0).  Both are the box's closure, not
-            // scenery: the original's Arizona screen has neither surface, and the renderer's own gate for
-            // them is not read yet (docs/race-screen.md section 9).  IsDrawn carries that rule and is the
-            // only place it lives, so the tests count the kept panels with the same call.
+            // Which panels are drawn is the renderer's own gate: `FUN_0003948C` skips a panel whose flag byte
+            // `+0x08` has bit 0 or bit 2 (0x394B8: TEST AL,0x5), which is the collision shells (`Dummy`,
+            // `TrackWall1`) and the cell's sky lid (`TrackRoof1` at y = 18.25) - and *not* the tunnel roofs,
+            // which carry 0x00 and are the black ceiling of the covered sections (docs/race-screen.md
+            // section 9).  IsDrawn carries that rule and is the only place it lives, so the tests count the
+            // kept panels with the same call.
             foreach (var slot in graph.Slots)
             {
                 TrackBoxGeometry box;

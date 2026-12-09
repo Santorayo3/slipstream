@@ -209,7 +209,7 @@ not identified).  The port draws the turbo lamp and both bars, and leaves the we
 | weapon sight, weapon value | **not implemented** (§7) |
 | rear-view mirror box | **not implemented** (§3, mode 5) |
 
-## 9. The `Dummy` panels and the cell lids (what closes a box)
+## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
 
 Every track's `.MAT` library starts with the record `Dummy` (CAN: rgb 250,250,0, no texture name, flags
 1/1/0).  The panels that close each track segment's box name it: 181 of CAN's 1166 panels (169 carrying
@@ -217,17 +217,38 @@ flag `0x01`, 12 carrying `0x0C`) and 623 of NORWAY's 976.  They are the collisio
 `FUN_00038524` tests the box, not the panels - and the original's own race screen shows no 250,250,0
 surface at all.
 
-The **lid** is the same thing pointing up: a downward-facing panel with no texture.  CAN's `TrackRoof1`
-(rgb 2,8,0, no texture) is one per cell over 66 of its 82 cells, in runs of eight to eighteen slots, and
-a canyon is open to the sky there - the port's cockpit view showed a black slab overhead where the
-original shows sky.  A *textured* roof such as CAN's `CanRoof` (`canrof1.spr`, 7 panels) is scenery and
-stays in the mesh.
+**The gate is read.**  `FUN_0003948C` walks a box's panel list and skips a panel by its flag byte
+`+0x08`:
 
-**Not read yet:** the renderer's gate.  The walker `FUN_0003C324` tests a flag word with `& 0x20`
-before it projects a panel, and that is the only such test found, but the word it reads has not been
-tied to the panel's `+0x08` byte with certainty.  Until it is, `TrackMeshBuilder` leaves out both the
-`Dummy` panels and the untextured lids (the box itself stays, because containment still tests it), and
-this section is the reason: the rule is provisional, not derived.  The risk of the rule is a track whose
-genuine tunnel carries an untextured roof - none of the ten has one (CAN's `Tunnel` material is placed
-on no panel at all).
+```
+000394b8  8a4708        MOV AL,byte ptr [EDI + 0x8]     ; AL = panel.flags
+000394bb  a805          TEST AL,0x5                     ; bit 0 (shell) or bit 2 (wall / lid)
+000394bd  0f85e4010000  JNZ 0x000396a7                  ; -> the panel is not drawn
+```
+
+so `flags & 0x05` is the whole rule, and the material record plays no part in it.  The bits group the
+data exactly as the pictures show: bit 0 is the collision shell (`Dummy`), bit 2 is the collision wall
+(`TrackWall1`, `0x04`) and the sky lid (`TrackRoof1` at y = 18.25, `0x0C`), and everything the renderer
+draws carries neither - water `0x82`, floors `0x42`, rock `0x02`/`0x08`, CAN's tunnel walls `Dark Wall
+1A` `0x00` and its **tunnel roofs `TrackRoof1` `0x00`**.
+
+That is what separates the two untextured, downward-facing populations of CAN's mesh (180 panels, all at
+the same pair of materials):
+
+| what | flag | count | drawn |
+|---|---|---|---|
+| the sky lid over an open canyon (`TrackRoof1`, y = 18.25) | `0x0C` | 37 | **no** - bit 2 |
+| the collision wall beside it (`TrackRoof1`, y = 18.25) | `0x04` | 4 | **no** - bit 2 |
+| the collision shell (`Dummy`) | `0x01` | 5 | **no** - bit 0 |
+| the tunnel roof, over the start area and the covered sections (`TrackRoof1`, y = 15.0..18.0) | `0x00` | 134 | **yes** |
+
+A *textured* roof such as CAN's `CanRoof` (`canrof1.spr`) carries `0x00` too and is scenery, like every
+other drawn panel.
+
+`TrackMeshBuilder.IsDrawn` is that test and nothing else, with one addition: it also drops the `Dummy`
+*record* by name, because five tracks flag some of its panels without bit 0 (AMAZON 10, CAVE 2, HAWAII 3,
+NEWYORK 4, TOKYO 1) and the original's screen never shows their 250,250,0 colour.  Earlier versions
+instead guessed "a downward-facing panel with no texture is the sky" - which also removed the tunnel
+roofs and the start area's, and left the port's cockpit view without a ceiling just after the start.
+
 
