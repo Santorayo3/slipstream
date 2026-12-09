@@ -706,7 +706,11 @@ namespace Slipstream.Game
                                     normal, Vector2.zero, tintByGroup[lightGroup], paint, slotIndex, slot,
                                     panelIndex, panel, quad.Slots[s], material);
                             }
-                            Triangulate(triangles[lightGroup], positions, quadFirst, quad.Slots.Count, normal);
+                            // A quad is emitted as two triangles wound with the panel's own normal.  Ear
+                            // clipping cannot be trusted here: it falls back to the file order when it cannot
+                            // finish, and the block's slot ring is not ordered the way the panel's corners are,
+                            // which left the lights facing the wrong way (invisible from inside the tunnel).
+                            TriangulateQuad(triangles[lightGroup], positions, quadFirst, normal);
                         }
                         continue;
                     }
@@ -891,6 +895,30 @@ namespace Slipstream.Game
                                   StringComparison.OrdinalIgnoreCase))
                     return i;
             return -1;
+        }
+
+        /// <summary>
+        /// Two triangles for a quad of four consecutive vertices, wound so the triangle turns the way
+        /// <paramref name="normal"/> does.  Used for the ceiling lights, whose slot ring is not ordered like
+        /// the panel's corners: ear clipping would fall back to the ring order and leave them facing away.
+        /// </summary>
+        static void TriangulateQuad(List<int> list, Vector3[] positions, int first, Vector3 normal)
+        {
+            var a = positions[first];
+            var b = positions[first + 1];
+            var c = positions[first + 2];
+            var d = positions[first + 3];
+            bool forward = Vector3.Dot(Vector3.Cross(b - a, c - a), normal) >= 0f;
+            if (forward)
+            {
+                list.Add(first); list.Add(first + 1); list.Add(first + 2);
+                list.Add(first); list.Add(first + 2); list.Add(first + 3);
+            }
+            else
+            {
+                list.Add(first); list.Add(first + 2); list.Add(first + 1);
+                list.Add(first); list.Add(first + 3); list.Add(first + 2);
+            }
         }
 
         static Vector3 PatternPoint(TrackPatternTable pattern, int slot, Vector3[] corners, int count)

@@ -93,6 +93,7 @@ namespace Slipstream.Tests
             }
         }
 
+
         [Test]
         public void NorwayBecomesOneMeshWithOneSubmeshPerMaterial()
         {
@@ -383,6 +384,15 @@ namespace Slipstream.Tests
                     var source = built.CornerSources[triangles[t]];
                     if (source.BoxOffset != roofSlot.BoxOffset || source.PanelIndex != 9) continue;
                     quads++;
+                    // the quad turns the way the panel's own normal does, so it is visible from inside the
+                    // tunnel and not only from above
+                    {
+                        var na = vertices[triangles[t]];
+                        var nb = vertices[triangles[t + 1]];
+                        var nc = vertices[triangles[t + 2]];
+                        Assert.Greater(Vector3.Dot(Vector3.Cross(nb - na, nc - na), planeNormal), 0f,
+                                       "the light quad is wound with the roof's normal");
+                    }
                     for (int k = 0; k < 3; k++)
                     {
                         var p = vertices[triangles[t + k]];
