@@ -1,0 +1,11 @@
+{
+  "deepseek-copilot.baseUrl": "https://opencode.ai/inference/go/openai/v1",
+  "deepseek-copilot.requestHeaders": {
+    "User-Agent": "deepseek-copilot",
+    "x-opencode-session": "${conversationId}"
+  },
+  "deepseek-copilot.modelIdOverrides": {
+    "deepseek-flash": "deepseek-v4.1-flash",
+    "deepseek-v4-pro": "deepseek-v4-pro"
+  }
+}
