@@ -29,11 +29,12 @@ namespace Slipstream.Content
             Resolve(registry, name, null);
 
         /// <summary>
-        /// Resolves a family, asking <paramref name="preferTransparent"/> which members are acceptable: a
-        /// surface that lies *under* another one must use the family's cut-out member, because the picture's
-        /// opaque fringe would otherwise paint over the layer above it.  Measured on CAN: the tunnel floor's
-        /// family `canfl1*` holds `canfl12` (brown shore with an opaque blue water band) and `canfl13` (the
-        /// same shore with that band transparent), and the river covers the band.
+        /// Resolves a family, asking <paramref name="preferTransparent"/> which members are acceptable.  The
+        /// bake and the hydrator always ask for the member whose picture stores transparency: a family's
+        /// members are the same surface, and the one that carries a transparent index is the one the game's
+        /// own rule cuts the picture out with - CAN's shore is `canfl12` (brown shore with the river as an
+        /// opaque blue band) and `canfl13` (the same shore with that band transparent), so drawing the
+        /// cut-out member is what lets the water show through the band.
         ///
         /// With no predicate this is the first member, which is what it has always been; with one, the first
         /// member that satisfies it, falling back to the first member.

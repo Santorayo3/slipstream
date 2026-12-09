@@ -577,11 +577,15 @@ namespace Slipstream.Editor
                                                    trackId.FileName,
                                                    (family, preferTransparent) =>
                                                    {
+                                                       // The cut-out member is preferred for *every* panel, not only
+                                                       // for the ones a layer is laid on: the shore pictures carry the
+                                                       // river as a band of colour (`canfl12`'s blue) and the family's
+                                                       // cut-out member is the same shore with that band transparent
+                                                       // (`canfl13`), so it is the water that must show through - which
+                                                       // does not depend on which of the two panels the file paints first.
                                                        var resolved = TextureFamily.Resolve(
                                                            store.Registry, family,
-                                                           preferTransparent
-                                                               ? (Func<ContentId, bool>)(id => IsTransparentMember(store, id))
-                                                               : null);
+                                                           id => IsTransparentMember(store, id));
                                                        return resolved.HasValue ? resolved.Value.Value : null;
                                                    });
                 var mesh = built.Mesh;

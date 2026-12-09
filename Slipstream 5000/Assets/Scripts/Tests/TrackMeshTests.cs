@@ -237,14 +237,17 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void TheCoveredFloorDrawsTheCutOutMemberOfItsFamily()
+        public void TheShoreAlwaysDrawsTheCutOutMemberOfItsFamily()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
 
-            // CAN's tunnel floor family `canfl1*` holds two members that differ in exactly one thing: the
-            // separated picture `canfl12` has the blue water band opaque and `canfl13` has that band
-            // transparent.  The panels the river covers must draw the cut-out member, or the opaque band
-            // paints over the river; the bare floor keeps the ordinary one.
+            // CAN's shore family `canfl1*` holds two members that differ in exactly one thing: `canfl12` has
+            // the blue water band the river runs through, and `canfl13` is the same shore with that band
+            // transparent.  The shore is a picture of the river's edge, so the band is water wherever the
+            // strip is drawn - above the water, below it, next to it - and the family's cut-out member is
+            // the one to draw.  Baking follows the game's own transparency rule for it: header +0x08 names
+            // the index the blitter skips (docs/formats/spr.md), and `SpriteTexture` uploads those pixels
+            // with alpha 0.
             using (var archive = ResArchive.Open(Archive()).Value)
             {
                 var registry = ContentRegistry.FromArchive(archive);
@@ -255,46 +258,37 @@ namespace Slipstream.Tests
                     var sprite = SpriteFile.Parse(read.Value, id.FileName);
                     return sprite.Ok && sprite.Value.TransparentIndex >= 0;
                 };
-                Func<string, bool, string> resolve = (family, preferTransparent) =>
+
+                // the rule the bake and the hydrator use: the member that stores transparency, always
+                var resolved = TextureFamily.Resolve(registry, "canfl1*.spr", cutOut);
+                Assert.IsTrue(resolved.HasValue, "the shore family holds a cut-out member");
+                var cut = SpriteFile.Parse(archive.Read(resolved.Value).Value, resolved.Value.FileName).Value;
+                Assert.IsTrue(cutOut(resolved.Value), resolved.Value.Value + " is the member with transparency");
+
+                // and it is the opaque member's band, cut out: same size, and where the cut-out is
+                // transparent the opaque one carries one and the same index
+                ContentId twin;
+                Assert.IsTrue(ContentId.TryParse("canfl12.spr", out twin), "the opaque twin is in the archive");
+                var opaque = SpriteFile.Parse(archive.Read(twin).Value, "canfl12.spr").Value;
+                Assert.AreEqual(opaque.Width, cut.Width);
+                Assert.AreEqual(opaque.Height, cut.Height);
+                Assert.IsTrue(cut.TransparentIndex >= 0, "the cut-out member names a transparent index");
+                Assert.IsFalse(opaque.TransparentIndex >= 0, "the twin is opaque");
+
+                int bandPixels = 0;
+                var histogram = new Dictionary<int, int>();
+                for (int i = 0; i < opaque.Indices.Length; i++)
                 {
-                    var resolved = TextureFamily.Resolve(registry, family, preferTransparent ? cutOut : null);
-                    return resolved.HasValue ? resolved.Value.Value : null;
-                };
-
-                var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD");
-                var offsets = new List<int>();
-                foreach (var slot in graph.Value.Slots)
-                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
-                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC");
-                var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT");
-                var palette = PaletteFile.ParseTrackPalette(Entry("CAN", ".PAL"), "CAN.PAL");
-
-                var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value,
-                                                   "CAN", resolve);
-                try
-                {
-                    var floor = built.Groups.Where(g => g.MaterialName.StartsWith("TRNCFloor")).ToList();
-                    var covered = floor.Where(g => g.IsCovered).ToList();
-                    var bare = floor.Where(g => !g.IsCovered).ToList();
-                    Assert.Greater(covered.Count, 0, "the river covers part of the floor");
-                    Assert.Greater(bare.Count, 0, "part of the floor is in the open");
-
-                    ContentId id;
-                    foreach (var group in covered)
-                    {
-                        Assert.IsTrue(ContentId.TryParse(group.TextureId, out id), group.TextureId);
-                        Assert.IsTrue(cutOut(id), group.TextureId + " is the cut-out member");
-                    }
-                    foreach (var group in bare)
-                    {
-                        Assert.IsTrue(ContentId.TryParse(group.TextureId, out id), group.TextureId);
-                        Assert.IsFalse(cutOut(id), group.TextureId + " keeps its opaque picture");
-                    }
+                    if (cut.Indices[i] != cut.TransparentIndex) continue;
+                    bandPixels++;
+                    int index = opaque.Indices[i];
+                    histogram[index] = histogram.TryGetValue(index, out int count) ? count + 1 : 1;
                 }
-                finally
-                {
-                    UnityEngine.Object.DestroyImmediate(built.Mesh);
-                }
+                Assert.Greater(bandPixels, 1000, "the cut-out removes the water band");
+                int band = histogram.OrderByDescending(pair => pair.Value).First().Key;
+                float share = (float)histogram[band] / bandPixels;
+                Assert.Greater(share, 0.99f, "the cut-out is the opaque picture's water band (index " + band + ")");
+                Assert.AreNotEqual(opaque.TransparentIndex, band, "the band is not the opaque member's own cut-out");
             }
         }
 
@@ -335,7 +329,8 @@ namespace Slipstream.Tests
                                    "the cut-out floor draws after the river it is cut out for");
                 }
 
-                // the floor in the open keeps the plain material: it is not cut out for anything
+                // the floor in the open is not a layer of its own: nothing is laid on it, so it keeps rank 0
+                // and the renderer's submesh order never has to decide anything about it
                 var plain = built.Groups.Where(g => g.MaterialName.StartsWith("TRNCFloor") && !g.IsCovered
                                                     && !g.IsOverlayLayer).ToList();
                 Assert.Greater(plain.Count, 0);

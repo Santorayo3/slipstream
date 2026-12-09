@@ -141,12 +141,14 @@ namespace Slipstream.Game
         /// <summary>The same track's other file: the .TRD id is the base, so norway.trd -> norway.trc.</summary>
         static string TrackId(ContentId id, string extension) => id.Name + extension;
 
-        /// <summary>A material record's texture family resolved against the archive's own entries.</summary>
+        /// <summary>A material record's texture family resolved against the archive's own entries.  The
+        /// cut-out member is always preferred: the shore pictures carry the river as a band of colour
+        /// (`canfl12`'s blue) and the family's cut-out member is the same shore with that band transparent
+        /// (`canfl13`), so the water shows through wherever the shore is drawn.</summary>
         string ResolveTexture(string family, bool preferTransparent)
         {
             if (ContentRuntime.Store == null) return null;
-            var resolved = TextureFamily.Resolve(ContentRuntime.Store.Registry, family,
-                                                 preferTransparent ? TransparentMember : (Func<ContentId, bool>)null);
+            var resolved = TextureFamily.Resolve(ContentRuntime.Store.Registry, family, TransparentMember);
             return resolved.HasValue ? resolved.Value.Value : null;
         }
 

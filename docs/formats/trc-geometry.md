@@ -193,21 +193,36 @@ a **rank** per material group, which sorts the submeshes:
 
 * a record whose panels mostly drop onto other surfaces is an *overlay layer*, and the overlays follow the
   file's own record order - CAN's river is record 30, the bank that carries its sand fringe record 41;
-* a *covered* surface draws after the layer it is **cut out for**.  That is the only reading of a picture
-  with a transparent hole exactly where the layer above it lies (CAN's floor: `canfl13` is `canfl12` with
-  its water band removed), and it is what gives the river a ragged coast: the shore's alpha cuts the water
-  quad instead of the other way round.
+* a *covered* surface draws after the layer over it, because the file paints it later.
 
-**The tie itself is settled by the panel's own index in its box's panel list**, not by the rank.  A box
-draws its panel list front to back in that order (`FUN_00039ACA`, which walks the list and hands each panel
-to the drawer), so two coincident panels of one box are separated by *which of them comes later in the
-list* - a per-panel fact, and the same material pair can be ordered both ways in different boxes (CAN's
+**The picture is cut out, not the panel chosen by what lies on it.**  A family member that stores a
+transparent index is drawn for *every* panel of the record: the shore's blue band is the river, so it is
+water wherever the strip is drawn - the tree stands under the water, over it, or beside it, and the
+picture does not change.  `TextureFamily.Resolve(registry, family, preferTransparent)` therefore always
+asks for the member whose header `+0x08` names a transparent index (docs/formats/spr.md, the game's own
+transparency rule), and `SpriteTexture` uploads those pixels with alpha 0; the track shader drops them
+(`_Cutoff`).  CAN's `canfl1*` is the measurement: `canfl12` is the brown shore with the river as an
+opaque blue band (1 559 px of index 169), `canfl13` is the same 320x20 picture with that band
+transparent (1 572 px of index 0), so the cut-out member is what lets the water show through the shore.
+An earlier build passed the cut-out member only for the panels a river panel happened to cover, which
+left the strips along the water's edge - their centres fall outside the water polygon - drawn with the
+opaque band: 23 of CAN's 85 shore panels, 17 488 px of one camera.
+
+The rank a group gets from `FindLayers` is then only the *submesh* order, and it matters only as the
+tie-breaker between panels of two different boxes: the tie inside a box is settled by each panel's own
+index in the box's panel list (below).  A *covered* surface still draws after the layer over it, because
+the file paints it later and its cut-out hole is what gives the river a ragged coast: the shore's alpha
+cuts the water quad instead of the other way round.
+
+**The tie inside a box is settled by the panel's own index in the box's panel list.**  A box draws its
+panel list front to back in that order (`FUN_00039ACA`, which walks the list and hands each panel to the
+drawer), so two coincident panels of one box are separated by *which of them comes later in the list* - a
+per-panel fact, and the same material pair can be ordered both ways in different boxes (CAN's
 `TRNCFloor1`/`TRNCFloor2` overlap 6 times one way and 5 the other; the bank lies before the floor in box
 `0x4842` and after it in box `0x1134`).  So `TrackMeshBuilder` writes each panel's index into the mesh
 (`TEXCOORD1.x`, `TrackMeshBuilder.PaintChannel`) and the track shaders lean the fragment towards the
 camera by `index * LayerDepthBias` in clip space; the depth test then resolves a coincident pair exactly
-as the file paints it.  The rank ordering of the submeshes stays as the tie-breaker between panels of two
-*different* boxes.
+as the file paints it.
 
 The lean must be *towards* the camera, and on a reversed-Z target that means *adding* to clip z - the
 first version subtracted and pushed the later panel behind the earlier one, which is what hid CAN's sand
