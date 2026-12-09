@@ -245,6 +245,18 @@ the frame identical).
   ship materials.  A panel whose material word is not an index (NEWYORK's one panel) uses record 0.
   The textures themselves are a later pass ([tier-b-plan.md](./tier-b-plan.md)): the UVs are in the mesh
   and the record names its `.SPR`.
+* **A textured surface is its picture, cut out where the picture says so.**  The `.SPR` header names a
+  transparent palette index (`0xFFFF` = opaque; docs/formats/spr.md), and the original's blitter skips
+  those pixels (`FUN_000328e8`).  `SpriteTexture.Build` uploads them with alpha 0 and
+  `PaletteTexturedLit` drops them (`clip(tex.a - _Cutoff)`), which is what makes the river's edges work:
+  CAN's bank strips (`TRNCBank` → `cansnd3.spr`, `TRNCDarkBank` → `canbkd2/3.spr`, both 280x105 / 54x20
+  with index 0 transparent) and the floor's cut-out variants (`canfl13`, `canfl23`) are *supposed* to
+  show the water through their holes.  Without the cut-out they painted a solid blue slab across the
+  river, because an opaque material ignores alpha.  Measured on the race scene's frozen camera: turning
+  the cutoff off changes 484 of 64 000 pixels, all inside the river band.
+  The record's RGB does **not** tint a textured surface - it is the shade of a *flat* one (CAN's water
+  record is (166,170,9) while its picture is blue), and the panel's V counts down from the picture's top
+  row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling.
 
 Measured on NORWAY: 82 slots, 976 panels, 3 852 corners, 40 material slots, bounds
 `(63.16, 7.33, 79.62)` world units.  The scene is `Assets/Scenes/35_TrackPreview.unity` (built by

@@ -1,4 +1,4 @@
-// The track's textured material: a .SPR picture (the .MAT record's texture family) through the mesh's
+﻿// The track's textured material: a .SPR picture (the .MAT record's texture family) through the mesh's
 // own texture coordinates, shaded by the material record's colour and a single directional light.
 //
 // The `.MAT` record's RGB is how the original shades a surface (the runtime table's shade fields), and
@@ -18,6 +18,10 @@ Shader "Slipstream/PaletteTexturedLit"
         // paints the later surface.
         _OffsetFactor ("Depth offset factor", Float) = 0
         _OffsetUnits ("Depth offset units", Float) = 0
+        // A sprite may name a transparent palette index (docs/formats/spr.md, header +0x08); SpriteTexture
+        // uploads those pixels with alpha 0 and the fragment is dropped below this cutoff, exactly as the
+        // original's blitter skips them.  -1 keeps every pixel (used to compare a frame with and without).
+        _Cutoff ("Alpha cutoff", Float) = 0.5
     }
     SubShader
     {
@@ -36,6 +40,7 @@ Shader "Slipstream/PaletteTexturedLit"
 
             sampler2D _MainTex;
             float4 _MainTex_ST;
+            float _Cutoff;
             fixed4 _Tint;
             float _Ambient;
 
@@ -70,6 +75,11 @@ Shader "Slipstream/PaletteTexturedLit"
             fixed4 frag (v2f i) : SV_Target
             {
                 fixed4 tex = tex2D(_MainTex, i.uv);
+                // The original's blitter skips a pixel whose index is the sprite's transparent one
+                // (docs/formats/spr.md, header +0x08; 0xFFFF means the picture is opaque).  SpriteTexture
+                // uploads those pixels with alpha 0, so cutting them out is the same rule - and it is what
+                // makes the river's bank strips show the water through their holes (CAN's `cansnd3.spr`).
+                clip(tex.a - _Cutoff);
                 float3 lightDir = normalize(_WorldSpaceLightPos0.xyz);
                 // both faces of a panel are drawn, so the light term takes the absolute dot
                 float facing = abs(dot(normalize(i.worldNormal), lightDir));
@@ -85,3 +95,4 @@ Shader "Slipstream/PaletteTexturedLit"
     }
     FallBack Off
 }
+
