@@ -14,7 +14,17 @@ namespace Slipstream.Game
 {
     public static class SpriteTexture
     {
-        public static Texture2D Build(SpriteFile sprite, PaletteFile fallbackPalette, string textureName)
+        public static Texture2D Build(SpriteFile sprite, PaletteFile fallbackPalette, string textureName) =>
+            Build(sprite, fallbackPalette, textureName, -1);
+
+        /// <summary>
+        /// As <see cref="Build(SpriteFile, PaletteFile, string)"/>, additionally dropping one palette index.
+        /// The original's cloud pictures are opaque rectangles whose background is the track's sky index
+        /// (CANCLD1A: index 0x90, CAN.MAT's "Sky" base); the original's own sky is painted in that index,
+        /// so the rectangle is invisible against it.  A caller with a different sky keys that index out.
+        /// </summary>
+        public static Texture2D Build(SpriteFile sprite, PaletteFile fallbackPalette, string textureName,
+                                      int backgroundIndex)
         {
             if (sprite == null) return null;
 
@@ -29,7 +39,10 @@ namespace Slipstream.Game
                 {
                     int pixel = sourceRow + x;
                     int at = pixel * 3;
-                    byte alpha = transparent >= 0 && sprite.Indices[pixel] == transparent ? (byte)0 : (byte)255;
+                    int index = sprite.Indices[pixel];
+                    bool clear = (transparent >= 0 && index == transparent) ||
+                                 (backgroundIndex >= 0 && index == backgroundIndex);
+                    byte alpha = clear ? (byte)0 : (byte)255;
                     pixels[targetRow + x] = new Color32(rgb[at], rgb[at + 1], rgb[at + 2], alpha);
                 }
             }

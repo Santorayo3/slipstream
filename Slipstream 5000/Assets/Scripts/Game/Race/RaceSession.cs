@@ -57,6 +57,9 @@ namespace Slipstream.Game
         readonly RaceState _previous = new RaceState();
         bool _hasPrevious;
         TrackModel _track;
+        TrackSky _sky;
+        uint _skyNearAccumulator;
+        uint _skyFarAccumulator;
         /// <summary>
         /// The ship model's own unit against the race's world unit.  An .ART/.SHP model is authored in
         /// units 64x the ones the track and the entity positions use (the baked assembly of RACER0 is
@@ -97,6 +100,18 @@ namespace Slipstream.Game
 
         /// <summary>The track graph (null when the content source could not be read).</summary>
         public TrackModel Track => _track;
+
+        /// <summary>The track's sky billboards, or null when the track has none (docs/race-screen.md section 10).</summary>
+        public TrackSky Sky => _sky;
+
+        /// <summary>
+        /// The near list's whole-part angle, [0x12958]: the high word of the 16.16 accumulator
+        /// FUN_00012B8E advances.  Added to every record's azimuth; 0x10000 is one turn.
+        /// </summary>
+        public ushort SkyNearAngle => (ushort)(_skyNearAccumulator >> 16);
+
+        /// <summary>The second list's angle, [0x1295C] (the high word of the 16.16 accumulator at [0x1295A]).</summary>
+        public ushort SkyFarAngle => (ushort)(_skyFarAccumulator >> 16);
 
         /// <summary>Why the scene has no content or no state, for the HUD.</summary>
         public string Status { get; private set; } = "";
@@ -168,6 +183,7 @@ namespace Slipstream.Game
                 }
 
                 _track = TrackModel.Parse(name.ToLowerInvariant(), trd, trc);
+                _sky = TrackSky.ForTrack(name);
             }
             catch (Exception e)
             {
@@ -363,6 +379,10 @@ namespace Slipstream.Game
         /// <summary>One original frame: the runner calls this (once per simulation step).</summary>
         public void Step(in SimFrame frame)
         {
+            // FUN_00012B8E runs once per race-loop frame, before the view is drawn.
+            if (_sky != null)
+                TrackSky.Advance(ref _skyNearAccumulator, ref _skyFarAccumulator, _sky.ScrollSpeed, frame.DeltaScale);
+
             if (State == null) return;
             State.CopyTo(_previous);
             _hasPrevious = true;

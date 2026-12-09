@@ -501,9 +501,10 @@ namespace Slipstream.Editor
         /// through the baked prefab in the Editor and the user's archive in a player - plus the path
         /// of a captured race to replay until the vehicle update is transcribed.
         ///
-        /// The sky, the lights and the camera's placement are a PROTOTYPE: the original's own sky,
-        /// fog and view are read from its code before this scene is final (docs/unity-plan.md, the
-        /// Step 3 prototype table).
+        /// The sky is the original's (a fill of the track palette in bands parallel to the horizon,
+        /// RaceSky); the lights and the camera's placement are still a PROTOTYPE until the view
+        /// routines and the track's own light are final (docs/unity-plan.md, the Step 3 prototype
+        /// table).
         /// </summary>
         [MenuItem("Slipstream/Rebuild race scene")]
         public static void BuildRace()
@@ -523,20 +524,11 @@ namespace Slipstream.Editor
             var listener = cameraObject.AddComponent<AudioListener>();
             listener.enabled = true;
 
-            // The original's sky is its own geometry (CAN.MAT's "Sky" record); a scene sky is Tier B and
-            // is what makes the corridor readable - without it the background is the clear colour.
-            var sky = new Material(Shader.Find("Skybox/Procedural"))
-            {
-                name = "Race sky",
-                hideFlags = HideFlags.HideInInspector,
-            };
-            sky.SetFloat("_SunDisk", 2f);
-            sky.SetFloat("_SunSize", 0.03f);
-            sky.SetFloat("_AtmosphereThickness", 0.75f);
-            sky.SetColor("_SkyTint", new Color(0.52f, 0.64f, 0.88f));
-            sky.SetColor("_GroundColor", new Color(0.28f, 0.2f, 0.15f));
-            sky.SetFloat("_Exposure", 1.4f);
-            RenderSettings.skybox = sky;
+            // The sky is the original's own fill of the track palette (docs/race-screen.md section 11):
+            // its bands are the material's ramp, not a picture, and the palette is content, so RaceSky
+            // builds the material when the track's palette is loaded.  The scene sets no skybox of its
+            // own - a Tier B sky would be the wrong colour depth behind the low-resolution clouds.
+            RenderSettings.skybox = null;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
             RenderSettings.ambientSkyColor = new Color(0.36f, 0.42f, 0.52f);
             RenderSettings.ambientEquatorColor = new Color(0.26f, 0.28f, 0.3f);
@@ -568,6 +560,16 @@ namespace Slipstream.Editor
 
             var raceCamera = cameraObject.AddComponent<RaceCamera>();
             raceCamera.Session = session;
+
+            // The track's sky billboards (docs/race-screen.md section 10).  The catalogues are the
+            // original's own static tables in SLIPSTRM.EXE, so they are not a scene asset; the pictures
+            // stream from the user's archive like the HUD's.
+            var clouds = cameraObject.AddComponent<RaceClouds>();
+            clouds.Session = session;
+            clouds.ViewCamera = cam;
+
+            var sky = cameraObject.AddComponent<RaceSky>();
+            sky.Session = session;
 
             var canvasObject = new GameObject("HUD", typeof(Canvas), typeof(CanvasScaler));
             canvasObject.transform.SetParent(root.transform, false);

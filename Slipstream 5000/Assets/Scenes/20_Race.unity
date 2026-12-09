@@ -26,7 +26,7 @@ RenderSettings:
   m_AmbientIntensity: 1
   m_AmbientMode: 1
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
-  m_SkyboxMaterial: {fileID: 887877678}
+  m_SkyboxMaterial: {fileID: 0}
   m_HaloStrength: 0.5
   m_FlareStrength: 1
   m_FlareFadeSpeed: 3
@@ -119,11 +119,6 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!4 &251378262 stripped
-Transform:
-  m_CorrespondingSourceObject: {fileID: 8176090085112201555, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
-  m_PrefabInstance: {fileID: 878984823}
-  m_PrefabAsset: {fileID: 0}
 --- !u!1 &790134433
 GameObject:
   m_ObjectHideFlags: 0
@@ -140,7 +135,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!20 &790134434
 Camera:
   m_ObjectHideFlags: 0
@@ -264,42 +259,11 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
---- !u!21 &887877678
-Material:
-  serializedVersion: 8
-  m_ObjectHideFlags: 2
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
+--- !u!4 &878984824 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 938018657096070356, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
+  m_PrefabInstance: {fileID: 878984823}
   m_PrefabAsset: {fileID: 0}
-  m_Name: Race sky
-  m_Shader: {fileID: 106, guid: 0000000000000000f000000000000000, type: 0}
-  m_Parent: {fileID: 0}
-  m_ModifiedSerializedProperties: 0
-  m_ValidKeywords:
-  - _SUNDISK_HIGH_QUALITY
-  m_InvalidKeywords: []
-  m_LightmapFlags: 4
-  m_EnableInstancingVariants: 0
-  m_DoubleSidedGI: 0
-  m_CustomRenderQueue: -1
-  stringTagMap: {}
-  disabledShaderPasses: []
-  m_LockedProperties: 
-  m_SavedProperties:
-    serializedVersion: 3
-    m_TexEnvs: []
-    m_Ints: []
-    m_Floats:
-    - _AtmosphereThickness: 0.75
-    - _Exposure: 1.4
-    - _SunDisk: 2
-    - _SunSize: 0.03
-    - _SunSizeConvergence: 5
-    m_Colors:
-    - _GroundColor: {r: 0.28, g: 0.2, b: 0.15, a: 1}
-    - _SkyTint: {r: 0.52, g: 0.64, b: 0.88, a: 1}
-  m_BuildTextureStacks: []
-  m_AllowLocking: 1
 --- !u!1 &1477749897
 GameObject:
   m_ObjectHideFlags: 0
@@ -641,7 +605,7 @@ Transform:
   m_Children:
   - {fileID: 2088158169}
   - {fileID: 1677238369}
-  - {fileID: 251378262}
+  - {fileID: 878984824}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &2088158167
@@ -705,6 +669,8 @@ GameObject:
   - component: {fileID: 2118773838}
   - component: {fileID: 2118773837}
   - component: {fileID: 2118773836}
+  - component: {fileID: 2118773840}
+  - component: {fileID: 2118773841}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -802,6 +768,36 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &2118773840
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2118773835}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e7dae26077d9f8744a84acdc97dd4cab, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.RaceClouds
+  session: {fileID: 2088158168}
+  viewCamera: {fileID: 2118773838}
+  radius: 1200
+  drawClouds: 1
+--- !u!114 &2118773841
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2118773835}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1e13632294d1c344990baf518de6d619, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.RaceSky
+  session: {fileID: 2088158168}
+  paletteId: 
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

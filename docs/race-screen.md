@@ -252,3 +252,192 @@ instead guessed "a downward-facing panel with no texture is the sky" - which als
 roofs and the start area's, and left the port's cockpit view without a ceiling just after the start.
 
 
+
+## 10. The sky billboards (the clouds)
+
+The clouds are not a sky texture and not scene geometry: they are **six small .SPR pictures on a
+dome**, placed by two angles each and turned by a slow accumulator.  Everything below is in
+`SLIPSTRM.EXE`, so the table is part of the program, not of the archive.
+
+**The records.**  CAN's init routine at `0x4329E` loads `cancld*A.spr`, `cancld*B.spr` and
+`cancld*C.spr` with two pictures each (`FUN_00024B98`, the wildcard's `*` taking 1 and 2), then calls
+`FUN_0001298E` with the table at `0x43274` and the speed `0x10`.  The table is a count word followed by
+six-byte records: `u16 sprite index` (into the six loaded handles), `u16 azimuth`, `u16 elevation` -
+both 16-bit binary angles, `0x10000` = one turn:
+
+| # | picture | size | azimuth | elevation | (x, y, z) 2.14 in the running game |
+|---|---|---|---|---|---|
+| 0 | `CANCLD1A` | 158x56 | `0x0000` | `0x0B00` | (0, 4369, 15790) |
+| 1 | `CANCLD2A` | 142x47 | `0x3000` | `0x0A80` | (14635, 4175, 6061) |
+| 2 | `CANCLD1B` | 148x57 | `0x5300` | `0x0B20` | (14091, 4418, -7094) |
+| 3 | `CANCLD2B` | 142x53 | `0x9000` | `0x0A00` | (-6081, 3980, -14682) |
+| 4 | `CANCLD1C` | 140x35 | `0xB800` | `0x0A20` | (-15575, 4029, -3098) |
+| 5 | `CANCLD2C` | 146x36 | `0xE000` | `0x0980` | (-11272, 3785, 11271) |
+
+The vectors were dumped from the billboard block of a running Arizona race (`--dump-mem`), and the
+direction they encode is `(sin az cos el, sin el, cos az cos el)` - the row `FUN_00022BD9` builds.
+The six picture sizes are the six sprites' `+0x00`/`+0x02` words, in the loader's order, which is what
+fixes the index mapping.  The pictures are **opaque** (`+0x08` = `0xFFFF`): their background is palette
+index `0x90` = 144, the base of CAN.MAT's `Sky` record (record 29), so they are rectangles of *sky with
+a cloud in them*, and the original's own sky is painted in that index.
+
+**The drift.**  `FUN_00012B8E` runs once per race-loop frame (called at `0x57D30` and `0x59170`):
+
+```
+00012b8f  CALL 0x12F15            ; EBX = [0x12D70], the frame's 16.16 delta scale
+00012b94  MOV AX,[0x1295E]        ; the speed the init stored (0x10 on CAN)
+00012b9a  IMUL BX                 ; the 16-bit product is what is kept
+00012ba2  SHL EAX,2               ; near step = ((speed * scale) & 0xFFFF) << 2
+00012ba5  ADD [0x12956],EAX       ; near accumulator (16.16 angle)
+00012bab  SAR EAX,3
+00012bae  ADD [0x1295A],EAX       ; far accumulator: an eighth of the step
+```
+
+The renderer (`0x12BF8`) rotates every record's direction about Y by the accumulator's **whole part**
+(`0x12958` / `0x1295C`), transforms it by the camera matrix (`0x2723A`, `0x22175`), and draws the .SPR
+at the point the projection gives (`0x1CB9B`):
+
+```
+screenX = centreX + x * K / z      screenY = centreY - y * K / z
+```
+
+with `K = [0x18108]` = `0x100` (256 pixels per tangent unit) on the race screen and the viewport centre
+`[0x1814C]/[0x18150]` (160, 87 for one player outside the cockpit).  The list is painted in table
+order after the track, and the six pictures are the only sky content; `[0x492F4]` gates the pass (1 by
+default).  A direction more than 86.6 degrees off the axis fails the near bound `[0x18144]` = 976/16384.
+
+The other tracks use the same mechanic: HAWAII (`0x4345A`, speed `0x80`, `hawcld*A/B/C`), LONDON
+(`0x435D4`, speed `0x10`, `loncld*A/B/C` and a second list), AMAZON (`0x4394A`, speed `0x60`,
+`Amacld*A/B/C`), and the static horizon lists of NORWAY (`0x437A7`, `norhill*`), EGYPT (`0x4372E`,
+`eghill*`) and NEWYORK (`0x43AAA`, `NYcl**`).  CHICAGO, TOKYO and CAVE have no sky list (the init slots
+are the `0x42C98` stub).  The draw-callback slot `[0x42C40]` points at `0x43321` on CAN.
+
+**What the Unity port implements.**  `TrackSky` transcribes CAN's table and the drift rule;
+`RaceSession.Step` advances the accumulators with the frame's `DeltaScale`; `RaceClouds` puts each
+picture on a dome at the record's direction and turns the dome by the whole-part angle.  The pictures
+are drawn at the pixel size the race screen gives them (a pixel subtends `R/256`) and with the blit
+rectangle's bottom-centre on the projected point, exactly as `0x1A421` builds it, so their angular
+size and anchor are the original's; the port's field of view is its own (Tier B), so the composition on
+screen differs.
+A Unity camera has a real depth buffer, so a cloud behind a mountain is hidden here although the
+original paints it over.  The one presentation choice inside the picture: the original's rectangle is
+opaque and its background (`0x90`) is the sky's own last band (section 11), which the port paints too,
+so `SpriteTexture.Build(..., backgroundIndex)` keys that index out and the pictures read over the
+lighter bands as well.  The cloud shape itself is unchanged.
+The second list and the horizon layer are not drawn because no CAN record uses them; the addresses are
+above for the tracks that do.
+
+## 11. The sky fill (the ramp behind the billboards)
+
+The sky the clouds sit in is **not a texture either**: the same draw callback that paints the
+billboards first fills the sky with a gradient of the track palette in bands parallel to the horizon.
+
+**The call.**  CAN's callback `0x43321` sets up one fill and calls the generic gradient routine:
+
+```
+0004330f  MOV EAX,0x3120388     ; the fixed-point scale of the horizon line's anchor (cancels out)
+00043315  SUB EBX,0x1DC900      ; the eye's height over the track's ground plane
+0004331b  MOV CX,[0x42C9C]      ; material record 29, "Sky"
+00043321  MOV DL,0x10           ; 16 levels
+00043326  MOV DH,0x1            ; one layer
+0004332b  MOV EBP,0x600         ; the shade the band geometry is scaled by
+00043330  MOV SI,[0x42C9A]      ; 0x30
+00043334  CALL 0x1A40F          ; FUN_0001D242 -> FUN_0001D6F7, then FUN_0001D3B6's band fills
+```
+
+`FUN_0001D242` reads the record's two indices (`+0x10` base, `+0x14` top), and `FUN_0001D6F7` builds
+the level table; `FUN_0001D665` computes the horizon line each band is offset from, `FUN_0001D3B6`'s
+loop fills one band per level along it, and `FUN_0001D3F8` - with `DH = 1` it takes its single-layer
+path at `0x1D524` - fills the sky above the last band with the record's base index.
+
+**The record and the ramp.**  `CAN.MAT`'s 29th record is `Sky`: `+0x10 = 144`, `+0x14 = 159`.  Those
+are not two colours, they are the two ends of the palette's own 16-entry day-sky ramp - `CAN.PAL`
+entries `0x90..0x9F`, `(23,30,56)` at `0x90` to `(38,45,63)` at `0x9F` (6-bit DAC values), and
+`0xA0` starts a brown ramp, so the record's two indices span exactly that ramp:
+
+| index | `0x90` | `0x91` | `0x92` | `0x93` | `0x94` | `0x95` | `0x96` | `0x97` |
+|---|---|---|---|---|---|---|---|---|
+| RGB (6-bit) | 23,30,56 | 24,31,57 | 25,32,58 | 26,33,59 | 27,34,60 | 28,35,61 | 29,36,62 | 30,37,63 |
+
+| index | `0x98` | `0x99` | `0x9A` | `0x9B` | `0x9C` | `0x9D` | `0x9E` | `0x9F` |
+|---|---|---|---|---|---|---|---|---|
+| RGB (6-bit) | 31,38,63 | 32,39,63 | 33,40,63 | 34,41,63 | 35,42,63 | 36,43,63 | 37,44,63 | 38,45,63 |
+
+`0x9F` is the **horizon** and `0x90` is the top of the sky: the original's sky is a light rim that
+darkens upward, and it is dark blue everywhere above the rim.
+
+**The level table (`FUN_0001D6F7`).**  For level `k = 0..15`:
+
+```
+0001d7b7  MOV AX,0x2000  /  DIV word [0x1D95A]   ; the level's angle step: 0x2000/16 = 0x200
+0001d7da  MOV AX,[0x1D88A]                        ; k * 0x200, added each pass
+0001d7e0  CALL 0x23231                           ; r = tan(angle) in 2.14 (0x4000 = 1.0)
+0001d7e5  IMUL AX                                ; r * r
+0001d7e8  SHRD AX,DX,0xe                         ; >> 14, still 2.14
+0001d7ed  MUL word [0x1D948]                     ; * the projection constant [0x18108] = 0x100
+0001d7f4  SHRD AX,DX,0xe
+0001d7f9  NEG AX                                    ; the offset is measured up from the horizon
+0001d7fc  IMUL word [0x1D886]                    ; * 2 * EBP = 0xC00
+0001d803  SHRD AX,DX,0xe                         ; = 0x100 * 0xC00 / 0x4000 * tan^2 = 48 * tan^2(angle)
+0001d808  MOV [ESI+2],AX                         ; the level's screen offset, V_k
+```
+
+so the sine table's quadrant (`0x4000` = 90 degrees, `FUN_00024226`) makes one level
+`0x200` = **45/16 = 2.8125 degrees**, and
+
+```
+V_k = 48 * tan^2(k * 2.8125 deg)   pixels, perpendicular to the horizon
+    = 0, 0, 0, 1, 1, 3, 4, 6, 8, 10, 13, 17, 21, 26, 32, 39
+```
+
+The colour walk is a 16.16 accumulator starting at `top` and stepping `(base - top) / (levels - 1)`
+(`0x1D73D`..`0x1D751`), so level `k` is index `159 - k`.  The levels whose `V` rounds to the same whole
+pixel are *merged* (`0x1D80D` compares with the previous `V` and only advances the emitted list when it
+changes), which is why the first nine levels never appear on a 200-line screen: the drawn sky starts at
+`0x9D` right at the horizon.
+
+**Measured.**  In a canyon frame of the running game the sky's eight bands cross the corner of the
+screen along **exactly 45 degrees** (a least-squares fit of every colour change gives slope -1.000,
+rms 0.00 - the camera was rolled 45 degrees at that point), changing colour on the lines
+`x + y = 224, 220, 214, 208, 202, 194, 184` for the bands `0x97` down to `0x90`.  Fitted to those
+eight boundaries the horizon is the line `x + y = 239.5` - within a few pixels of the screen's
+principal point - and the perpendicular distance of each boundary from it is the table's `V_k` above
+to within the original's own one-pixel quantisation (39.24 vs 39.43, 32.17 vs 32.33, 26.52 vs 26.40,
+22.27 vs 21.43, 18.24 vs 17.24, 13.79 vs 13.71, 10.96 vs 10.74).  That fit is what fixes the mapping
+as `tan^2` and not `tan`: a plain perspective gradient would have put the last band 4.5 times further
+up the screen.
+
+**Why the offsets become elevations.**  The offsets are *screen* distances because the fill is drawn in
+the race screen's own projection, and a pinhole camera puts a ray at elevation `e` at `V = K * tan e`
+from the horizon.  Dividing by `K` leaves
+
+```
+tan(elevation_k) = V_k / K = 2 * EBP / 0x4000 * tan^2(k * 2.8125 deg) = 0.1875 * tan^2(...)
+```
+
+which is what a port with another field of view, another resolution and another aspect can apply: the
+band a pixel is in depends only on the **world elevation** of the ray through it, so the bands stay
+parallel to the horizon and roll with the camera.  The ramp covers 0 to 8.76 degrees of elevation - the
+whole original gradient lives in the first 39 of the screen's 200 lines - and everything above it is
+`0x90`.  That is also why the cloud rectangles' background works: every cloud elevation is above
+8.76 degrees, so their `0x90` background is the exact colour the sky already is there.
+
+**What the Unity port implements.**  `SkyRamp` transcribes the record's indices, the level count, the
+shade, the `V_k` / `tan(elevation_k)` table and the colour walk, and
+[Rendering/Resources/PaletteSky.shader](../Slipstream%205000/Assets/Scripts/Game/Rendering/Resources/PaletteSky.shader)
+is the same rule in a skybox: it takes the world elevation of each pixel's ray, finds its level and
+reads that palette index out of the track's own 256x1 LUT.  `RaceSky` builds the LUT and the material
+from the track palette once `RaceSession` has loaded the track (the palette is content, so it cannot be
+a scene asset) and hands it to `RenderSettings`.  Verified in Play Mode: with the camera level the
+first level boundary lands one pixel above the screen's centre line and the last one 82 px above it in
+a 790-line Game view - the analytic positions for 68 degrees' field of view - and with the camera
+rolled 28 degrees the bands roll with the world horizon.  SceneBuilder no longer creates a
+`Skybox/Procedural` sky; a Tier B sky is the wrong colour depth behind these pictures.
+
+Still open: the other nine tracks' `Sky` records and callbacks (their material entry and `EBP` are not
+read, so `SkyRamp.ForTrack` answers for CAN only and the other tracks keep the scene's sky), the exact
+anchor `FUN_0001D665` builds from the camera matrix (the measured line is within five pixels of the
+principal point, which is where a pinhole camera's horizon is, so the port uses the true horizon), and
+what the original shows *below* the horizon (it paints no sky there - the track covers it; the port's
+fill continues the horizon band, `0x9F`).
+
