@@ -80,10 +80,50 @@ namespace Slipstream.Game
                                              (string.IsNullOrEmpty(TextureId) ? "" : " " + TextureId);
     }
 
+    /// <summary>
+    /// Where one corner of the built mesh comes from: the slot the box was placed at, the box, and the
+    /// panel's position in the box's own panel list - the same identity the original's data has, so a face
+    /// picked in the Editor can be looked up in the `.TRD`/`.TRC` without guessing.
+    /// </summary>
+    public sealed class TrackCornerSource
+    {
+        public TrackCornerSource(int slotIndex, int slotOffset, int boxOffset, int panelIndex, int panelOffset,
+                                 int cornerIndex, int materialIndex, byte flags, byte unknown09)
+        {
+            SlotIndex = slotIndex;
+            SlotOffset = slotOffset;
+            BoxOffset = boxOffset;
+            PanelIndex = panelIndex;
+            PanelOffset = panelOffset;
+            CornerIndex = cornerIndex;
+            MaterialIndex = materialIndex;
+            Flags = flags;
+            Unknown09 = unknown09;
+        }
+
+        /// <summary>The slot's position in <c>TrackSlotGraph.Slots</c>.</summary>
+        public int SlotIndex { get; }
+        /// <summary>The slot record's offset in the `.TRD`.</summary>
+        public int SlotOffset { get; }
+        /// <summary>The box's offset in the `.TRC` (`slot+0x02`).</summary>
+        public int BoxOffset { get; }
+        /// <summary>The panel's position in the box's panel list - the order the renderer draws in.</summary>
+        public int PanelIndex { get; }
+        /// <summary>The panel record's offset in the `.TRC`.</summary>
+        public int PanelOffset { get; }
+        /// <summary>Which of the panel's corners this is.</summary>
+        public int CornerIndex { get; }
+        /// <summary>The panel's `.MAT` record index (`panel+0x0A`).</summary>
+        public int MaterialIndex { get; }
+        public byte Flags { get; }
+        public byte Unknown09 { get; }
+    }
+
     public sealed class TrackMeshResult
     {
         public TrackMeshResult(Mesh mesh, IReadOnlyList<TrackMeshGroup> groups, int slots, int panels, int corners,
-                               int skippedPanels, int clampedPanels)
+                               int skippedPanels, int clampedPanels,
+                               IReadOnlyList<TrackCornerSource> cornerSources = null)
         {
             Mesh = mesh;
             Groups = groups;
@@ -92,10 +132,13 @@ namespace Slipstream.Game
             Corners = corners;
             SkippedPanels = skippedPanels;
             ClampedPanels = clampedPanels;
+            CornerSources = cornerSources ?? new TrackCornerSource[0];
         }
 
         public Mesh Mesh { get; }
         public IReadOnlyList<TrackMeshGroup> Groups { get; }
+        /// <summary>One entry per mesh corner, in the mesh's own vertex order (empty when not asked for).</summary>
+        public IReadOnlyList<TrackCornerSource> CornerSources { get; }
         /// <summary>How many slots with a box were placed.</summary>
         public int Slots { get; }
         /// <summary>How many panels were turned into triangles.</summary>
@@ -493,6 +536,9 @@ namespace Slipstream.Game
             var uvs = new Vector2[corners];
             var colors = new Color32[corners];
             var paintOrder = new List<Vector2>(corners);    // TEXCOORD1.x: the panel's index in its box
+            var cornerSources = new TrackCornerSource[corners];
+            var slotIndices = new Dictionary<TrackSlot, int>();
+            for (int i = 0; i < graph.Slots.Count; i++) slotIndices[graph.Slots[i]] = i;
             var tintByGroup = new Color32[groupMaterials.Count];
 
             int at = 0;
@@ -501,6 +547,8 @@ namespace Slipstream.Game
                 var slot = placement.Key;
                 var box = placement.Value;
                 float originX = slot.Origin.X, originY = slot.Origin.Y, originZ = slot.Origin.Z;
+                int slotIndex;
+                if (!slotIndices.TryGetValue(slot, out slotIndex)) slotIndex = -1;
 
                 for (int panelIndex = 0; panelIndex < box.Panels.Count; panelIndex++)
                 {
@@ -550,6 +598,9 @@ namespace Slipstream.Game
                         }
                         else uvs[at] = Vector2.zero;
                         paintOrder.Add(new Vector2(panelIndex, 0f));
+                        cornerSources[at] = new TrackCornerSource(slotIndex, slot.Offset, slot.BoxOffset, panelIndex,
+                                                                 panel.Offset, v, material, panel.Flags,
+                                                                 panel.Unknown09);
                         at++;
                     }
 
@@ -601,7 +652,7 @@ namespace Slipstream.Game
             if (submeshes.Count == 0) mesh.SetTriangles(new int[0], 0);
             mesh.RecalculateBounds();
 
-            return new TrackMeshResult(mesh, groups, placements.Count, panels, corners, skipped, clamped);
+            return new TrackMeshResult(mesh, groups, placements.Count, panels, corners, skipped, clamped, cornerSources);
         }
 
         /// <summary>

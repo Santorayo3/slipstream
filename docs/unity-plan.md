@@ -952,6 +952,17 @@ which).
 transform helpers (which replaces the craft-scale prototype), the lap-time arithmetic of `FUN_0005A4EC`,
 and the rear/TV/external camera routines.
 
+**Naming a face (tool, 2026-12-09).**  A render is never the source of a rule, so a suspicious face has
+to be named in the original's own terms before it can be looked up.  `Slipstream > Track panel picker`
+(`Assets/Scripts/Editor/TrackPanelPicker.cs`) rebuilds a track with provenance - `TrackMeshBuilder`
+now returns one `TrackCornerSource` per mesh corner (slot index and `.TRD` offset, box `.TRC` offset,
+the panel's index in the box's panel list, the panel record's `.TRC` offset, the corner, the `.MAT`
+record index, `+0x08` and `+0x09`) - and a Scene-view click ray-picks the track mesh, so the window can
+print the identity of the face under the cursor, outline that panel, and copy a one-line identifier
+(`can slot 0x1038 box 0x66b5 panel 1 (0x1f2c) mat 17 "TrackFloor1" flags 0x02 +09 0x86`).  The
+identity survives the texture grouping, because the emission order does not depend on which picture a
+panel draws; checked on every corner of CAN and NORWAY (5 798 corners, 0 mismatches).
+
 * **Measured, not invented**: `build32/capture-practice.ps1` and `capture-practice-drive.ps1` run the
   translation through the documented menu script (Practice at `(60,38)`, Arizona row 1, Start Race) and
   write `practice-arizona-drive.simrec` + `.tape`.  The driven capture flies the harness's closed-loop
