@@ -988,7 +988,10 @@ whose state is the current phase in 47.  The phase is `(([0x3F078] & 0x1FFF) ^ 0
 clock stepping every 128 ms (`TrackLightTable.UnitsPerSecond`).  `TrackLightTable.cs` transcribes the
 block, the pointer tables and the quads; `TrackMeshBuilder` emits them with the quad's state in
 `TEXCOORD1.y`, `PaletteLit.shader` lights the ones `_Time` names, and the block's slots resolve
-**recursively** because the inner corners (slots `0x8E..0x91`) are referenced by earlier slots.
+**recursively** because the inner corners (slots `0x8E..0x91`) are referenced by earlier slots.  The mode
+paints nothing but the quads, so the panel behind them is drawn in its own material as well (ramp 2..8 at
+the measured shade = index 3, the black the original's cleared screen shows there) - otherwise the port's
+skybox shines through the tunnel roof.
 
 * **Measured, not invented**: `build32/capture-practice.ps1` and `capture-practice-drive.ps1` run the
   translation through the documented menu script (Practice at `(60,38)`, Arizona row 1, Start Race) and

@@ -1,4 +1,4 @@
-# `.TRC` geometry: the boxes' vertex pools and their panels
+﻿# `.TRC` geometry: the boxes' vertex pools and their panels
 
 The `.TRC` is the track's second half.  [track.md](./track.md) covers the box table a slot indexes
 (`slot+0x02`) and what the containment test reads; this page is the geometry **after** the bounds: the
@@ -96,7 +96,7 @@ past the pool; read as two arrays, across the ten shipped tracks:
 | wide corners | 17 389, every index inside its own box's pool (0 out of range) |
 | texture coordinates outside `[0, 0x4000]` | 0 |
 | four-corner panels whose UVs are the corners of a rectangle | 2 057 of 2 375 |
-| corner counts | 3 × 2 205, 4 × 2 375, 5 × 172, 6 × 38, 7 × 7, 8 × 7, 9 × 4, 10 × 1, 11 × 2, 13 × 1 |
+| corner counts | 3 Ã— 2 205, 4 Ã— 2 375, 5 Ã— 172, 6 Ã— 38, 7 Ã— 7, 8 Ã— 7, 9 Ã— 4, 10 Ã— 1, 11 Ã— 2, 13 Ã— 1 |
 
 The 318 quads that are not rectangles carry a cropped texture (CHICAGO's `11901/3555`, TOKYO's
 `8655/15273` on a five-corner panel), which is what makes them evidence rather than a pattern read into
@@ -182,7 +182,7 @@ centres, and they do not contain its.  Measured on CAN's 1 166 panels (`FindOver
 | `WaterTRRF` | **37** | 5 |
 | `TRNCFloor1` | 1 | 45 |
 | `TRNCFloor2` | 1 | 35 |
-| other | 13 (a few rock, bank and wall panels, same situation) | — |
+| other | 13 (a few rock, bank and wall panels, same situation) | â€” |
 
 So the river is the overlay, the floor it lies on is what is covered, and the 37 water panels are the
 ones that must win the tie.  (The two floor panels that also contain a centre are a floor laid over its
@@ -303,7 +303,7 @@ drawn at all.
   transparent palette index (`0xFFFF` = opaque; docs/formats/spr.md), and the original's blitter skips
   those pixels (`FUN_000328e8`).  `SpriteTexture.Build` uploads them with alpha 0 and
   `PaletteTexturedLit` drops them (`clip(tex.a - _Cutoff)`), which is what makes the river's edges work:
-  CAN's bank strips (`TRNCBank` → `cansnd3.spr`, `TRNCDarkBank` → `canbkd2/3.spr`, both 280x105 / 54x20
+  CAN's bank strips (`TRNCBank` â†’ `cansnd3.spr`, `TRNCDarkBank` â†’ `canbkd2/3.spr`, both 280x105 / 54x20
   with index 0 transparent) and the floor's cut-out variants (`canfl13`, `canfl23`) are *supposed* to
   show the water through their holes.  Without the cut-out they painted a solid blue slab across the
   river, because an opaque material ignores alpha.  Measured on the race scene's frozen camera: turning
@@ -417,8 +417,10 @@ phase = EBX >> 11                 ; 0..3, counting down over each 0x2000 window
 
 so the lit light moves one step every `0x800` units; the clock advances about 1 150 units per frame,
 which is a 1/16 ms clock (16 000 units a second), i.e. a 128 ms step and a 512 ms cycle.  The
-eighth-state group compares `state & 3`, so two of its quads are lit at a time.  Beyond a projected
-depth of `0x20C380` the mode draws nothing at all (`CMP EAX,0x20C380; JG 0x3F6BD`), so the lights
+eighth-state group compares `state & 3`, so two of its quads are lit at a time.  The mode paints nothing
+but the quads, so what shows behind them in the original is the cleared screen - black - which is why the
+port draws the panel itself in its own material too (`TrackRoof1`'s ramp 2..8 at the measured shade is
+index 3) rather than letting its skybox through.  Beyond a projected depth of `0x20C380` the mode draws nothing at all (`CMP EAX,0x20C380; JG 0x3F6BD`), so the lights
 disappear with distance; the port draws them at every distance (a documented choice).
 
 ## What is *not* decoded

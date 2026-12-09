@@ -534,7 +534,7 @@ namespace Slipstream.Game
                     var pattern = PatternFor(panel, materials, borderMaterial);
                     var lights = LightFor(panel);
                     corners += pattern != null ? pattern.VertexCount
-                             : lights != null ? lights.VertexCount : panel.Indices.Count;
+                             : lights != null ? panel.Indices.Count + lights.VertexCount : panel.Indices.Count;
 
                     // A *record* is one layer: the data tags a whole surface as the one laid on another (CAN's
                     // river is 37 of its 38 panels over the floor; the floor is 1 of its 49 over its twin).
@@ -663,6 +663,11 @@ namespace Slipstream.Game
                         // TEXCOORD1.y so the shader can light the ones the phase names (the original fills
                         // every quad in palette index 18 and the current state in 47 - fixed entries, not the
                         // panel's ramp, hence a group of its own).
+                        //
+                        // The panel *behind* them is drawn too, in its own material: mode 0x01 paints nothing
+                        // but the quads, so in the original the cleared black screen shows through, and the
+                        // port must not show its skybox there.  TrackRoof1's ramp (2..8) at the measured shade
+                        // is index 3 - that very black - so the panel's own flat fill is what belongs here.
                         var cornerPos = new Vector3[n];
                         for (int v = 0; v < n; v++)
                         {
@@ -670,13 +675,23 @@ namespace Slipstream.Game
                             cornerPos[v] = new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
                                                        originZ + vertex.WorldZ);
                         }
+                        int panelFirst = at;
+                        for (int v = 0; v < n; v++)
+                        {
+                            Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, cornerPos[v],
+                                normal, Vector2.zero, tintByGroup[group], new Vector2(panelIndex, 0f), slotIndex, slot,
+                                panelIndex, panel, v, material);
+                        }
+                        Triangulate(triangles[group], positions, panelFirst, n, normal);
+
                         int lightGroup = Group(-1, false, 0, true);
                         tintByGroup[lightGroup] = new Color32(255, 255, 255, 255);
                         for (int q = 0; q < lights.Quads.Count; q++)
                         {
                             var quad = lights.Quads[q];
                             int quadFirst = at;
-                            var paint = new Vector2(panelIndex, quad.State);
+                            // one paint step later, so the quads win the coincident tie with the panel
+                            var paint = new Vector2(panelIndex + 0.5f, quad.State);
                             for (int s = 0; s < quad.Slots.Count; s++)
                             {
                                 var position = PatternPoint(lights, quad.Slots[s], cornerPos, n);

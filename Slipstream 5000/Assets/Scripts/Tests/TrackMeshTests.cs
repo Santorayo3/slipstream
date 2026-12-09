@@ -87,7 +87,8 @@ namespace Slipstream.Tests
                                                               TrackMeshBuilder.FindBorderMaterial(materials.Value));
                     var lights = TrackMeshBuilder.LightFor(panel);
                     keptCorners += pattern != null ? pattern.VertexCount
-                                 : lights != null ? lights.VertexCount : panel.Indices.Count;
+                                 : lights != null ? panel.Indices.Count + lights.VertexCount
+                                 : panel.Indices.Count;
                 }
             }
         }
@@ -350,6 +351,11 @@ namespace Slipstream.Tests
                     .FindIndex(g => g.IsCeilingLight);
                 Assert.GreaterOrEqual(group, 0, "the lights are a group of their own");
                 Assert.AreEqual(TrackLightTable.BaseIndex, built.Groups[group].PaletteIndex);
+                // the panel behind them is drawn in its own material, so the sky cannot show through: the
+                // original paints only the quads and its cleared screen (black) is what shows behind them
+                var roofGroup = new List<TrackMeshGroup>(built.Groups)
+                    .FindIndex(g => g.MaterialName == "TrackRoof1");
+                Assert.GreaterOrEqual(roofGroup, 0, "the roof panel's own surface is drawn too");
                 int[] triangles = built.Mesh.GetTriangles(group);
                 int quads = 0;
                 var vertices = built.Mesh.vertices;
@@ -776,7 +782,7 @@ namespace Slipstream.Tests
                         var lights = TrackMeshBuilder.LightFor(panel);
                         if (lights != null)
                         {
-                            for (int k = 0; k < lights.VertexCount; k++) expected.Add(new Vector3(float.NaN, 0f, 0f));
+                            for (int k = 0; k < panel.Indices.Count + lights.VertexCount; k++) expected.Add(new Vector3(float.NaN, 0f, 0f));
                             continue;
                         }
                         if (pattern != null)
@@ -894,7 +900,7 @@ namespace Slipstream.Tests
                         var lights = TrackMeshBuilder.LightFor(panel);
                         if (lights != null)
                         {
-                            for (int k = 0; k < lights.VertexCount; k++) expected.Add(new Vector2(float.NaN, 0f));
+                            for (int k = 0; k < panel.Indices.Count + lights.VertexCount; k++) expected.Add(new Vector2(float.NaN, 0f));
                             continue;
                         }
                         if (pattern != null)
