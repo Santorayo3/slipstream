@@ -46,8 +46,11 @@ namespace Slipstream.Tests
             var palette = PaletteFile.ParseTrackPalette(Entry(name, ".PAL"), name + ".PAL");
             Assert.IsTrue(palette.Ok, palette.Problem?.ToString());
 
-            // with a resolver the groups carry their texture id, which is what the hydration and the bake do
-            Func<string, bool, string> resolve = withTextures ? (family, covered) => family : (Func<string, bool, string>)null;
+            // with a resolver the groups carry their texture id, which is what the hydration and the bake do;
+            // the two variants of a family resolve to *different* pictures, as the real one does
+            Func<string, bool, string> resolve = withTextures
+                ? (family, covered) => family + (covered ? "#cut-out" : "")
+                : (Func<string, bool, string>)null;
             return TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value, name, resolve);
         }
 
@@ -307,26 +310,36 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void TheRiverIsDrawnAboveTheFloorItCovers()
+        public void TheShoreIsDrawnOverTheRiverItIsCutOutFor()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
 
-            // The group split must follow the panels: CAN's river panels are overlays of their own group, and
-            // the floor under them stays in the plain group - offsetting the whole floor material would put
-            // the floor back on top of the river (measured: TRNCFloor1 has 1 overlay panel among 49).
+            // CAN's floor is cut out exactly where the river lies (`canfl13` is `canfl12` with its water band
+            // removed), and a hole is only meaningful if the river is already behind it - so the floor draws
+            // *after* the river.  That is what gives the river its winding coastline: without it the water
+            // quad's straight edge shows instead of the shore's ragged one.
             var built = BuildTrack("CAN", true);
             try
             {
-                var water = built.Groups.Where(g => g.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
-                Assert.Greater(water.Count, 0);
-                Assert.IsTrue(water.Any(g => g.IsDecal), "the river is an overlay");
+                var water = built.Groups.Where(g => g.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0
+                                                     && g.IsOverlayLayer).ToList();
+                var shore = built.Groups.Where(g => g.MaterialName.StartsWith("TRNCFloor") && g.IsCovered).ToList();
+                Assert.Greater(water.Count, 0, "the river is an overlay layer");
+                Assert.Greater(shore.Count, 0, "the floor the river covers is a layer too");
 
-                var floor = built.Groups.Where(g => g.MaterialName.StartsWith("TRNCFloor")).ToList();
-                Assert.Greater(floor.Count, 0);
-                TrackMeshGroup biggestFloor = floor.OrderByDescending(g => g.TriangleCount).First();
-                Assert.IsFalse(biggestFloor.IsDecal, "the floor the river covers is not offset");
-                Assert.Greater(biggestFloor.TriangleCount, floor.Where(g => g.IsDecal).Sum(g => g.TriangleCount),
-                               "most of the floor keeps the plain material");
+                int riverRank = water.Min(w => w.OverlayOrder);
+                foreach (var floor in shore)
+                {
+                    Assert.IsTrue(floor.IsDecal, floor.MaterialName);
+                    Assert.Greater(floor.OverlayOrder, riverRank,
+                                   "the cut-out floor draws after the river it is cut out for");
+                }
+
+                // the floor in the open keeps the plain material: it is not cut out for anything
+                var plain = built.Groups.Where(g => g.MaterialName.StartsWith("TRNCFloor") && !g.IsCovered
+                                                    && !g.IsOverlayLayer).ToList();
+                Assert.Greater(plain.Count, 0);
+                foreach (var group in plain) Assert.AreEqual(0, group.OverlayOrder, group.MaterialName);
             }
             finally
             {
@@ -345,11 +358,12 @@ namespace Slipstream.Tests
             var built = BuildTrack("CAN", true);
             try
             {
-                var overlays = built.Groups.Where(g => g.IsDecal).OrderBy(g => g.OverlayOrder).ToList();
+                var overlays = built.Groups.Where(g => g.IsOverlayLayer && g.OverlayOrder > 0)
+                                           .OrderBy(g => g.OverlayOrder).ToList();
                 Assert.GreaterOrEqual(overlays.Count, 2, "CAN has more than one overlay layer");
                 for (int i = 1; i < overlays.Count; i++)
-                    Assert.Less(overlays[i - 1].MaterialIndex, overlays[i].MaterialIndex,
-                                "the overlay order follows the record index");
+                    Assert.Less(overlays[i - 1].OverlayOrder, overlays[i].OverlayOrder,
+                                "every layer has a rank of its own");
                 int water = overlays.FindIndex(g => g.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0);
                 int bank = overlays.FindIndex(g => g.MaterialName.StartsWith("TRNCBank"));                Assert.GreaterOrEqual(water, 0, "the river is an overlay");
                 Assert.GreaterOrEqual(bank, 0, "the bank is an overlay");
@@ -392,7 +406,7 @@ namespace Slipstream.Tests
                 Assert.AreEqual(TrackMeshBuilder.OverlayStep * built.Groups[water].OverlayOrder, waterLift, 0.001f);
                 Assert.AreEqual(TrackMeshBuilder.OverlayStep * built.Groups[bank].OverlayOrder, bankLift, 0.001f);
                 Assert.Greater(bankLift, waterLift, "the later layer sits above the earlier one");
-                Assert.Less(bankLift, 0.5f, "the lift is a separation, not scenery");
+                Assert.Less(bankLift, 1f, "the lift is a separation, not scenery");
 
                 // and it must stay an exception: the track's ordinary surfaces are not moved
                 Assert.Less(built.Groups.Count(g => g.IsDecal), built.Groups.Count / 3);

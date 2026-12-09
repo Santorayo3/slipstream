@@ -186,21 +186,28 @@ So the river is the overlay, the floor it lies on is what is covered, and the 37
 ones that must win the tie.  (The two floor panels that also contain a centre are a floor laid over its
 own twin where the river's floor is doubled - the same decal situation, and they get the same treatment.)
 
-**What the port does with it**: `TrackMeshBuilder.FindOverlays`/`FindLayers` find the overlay panels of
-the whole track (a river runs across several slots, so the test must see the whole track, not one box),
-the records that are mostly overlays are ranked in **record order** (`TrackMeshGroup.OverlayOrder`:
-CAN's river is record 30, the bank that carries its sand fringe record 41), and each rank is lifted off
-the surface under it by a real **5 cm per rank** along its own normal (`TrackMeshBuilder.OverlayStep`).
-The lift is tiny enough to be invisible and large enough for the depth buffer to separate the layers in
-the file's order - rank 1 (the river) 5 cm, rank 4 (the bank) 20 cm.
+**What the port does with it**: `TrackMeshBuilder.FindLayers` finds the two relations over the whole track
+(a river runs across several slots, so the test must see the whole track, not one box) and turns them into
+a **rank** per material group:
+
+* a record whose panels mostly drop onto other surfaces is an *overlay layer*, and the overlays follow the
+  file's own record order - CAN's river is record 30, the bank that carries its sand fringe record 41;
+* a *covered* surface draws after the layer it is **cut out for**.  That is the only reading of a picture
+  with a transparent hole exactly where the layer above it lies (CAN's floor: `canfl13` is `canfl12` with
+  its water band removed), and it is what gives the river a ragged coast: the shore's alpha cuts the water
+  quad instead of the other way round.
+
+Each rank is lifted off the surface under it by a real **5 cm per rank** along its own normal
+(`TrackMeshBuilder.OverlayStep`; the overlays take ranks 1, 3, 5, … so a covered surface fits between two
+of them).  The lift is tiny enough to be invisible and real enough for the depth buffer.
 
 Measured, not assumed:
 
 | what | measurement |
 |---|---|
 | the tie is exact | the vertical stack at CAN's bank panel (54.22, 93.03) is two surfaces, both at y = 16.000: `WaterTRRF` and `TRNCBank` |
-| a raster offset cannot fix it | at `Offset 0,-4` (the bank) against `0,-1` (the river) the bank painted **0 px** of the frame; only `0,-1000` made it visible (a 3 181 px patch) - and where the two surfaces are a fraction of a unit apart (`WaterTRRF` spans y 16.0..16.7 across the track) a unit offset never wins |
-| the lift does fix it | with rank 4 lifted 20 cm, the sand patch paints over the river and its transparent pixels let the water through |
+| a raster offset cannot fix it | at `Offset 0,-4` (the bank) against `0,-1` (the river) the bank painted **0 px** of the frame; only `0,-1000` made it visible (a 3 181 px patch) - and where the two surfaces are a fraction of a unit apart (`WaterTRRF` spans y 16.0..16.7 across the track) a unit offset never wins.  The `Offset` properties are gone |
+| the ranks do fix it | from a camera over that panel the bank paints **5 657 px** on its own, and with the layers lifted the sand strip sits on the river with the water showing through its holes - reference frames in `build32/reference/` |
 
 An earlier reading of this section claimed the offset reproduced the painter's result.  That was wrong:
 the river was visible *because the floor under it used the cut-out family member* (see "the texture
