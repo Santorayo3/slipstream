@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using Slipstream.Content;
 using Slipstream.Editor;
@@ -241,6 +242,76 @@ namespace Slipstream.Tests
             Assert.AreEqual(0.75f, mapped.y, 1e-6f);
             var corner = TrackMeshBuilder.TextureCoordinate(new TrackTexCoord(0, 0));
             Assert.AreEqual(1f, corner.y, 1e-6f);
+        }
+
+        [Test]
+        public void TheWaterIsADecalAndItsMaterialIsOffset()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // the water is laid on the floor under it, so its group must be flagged a decal, and the flag
+            // must stay an exception: a track's ordinary surfaces are not offset
+            var built = BuildTrack("CAN", true);
+            try
+            {
+                TrackMeshGroup water = built.Groups.First(g => g.MaterialName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0);
+                Assert.IsTrue(water.IsDecal, water.MaterialName);
+
+                int decalGroups = built.Groups.Count(g => g.IsDecal);
+                Assert.Greater(decalGroups, 0, "the water's group is offset");
+                Assert.Less(decalGroups, built.Groups.Count / 3, "every ordinary surface keeps the plain material");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        [Test]
+        public void TheDecalDetectionFollowsThePanelGeometry()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // counted from the files: CAN's river is 37 overlays over the tiled floor, and no floor panel is
+            // ever the overlay (measured: 37 WaterTRRF contain a coplanar centroid, 45 + 35 TRNCFloor1/2 only
+            // have theirs contained)
+            var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD");
+            var offsets = new List<int>();
+            foreach (var slot in graph.Value.Slots)
+                if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+            var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC");
+            var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT");
+
+            var overlays = TrackMeshBuilder.FindOverlays(graph.Value, geometry.Value);
+            Assert.Greater(overlays.Count, 20, "the detection finds the river's overlays");
+
+            int water = 0, waterOverlays = 0, floor = 0, floorOverlays = 0;
+            foreach (var box in geometry.Value.Boxes.Values)
+                foreach (var panel in box.Panels)
+                {
+                    if (panel.Indices.Count < 3) continue;
+                    string name = materials.Value.Materials[panel.MaterialIndex].Name;
+                    bool overlay = overlays.Contains(panel);
+                    if (name.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        water++;
+                        if (overlay) waterOverlays++;
+                    }
+                    else if (name.StartsWith("TRNCFloor"))
+                    {
+                        floor++;
+                        if (overlay) floorOverlays++;
+                    }
+                }
+
+            Assert.Greater(water, 30, "CAN's water panels");
+            Assert.Greater(waterOverlays, 30, "the river lies on the floor, so its panels are overlays");
+            Assert.AreEqual(89, floor, "CAN's tunnel floor: TRNCFloor1 49 + TRNCFloor2 40");
+
+            // the floor is what is *covered*: only two of its 89 panels contain another coplanar centre, and
+            // that is a measurement, not a tolerance - the probes measured the same two (a floor panel laid
+            // over its own twin where the river's floor is doubled)
+            Assert.AreEqual(2, floorOverlays, "the floor is covered, not the overlay");
         }
 
         [Test]

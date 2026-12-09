@@ -12,12 +12,19 @@ Shader "Slipstream/PaletteTexturedLit"
         _MainTex ("Texture (.SPR picture)", 2D) = "white" {}
         _Tint ("Tint", Color) = (1,1,1,1)
         _Ambient ("Ambient", Range(0,1)) = 0.6
+        // A decal is a surface laid exactly on another one (every track's water is: TrackMeshBuilder.IsDecal
+        // measures it).  Two surfaces at the same depth cannot be told apart by the depth buffer, so the
+        // decal is pulled towards the camera by one depth unit; the original has no depth buffer and simply
+        // paints the later surface.
+        _OffsetFactor ("Depth offset factor", Float) = 0
+        _OffsetUnits ("Depth offset units", Float) = 0
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry" }
         // the original draws both sides of a polygon, and a tunnel is seen from the inside
         Cull Off
+        Offset [_OffsetFactor], [_OffsetUnits]
         Pass
         {
             Tags { "LightMode"="ForwardBase" }

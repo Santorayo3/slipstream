@@ -1,4 +1,4 @@
-// The mesh a .TRC/.TRD pair describes, as Unity sees it (docs/formats/trc-geometry.md, "the mesh").
+﻿// The mesh a .TRC/.TRD pair describes, as Unity sees it (docs/formats/trc-geometry.md, "the mesh").
 //
 // The decode is the game's own composition: a slot names a box (`slot+0x02`), the box names a vertex pool
 // and a panel list, and every panel corner is a pool index.  The culling walker composes world positions
@@ -23,12 +23,14 @@ namespace Slipstream.Game
     /// <summary>One material slot of a built track mesh: a .MAT record and the palette entry it samples.</summary>
     public sealed class TrackMeshGroup
     {
-        public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null)
+        public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null,
+                              bool isDecal = false)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
             PaletteIndex = paletteIndex;
             TextureId = textureId;
+            IsDecal = isDecal;
         }
 
         /// <summary>The panel's +0x0A value: the .MAT record index.</summary>
@@ -42,6 +44,13 @@ namespace Slipstream.Game
         /// record names no texture and the panel is a flat palette surface.
         /// </summary>
         public string TextureId { get; }
+
+        /// <summary>
+        /// True when every panel of this group is an overlay (<see cref="TrackMeshBuilder.FindOverlays"/>): a
+        /// surface laid exactly on other panels of the track, which the material must offset towards the
+        /// camera - two surfaces at the same depth cannot be told apart by a depth buffer.
+        /// </summary>
+        public bool IsDecal { get; }
         /// <summary>How many triangles the group holds (for logging and tests).</summary>
         public int TriangleCount { get; set; }
         public override string ToString() => MaterialName + " x" + TriangleCount + " @" + PaletteIndex +
@@ -113,6 +122,154 @@ namespace Slipstream.Game
         }
 
         /// <summary>
+        /// <summary>
+        /// The panels that are laid *on* other panels - the decals.  A panel is an overlay when its polygon
+        /// strictly contains the centroid of another panel that lies in exactly the same plane, anywhere in
+        /// the track.
+        ///
+        /// The data lays whole surfaces on the surfaces they cover, and the shapes tell the two apart: the
+        /// water is one polygon over a *finely tiled* floor.  Measured on CAN (1166 panels): 37
+        /// `WaterTRRF` panels contain another coplanar panel's centroid, and the 45 `TRNCFloor1` + 35
+        /// `TRNCFloor2` panels under the river only have theirs contained - no floor panel is ever the
+        /// container.  So the rule is asymmetric, which "all corners shared" is not (a tiled floor shares
+        /// every corner with its neighbours).  The same measurement on AMAZON puts 140 water panels over
+        /// `TRNC Bank1`/`TRNC Bank2`, and CAVE, NORWAY and LONDON have their own water the same way
+        /// (docs/formats/trc-geometry.md, "a surface laid on another").
+        ///
+        /// The original has no depth buffer, so it resolves such a tie by draw order and shows the later
+        /// surface.  Which one is later has not been read yet; the port instead offsets the overlay's
+        /// material towards the camera (see <see cref="TrackMeshGroup.IsDecal"/>), which produces the same
+        /// picture without the fight.
+        /// </summary>
+        public static HashSet<TrackPanel> FindOverlays(TrackSlotGraph graph, TrackGeometry geometry)
+        {
+            var overlays = new HashSet<TrackPanel>();
+            if (graph == null || geometry == null) return overlays;
+
+            // world corners, bucketed by plane: a river runs across several slots, so the panel it lies on
+            // can be in the next box and the test has to see the whole track
+            var byPlane = new Dictionary<string, List<Placed>>();
+            var boxes = new HashSet<int>();
+            foreach (var slot in graph.Slots)
+            {
+                TrackBoxGeometry box;
+                if (slot.BoxOffset == 0 || !geometry.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
+                if (!boxes.Add(slot.BoxOffset)) continue;
+
+                float originX = slot.Origin.X, originY = slot.Origin.Y, originZ = slot.Origin.Z;
+                foreach (var panel in box.Panels)
+                {
+                    if (panel.Indices.Count < 3) continue;
+                    var placed = new Placed(panel, box, originX, originY, originZ);
+                    if (!placed.Valid) continue;
+                    string key = placed.PlaneKey;
+                    List<Placed> list;
+                    if (!byPlane.TryGetValue(key, out list)) byPlane[key] = list = new List<Placed>(4);
+                    list.Add(placed);
+                }
+            }
+
+            foreach (var plane in byPlane.Values)
+            {
+                if (plane.Count < 2) continue;
+                for (int i = 0; i < plane.Count; i++)
+                {
+                    if (overlays.Contains(plane[i].Panel)) continue;
+                    for (int j = 0; j < plane.Count; j++)
+                    {
+                        if (i == j) continue;
+                        if (plane[i].Contains(plane[j].Centroid))
+                        {
+                            overlays.Add(plane[i].Panel);
+                            break;
+                        }
+                    }
+                }
+            }
+            return overlays;
+        }
+
+        /// <summary>One panel placed in world space, with the arithmetic the overlay test needs.</summary>
+        sealed class Placed
+        {
+            readonly double _nx, _ny, _nz;      // unit normal
+            readonly int _drop;                 // the axis with the largest |normal| component
+            readonly double[] _u, _v;           // the polygon projected onto the other two axes
+            readonly double _offset;            // plane distance along the normal
+
+            public Placed(TrackPanel panel, TrackBoxGeometry box, float originX, float originY, float originZ)
+            {
+                Panel = panel;
+                int n = panel.Indices.Count;
+                var x = new double[n];
+                var y = new double[n];
+                var z = new double[n];
+                for (int i = 0; i < n; i++)
+                {
+                    var vertex = box.Pool.Vertices[panel.Indices[i]];
+                    x[i] = originX + vertex.WorldX;
+                    y[i] = originY + vertex.WorldY;
+                    z[i] = originZ + vertex.WorldZ;
+                }
+
+                double nx = panel.NormalX / 16384.0, ny = panel.NormalY / 16384.0, nz = panel.NormalZ / 16384.0;
+                double length = System.Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                if (length < 1e-9) { Valid = false; _u = _v = null; return; }
+
+                _nx = nx / length;
+                _ny = ny / length;
+                _nz = nz / length;
+                _offset = _nx * x[0] + _ny * y[0] + _nz * z[0];
+
+                double ax = System.Math.Abs(_nx), ay = System.Math.Abs(_ny), az = System.Math.Abs(_nz);
+                _drop = ax >= ay && ax >= az ? 0 : (ay >= az ? 1 : 2);
+                _u = new double[n];
+                _v = new double[n];
+                for (int i = 0; i < n; i++)
+                {
+                    _u[i] = _drop == 0 ? z[i] : x[i];
+                    _v[i] = _drop == 1 ? z[i] : y[i];
+                }
+
+                double cx = 0, cy = 0, cz = 0;
+                for (int i = 0; i < n; i++) { cx += x[i]; cy += y[i]; cz += z[i]; }
+                Centroid = (cx / n, cy / n, cz / n);
+
+                // the plane bucket: the unit normal and the plane distance, at the precision the data needs
+                // (1/1024 of a world unit is one pool unit)
+                PlaneKey = System.Math.Round(_nx, 3) + "/" + System.Math.Round(_ny, 3) + "/" +
+                           System.Math.Round(_nz, 3) + "@" + System.Math.Round(_offset, 3);
+                Valid = true;
+            }
+
+            public TrackPanel Panel { get; }
+            public bool Valid { get; }
+            public string PlaneKey { get; }
+            public (double x, double y, double z) Centroid { get; }
+
+            /// <summary>True when <paramref name="point"/> is strictly inside the polygon, seen along the
+            /// dropped axis.  A point on an edge counts as outside: two neighbouring tiles only touch.</summary>
+            public bool Contains((double x, double y, double z) point)
+            {
+                double a = _drop == 0 ? point.z : point.x;
+                double b = _drop == 1 ? point.z : point.y;
+                bool inside = false;
+                for (int i = 0, j = _u.Length - 1; i < _u.Length; j = i++)
+                {
+                    if ((_v[i] > b) == (_v[j] > b)) continue;
+                    double crossing = (_u[j] - _u[i]) * (b - _v[i]) / (_v[j] - _v[i]) + _u[i];
+                    if (a < crossing) inside = !inside;
+                }
+                return inside;
+            }
+
+            /// <summary>True when this panel's plane is <paramref name="other"/>'s, within a pool unit.</summary>
+            public bool SamePlane(in Placed other) =>
+                _nx * other._nx + _ny * other._ny + _nz * other._nz > 0.9995 &&
+                System.Math.Abs(_offset - other._offset) < 0.002;
+        }
+
+        /// <summary>
         /// Builds one mesh for the whole track: every slot the graph reaches, its box's panels as triangle
         /// fans, one submesh per .MAT record the panels name.  <paramref name="materials"/> may be null (then
         /// every panel falls back to record 0 and the group is named "NONE").
@@ -129,8 +286,11 @@ namespace Slipstream.Game
             var groupOfMaterial = new Dictionary<int, int>();
             var groupMaterials = new List<int>();
             var textureOfMaterial = new Dictionary<int, string>();
+            var drawnOfMaterial = new Dictionary<int, int>();
+            var overlayOfMaterial = new Dictionary<int, int>();
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
             var placements = new List<KeyValuePair<TrackSlot, TrackBoxGeometry>>();
+            var overlays = FindOverlays(graph, geometry);
 
             // Every track's material 0 is the placeholder `Dummy` (CAN: rgb 250,250,0, no texture) - the
             // panels that close each track segment's box - and every cell's top face is a downward-facing
@@ -158,6 +318,13 @@ namespace Slipstream.Game
                         if (materials != null) clamped++;
                         material = 0;
                     }
+
+                    // overlay accounting: a material whose every drawn panel lies on another surface is the
+                    // decal (see FindOverlays); the group's material is offset towards the camera for it
+                    drawnOfMaterial[material] = drawnOfMaterial.TryGetValue(material, out int drawn) ? drawn + 1 : 1;
+                    if (overlays.Contains(panel))
+                        overlayOfMaterial[material] = overlayOfMaterial.TryGetValue(material, out int decals) ? decals + 1 : 1;
+
                     if (groupOfMaterial.ContainsKey(material)) continue;
                     groupOfMaterial.Add(material, groupMaterials.Count);
                     groupMaterials.Add(material);
@@ -245,7 +412,12 @@ namespace Slipstream.Game
                 string textureId = null;
                 if (materials != null && resolveTexture != null && !string.IsNullOrEmpty(record.TextureName))
                     textureId = resolveTexture(record.TextureName);
-                groups.Add(new TrackMeshGroup(material, name, paletteIndex, textureId) { TriangleCount = triangles[g].Count / 3 });                submeshes.Add(triangles[g]);
+                // a material with an overlay panel in it is drawn with the offset: the offset only decides a
+                // tie, so the panels of that material which are not themselves coplanar are unaffected
+                groups.Add(new TrackMeshGroup(material, name, paletteIndex, textureId,
+                                              drawnOfMaterial.ContainsKey(material) &&
+                                              overlayOfMaterial.ContainsKey(material))
+                           { TriangleCount = triangles[g].Count / 3 }); submeshes.Add(triangles[g]);
             }
 
             var mesh = new Mesh { name = meshName };

@@ -456,7 +456,7 @@ namespace Slipstream.Editor
                     if (!byName.TryGetValue(group.MaterialName, out material))
                     {
                         material = BakeMaterial(paletteId, materialId, group.MaterialName, group.PaletteIndex, lut,
-                                                report, group.TextureId);
+                                                report, group.TextureId, group.IsDecal);
                         byName[group.MaterialName] = material;
                     }
                     slots[i] = material;
@@ -815,7 +815,7 @@ namespace Slipstream.Editor
         }
 
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
-                                     Texture2D lut, BakeReport report, string textureId = null)
+                                     Texture2D lut, BakeReport report, string textureId = null, bool isDecal = false)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -828,6 +828,11 @@ namespace Slipstream.Editor
                 {
                     var textured = new Material(textureShader) { name = name };
                     textured.SetTexture("_MainTex", texture);
+                    if (isDecal)
+                    {
+                        textured.SetFloat("_OffsetFactor", TrackMaterialBuilder.DecalOffsetFactor);
+                        textured.SetFloat("_OffsetUnits", TrackMaterialBuilder.DecalOffsetUnits);
+                    }
                     string texturedPath = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
                                                                  SanitizeFileName(name + " " + textureId) + ".mat");
                     string texturedKey = paletteId.Value + "#" + materialId.Value + "#" + name + "#" + textureId;

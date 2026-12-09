@@ -145,6 +145,59 @@ is the structural proof for both the header word and the record stride.  NORWAY 
 `ROCK 2 BOTTOM`, `ROCK2TOP`, `ROCK 1 BOTTOM`, `ROCK1TOP`, `WATER TRRF`, `TRACKWALL1`, ...), CAN 52,
 CHICAGO 32, TOKYO 76.
 
+## A surface laid on another (the decals)
+
+Some surfaces in the data lie **exactly** on other surfaces, with no gap at all.  Every track's water
+does it: CAN's 37 up-facing water panels share their corners with `TRNCFloor1`/`TRNCFloor2` to the last
+unit of 1/1024 and have the same height, AMAZON's 140 share with `TRNC Bank1`/`TRNC Bank2`, CAVE's and
+NORWAY's with their own floors.  The water polygon is one panel over a *subdivided* floor - the classic
+way to lay a decal on a surface.
+
+Measured across the ten tracks (`build32/zfprobe`, a scratch tool: it counts panels of one box that lie
+in one plane and share pool indices):
+
+| track | coincident pairs (panel counts) |
+|---|---|
+| CAN | `TRNCFloor1` + `WaterTRRF` 43, `TRNCFloor2` + `WaterTRRF` 37 |
+| AMAZON | `TRNC Bank1` + `WaterTRRF` 71, `TRNC Bank2` + `WaterTRRF` 69 |
+| CAVE | `Water_D` + `Water_DD TRRF` 6 |
+| NORWAY | water over its floor, plus `Rock1Top` + `Rock2Top` 2 |
+
+The original has **no depth buffer** (it draws whole polygons; docs/race-screen.md's view routines never
+touch a z value), so it resolves such a tie by *draw order*: the surface painted later wins.  Which of
+the two is painted later has not been read yet, and the flags at panel `+0x08` - the one field that
+differs between the two layers (`0x82` for water, `0x42` for the floor under it) - are still undecoded.
+
+### Which of the two is the overlay
+
+The two layers can be told apart by shape, and the test has to be asymmetric: a *tiled* floor shares
+every corner with its neighbours, so "all my corners are shared" is true of the floor as well.  What is
+not symmetric is **containment**: the coarse surface laid over a finer tiling contains the finer panels'
+centres, and they do not contain its.  Measured on CAN's 1 166 panels (`FindOverlays` does exactly this):
+
+| | panels whose polygon contains another coplanar panel's centre | whose centre is contained by another |
+|---|---|---|
+| `WaterTRRF` | **37** | 5 |
+| `TRNCFloor1` | 1 | 45 |
+| `TRNCFloor2` | 1 | 35 |
+| other | 13 (a few rock, bank and wall panels, same situation) | — |
+
+So the river is the overlay, the floor it lies on is what is covered, and the 37 water panels are the
+ones that must win the tie.  (The two floor panels that also contain a centre are a floor laid over its
+own twin where the river's floor is doubled - the same decal situation, and they get the same treatment.)
+
+**What the port does with it**: a depth buffer cannot separate two surfaces at the same depth, so
+`TrackMeshBuilder.FindOverlays` finds the overlay panels of the whole track (a river runs across several
+slots, so the test must see the whole track, not one box) and a material with an overlay among its panels
+is drawn offset towards the camera by one depth unit (`TrackMaterialBuilder.DecalOffsetFactor`, the
+`Offset [_OffsetFactor], [_OffsetUnits]` in `PaletteTexturedLit`; the bake sets the same values).  That
+reproduces the painter's result - the overlay is seen, the surface under it is not - with no fight.  The
+offset only decides a tie, so the other panels of that material are unaffected.
+
+Verified on the frozen camera of the race scene: with the offset on, the river band renders one coherent
+surface; with it off, the same pixels are a brown/blue mixture (8 of 104 sampled points flip, the rest of
+the frame identical).
+
 ## What is proved
 
 1. **The entry is loaded verbatim.**  An attract race on NORWAY keeps the .TRC at `0x8A8DA4`;
