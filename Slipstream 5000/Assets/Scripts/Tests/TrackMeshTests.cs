@@ -85,7 +85,9 @@ namespace Slipstream.Tests
                     // a strip panel draws the pass polygons of its slot block instead of its own polygon
                     var pattern = TrackMeshBuilder.PatternFor(panel, materials.Value,
                                                               TrackMeshBuilder.FindBorderMaterial(materials.Value));
-                    keptCorners += pattern != null ? pattern.VertexCount : panel.Indices.Count;
+                    var lights = TrackMeshBuilder.LightFor(panel);
+                    keptCorners += pattern != null ? pattern.VertexCount
+                                 : lights != null ? lights.VertexCount : panel.Indices.Count;
                 }
             }
         }
@@ -286,6 +288,96 @@ namespace Slipstream.Tests
                             "the band along one edge (15/64) and the sliver at the far corner (1/64)");
                 Assert.That(body, Is.EqualTo(panelArea * 48f / 64f).Within(panelArea * 0.01f),
                             "the body is the trapezoid between them");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// The ceiling lights (mode 0x01): CAN's tunnel roof panel (slot 0x12BC, box 0xB1A8, panel 9,
+        /// `+0x09` = 0x01) is not filled as a panel - it draws 24 quads out of a 146-slot block, every one in
+        /// palette index 18 and the ones whose state is the animation phase in 47.  The block's slots are
+        /// *not* in dependency order (slots 142..145 are the 1/32 inner corners and are referenced by slot
+        /// 81 and 129), so the weights resolve recursively; this pins that and the quad count in the mesh.
+        /// </summary>
+        [Test]
+        public void TheCeilingLightsAreTwentyFourQuadsOfTheBlock()
+        {
+            var lights = TrackLightTable.For(0x01);
+            Assert.IsNotNull(lights, "mode 0x01 is transcribed");
+            Assert.AreEqual(4, lights.CornerCount);
+            Assert.AreEqual(146, lights.BlockSize);
+            Assert.AreEqual(24, lights.Quads.Count, "four states of two quads, then eight states of two");
+            for (int i = 0; i < 8; i++) Assert.AreEqual(i / 2, lights.Quads[i].State, "the 0x3F6C0 group, quad " + i);
+            for (int i = 0; i < 16; i++) Assert.AreEqual(i / 2, lights.Quads[8 + i].State, "the 0x3F6E0 group, quad " + i);
+
+            // every slot resolves and is a weight over the four corners; the inner corners are 1/32 in
+            for (int slot = 0; slot < lights.BlockSize; slot++)
+            {
+                var lambda = lights.Lambda(slot);
+                float sum = lambda[0] + lambda[1] + lambda[2] + lambda[3];
+                Assert.That(sum, Is.EqualTo(1f).Within(1e-5f), "slot " + slot);
+                Assert.That(lambda[0], Is.InRange(-1e-5f, 1f + 1e-5f), "slot " + slot);
+            }
+            var inner = lights.Lambda(142);
+            Assert.That(inner[0], Is.EqualTo(0.96875f).Within(1e-5f), "slot 142 is the inner corner 0 (1 - 1/32)");
+            Assert.That(inner[3], Is.EqualTo(0.03125f).Within(1e-5f), "… and 1/32 of corner 3");
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("CAN");
+            try
+            {
+                var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+                var offsets = new List<int>();
+                foreach (var slot in graph.Slots)
+                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
+                var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
+
+                TrackSlot roofSlot = default(TrackSlot);
+                bool found = false;
+                foreach (var slot in graph.Slots) if (slot.Offset == 0x12BC) { roofSlot = slot; found = true; }
+                Assert.IsTrue(found, "CAN has the roof panel's slot");
+                var box = geometry.Boxes[roofSlot.BoxOffset];
+                Assert.AreEqual(0xB1A8, roofSlot.BoxOffset, "the roof panel's box");
+                var panel = box.Panels[9];
+                Assert.AreEqual(0x01, panel.Unknown09, "the roof panel runs the light mode");
+                Assert.AreEqual(4, panel.Indices.Count, "the block expects four corners");
+
+                var group = new List<TrackMeshGroup>(built.Groups)
+                    .FindIndex(g => g.IsCeilingLight);
+                Assert.GreaterOrEqual(group, 0, "the lights are a group of their own");
+                Assert.AreEqual(TrackLightTable.BaseIndex, built.Groups[group].PaletteIndex);
+                int[] triangles = built.Mesh.GetTriangles(group);
+                int quads = 0;
+                var vertices = built.Mesh.vertices;
+                var roof = box.Pool.Vertices;
+                // the panel's own bounding box, so a quad that escaped it would be caught
+                var min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                var max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                foreach (int index in panel.Indices)
+                {
+                    var v = roof[index];
+                    var p = new Vector3((float)(roofSlot.Origin.X + v.WorldX), (float)(roofSlot.Origin.Y + v.WorldY),
+                                        (float)(roofSlot.Origin.Z + v.WorldZ));
+                    min = Vector3.Min(min, p);
+                    max = Vector3.Max(max, p);
+                }
+                for (int t = 0; t < triangles.Length; t += 3)
+                {
+                    var source = built.CornerSources[triangles[t]];
+                    if (source.BoxOffset != roofSlot.BoxOffset || source.PanelIndex != 9) continue;
+                    quads++;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        var p = vertices[triangles[t + k]];
+                        Assert.That(p.x, Is.InRange(min.x - 1e-3f, max.x + 1e-3f), "a light lies inside the panel");
+                        Assert.That(p.z, Is.InRange(min.z - 1e-3f, max.z + 1e-3f), "a light lies inside the panel");
+                    }
+                }
+                Assert.GreaterOrEqual(quads, 24 * 2 - 4, "24 quads of two triangles each");
             }
             finally
             {
@@ -681,6 +773,12 @@ namespace Slipstream.Tests
                         // by TheStripBlockIsThePanelsDyadicSubdivision).  Its vertex count still has to be
                         // the one the builder reserves, which the end-of-test length check holds.
                         var pattern = TrackMeshBuilder.PatternFor(panel, materials, borderMaterial);
+                        var lights = TrackMeshBuilder.LightFor(panel);
+                        if (lights != null)
+                        {
+                            for (int k = 0; k < lights.VertexCount; k++) expected.Add(new Vector3(float.NaN, 0f, 0f));
+                            continue;
+                        }
                         if (pattern != null)
                         {
                             for (int k = 0; k < pattern.VertexCount; k++) expected.Add(new Vector3(float.NaN, 0f, 0f));
@@ -793,6 +891,12 @@ namespace Slipstream.Tests
                         var panel = box.Panels[i];
                         if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials)) continue;
                         var pattern = TrackMeshBuilder.PatternFor(panel, materials, borderMaterial);
+                        var lights = TrackMeshBuilder.LightFor(panel);
+                        if (lights != null)
+                        {
+                            for (int k = 0; k < lights.VertexCount; k++) expected.Add(new Vector2(float.NaN, 0f));
+                            continue;
+                        }
                         if (pattern != null)
                         {
                             // a strip panel: its passes carry the panel's own index and its spans the next

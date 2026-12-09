@@ -195,6 +195,7 @@ void guest_entry(uint32_t addr);
 void fill_probe(const char *tag, unsigned a, unsigned b, unsigned c);
 void pattern_probe(unsigned table, unsigned count);
 void gen_probe(unsigned edi, unsigned esi, unsigned eax_, unsigned ecx, unsigned ebx);
+void light_probe(const char *tag, unsigned a, unsigned b, unsigned c);
 #define ENTRY(a) guest_entry(a)
 
 /* A store made by anything other than the translated code (the driver interpreter, the

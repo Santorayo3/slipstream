@@ -28,6 +28,8 @@ Shader "Slipstream/PaletteLit"
         _PaletteIndex ("Palette index (the ramp's base)", Float) = 0
         _PaletteTop ("Palette index (the ramp's top)", Float) = 0
         _PaletteOffset ("Steps inside the ramp (a strip span is +1 or -1)", Float) = 0
+        _UseLightBlink ("Ceiling light: the quad whose state the phase names is lit", Range(0,1)) = 0
+        _LightLit ("Palette index of a lit ceiling light", Float) = 0
         _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
         _Shade ("The shade the panel is painted at (2.14)", Range(0,1)) = 0.25
         _Tint ("Tint", Color) = (1,1,1,1)
@@ -54,6 +56,8 @@ Shader "Slipstream/PaletteLit"
             float _PaletteIndex;
             float _PaletteTop;            float _UseShadeRamp;
             float _PaletteOffset;
+            float _UseLightBlink;
+            float _LightLit;
             float _Shade;
             float _LayerDepthBias;
             fixed4 _Tint;
@@ -77,6 +81,8 @@ Shader "Slipstream/PaletteLit"
                 float4 pos : SV_POSITION;
                 float3 worldNormal : TEXCOORD0;
                 fixed4 color : COLOR;
+                // y = the ceiling light's state index (TrackLightTable), unused on other surfaces
+                float4 paint : TEXCOORD2;
                 UNITY_FOG_COORDS(1)
             };
 
@@ -96,6 +102,7 @@ Shader "Slipstream/PaletteLit"
                 #endif
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
+                o.paint = v.paint;
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
@@ -103,6 +110,22 @@ Shader "Slipstream/PaletteLit"
             fixed4 frag (v2f i) : SV_Target
             {
                 fixed4 lut;
+                if (_UseLightBlink > 0.5)
+                {
+                    // The ceiling lights (FUN_0003F5BE): every quad in palette index 18, and the ones whose
+                    // state is the current phase in index 47.  The phase is
+                    // `(([0x3F078] & 0x1FFF) ^ 0x1FFF) >> 11`, i.e. 0..3 counting down over each 0x2000
+                    // window of a 1/16 ms clock (16 000 units a second, measured ~1 150 per frame at ~14 Hz),
+                    // and the eighth-state group compares `state & 3`.
+                    float units = fmod(_Time.y * (16000.0 / 8192.0), 1.0) * 8192.0;
+                    float phase = floor((8191.0 - units) / 2048.0);
+                    float state = fmod(floor(i.paint.y + 0.5), 4.0);
+                    float index = abs(state - phase) < 0.5 ? _LightLit : _PaletteIndex;
+                    lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));
+                    fixed4 light = fixed4(lut.rgb * _Tint.rgb, lut.a * _Tint.a);
+                    UNITY_APPLY_FOG(i.fogCoord, light);
+                    return light;
+                }
                 if (_UseShadeRamp > 0.5)
                 {
                     // The shade is a constant of the track mode, measured in the running game (it fills

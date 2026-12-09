@@ -981,6 +981,15 @@ presentation, not rule: the spans' width (the original draws them one pixel wide
 a baked quad is `TrackPatternTable.SpanThickness` of the panel instead) and the far branch (the original
 fills flat beyond a projected depth of `0x29B300`; the port always draws the near form).
 
+**The ceiling lights (2026-12-09).**  `+0x09` mode `0x01` is the other procedural fill: the roof panel is
+not filled at all, it draws **24 quads** out of a 146-slot block (four states of two, then - when
+`FUN_0001ABCB` returns 3, measured - eight states of two), every quad in palette index 18 and the ones
+whose state is the current phase in 47.  The phase is `(([0x3F078] & 0x1FFF) ^ 0x1FFF) >> 11`, a 1/16 ms
+clock stepping every 128 ms (`TrackLightTable.UnitsPerSecond`).  `TrackLightTable.cs` transcribes the
+block, the pointer tables and the quads; `TrackMeshBuilder` emits them with the quad's state in
+`TEXCOORD1.y`, `PaletteLit.shader` lights the ones `_Time` names, and the block's slots resolve
+**recursively** because the inner corners (slots `0x8E..0x91`) are referenced by earlier slots.
+
 * **Measured, not invented**: `build32/capture-practice.ps1` and `capture-practice-drive.ps1` run the
   translation through the documented menu script (Practice at `(60,38)`, Arizona row 1, Start Race) and
   write `practice-arizona-drive.simrec` + `.tape`.  The driven capture flies the harness's closed-loop

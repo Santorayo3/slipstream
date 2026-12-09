@@ -30,13 +30,14 @@ namespace Slipstream.Game
     {
         public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null,
                               int overlayOrder = 0, bool isCovered = false, bool isOverlayLayer = false,
-                              int paletteTop = -1, int paletteOffset = 0)
+                              int paletteTop = -1, int paletteOffset = 0, bool isCeilingLight = false)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
             PaletteIndex = paletteIndex;
             PaletteTop = paletteTop >= 0 ? paletteTop : paletteIndex;
             PaletteOffset = paletteOffset;
+            IsCeilingLight = isCeilingLight;
             TextureId = textureId;
             OverlayOrder = overlayOrder;
             IsCovered = isCovered;
@@ -64,6 +65,13 @@ namespace Slipstream.Game
         /// TrackFloor1), and 0 for every ordinary surface.
         /// </summary>
         public int PaletteOffset { get; }
+
+        /// <summary>
+        /// True when this group is a ceiling-light fill: its quads are drawn in a fixed palette index and
+        /// the one the animation phase names in another (TrackLightTable.BaseIndex / LitIndex), with the
+        /// quad's state carried per vertex in TEXCOORD1.y.
+        /// </summary>
+        public bool IsCeilingLight { get; }
         /// <summary>
         /// The record's texture family resolved to one archive entry ("candk11.spr"), or null when the
         /// record names no texture and the panel is a flat palette surface.
@@ -449,10 +457,11 @@ namespace Slipstream.Game
             // A strip panel (TrackPatternTable) needs two more colour slots of its material: its spans are
             // drawn in the panel's colour stepped by +1 or -1 inside the same shade ramp, so the group key
             // carries that offset (`_PaletteOffset` in PaletteLit.shader).  An ordinary panel is offset 0.
-            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset), int>();
-            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset), int>();
+            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light), int>();
+            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset, bool Light), int>();
             var groupMaterials = new List<int>();
             var groupOffsets = new List<int>();
+            var groupLights = new List<bool>();
             var groupTextures = new List<string>();
             var groupCovered = new List<bool>();
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
@@ -466,15 +475,17 @@ namespace Slipstream.Game
             var coveredOfGroup = new List<int>();
             int borderMaterial = FindBorderMaterial(materials);
 
-            int Group(int material, bool covered, int offset)
+            int Group(int material, bool covered, int offset, bool light = false)
             {
-                var variant = (material, covered, offset);
+                var variant = (material, covered, offset, light);
                 if (groupOfVariant.TryGetValue(variant, out int existing)) return existing;
-                string textureName = materials != null ? materials.Materials[material].TextureName : null;
-                // a span is a flat fill inside the panel's ramp, so it never takes the panel's picture
-                string textureId = offset == 0 && resolveTexture != null && !string.IsNullOrEmpty(textureName)
+                string textureName = material >= 0 && materials != null
+                    ? materials.Materials[material].TextureName : null;
+                // a span is a flat fill inside the panel's ramp, and a ceiling light takes fixed palette
+                // indices, so neither ever takes the panel's picture
+                string textureId = offset == 0 && !light && resolveTexture != null && !string.IsNullOrEmpty(textureName)
                     ? resolveTexture(textureName, covered) : null;
-                var byTexture = (material, textureId, offset);
+                var byTexture = (material, textureId, offset, light);
                 if (!groupOfTexture.TryGetValue(byTexture, out int group))
                 {
                     group = groupMaterials.Count;
@@ -483,6 +494,7 @@ namespace Slipstream.Game
                     groupTextures.Add(textureId);
                     groupCovered.Add(covered);
                     groupOffsets.Add(offset);
+                    groupLights.Add(light);
                     drawnOfGroup.Add(0);
                     overlayOfGroup.Add(0);
                     coveredOfGroup.Add(0);
@@ -518,8 +530,11 @@ namespace Slipstream.Game
                     }
                     // A strip panel does not draw its own polygon at close range: it draws the mode's pass
                     // polygons and spans out of the slot block, so it contributes a different vertex count.
+                    // A ceiling-light panel is the same idea: 24 quads out of a 146-slot block.
                     var pattern = PatternFor(panel, materials, borderMaterial);
-                    corners += pattern != null ? pattern.VertexCount : panel.Indices.Count;
+                    var lights = LightFor(panel);
+                    corners += pattern != null ? pattern.VertexCount
+                             : lights != null ? lights.VertexCount : panel.Indices.Count;
 
                     // A *record* is one layer: the data tags a whole surface as the one laid on another (CAN's
                     // river is 37 of its 38 panels over the floor; the floor is 1 of its 49 over its twin).
@@ -541,6 +556,7 @@ namespace Slipstream.Game
                         for (int s = 0; s < pattern.Spans.Count; s++)
                             Group(material, coveredPanel, pattern.Spans[s].Offset);
                     }
+                    if (lights != null) Group(-1, false, 0, true);
 
                     panelGroup[panel] = group;
                     drawnOfGroup[group]++;
@@ -623,6 +639,7 @@ namespace Slipstream.Game
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
                     bool coveredPanel = coveredPanels.Contains(panel);
                     var pattern = PatternFor(panel, materials, borderMaterial);
+                    var lights = LightFor(panel);
                     int group = Group(material, coveredPanel, 0);
                     var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
                     // A textured panel shows its picture, not the record's colour, so its vertex colour is
@@ -640,6 +657,37 @@ namespace Slipstream.Game
                     // CAN's slot 0x1d32), and the original separates them by painting order, not by lifting
                     // one of them (docs/formats/trc-geometry.md, "a surface laid on another").
                     int first = at;
+                    if (lights != null)
+                    {
+                        // The ceiling lights: 24 quads out of the block, each carrying its state index in
+                        // TEXCOORD1.y so the shader can light the ones the phase names (the original fills
+                        // every quad in palette index 18 and the current state in 47 - fixed entries, not the
+                        // panel's ramp, hence a group of its own).
+                        var cornerPos = new Vector3[n];
+                        for (int v = 0; v < n; v++)
+                        {
+                            var vertex = box.Pool.Vertices[panel.Indices[v]];
+                            cornerPos[v] = new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
+                                                       originZ + vertex.WorldZ);
+                        }
+                        int lightGroup = Group(-1, false, 0, true);
+                        tintByGroup[lightGroup] = new Color32(255, 255, 255, 255);
+                        for (int q = 0; q < lights.Quads.Count; q++)
+                        {
+                            var quad = lights.Quads[q];
+                            int quadFirst = at;
+                            var paint = new Vector2(panelIndex, quad.State);
+                            for (int s = 0; s < quad.Slots.Count; s++)
+                            {
+                                var position = PatternPoint(lights, quad.Slots[s], cornerPos, n);
+                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, position,
+                                    normal, Vector2.zero, tintByGroup[lightGroup], paint, slotIndex, slot,
+                                    panelIndex, panel, quad.Slots[s], material);
+                            }
+                            Triangulate(triangles[lightGroup], positions, quadFirst, quad.Slots.Count, normal);
+                        }
+                        continue;
+                    }
                     if (pattern != null)
                     {
                         // The strip fill: the block's pass polygons, then its spans.  A pass vertex is the
@@ -745,19 +793,22 @@ namespace Slipstream.Game
             foreach (int g in drawOrder)
             {
                 int material = groupMaterials[g];
-                string name = materials != null ? materials.Materials[material].Name : "NONE";
-                var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
+                bool isLight = groupLights[g];
+                string name = material >= 0 && materials != null ? materials.Materials[material].Name
+                            : isLight ? "SDRoofLights" : "NONE";
+                var record = material >= 0 && materials != null ? materials.Materials[material] : default(MaterialRecord);
                 // A flat surface is a shade *inside the record's ramp*: base = the byte at +0x10, top = the
                 // runtime entry's +0x14 (the loader's rounded green).  The shade itself is the light term the
                 // shader computes from the panel normal (see PaletteLit.shader), because the original's light
                 // is a constant of the track mode and not a scene light.
-                int paletteIndex = materials != null ? record.Red : 0;
-                int paletteTop = materials != null ? record.ShadeGreen : 0;
+                int paletteIndex = isLight ? TrackLightTable.BaseIndex : materials != null ? record.Red : 0;
+                int paletteTop = isLight ? TrackLightTable.BaseIndex : materials != null ? record.ShadeGreen : 0;
                 // a material is the overlay layer when most of its panels lie on another surface: the rank
                 // then applies to the whole sheet, which is what the river needs (one continuous surface)
                 int order = rankOfGroup[g];
                 groups.Add(new TrackMeshGroup(material, name, paletteIndex, groupTextures[g], order, coveredOfGroup[g] > 0,
-                                            overlayOfGroup[g] * 2 > drawnOfGroup[g], paletteTop, groupOffsets[g])
+                                            overlayOfGroup[g] * 2 > drawnOfGroup[g], paletteTop, groupOffsets[g],
+                                            isLight)
                            { TriangleCount = triangles[g].Count / 3 });
                 submeshes.Add(triangles[g]);
             }
@@ -793,6 +844,18 @@ namespace Slipstream.Game
         }
 
         /// <summary>
+        /// The ceiling-light table a panel's flag byte `+0x09` names (mode 0x01), or null.  Its block expects
+        /// four corners, so a panel with another corner count keeps the ordinary fill.
+        /// </summary>
+        public static TrackLightTable LightFor(TrackPanel panel)
+        {
+            if (panel == null) return null;
+            var lights = TrackLightTable.For(panel.Unknown09);
+            if (lights == null || lights.CornerCount != panel.Indices.Count) return null;
+            return lights;
+        }
+
+        /// <summary>
         /// The index of the .MAT record a strip fill searches its material table for by name
         /// (`FUN_0001A05F`: four dwords of each 0x54-byte runtime entry compared against a constant; measured
         /// 15 = "SDYellow" on every strip panel of a CAN race), or -1 when the library has no such record -
@@ -811,6 +874,14 @@ namespace Slipstream.Game
         static Vector3 PatternPoint(TrackPatternTable pattern, int slot, Vector3[] corners, int count)
         {
             var lambda = pattern.Lambda(slot);
+            var position = Vector3.zero;
+            for (int j = 0; j < count; j++) position += corners[j] * lambda[j];
+            return position;
+        }
+
+        static Vector3 PatternPoint(TrackLightTable lights, int slot, Vector3[] corners, int count)
+        {
+            var lambda = lights.Lambda(slot);
             var position = Vector3.zero;
             for (int j = 0; j < count; j++) position += corners[j] * lambda[j];
             return position;

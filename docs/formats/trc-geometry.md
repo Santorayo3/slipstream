@@ -391,6 +391,36 @@ rule).
 yet**: a panel of an untranscribed mode keeps the ordinary flat fill (`TrackPatternTable.For` returns
 null), so the gap is visible in the code and in the docs rather than hidden behind a guess.
 
+## The ceiling lights: `+0x09` mode `0x01`
+
+The other procedural fill: mode `0x01` (`FUN_0003F5BE`, `0x3F080[1]`) never fills the panel either.  It
+builds a block of **146 slots** from the panel's four corners (`FUN_0003F3C4` with the descriptor at
+`0x3F810`: four corners, `0x92` slots, then the midpoint pairs - the same dyadic rule, but the slots are
+*not* in dependency order: `0x8E..0x91` are the 1/32 inner corners and slots 81, 129, ... reference
+them, so a slot's weights have to be resolved recursively, which the block allows - no cycles) and fills
+**24 quads** out of it:
+
+* four states of two quads, pointers `0x3F6C0` -> `0x3F7C0/0x3F7CA`, `0x3F7D4/0x3F7DE`, `0x3F7E8/0x3F7F2`,
+  `0x3F7FC/0x3F806`;
+* and, when `FUN_0001ABCB` returns 3 (measured 3 on CAN's roof panels), eight states of two quads,
+  pointers `0x3F6E0` -> `0x3F720/0x3F770`, `0x3F72A/0x3F77A`, ... `0x3F766/0x3F7B6`.
+
+Every quad is filled in `[0x3EFD6]` and the ones whose state is the current phase in `[0x3EFDA]`; both are
+resolved at load from the hard-coded name table at `0x3EFC0` ("SDOrangeLight" and its siblings, the same
+search `FUN_0001A05F` does for SDYellow), and measured **18** (base) and **47** (lit) on CAN.  The phase is
+
+```
+EBX = [0x3F078] & 0x1FFF          ; the renderer copies a clock into 0x3F078 once per frame
+EBX = EBX ^ 0x1FFF
+phase = EBX >> 11                 ; 0..3, counting down over each 0x2000 window
+```
+
+so the lit light moves one step every `0x800` units; the clock advances about 1 150 units per frame,
+which is a 1/16 ms clock (16 000 units a second), i.e. a 128 ms step and a 512 ms cycle.  The
+eighth-state group compares `state & 3`, so two of its quads are lit at a time.  Beyond a projected
+depth of `0x20C380` the mode draws nothing at all (`CMP EAX,0x20C380; JG 0x3F6BD`), so the lights
+disappear with distance; the port draws them at every distance (a documented choice).
+
 ## What is *not* decoded
 
 Written down rather than guessed - each of these was a plausible reading that the data refuted:

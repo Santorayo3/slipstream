@@ -76,6 +76,12 @@ namespace Slipstream.Game
                 flat.SetFloat("_PaletteOffset", group.PaletteOffset);
                 flat.SetFloat("_UseShadeRamp", 1f);
                 flat.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
+                if (group.IsCeilingLight)
+                {
+                    // a ceiling light is two fixed palette entries, not a ramp: base 18, lit 47
+                    flat.SetFloat("_UseLightBlink", 1f);
+                    flat.SetFloat("_LightLit", TrackLightTable.LitIndex);
+                }
                 flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                 built[i] = flat;
             }

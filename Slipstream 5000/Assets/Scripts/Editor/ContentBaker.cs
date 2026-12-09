@@ -1031,6 +1031,12 @@ namespace Slipstream.Editor
                 material.SetFloat("_UseShadeRamp", 1f);
                 material.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
             }
+            if (name.IndexOf("SDRoofLights", StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                // the ceiling lights: the base index is the record's, the lit one is fixed
+                material.SetFloat("_UseLightBlink", 1f);
+                material.SetFloat("_LightLit", TrackLightTable.LitIndex);
+            }
             material.SetFloat("_LayerDepthBias", layerDepthBias);
 
             string folder = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value);

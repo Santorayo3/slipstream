@@ -236,6 +236,24 @@ void gen_probe(unsigned edi, unsigned esi, unsigned eax_, unsigned ecx, unsigned
              w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
     fputs(line, stderr);
 }
+
+/* The ceiling-light probe (mode 0x01, FUN_0003F5BE): prints the two palette indices the fill uses -
+ * [0x3EFD6] base and [0x3EFDA] lit - with the phase source [0x3F078], and the value FUN_0001ABCB
+ * returns, which picks the four-light or the eight-light variant. */
+void light_probe(const char *tag, unsigned a, unsigned b, unsigned c)
+{
+    char line[512];
+    if (!g_fill_on) return;
+    if (g_polls < g_fill_lo || g_polls > g_fill_hi) return;
+    if (g_fill_n >= (unsigned)g_fill_max) return;
+    if (MEM16(0x0003f061) != 18 && MEM16(0x0003f061) != 32) return;
+    g_fill_n++;
+    unsigned t = MEM32(0x0003f078) & 0x1fff;
+    snprintf(line, sizeof line,
+             "light %-5s a=%08x b=%08x c=%08x mat=%u base=%u lit=%u t=%04x phase=%u\n", tag, a, b, c,
+             (unsigned)MEM16(0x0003f061), MEM32(0x0003efd6), MEM32(0x0003efda), t, ((t ^ 0x1fff) >> 11));
+    fputs(line, stderr);
+}
 static void watch_init(void)
 {
     const char *s;
