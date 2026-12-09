@@ -53,10 +53,10 @@ namespace Slipstream.Game
                     var material = new Material(shader) { name = trackName + " " + group.MaterialName };
                     material.SetTexture("_MainTex", texture);
                     material.mainTextureScale = tiling ?? Vector2.one;
-                    // the layer order is the *submesh* order (the renderer paints a later layer over an
-                    // earlier one); the rank leans the layer towards the camera in the depth buffer only, so
-                    // a later layer still wins when the file puts it a hair below the one before it
-                    material.SetFloat("_LayerDepthBias", group.DepthBias);
+                    // A coincident surface is settled by the paint order the mesh carries per panel
+                    // (TEXCOORD1, TrackMeshBuilder.PaintChannel): the material supplies the size of one
+                    // step, not a rank of its own.
+                    material.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                     built[i] = material;
                     continue;
                 }
@@ -70,7 +70,7 @@ namespace Slipstream.Game
                 var flat = new Material(flatShader) { name = trackName + " " + group.MaterialName };
                 if (lut != null) flat.SetTexture("_MainTex", lut);
                 flat.SetFloat("_PaletteIndex", group.PaletteIndex);
-                flat.SetFloat("_LayerDepthBias", group.DepthBias);
+                flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                 built[i] = flat;
             }
             return built;

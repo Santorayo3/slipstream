@@ -13,9 +13,11 @@
 //   * the triangle order follows the panel's own normal (the fan is reversed when its geometric normal
 //     opposes the stored one), because the file does not say which side is "front" and the palette
 //     material draws both.
-//   * a layer's *rank* is its submesh index: the renderer paints the submeshes in order, which is the
-//     stand-in for the original's painter's order.  Positions are never nudged to separate layers - a
-//     panel sits exactly where `slot.origin + pool vertex` puts it, as the original computes it.
+//   * a panel carries the original's own paint order: its position in its box's panel list, which is the
+//     order `FUN_00039ACA` hands the panels to the drawer (TEXCOORD1.x).  A coincident surface is settled
+//     by that index in the depth test (`PaletteTexturedLit`, `_LayerDepthBias`), so the picture is the
+//     original's painter's order without either panel moving: a panel sits exactly where
+//     `slot.origin + pool vertex` puts it, as the original computes it.
 using System;
 using System.Collections.Generic;
 using Slipstream.Content;
@@ -51,20 +53,12 @@ namespace Slipstream.Game
         public string TextureId { get; }
 
         /// <summary>
-        /// Which overlay layer this group is: 0 for an ordinary surface, 1..N for a surface laid on another.
-        /// Overlays stack in the file's own record order, so a later record is drawn over an earlier one -
-        /// CAN's river is record 30, the bank whose picture carries the river's water fringe is record 41.
-        /// The rank is the *draw* order and nothing else: the submeshes are sorted by it, so the renderer
-        /// paints a later layer over an earlier one the way the original's blitter does.  No vertex moves.
+        /// Which overlay layer this group is, as a coarse sort key for the submeshes: 0 for an ordinary
+        /// surface, 1..N for a surface laid on another.  The submesh order is a *tie-breaker* only - two
+        /// coincident panels are settled by their own paint index (see <see cref="TrackMeshBuilder.PaintChannel"/>),
+        /// which is the original's order for the box they are in.  No vertex moves.
         /// </summary>
         public int OverlayOrder { get; }
-
-        /// <summary>
-        /// The depth-buffer nudge this group's material carries, `OverlayOrder` steps of
-        /// <see cref="TrackMeshBuilder.LayerDepthBias"/> towards the camera.  It decides a tie in favour of
-        /// the later layer; the vertices themselves are the file's.
-        /// </summary>
-        public float DepthBias => OverlayOrder * TrackMeshBuilder.LayerDepthBias;
 
         /// <summary>True when this group is one of the overlay layers.</summary>
         public bool IsOverlayLayer { get; }
@@ -121,16 +115,22 @@ namespace Slipstream.Game
         public const float DirectionScale = 1f / 16384f;
 
         /// <summary>
-        /// How far one overlay rank leans towards the camera *in the depth buffer*, in NDC units.  The
-        /// original has no depth buffer: two coincident surfaces are settled by which panel is painted
-        /// last, and the mesh reproduces that as the submesh order (one renderer draws its submeshes in
-        /// index order into a `ZTest LEqual` pass).  A later layer can sit a hair *below* the one before it
-        /// in the file - CAN's water is 1/1024 above its floor in places - so LEqual alone would reject it;
-        /// this nudge puts the later submesh in front for the depth test.  It moves no vertex: the mesh
-        /// keeps the original's positions exactly, and the nudge is about an image-space depth step, a few
-        /// millimetres of lean at the distances the track is seen from.
+        /// How far one step of the paint order leans towards the camera *in the depth buffer*, in NDC units.
+        /// The original has no depth buffer: two coincident surfaces are settled by which panel is painted
+        /// last, and the mesh reproduces that by carrying each panel's index in its box's panel list (the
+        /// order `FUN_00039ACA` draws them in) in <see cref="PaintChannel"/> and leaning the fragment by
+        /// that index in the depth test.  A later panel can sit a hair *below* the one before it in the file
+        /// - CAN's water is 1/1024 above its floor in places - so an equal-depth test alone would reject it.
+        /// No vertex moves: the mesh keeps the original's positions exactly.
         /// </summary>
         public const float LayerDepthBias = 1e-6f;
+
+        /// <summary>
+        /// The mesh UV channel that carries a panel's paint order - its position in its box's panel list,
+        /// 0 for the first panel the box draws.  The track shaders read it as `TEXCOORD1.x` and lean the
+        /// fragment towards the camera by `x * _LayerDepthBias`.
+        /// </summary>
+        public const int PaintChannel = 1;
 
         /// <summary>
         /// The panel's texture coordinate as Unity samples it.  The panel's V counts down the picture from
@@ -178,9 +178,9 @@ namespace Slipstream.Game
         /// (docs/formats/trc-geometry.md, "a surface laid on another").
         ///
         /// The original has no depth buffer, so it resolves such a tie by draw order and shows the later
-        /// surface.  Which one is later has not been read yet; the port instead offsets the overlay's
-        /// material towards the camera (see <see cref="TrackMeshGroup.IsDecal"/>), which produces the same
-        /// picture without the fight.
+        /// surface - the panel with the higher index in its box's panel list, which every corner carries.
+        /// Until that index was found, the port nudged the overlay's material towards the camera instead,
+        /// which cannot settle a tie inside one box (see <see cref="TrackMeshBuilder.PaintChannel"/>).
         /// </summary>
         public static HashSet<TrackPanel> FindOverlays(TrackSlotGraph graph, TrackGeometry geometry)
         {
@@ -433,12 +433,14 @@ namespace Slipstream.Game
                 }
             }
 
-            // The layers stack in the order the *data* implies.  The order is a draw order only: the original
-            // has no depth buffer, so a surface that coincides with another is settled by which panel is
-            // painted last (CAN's river and the bank on it are both at y = 16.000, in the file and in the
-            // running game alike).  Nothing is moved - see the vertex composition below.
+            // The rank a group gets here sorts the *submeshes*.  The original has no depth buffer, so a
+            // surface that coincides with another is settled by which panel is painted last (CAN's river and
+            // the bank in it are both at y = 16.000, in the file and in the running game alike); the exact
+            // order is the panel's own index in its box, which every corner carries (see PaintChannel
+            // below).  The rank only breaks a tie between two panels of *different* boxes, so it does not
+            // have to be exact - it is the file's record order, which is what a box usually follows.
             //
-            // Two measured relations decide the order.  A record whose panels mostly drop onto other surfaces
+            // Two measured relations decide it.  A record whose panels mostly drop onto other surfaces
             // is an overlay layer, and the overlays follow the file's own record order (CAN: the river is
             // record 30, the bank that carries its sand fringe record 41).  A *covered* surface is drawn
             // after the layer it is cut out for - that is the only reading of a picture that has a
@@ -480,6 +482,7 @@ namespace Slipstream.Game
             var normals = new Vector3[corners];
             var uvs = new Vector2[corners];
             var colors = new Color32[corners];
+            var paintOrder = new List<Vector2>(corners);    // TEXCOORD1.x: the panel's index in its box
             var tintByGroup = new Color32[groupMaterials.Count];
 
             int at = 0;
@@ -489,8 +492,9 @@ namespace Slipstream.Game
                 var box = placement.Value;
                 float originX = slot.Origin.X, originY = slot.Origin.Y, originZ = slot.Origin.Z;
 
-                foreach (var panel in box.Panels)
+                for (int panelIndex = 0; panelIndex < box.Panels.Count; panelIndex++)
                 {
+                    var panel = box.Panels[panelIndex];
                     int n = panel.Indices.Count;
                     if (n < 3 || !IsDrawn(panel, materials)) continue;
 
@@ -535,6 +539,7 @@ namespace Slipstream.Game
                             uvs[at] = TextureCoordinate(uv);
                         }
                         else uvs[at] = Vector2.zero;
+                        paintOrder.Add(new Vector2(panelIndex, 0f));
                         at++;
                     }
 
@@ -543,15 +548,10 @@ namespace Slipstream.Game
                 }
             }
 
-            // Which records are the overlay layers, and in which order they stack: the overlays are drawn in
-            // the file's own record order, which is what the artwork expects - CAN's river is record 30 and
-            // the bank that carries its water fringe in the picture is record 41, so the bank sits on top.
-            //
-            // The order is carried by the mesh itself, as the *submesh* order: one renderer draws its
-            // submeshes in index order, so sorting them by rank reproduces the original's painter's order.
-            // A later submesh wins a coincident surface because the track material keeps Unity's default
-            // `ZTest LEqual` and leans by its rank (LayerDepthBias) - the depth-buffer equivalent of "the
-            // later panel paints over the earlier one", which is all the original has (no depth buffer).
+            // The submeshes are one material each, in the order the coarse rank puts them, so a renderer
+            // draws a layer after the layer it covers.  The rank is a *tie-breaker* only: two coincident
+            // panels are settled by the paint order each one carries in TEXCOORD1 (the original's own panel
+            // order for its box), which is frame-independent and needs no particular submesh order.
             var drawOrder = new List<int>(groupMaterials.Count);
             for (int g = 0; g < groupMaterials.Count; g++)
                 if (triangles[g].Count != 0) drawOrder.Add(g);    // a group always has triangles; kept for safety
@@ -584,6 +584,7 @@ namespace Slipstream.Game
             mesh.normals = normals;
             mesh.uv = uvs;
             mesh.colors32 = colors;
+            mesh.uv2 = paintOrder.ToArray();
 
             mesh.subMeshCount = Math.Max(1, submeshes.Count);
             for (int i = 0; i < submeshes.Count; i++) mesh.SetTriangles(submeshes[i], i);

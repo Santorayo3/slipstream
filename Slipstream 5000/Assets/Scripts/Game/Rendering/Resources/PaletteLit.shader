@@ -16,9 +16,10 @@ Shader "Slipstream/PaletteLit"
         _PaletteIndex ("Palette index", Float) = 0
         _Tint ("Tint", Color) = (1,1,1,1)
         _Ambient ("Ambient", Range(0,1)) = 0.62
-        // The layer's depth-buffer nudge in NDC (TrackMeshBuilder.LayerDepthBias x overlay rank): the later
-        // submesh wins a coincident tie, which is the original's painter's order; no vertex moves.
-        _LayerDepthBias ("Layer depth bias", Float) = 0
+        // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
+        // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
+        // the order the original's drawer paints them in; no vertex moves.
+        _LayerDepthBias ("Layer depth bias per paint step", Float) = 0
     }
     SubShader
     {
@@ -44,6 +45,8 @@ Shader "Slipstream/PaletteLit"
                 float4 vertex : POSITION;
                 float3 normal : NORMAL;
                 fixed4 color : COLOR;
+                // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
+                float4 paint : TEXCOORD1;
             };
 
             struct v2f
@@ -58,9 +61,16 @@ Shader "Slipstream/PaletteLit"
             {
                 v2f o;
                 o.pos = UnityObjectToClipPos(v.vertex);
-                // a layer leans towards the camera by its rank, so the later submesh wins a coincident tie
-                // in the depth test (no vertex moves - the bias is in clip space only)
-                o.pos.z -= _LayerDepthBias * o.pos.w;
+                // A panel leans towards the camera by its paint order, so the panel the original paints last
+                // wins a coincident tie in the depth test (no vertex moves - the lean is in clip space only).
+                // Clip-space z grows towards the camera where the depth range is reversed and shrinks where
+                // it is not.
+                float lean = _LayerDepthBias * v.paint.x;
+                #if UNITY_REVERSED_Z
+                o.pos.z += lean * o.pos.w;
+                #else
+                o.pos.z -= lean * o.pos.w;
+                #endif
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
                 UNITY_TRANSFER_FOG(o, o.pos);

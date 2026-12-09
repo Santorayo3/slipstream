@@ -16,9 +16,10 @@ Shader "Slipstream/PaletteTexturedLit"
         // uploads those pixels with alpha 0 and the fragment is dropped below this cutoff, exactly as the
         // original's blitter skips them.  -1 keeps every pixel (used to compare a frame with and without).
         _Cutoff ("Alpha cutoff", Float) = 0.5
-        // The layer's depth-buffer nudge in NDC (TrackMeshBuilder.LayerDepthBias x overlay rank): the later
-        // submesh wins a coincident tie, which is the original's painter's order; no vertex moves.
-        _LayerDepthBias ("Layer depth bias", Float) = 0
+        // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
+        // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
+        // the order the original's drawer paints them in; no vertex moves.
+        _LayerDepthBias ("Layer depth bias per paint step", Float) = 0
     }
     SubShader
     {
@@ -28,9 +29,9 @@ Shader "Slipstream/PaletteTexturedLit"
         Pass
         {
             Tags { "LightMode"="ForwardBase" }
-            // The original has no depth buffer: a panel drawn later paints over one drawn earlier.  An equal
-            // z passes this test, so the later *submesh* wins a coincident tie - the layer order is the
-            // mesh's submesh order (TrackMeshBuilder sorts the groups by their overlay rank).
+            // The original has no depth buffer: a panel drawn later paints over one drawn earlier.  The
+            // panels lean by their own paint order (see the vertex shader) and an equal z still passes, so a
+            // coincident surface resolves the way the original paints it.
             ZWrite On
             ZTest LEqual
             CGPROGRAM
@@ -52,6 +53,8 @@ Shader "Slipstream/PaletteTexturedLit"
                 float3 normal : NORMAL;
                 float2 uv : TEXCOORD0;
                 fixed4 color : COLOR;
+                // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
+                float4 paint : TEXCOORD1;
             };
 
             struct v2f
@@ -67,9 +70,16 @@ Shader "Slipstream/PaletteTexturedLit"
             {
                 v2f o;
                 o.pos = UnityObjectToClipPos(v.vertex);
-                // a layer leans towards the camera by its rank, so the later submesh wins a coincident tie
-                // in the depth test (no vertex moves - the bias is in clip space only)
-                o.pos.z -= _LayerDepthBias * o.pos.w;
+                // A panel leans towards the camera by its paint order, so the panel the original paints last
+                // wins a coincident tie in the depth test (no vertex moves - the lean is in clip space only).
+                // Clip-space z grows towards the camera where the depth range is reversed and shrinks where
+                // it is not.
+                float lean = _LayerDepthBias * v.paint.x;
+                #if UNITY_REVERSED_Z
+                o.pos.z += lean * o.pos.w;
+                #else
+                o.pos.z -= lean * o.pos.w;
+                #endif
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;

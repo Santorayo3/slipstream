@@ -480,6 +480,53 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void EveryCornerCarriesItsPanelsPaintOrder()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // The original has no depth buffer: `FUN_00039ACA` hands a box's panels to the drawer in the
+            // order they sit in the box's panel list, so a panel drawn later paints over one drawn earlier.
+            // The mesh carries that index per corner (TEXCOORD1.x, TrackMeshBuilder.PaintChannel) and the
+            // shader leans the fragment by it, which is what puts CAN's sand bar over the river it lies in
+            // and the river's shore over the river - both coincident to 1/1024.
+            var built = BuildTrack("CAN", true);
+            try
+            {
+                var expected = new List<Vector2>();
+                var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+                var offsets = new List<int>();
+                foreach (var slot in graph.Slots)
+                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
+                var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
+                foreach (var slot in graph.Slots)
+                {
+                    TrackBoxGeometry box;
+                    if (slot.BoxOffset == 0 || !geometry.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
+                    for (int i = 0; i < box.Panels.Count; i++)
+                    {
+                        var panel = box.Panels[i];
+                        if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials)) continue;
+                        for (int corner = 0; corner < panel.Indices.Count; corner++)
+                            expected.Add(new Vector2(i, 0f));
+                    }
+                }
+
+                var paint = built.Mesh.uv2;
+                Assert.AreEqual(expected.Count, paint.Length, "one paint index per corner");
+                for (int i = 0; i < paint.Length; i++)
+                    Assert.AreEqual(expected[i].x, paint[i].x, "corner " + i + " carries its panel's index");
+
+                // the index is per box and starts at 0, so a box's panels are told apart by it
+                Assert.Greater(paint.Max(v => v.x), 5f, "a box draws more than five panels");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        [Test]
         public void TheDecalDetectionFollowsThePanelGeometry()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");

@@ -165,8 +165,9 @@ in one plane and share pool indices):
 
 The original has **no depth buffer** (it draws whole polygons; docs/race-screen.md's view routines never
 touch a z value), so it resolves such a tie by *draw order*: the surface painted later wins.  Which of
-the two is painted later has not been read yet, and the flags at panel `+0x08` - the one field that
-differs between the two layers (`0x82` for water, `0x42` for the floor under it) - are still undecoded.
+the two is painted later is the panel's position in its box's panel list (see below); the flags at
+panel `+0x08` - the one field that differs between the two layers (`0x82` for water, `0x42` for the
+floor under it) - are still undecoded.
 
 ### Which of the two is the overlay
 
@@ -188,7 +189,7 @@ own twin where the river's floor is doubled - the same decal situation, and they
 
 **What the port does with it**: `TrackMeshBuilder.FindLayers` finds the two relations over the whole track
 (a river runs across several slots, so the test must see the whole track, not one box) and turns them into
-a **rank** per material group:
+a **rank** per material group, which sorts the submeshes:
 
 * a record whose panels mostly drop onto other surfaces is an *overlay layer*, and the overlays follow the
   file's own record order - CAN's river is record 30, the bank that carries its sand fringe record 41;
@@ -197,10 +198,20 @@ a **rank** per material group:
   its water band removed), and it is what gives the river a ragged coast: the shore's alpha cuts the water
   quad instead of the other way round.
 
-Each rank is the group's **draw order**, and it is carried by the mesh itself: one renderer draws its
-submeshes in index order, so `TrackMeshBuilder` sorts the submeshes by rank.  The track material keeps
-Unity's default `ZTest LEqual`, so where two layers coincide the one drawn later passes the test and
-paints over the earlier one - the depth buffer's equivalent of the original's painter's order.
+**The tie itself is settled by the panel's own index in its box's panel list**, not by the rank.  A box
+draws its panel list front to back in that order (`FUN_00039ACA`, which walks the list and hands each panel
+to the drawer), so two coincident panels of one box are separated by *which of them comes later in the
+list* - a per-panel fact, and the same material pair can be ordered both ways in different boxes (CAN's
+`TRNCFloor1`/`TRNCFloor2` overlap 6 times one way and 5 the other; the bank lies before the floor in box
+`0x4842` and after it in box `0x1134`).  So `TrackMeshBuilder` writes each panel's index into the mesh
+(`TEXCOORD1.x`, `TrackMeshBuilder.PaintChannel`) and the track shaders lean the fragment towards the
+camera by `index * LayerDepthBias` in clip space; the depth test then resolves a coincident pair exactly
+as the file paints it.  The rank ordering of the submeshes stays as the tie-breaker between panels of two
+*different* boxes.
+
+The lean must be *towards* the camera, and on a reversed-Z target that means *adding* to clip z - the
+first version subtracted and pushed the later panel behind the earlier one, which is what hid CAN's sand
+bar (`TRNCBank`, the box's 10th panel) under the river (its 2nd).
 
 **A rank never moves a vertex.**  The original composes every corner as `(i16 pool value << 6) + slot
 origin` in 16.16 (`FUN_00038709` adds `[0x33D70..78]`, which `FUN_00039ACA`/`FUN_00039E67` set from the
@@ -215,7 +226,9 @@ Measured, not assumed:
 |---|---|
 | the tie is exact | the vertical stack at CAN's bank panel (54.22, 93.03) is two surfaces, both at y = 16.000: `WaterTRRF` and `TRNCBank` - and the running game computes 16.000 for both (`0x38709` traced on an Arizona lap: the river's corners are 1 048 576 and the pool behind the dam 1 094 784 = 16.000 and 16.705, exactly the file's `slot.origin + pool vertex`, with no rank in either) |
 | a raster offset cannot fix it | at `Offset 0,-4` (the bank) against `0,-1` (the river) the bank painted **0 px** of the frame; only `0,-1000` made it visible (a 3 181 px patch) - and where the two surfaces are a fraction of a unit apart (`WaterTRRF` spans y 16.0..16.7 across the track) a unit offset never wins.  The `Offset` properties are gone |
-| the draw order fixes it | from a camera over that panel the bank paints **5 657 px** on its own; with the ranks as the submesh order the sand strip sits on the river with the water showing through its holes - reference frames in `build32/reference/` |
+| the paint index is the file's order | CAN box `0x4842` lists `WaterTRRF` 2nd, `TRNCBank` 10th and `TRNCFloor2` 11th/12th; box `0x1134` lists `TRNCFloor1`/`2` 10th/11th and `TRNCBank` 12th |
+| the paint index is what restores the bar | from a camera over that panel the sand bar paints only when the later panel leans towards the camera: with the lean flipped it is 0 px and the river's own dark edge shows instead |
+| the draw order fixes it | from a camera over that panel the bank paints **5 657 px** on its own; with the panels leaning by their paint index the sand strip sits on the river with the water showing through its holes, and the river keeps its winding shore - reference frames in `build32/reference/` |
 
 An earlier reading of this section claimed the offset reproduced the painter's result.  That was wrong:
 the river was visible *because the floor under it used the cut-out family member* (see "the texture

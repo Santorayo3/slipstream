@@ -604,7 +604,7 @@ namespace Slipstream.Editor
                     if (!byName.TryGetValue(key, out material))
                     {
                         material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
-                                                report, group.TextureId, group.DepthBias);
+                                                report, group.TextureId, TrackMeshBuilder.LayerDepthBias);
                         byName[key] = material;
                     }
                     slots[i] = material;
@@ -991,9 +991,8 @@ namespace Slipstream.Editor
                 {
                     var textured = new Material(textureShader) { name = name };
                     textured.SetTexture("_MainTex", texture);
-                    // the layer order is the mesh's submesh order; the rank leans the layer towards the
-                    // camera in the depth buffer only, so a later layer still wins when the file puts it a
-                    // hair below the one before it (no vertex moves)
+                    // the coincident-surface order is the paint index the mesh carries per panel; the
+                    // material supplies the size of one step (no vertex moves)
                     textured.SetFloat("_LayerDepthBias", layerDepthBias);
                     string texturedPath = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
                                                                  SanitizeFileName(name + " " + textureId) + ".mat");
