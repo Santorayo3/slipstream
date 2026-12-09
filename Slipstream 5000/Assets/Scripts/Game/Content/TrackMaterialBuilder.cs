@@ -74,8 +74,7 @@ namespace Slipstream.Game
                 flat.SetFloat("_PaletteIndex", group.PaletteIndex);
                 flat.SetFloat("_PaletteTop", group.PaletteTop);
                 flat.SetFloat("_UseShadeRamp", 1f);
-                flat.SetFloat("_ShadeAmbient", TrackMeshBuilder.ShadeAmbient / 16384f);
-                flat.SetFloat("_ShadeDiffuse", TrackMeshBuilder.ShadeDiffuse / 16384f);
+                flat.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
                 flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                 built[i] = flat;
             }

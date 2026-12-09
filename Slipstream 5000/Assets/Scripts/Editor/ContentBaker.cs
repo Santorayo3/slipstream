@@ -1026,8 +1026,7 @@ namespace Slipstream.Editor
             {
                 material.SetFloat("_PaletteTop", paletteTop);
                 material.SetFloat("_UseShadeRamp", 1f);
-                material.SetFloat("_ShadeAmbient", TrackMeshBuilder.ShadeAmbient / 16384f);
-                material.SetFloat("_ShadeDiffuse", TrackMeshBuilder.ShadeDiffuse / 16384f);
+                material.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
             }
             material.SetFloat("_LayerDepthBias", layerDepthBias);
 

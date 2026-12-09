@@ -1,4 +1,4 @@
-/*
+﻿/*
  * runtime32.c - the headless machine the generated 32-bit translation runs on.
  *
  * This is the compile target for EmitC32's output and the seed of the real runtime:
@@ -132,6 +132,48 @@ static inline void watch_value(uint32_t a, uint64_t v)
     if (g_watch_v && (uint32_t)v >= g_watch_v_lo && (uint32_t)v <= g_watch_v_hi)
         fprintf(stderr, "value: %08x <- %08x at pc=%08x esp=%08x\n", a, (unsigned)v,
                 g_pc_hint, R32(0x010));
+}
+
+/* ---- the track fill probe -------------------------------------------------------
+ * SLIP_FILL_LOG=lo:hi (polls) + SLIP_FILL_MAX=n logs the renderer's own fill path for
+ * the panels drawn in that window: the panel's mode byte, its material, the *second*
+ * material the fill draws its edge pass with, the panel's depth, the three projected
+ * corners and the three ramp colours the fill mixes.  The generated bodies call
+ * fill_probe() from those sites; the values all live in the renderer's own globals, so
+ * the probe reads the machine's memory, never a picture. */
+static int                 g_fill_on, g_fill_max = 200;
+static unsigned long long  g_fill_lo, g_fill_hi;
+static unsigned            g_fill_n;
+
+static void fill_probe_init(void)
+{
+    const char *s = getenv("SLIP_FILL_LOG");
+    unsigned long long lo = 0, hi = 0;
+    if (s && sscanf(s, "%llx:%llx", &lo, &hi) == 2 && hi >= lo) {
+        g_fill_on = 1; g_fill_lo = lo; g_fill_hi = hi;
+    }
+    if ((s = getenv("SLIP_FILL_MAX")) != NULL) g_fill_max = (int)strtol(s, NULL, 0);
+}
+
+void fill_probe(const char *tag, unsigned a, unsigned b, unsigned c)
+{
+    char line[512];
+    if (!g_fill_on) return;
+    if (g_polls < g_fill_lo || g_polls > g_fill_hi) return;
+    if (g_fill_n >= (unsigned)g_fill_max) return;
+    g_fill_n++;
+    snprintf(line, sizeof line,
+             "fill: #%u %-7s a=%08x b=%08x c=%08x | mat=%u second=%u depth=%08x\n",
+             g_fill_n, tag, a, b, c,
+             (unsigned)MEM16(0x0003f061), (unsigned)MEM16(0x0003f034), MEM32(0x0003f07c));
+    fputs(line, stderr);
+    snprintf(line, sizeof line,
+             "fillc: corners=%08x,%08x,%08x,%08x,%08x,%08x fog=%08x,%08x,%08x,%08x,%08x light=%08x,%08x,%08x polls=%llu\n",
+             MEM32(0x0003f041), MEM32(0x0003f045), MEM32(0x0003f049), MEM32(0x0003f04d),
+             MEM32(0x0003f051), MEM32(0x0003f055),
+             MEM32(0x00018228), MEM32(0x0001822c), MEM32(0x00018230), MEM32(0x0001825c),
+             MEM32(0x00018238), MEM32(0x00018250), MEM32(0x00018254), MEM32(0x00018258), g_polls);
+    fputs(line, stderr);
 }
 
 static void watch_init(void)
@@ -2331,6 +2373,7 @@ int main(int argc, char **argv)
     dma_init();
     intr_init();
     watch_init();
+    fill_probe_init();
     dos32_init();
     vga_boot();                              /* SLIP_VGA_MODE: the display the run starts in */
 

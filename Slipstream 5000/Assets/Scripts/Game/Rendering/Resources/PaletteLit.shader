@@ -1,4 +1,4 @@
-// The flat-surface material the track feeds (docs/unity-plan.md section 4; docs/formats/pal.md,
+﻿// The flat-surface material the track feeds (docs/unity-plan.md section 4; docs/formats/pal.md,
 // docs/formats/mat.md "the shade ramp").
 //
 // A 256x1 LUT built from PaletteFile.ToEightBitImage() is the whole colour source, exactly as the
@@ -28,8 +28,7 @@ Shader "Slipstream/PaletteLit"
         _PaletteIndex ("Palette index (the ramp's base)", Float) = 0
         _PaletteTop ("Palette index (the ramp's top)", Float) = 0
         _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
-        _ShadeAmbient ("Ambient of the light term (2.14)", Range(0,1)) = 0.7999
-        _ShadeDiffuse ("Diffuse of the light term (2.14)", Range(0,1)) = 0.1999
+        _Shade ("The shade the panel is painted at (2.14)", Range(0,1)) = 0.25
         _Tint ("Tint", Color) = (1,1,1,1)
         _Ambient ("Ambient", Range(0,1)) = 0.62
         // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
@@ -52,10 +51,8 @@ Shader "Slipstream/PaletteLit"
 
             sampler2D _MainTex;
             float _PaletteIndex;
-            float _PaletteTop;
-            float _UseShadeRamp;
-            float _ShadeAmbient;
-            float _ShadeDiffuse;
+            float _PaletteTop;            float _UseShadeRamp;
+            float _Shade;
             float _LayerDepthBias;
             fixed4 _Tint;
             float _Ambient;
@@ -68,6 +65,13 @@ Shader "Slipstream/PaletteLit"
                 // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
                 float4 paint : TEXCOORD1;
             };
+
+            // The span pattern the fill's three colours are mixed with is NOT reproduced here: the mode's
+            // filler walks the triangle's spans and gives each one either the shade or a ramp neighbour from
+            // a table in the routine (0x40bbc: a count, then 6-byte records, `word[ESI+4]` picking
+            // colour+1 or colour-1), and that table's structure is not decoded yet.  An invented pattern
+            // would be a rule the original does not have, so the flat surface keeps its single ramp colour
+            // until the fill path is transcribed.
 
             struct v2f
             {
@@ -102,11 +106,11 @@ Shader "Slipstream/PaletteLit"
                 fixed4 lut;
                 if (_UseShadeRamp > 0.5)
                 {
-                    // the light term the renderer computes for this panel: ambient + diffuse * the normal
-                    // against the track's own light direction, which points straight up
-                    float light = saturate(_ShadeAmbient + _ShadeDiffuse * normalize(i.worldNormal).y);
-                    // and the ramp step: base + trunc((top - base) * light), the original's MUL/SHRD/ADD
-                    float index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * light + 1e-4);
+                    // The shade is a constant of the track mode, measured in the running game (it fills
+                    // TrackFloor1, ramp 4..18, with 7 and SDYellow, ramp 80..92, with 83 at two depths - both
+                    // base + (top - base)/4).  The fog is off during the race, so the depth does not move it.
+                    float index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * _Shade + 1e-4);
+                    index = clamp(index, _PaletteIndex, _PaletteTop);
                     // the centre of the texel the palette index names, through the point-filtered LUT
                     lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));
                     fixed4 c = fixed4(lut.rgb * _Tint.rgb, lut.a * _Tint.a);

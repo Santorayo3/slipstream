@@ -41,22 +41,29 @@ untextured panel by picking an index inside the ramp:
 
 ```
 0x1a313  EAX = mat[+0x14] - mat[+0x10]     ; the ramp's top minus its base
-0x1a319  MUL BP                            ; BP = the light term, 0 .. 0x4000
+0x1a319  MUL BP                            ; BP = the shade, 0..0x4000
 0x1a31c  SHRD AX,DX,0xe                    ; >> 14, so the product truncates
 0x1a321  ADD EAX,mat[+0x10]                ; + the base
 ```
 
-and the light term is `ambient + diffuse * dot(normal, light)` (`FUN_00019571` sets the direction and
-the ambient, `FUN_00019560` the diffuse, `FUN_0001958f` renormalises the two to sum to 0x4000).  The
-track mode fixes it: `0x595dd` calls `FUN_00034caa` with direction (0, 0xC000, 0) - straight up -
-ambient 0x4000 and diffuse 0x1000, i.e. **0x3333/0x0CCC** after the renormalisation.  So a floor panel
-reaches the top of its ramp and a roof reaches its base.
+The shade is a constant of the track mode: measured in the running game with the fill probe
+(`SLIP_FILL_LOG`, tools/README.md), the fog is off during the race (`[0x18228] = 0`), so the fill keeps
+`[0x1825c]` = **0x1000** and the index is simply `base + (top - base)/4`.  Logged at two depths on two
+materials: `TrackFloor1` (4..18) → **7** and `SDYellow` (80..92) → **83**.
+
+`FUN_0001a1c8` returns more than that one colour: it also hands back `colour - 1` (0x1a27b) and
+`colour + 1` (0x1a27c), and the mode's filler draws the panel as three polygons plus a **stipple** of
+spans that alternate between those neighbours (measured: body 7 with spans of 8 and 6).  The pattern is
+the mode's own six-row table (`0x410b8` for mode 9, `0x40bbc` for mode 6, `0x4124c…` for 0x0A) - a
+procedural 1-bit stipple mapped onto the panel's corners by `FUN_0001ab34`/`FUN_0001ac5d`, which is why
+it moves with the model and looks like a texture although no `.SPR` holds it.  Two of the three polygons
+are drawn with a **second material** (`[0x3f034]`, measured = 15 `SDYellow`) and those are the yellow
+edges of the road.
 
 That is why every track palette's entries 0..186 are a grey ramp: the flat surfaces are shaded *inside
-the palette*, and the artist picked the two ends per material.  CAN's `TrackFloor1` is 4 -> 18, so the
-tunnel floor is palette 17 = (22,22,22) in 6-bit, a light grey - not the near-black a nearest-RGB read
-of (4,18,3) produces.  `TrackMeshBuilder.ShadeIndex` is this formula and
-`TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it.
+the palette*, and the artist picked the two ends per material.  `TrackMeshBuilder.ShadeIndex` is the
+colour formula and `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it; the stipple pattern and
+the border passes are **not transcribed yet**.
 
 ### The runtime table (0x54 bytes per material, built by `FUN_00018D0F`)
 

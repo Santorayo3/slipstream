@@ -1,7 +1,7 @@
-# The Unity reimplementation — the plan
+﻿# The Unity reimplementation â€” the plan
 
-Status: **decisions taken 2026-12-07** — one-player v1, corner/bottom cockpit anchoring, native
-resolution by default with a 320×200 option, and the simpler ID-registry content path.  Step 0 is
+Status: **decisions taken 2026-12-07** â€” one-player v1, corner/bottom cockpit anchoring, native
+resolution by default with a 320Ã—200 option, and the simpler ID-registry content path.  Step 0 is
 next.  This document starts where [PLAN.md](../PLAN.md) ends: steps 1-7 are done, the oracle
 exists, and the question is no longer *whether* the state can be made identical but *how* the
 Unity game is built around it.
@@ -17,7 +17,7 @@ session and update it at the end.
 The rewrite is a **new implementation of the rules**, not the translated C compiled into a player.
 `build32\slipstrm32.exe` remains the reference oracle; it is never shipped.
 
-**Tier A — must be byte-identical for the same inputs and the same clock tape**
+**Tier A â€” must be byte-identical for the same inputs and the same clock tape**
 
 * craft and opponent state per step: 16.16 position/velocity, heading and angular rate,
   engine/throttle, control surfaces, damage, contacts, the slot, the entity record, the driver
@@ -27,7 +27,7 @@ The rewrite is a **new implementation of the rules**, not the translated C compi
   per-frame delta from a 70 Hz PIT tick and `FUN_00012F2C` derives `[0x12D70]`), so the delta
   sequence is Tier A.
 
-**Tier B — free to diverge**
+**Tier B â€” free to diverge**
 
 Rendering (resolution, aspect, HDR, shaders, effects), UI (uGUI/TMP, layout, fonts), audio
 (synthesis, mixing, 3D), input *mapping*, and the presentation of the framebuffer.
@@ -79,13 +79,13 @@ Consequences, which apply to this document:
 
 ```
 res/game (user-owned)                       Unity Editor (authoring)                player build
-       │                                            │                                    │
-       ▼                                            ▼                                    ▼
- Slipstream.Content  ── plain data ──►  ScriptedImporters (local package)      Hydration components
+       â”‚                                            â”‚                                    â”‚
+       â–¼                                            â–¼                                    â–¼
+ Slipstream.Content  â”€â”€ plain data â”€â”€â–º  ScriptedImporters (local package)      Hydration components
  (Unity-free decoders)                  + editor-only AssetReferences           + runtime providers
-       │                                            │                                    │
-       ▼                                            ▼                                    ▼
- Slipstream.Sim  ──────────────────────►  Play Mode / headless simrun  ◄────  Slipstream.Game
+       â”‚                                            â”‚                                    â”‚
+       â–¼                                            â–¼                                    â–¼
+ Slipstream.Sim  â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â–º  Play Mode / headless simrun  â—„â”€â”€â”€â”€  Slipstream.Game
  (Unity-free rules)      SimulationState stream   (dotnet, no Unity)            (MonoBehaviours)
 ```
 
@@ -147,7 +147,7 @@ would therefore be a **different game**, even if it looks the same.
   value back.  A render frame may observe 0, 1 or 2 new states.
 
 `SimulationState` version 2 must therefore carry the clock, the frame delta, the delta scale and
-the PRNG state (see §8), not only `game_clock`.
+the PRNG state (see Â§8), not only `game_clock`.
 
 ---
 
@@ -172,7 +172,7 @@ Addressables is useful but not sufficient:
 **Decision (2026-12-07, revised the same day): a plain ID registry, assets baked locally into
 `Assets/Generated/`, and a build step that strips them.**  The first draft used editor-only
 `AssetReference` fields with a `HideFlags.DontSave` preview, which keeps originals out of the build
-for free but leaves `MeshFilter`, `Image` and `Material` fields empty in the Inspector — a scene could
+for free but leaves `MeshFilter`, `Image` and `Material` fields empty in the Inspector â€” a scene could
 not be *authored* like a Unity scene.  The revision bakes real assets from the user's own copy (git-
 ignored), lets scenes reference them directly, and nulls those references inside each packed scene
 (`IProcessSceneWithReport`) so the player serialises ids only.  The full design is
@@ -198,12 +198,12 @@ Image.sprite                                    // the baked Sprite asset
 * **In the Editor** the baked assets from `Assets/Generated/` are assigned normally, so the ship is a
   mesh you can select, move and rotate, the material is one you can tune, and a canvas is a canvas.
 * **At build time** `ContentBuildStripper` nulls every reference under `Assets/Generated/` in each
-  packed scene, in memory — the authored scene on disk is untouched — so the player serialises the id
+  packed scene, in memory â€” the authored scene on disk is untouched â€” so the player serialises the id
   and nothing else.
 * **At runtime** the same component asks the content library for `assetId`, rebuilds the object from
   the user's archive and assigns it to the same fields.
 
-Deterministic GUIDs (§3.3) are what make the committed references survive a re-bake and a second
+Deterministic GUIDs (Â§3.3) are what make the committed references survive a re-bake and a second
 machine.  The design, the folder layout, the strip's rationale and its tests are in
 [asset-pipeline.md](./asset-pipeline.md).
 
@@ -235,7 +235,7 @@ is absent or stale:
 3. extract only the entries the v1 game needs (ten tracks and their `.TRD/.TRC/.TRK/.CAM/.MAT/
    .PAL`, the `.SHP/.SPR/.PAL/.FNT` sets, `.SMP`, and **`MATHS.BIN`**), writing a manifest with
    name, offset, length and SHA-256.  `MATHS.BIN` is **required**: it is the sin/asin/atan table
-   set the gameplay uses (see §10).  It is in the CD archive; the maximum/standard/minimum
+   set the gameplay uses (see Â§10).  It is in the CD archive; the maximum/standard/minimum
    **install** archives do not contain it, so an installed folder alone is not enough;
 4. decode once into a cache (`meshes/`, `textures/`, `audio/`) so a second launch does not re-parse
    the 58 MB archive; the cache is versioned and invalidated by the source hash;
@@ -251,7 +251,7 @@ original asset is ever committed.
 An Editor test fails the build if any of these is true:
 
 * the `BuildReport` lists an asset under the local original package;
-* the `BuildReport` lists an asset under `Assets/Generated/` — a baked mesh, material, sprite or
+* the `BuildReport` lists an asset under `Assets/Generated/` â€” a baked mesh, material, sprite or
   prefab that the strip missed;
 * `git ls-files` shows anything under `Assets/Generated/` (the folder is a local derivative);
 * the Addressables layout contains a bundle for the `OriginalContent` group;
@@ -272,14 +272,14 @@ active input handler; uGUI and TextMesh Pro are installed.
   * `Slipstream/GouraudLit`: per-vertex diffuse from one directional light plus ambient, no
     specular, no shadows, vertex colour output; supports flat (face normal, duplicated vertices)
     and Gouraud (averaged vertex normals) modes per material.
-  * `Slipstream/PaletteLit`: samples a 256×1 palette LUT with the vertex/texture index, so a
+  * `Slipstream/PaletteLit`: samples a 256Ã—1 palette LUT with the vertex/texture index, so a
     palette swap (fade, damage flash, track palette) is one texture update.
   * The lighting formula, light direction and ambient are taken from the original's renderer code
     and checked against machine state, not tuned by eye.  Perspective-correct versus affine
     texture mapping is a presentation option (Tier B), not a correctness claim.
 * **Textures**: `FilterMode.Point`, no mipmaps, no anisotropy, `wrapMode = Clamp`; palette-indexed
   textures stay indexed until the shader samples the LUT.
-* **Cockpit and HUD**: uGUI canvas (Screen Space – Overlay) with TMP.  The original bitmap fonts
+* **Cockpit and HUD**: uGUI canvas (Screen Space â€“ Overlay) with TMP.  The original bitmap fonts
   can be rendered by a custom bitmap-text graphic if pixel fidelity matters; TMP is the default
   for menus and layout.  Gauges, the weapon bar, the lap/timer text and the track map are UI
   elements driven by simulation state, not by screen-space hacks in the sim.
@@ -296,24 +296,24 @@ active input handler; uGUI and TextMesh Pro are installed.
 ## 5. Display: native by default, 60 fps, any aspect
 
 **Decision D2: render at display refresh (60 Hz baseline), simulate at 70 Hz, interpolate.**
-**Default render resolution is native; 320×200 is an option, not the default.**
+**Default render resolution is native; 320Ã—200 is an option, not the default.**
 
 * **Native resolution** is the default.  **Dynamic resolution** is the performance fallback:
-  render the 3D world to a `RenderTexture` whose size is `screen size × scale` (a manual resize
+  render the 3D world to a `RenderTexture` whose size is `screen size Ã— scale` (a manual resize
   with hysteresis; `ScalableBufferManager` is used only if the target platform scales the RT
   reliably), then a full-screen blit.  UI is drawn by an overlay canvas at native resolution, so
   text stays crisp.
-* **320×200 is a separate aesthetic mode, never a performance setting.**  It is for a player who
+* **320Ã—200 is a separate aesthetic mode, never a performance setting.**  It is for a player who
   wants the original look: point filtering, no AA, the original pixel aspect, and the HUD/cockpit
   authored to look right at that size.  It is never selected automatically.  The content pipeline
-  and the cockpit layout are designed so the same scene reads correctly at native and at 320×200.
+  and the cockpit layout are designed so the same scene reads correctly at native and at 320Ã—200.
 * A `DynamicResolutionController` watches frame time (a rolling median, not a single spike),
-  moves the scale in steps (0.5 … 1.0, maybe 0.4 … 1.0 at 4K), and has a floor and hysteresis so it
+  moves the scale in steps (0.5 â€¦ 1.0, maybe 0.4 â€¦ 1.0 at 4K), and has a floor and hysteresis so it
   does not oscillate.  The resolution menu offers **Native** (default), **Dynamic** (performance
-  fallback) and **320×200** (aesthetic).
-* **Aspect policy**: the original is 320×200 displayed at 4:3 (1.6 pixel aspect).  For 4:3 … 21:9
+  fallback) and **320Ã—200** (aesthetic).
+* **Aspect policy**: the original is 320Ã—200 displayed at 4:3 (1.6 pixel aspect).  For 4:3 â€¦ 21:9
   use **Hor+**: a constant vertical FOV, extra width appears.  Beyond 21:9 letterbox.  UI uses a
-  `CanvasScaler` in `Expand` mode with a 1920×1080 reference and safe-area anchors; HUD elements
+  `CanvasScaler` in `Expand` mode with a 1920Ã—1080 reference and safe-area anchors; HUD elements
   do not stretch, they anchor.
 * **Cockpit**: do **not** stretch the 4:3 cockpit bitmap.  Anchor cockpit elements to the screen
   **corners and bottom**: gauges and the weapon bar stay on the bottom edge, the speed/lap/timer
@@ -325,7 +325,7 @@ active input handler; uGUI and TextMesh Pro are installed.
 * **Performance budget**: the scene is low-poly, one directional light, no shadows, no
   post-processing by default.  The expensive items are the mirror camera and the content
   decoding at load; the simulation itself is cheap integer math.  Targets: 60 fps at 1080p on the
-  reference machine at render scale 1.0, ≤ 16.6 ms frame, no per-frame allocations in the sim or
+  reference machine at render scale 1.0, â‰¤ 16.6 ms frame, no per-frame allocations in the sim or
   the HUD.
 
 ---
@@ -364,7 +364,7 @@ Each step is one or more sessions and has an exit criterion that can be checked 
 picture.  The order is deliberate: the contract, the content layer and the vertical slice come
 before the breadth work, because they prove the pipeline end to end.
 
-### Step 0 — Freeze the gameplay contract and close the oracle gaps for v1
+### Step 0 â€” Freeze the gameplay contract and close the oracle gaps for v1
 
 **Why.** "Identical" is only meaningful against a complete reference.  The current union covered
 1 505 of 3 829 bodies (39.3 %) when this plan was written; the garage, championship, eight tracks
@@ -421,7 +421,7 @@ expected steps.
 The rest of Step 0 is **done** (same day):
 
 * **`MATHS.BIN` and the integer trig are frozen** - [docs/formats/constants.md](formats/constants.md)
-  §1-2.  The three tables are `floor()` of a documented formula (all 20 483 entries verified, and
+  Â§1-2.  The three tables are `floor()` of a documented formula (all 20 483 entries verified, and
   the whole 40 972-byte file rebuilt byte for byte), the five wrappers and the two `floor(sqrt)`
   helpers are ported as [IntegerMath.cs](../../Slipstream%205000/Assets/Scripts/Sim/IntegerMath.cs)
   over hydrated tables
@@ -467,7 +467,7 @@ before Step 6.  Everything the simulation itself needs - the three modes, the ga
 the constants and the trig - has a parity run and a written contract.
 
 
-### Step 1 — Unity skeleton, headless runner
+### Step 1 â€” Unity skeleton, headless runner
 
 **Why.** The sim must be developable and testable without the Editor, and the Editor must not
 become the only place where the game runs.
@@ -480,7 +480,7 @@ become the only place where the game runs.
 * Move `SimulationState` into `Slipstream.Sim`; keep the `tools/simstub` link working.
 * `tools/simrun` (plain .NET): reads a tape + content cache, runs the sim, writes `.simrec`.
   `dotnet test` for the clock, fixed-point helpers, the integer sqrt and the snapshot writer.
-* `SimulationRunner` MonoBehaviour: ticks → steps → snapshot ring → interpolation.
+* `SimulationRunner` MonoBehaviour: ticks â†’ steps â†’ snapshot ring â†’ interpolation.
 * Input System actions asset and `InputRouter`; one sample per tick.
 * Scenes `00_Boot`, `10_FrontEnd`, `20_Race`, `90_ContentSetup`; a bootstrap that survives scene
   loads.  Build them from an editor script checked into `Slipstream.Editor` and drive the work
@@ -547,7 +547,7 @@ from `simrun` and from the oracle" - is **not met yet and cannot be**: it needs 
 is reproduced exactly (697/697) and the delta fields obey the rules; the memory-image fields are
 still zero.  That is the gate to close when the first real rule lands.
 
-### Step 2 — Content pipeline: extraction, decoders, hydration, build audit
+### Step 2 â€” Content pipeline: extraction, decoders, hydration, build audit
 
 **Why.** This is the largest unknown and it gates every visual.  It must be spiked before the
 world work, not after.
@@ -559,7 +559,7 @@ world work, not after.
 * Decode the **Tier A** data first: `.TRD`/`.TRC` (already documented in
   [track.md](formats/track.md)), the driver/entity record layouts
   ([records.md](formats/records.md)), and **`MATHS.BIN`** (the sin/asin/atan tables the gameplay
-  calls; see §10).
+  calls; see Â§10).
 * Decode the **Tier B** formats with the oracle watching the loaders: `.SHP` (meshes), `.MAT`
   (materials), `.SPR`/`.ST0`/`.ST1`/`.ST2`/`.ART` (sprites/backdrops), `.PAL` (palettes), `.TRK`
   (scenery), `.CAM` (camera path), `.FNT` (fonts), `.SMP` (PCM).  Each gets a byte map in
@@ -574,7 +574,7 @@ world work, not after.
 * First-run extraction + cache + progress UI, including the source picker: a folder, a mounted
   CD, or an ISO 9660 image (a minimal root-directory reader is enough to find `SLIPCD.RES`; the
   user can also mount/copy the CD).
-* Build audit test (§3.5).
+* Build audit test (Â§3.5).
 * A track/ship viewer Editor window that loads a track from the archive and renders it with the
   hydration components, so the decoders can be debugged visually while the state stays the
   evidence.
@@ -675,7 +675,7 @@ Editor.**
   The packed UI scene was checked byte-wise: it holds the hydrators' ids, the preview text and no font
   asset at all.  Players built from the stripped scenes and pointed at the user's copy with
   `SLIP_CONTENT_SOURCE` log
-  `RACER0.SHP -> 866 vertices, 9 material slots (REDMETAL x119 @119, …)` and
+  `RACER0.SHP -> 866 vertices, 9 material slots (REDMETAL x119 @119, â€¦)` and
   `GREMLOGO.SPR -> 320x200 Image sprite (own palette)` - the geometry, materials, palette indices
   and pixels the Editor shows.  The palette shader moved into `Game/Rendering/Resources/` because the
   stripped materials no longer reference it and the first stripped build reported it missing.
@@ -691,7 +691,7 @@ Editor.**
   52 screens each in English/French/German as a chain of `char tag[4]`, `u16 length` and
   NUL-terminated **CP437** text closed by `FF FF FF FF`.  The chain is exact in all 156 entries, the
   three languages of a screen carry identical tag keys (a language switch is a lookup), and the French
-  `MOD1` pins the code page: `90 63 72 61 6e 20 64 69 76 69 82` decodes to `Écran divisé`.
+  `MOD1` pins the code page: `90 63 72 61 6e 20 64 69 76 69 82` decodes to `Ã‰cran divisÃ©`.
   `StringTableFile` + `Cp437` (a built-in table - only the host can register the code-page provider)
   are engine-free; `.FNT` is what the strings still need to be drawn.
 * **`.FNT` fonts** - [formats/fnt.md](formats/fnt.md).  `"FONT"`, a cell width and height, the first
@@ -742,14 +742,14 @@ Editor.**
   second code object, which only became reachable when `le-image.ps1` learned the self-relative LE
   fixups (source type 8 - cross-object `CALL`s the file stores as `E8 00 00 00 00`).  `INTRO.GDV` tiles
   to the byte (341 pictures + 44 repeats of the previous one) and every payload accounts for exactly
-  320×180 bytes with all back-references inside the frame; `LOGO_S.GDV` is the second record layout
-  (two extra bytes per record) and 320×200.  `GdvFile` + `GdvVideoPlayer` play both in the Editor
+  320Ã—180 bytes with all back-references inside the frame; `LOGO_S.GDV` is the second record layout
+  (two extra bytes per record) and 320Ã—200.  `GdvFile` + `GdvVideoPlayer` play both in the Editor
   through the clip's own palette, with the interleaved audio blocks as an `AudioClip` on a plain
   `AudioSource` (`Assets/Scenes/32_CutscenePreview.unity`, or `Slipstream/Play cutscene`), the clip
   picked from a `GdvClip` enum in the inspector; `contenttests` 122 at that point (127 now).  The
   cutscene sound is accepted
   as verified by playing both clips: the interleaved blocks are the clip's own 8-bit PCM, the RMS
-  through the source and the listener is 0.0915, and block size × frame rate is the sample rate, so
+  through the source and the listener is 0.0915, and block size Ã— frame rate is the sample rate, so
   sound and pictures stay on one clock.  No SB16/DMA state proof is required for the cutscenes; the
   optional deeper recipe stays in [formats/gdv.md](formats/gdv.md).
 * **Suites**: `tools/contenttests` 127, `tools/simtests` 28, `tools/gameplaytests` 17, `unity
@@ -787,7 +787,7 @@ are zero and unread.
   nulls the sprite exactly like a mesh.  A `.MAT` texture name that points at a `.SPR` is the
   mesh-texture path, not a `Sprite`; that stays with `PaletteLit` and the material work.
 * **Verified** - a full bake reports `280 meshes, 10 palettes, 40 materials, 143 prefabs, 886 sprites,
-  18 fonts, 980 sounds, 7 music` plus 11 assemblies; `AssetPipelineTests` checks the baked Sprite/texture GUIDs, the 320×200 shape,
+  18 fonts, 980 sounds, 7 music` plus 11 assemblies; `AssetPipelineTests` checks the baked Sprite/texture GUIDs, the 320Ã—200 shape,
   the top-left pivot, the alpha count and the 886-entry manifest, and compares `blaster.smp`'s baked clip, its decode and its runtime rebuild sample by sample; the UGUI and world previews render
   in Play Mode; `contenttests` 139/139, EditMode 35/35, and the build audit stay green.
 
@@ -875,10 +875,10 @@ payload").  With it, the Editor shows a real ship **and a real track** from the 
   "every track builds" and "every triangle turns the way its panel normal does"),
   `AssetPipelineTests` 15/15.
 
-### Step 3 — Track, entities, and the vertical slice
+### Step 3 â€” Track, entities, and the vertical slice
 
-**Why.** One complete race on one track proves the whole stack: content → sim → presentation →
-input → audio.
+**Why.** One complete race on one track proves the whole stack: content â†’ sim â†’ presentation â†’
+input â†’ audio.
 
 **Work.**
 
@@ -901,7 +901,7 @@ right time; the HUD values come from the snapshot, not from a parallel calculati
 **Risk.** Medium.  The first place where fixed-point interpolation and presentation disagree;
 keep interpolation out of the state.
 
-### Step 3 — Track, entities, and the vertical slice (started 2026-12-08)
+### Step 3 â€” Track, entities, and the vertical slice (started 2026-12-08)
 
 **Status, precisely.**  The *simulation* half below is transcribed from the original's functions (each
 name is its address) and is what the final project keeps.  The *presentation* half of `20_Race.unity` -
@@ -913,12 +913,12 @@ stream; it is labelled as such and must be replaced by implementations read out 
 |---|---|
 | the first-person camera | **read (2026-12-08)** - `FUN_00044AF6`: the camera is the world position of the model node `head` of model `main` (`FUN_00011D36`) with the craft's own rotation (`FUN_000270ED`/`FUN_00027152`).  Implemented in `RaceCamera`; the screen's start camera (mode 0, `FUN_00044B85`) is implemented too, and Chase (4, `FUN_00044DFE` - its distance needs `FUN_00034CED`, a track query), Rear (5), TV (6), External (7) and Dropped (8) are **not**, so selecting them keeps the last pose |
 | the HUD | **read (2026-12-08)** - `FUN_000453B8` (text and bars) and `FUN_0004429D`/`FUN_00044557` (console and gauges): every element, its asset, its colour index and its coordinate, in [race-screen.md](./race-screen.md) sections 4-6.  Implemented in `RaceHud`; the weapon value and the two sights (`FUN_000521E4`/`FUN_000522C0`) are **not** (section 7) |
-| the cockpit dashboard | **read** - `CON<n>_TN1` bottom-anchored on the viewport and `CON<n>_BN1` at `(4, y1+1)`, `n` from `[0x543F8]`; the labels (ENGINE DAMAGE …) are the sprite's own pixels, the numbers come from the record's `+0x2A`/`+0x2E` |
-| the track's textures | **the four conventions settled from the data, plus the layering (2026-12-09)**: a textured panel shows its picture *untinted* (a record's three bytes are **not** a colour - they are the two ends of a shade ramp of palette indices, and `FUN_0001a290` paints a flat panel with an index inside it by the panel's light term, which the track mode fixes at "up", 0x3333 ambient + 0x0CCC diffuse: so CAN's `TrackFloor1` ramp 4..18 gives the tunnel floor palette 17, a light grey, and a nearest-RGB read of (4,18,3) gave the near-black the scene showed); the panel's V counts down from the picture's top row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling; a sprite's transparent index is a cut-out, because the original's blitter skips those pixels; and **a record whose family holds a cut-out member always draws it** (CAN's shore: `canfl12` is the brown shore with the river as an opaque blue band, `canfl13` the same shore with that band transparent - so the water shows through wherever the shore is drawn, whatever is above or below it), decided by `TextureFamily.Resolve(registry, name, prefer)` with "the sprite names a transparent index" as the predicate - the game's own transparency rule (spr.md header `+0x08`), applied to the member we choose and to its pixels.  The layers themselves are ranked (overlays in `.MAT` record order, a covered surface *after* the layer it is cut out for) and the rank sorts the submeshes, but the coincident tie is decided by **the panel's own index in its box's panel list** - the order `FUN_00039ACA` draws a box's panels in - which every corner carries in `TEXCOORD1.x`: the track shaders lean the fragment towards the camera by `index x LayerDepthBias`, so a later panel wins the depth test exactly where the file paints it later (the same material pair is ordered both ways in different boxes, so no per-material rank can do it).  **No vertex is moved**: measured, the river and the bank on it are *coincident* (both y = 16.000) in the file and in the running game alike (traced through `0x38709`), and the earlier 5 cm-per-rank lift was a divergence from the original that floated the river up to 45 cm above the canyon floor.  Reference frames of the working look live in `build32/reference/`, and `tools/compare-shots.ps1` diffs a new render against them. Still open: which family member a panel picks inside a family that holds no cut-out member (CAN's `+0x09` is 0 on every panel, so that byte is not the selector there), and the `.MAT` factor/shift shading |
+| the cockpit dashboard | **read** - `CON<n>_TN1` bottom-anchored on the viewport and `CON<n>_BN1` at `(4, y1+1)`, `n` from `[0x543F8]`; the labels (ENGINE DAMAGE â€¦) are the sprite's own pixels, the numbers come from the record's `+0x2A`/`+0x2E` |
+| the track's textures | **the four conventions settled from the data, plus the layering (2026-12-09)**: a textured panel shows its picture *untinted* (a record's three bytes are **not** a colour - they are the two ends of a shade ramp of palette indices; `FUN_0001a290` paints a flat panel with an index inside it at the mode's fixed shade, measured 0x1000, so CAN's `TrackFloor1` (ramp 4..18) fills with palette 7 and `SDYellow` (80..92) with 83, and the mode's six-row table then stipples the panel with the ramp's two neighbours while two further passes in a second material (measured 15 = SDYellow) draw the road's yellow edges); the panel's V counts down from the picture's top row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling; a sprite's transparent index is a cut-out, because the original's blitter skips those pixels; and **a record whose family holds a cut-out member always draws it** (CAN's shore: `canfl12` is the brown shore with the river as an opaque blue band, `canfl13` the same shore with that band transparent - so the water shows through wherever the shore is drawn, whatever is above or below it), decided by `TextureFamily.Resolve(registry, name, prefer)` with "the sprite names a transparent index" as the predicate - the game's own transparency rule (spr.md header `+0x08`), applied to the member we choose and to its pixels.  The layers themselves are ranked (overlays in `.MAT` record order, a covered surface *after* the layer it is cut out for) and the rank sorts the submeshes, but the coincident tie is decided by **the panel's own index in its box's panel list** - the order `FUN_00039ACA` draws a box's panels in - which every corner carries in `TEXCOORD1.x`: the track shaders lean the fragment towards the camera by `index x LayerDepthBias`, so a later panel wins the depth test exactly where the file paints it later (the same material pair is ordered both ways in different boxes, so no per-material rank can do it).  **No vertex is moved**: measured, the river and the bank on it are *coincident* (both y = 16.000) in the file and in the running game alike (traced through `0x38709`), and the earlier 5 cm-per-rank lift was a divergence from the original that floated the river up to 45 cm above the canyon floor.  Reference frames of the working look live in `build32/reference/`, and `tools/compare-shots.ps1` diffs a new render against them. Still open: which family member a panel picks inside a family that holds no cut-out member (CAN's `+0x09` is 0 on every panel, so that byte is not the selector there), and the `.MAT` factor/shift shading |
 | the sky and the fog | the `.MAT` "Sky" record and the sky geometry, whether the original fogs by distance, and the palette's day-sky entries |
 | the craft scale (1/64) and the model yaw from `head` | the vehicle update's own scale and orientation (item 1 below) - the numbers exist in `FUN_00051B0A` and its transform helpers |
 | the `Dummy` box shells and the sky lids | **settled (2026-12-09)**: `FUN_0003948C` skips a panel whose flag byte `+0x08` has bit 0 or bit 2 (`0x394B8: TEST AL,0x5`), which covers the `Dummy` shells (`0x01`) and the `TrackRoof1` lids over the open canyon (`0x0C`) - and leaves CAN's tunnel roofs and the start area's in the mesh, because they carry `0x00`.  `TrackMeshBuilder.IsDrawn` is that test ([race-screen.md](./race-screen.md) section 9) |
-| the baked track's textures | **checked (2026-12-08)**: a `ContentBaker.BakeAll` run followed by a reimport resolves every track material's `_MainTex` (verified on CAN: `Dark Wall 1C` → `candk1c1.spr.texture`, 320x30).  A bake split across passes can leave a material pointing at a texture that is not yet imported - re-run the bake once the sprites are in |
+| the baked track's textures | **checked (2026-12-08)**: a `ContentBaker.BakeAll` run followed by a reimport resolves every track material's `_MainTex` (verified on CAN: `Dark Wall 1C` â†’ `candk1c1.spr.texture`, 320x30).  A bake split across passes can leave a material pointing at a texture that is not yet imported - re-run the bake once the sprites are in |
 
 **What is transcribed already.**  `Slipstream.Sim/Race/`, Unity-free, hosted by `tools/simtests`:
   * `TrackModel` - the `.TRD`/`.TRC` graph with the game's own containment arithmetic: a position is
@@ -979,7 +979,7 @@ panel draws; checked on every corner of CAN and NORWAY (5 798 corners, 0 mismatc
 
 **What Step 3 still needs, in order.**
 
-1. `FUN_00051B0A` and its transform library (`0x134BC`, `0x2723A`, `0x2708F`, `0x228A0`, …): the axis
+1. `FUN_00051B0A` and its transform library (`0x134BC`, `0x2723A`, `0x2708F`, `0x228A0`, â€¦): the axis
    ramps, the thrust curve, the track-class table, the velocity damping and the position integration, as
    integer C# - then `IRaceVehicleModel` has a real implementation and the craft moves on its own.
 2. The panel plane test of `FUN_00038524` (needs the `.TRC` normals `FUN_00021DC8` builds) so a craft
@@ -993,7 +993,7 @@ panel draws; checked on every corner of CAN and NORWAY (5 798 corners, 0 mismatc
 **Artifact.** `20_Race.unity`, the two capture scripts, the driven capture, and the ten race tests in
 `tools/simtests`.
 
-### Step 4 — Race completeness
+### Step 4 â€” Race completeness
 
 **Work.**
 
@@ -1015,7 +1015,7 @@ at every sample; the results table's times/ranks match.
 **Risk.** Medium.  The AI is the largest single body of rules; if a rule is unobserved, it gets a
 fixture and a written note, not a guess.
 
-### Step 5 — Front end, garage, profiles, save
+### Step 5 â€” Front end, garage, profiles, save
 
 **Work.**
 
@@ -1036,7 +1036,7 @@ the oracle; a new player can go from first launch to a race and back without a c
 **Risk.** Medium.  The garage and configuration screens are broad; the oracle coverage from step 0
 is the safety net.
 
-### Step 6 — Presentation pass
+### Step 6 â€” Presentation pass
 
 **Work.**
 
@@ -1045,10 +1045,10 @@ is the safety net.
 * Ship models, track scenery, sprites, explosions, the cockpit, the HUD art, the mirror, the track
   map, the damage gauges.
 * Palette fades/flashes; the intro/attract visuals.
-* Audio: `.SMP` → `AudioClip`, a mixer (SFX/UI), voice limits, 3D panning; music playback is
+* Audio: `.SMP` â†’ `AudioClip`, a mixer (SFX/UI), voice limits, 3D panning; music playback is
   deferred (the `.HMP` sequences already export to General MIDI - [formats/hmp.md](./formats/hmp.md)).
 * Dynamic resolution, aspect policy, cockpit layout, pixel-perfect option, the 60 fps budget.
-* An `authentic` visual mode (320×200 render, point filtering, no AA) and a `native` mode.
+* An `authentic` visual mode (320Ã—200 render, point filtering, no AA) and a `native` mode.
 
 **Exit criterion.** A visual review at 4:3, 16:9 and 21:9: the craft, track and cockpit are
 recognisable and coherent at every aspect; the game holds 60 fps at 1080p with dynamic resolution
@@ -1058,7 +1058,7 @@ on the reference machine; the HUD never overlaps the safe area.
 **Risk.** Medium.  Visual fidelity is not state parity; do not let a lighting tweak change a
 simulation value.
 
-### Step 7 — Packaging, performance, release
+### Step 7 â€” Packaging, performance, release
 
 **Work.**
 
@@ -1129,9 +1129,9 @@ If those three are green, the rest is breadth rather than risk.
 
 | date | decision |
 |---|---|
-| 2026-12-07 | **v1 scope is one player only** — Practice, Single Race, Championship, garage, all ten tracks.  Two-player/network/replay/MIDI are out of scope for now. |
+| 2026-12-07 | **v1 scope is one player only** â€” Practice, Single Race, Championship, garage, all ten tracks.  Two-player/network/replay/MIDI are out of scope for now. |
 | 2026-12-07 | **Cockpit layout**: anchor elements to the screen corners and bottom; the 3D view fills the middle; no stretching of the 4:3 cockpit. |
-| 2026-12-07 | **Resolution**: native by default; dynamic resolution as the performance fallback; 320×200 as a purely aesthetic option, never selected automatically. |
+| 2026-12-07 | **Resolution**: native by default; dynamic resolution as the performance fallback; 320Ã—200 as a purely aesthetic option, never selected automatically. |
 | 2026-12-07 | **Content mechanism**: the simpler ID registry + hydration components first; Addressables is an optional later async layer, not a prerequisite. |
 | 2026-12-07 | **Release validation**: *accept any release that parses and contains the required entry set* (including `MATHS.BIN`), with a known-good hash list as an advisory warning (see below).  This is the recommended policy and is recorded as the default; it can be tightened later without changing the readers. |
 
@@ -1147,7 +1147,7 @@ different install size may lay them out differently, and the program prefers `SL
   or localisations that contain the same data in a slightly different archive.
 * **"Accept any release that parses and has the required entry set"** means the game parses the
   archive, checks the directory, decrypts the names and verifies that the entries v1 needs are
-  present — including `MATHS.BIN`.  It records the archive's SHA-256 and prints a warning if it is
+  present â€” including `MATHS.BIN`.  It records the archive's SHA-256 and prints a warning if it is
   not on the known-good list, but a missing **required** entry is a hard refusal with a named
   error.  If a release supplies `MATHS.BIN` as a loose file next to the archive, the content setup
   can accept it too.
@@ -1166,7 +1166,7 @@ contains one **CD archive** and several **install archives**:
 
 | archive | bytes | entries | role |
 |---|---:|---:|---|
-| `SLIPCD.RES` | 58 778 788 | 2 448 | **the CD archive** — complete, has `MATHS.BIN` |
+| `SLIPCD.RES` | 58 778 788 | 2 448 | **the CD archive** â€” complete, has `MATHS.BIN` |
 | `SLIPMAX.RES` | 58 737 788 | 2 447 | Maximum/stream archive, no `MATHS.BIN` |
 | `SLIPSTRM.RES` | 58 737 788 | 2 447 | Same entry set/size as `SLIPMAX.RES` |
 | `SLIPMED.RES` | 14 531 362 | 1 491 | Standard install |
@@ -1179,7 +1179,7 @@ decode as
 
 | table | offset | entries | samples | identity |
 |---|---:|---:|---|---|
-| T1 | 0x0006 | 8 193 | 0, 6 269, 11 585, 16 384 at 0°, 22.5°, 45°, 90° | **sin** over 0..90°, scale 16 384 |
+| T1 | 0x0006 | 8 193 | 0, 6 269, 11 585, 16 384 at 0Â°, 22.5Â°, 45Â°, 90Â° | **sin** over 0..90Â°, scale 16 384 |
 | T2 | 0x4008 | 8 193 | 0, 2 635, 5 461, 16 384 at 0, 0.25, 0.5, 1.0 | **asin** over 0..1, scale 16 384 |
 | T3 | 0x800A | 4 096 | 0, 2 555, 4 836, 8 190 at 0, 0.25, 0.5, 1.0 | **atan** over 0..1, scale 16 384 |
 
@@ -1199,18 +1199,18 @@ For the port this means:
   CD files on disk.  An original CD as an ISO, a mounted CD, or a copied folder is the same case
   for us;
 * the math **functions** are in the executable; `MATHS.BIN` is the table data they index.  This is
-  not a "CD-only feature" — it is the same game, with the tables stored in the CD archive.  A
+  not a "CD-only feature" â€” it is the same game, with the tables stored in the CD archive.  A
   player who has only an installed copy needs the CD/ISO (or the loose table file) once, and the
   extraction cache keeps it from then on;
 * the tables are **content, not code**: they are either regenerated by a documented algorithm
   whose every entry is verified against the user's `MATHS.BIN`, or hydrated from that file at
-  runtime — they are never committed or embedded in the build.  The port uses the exact values
+  runtime â€” they are never committed or embedded in the build.  The port uses the exact values
   and the wrappers' quadrant/mirror arithmetic, not a libm approximation.  This is also why the
   x87 audit is small: the trig is table-based, and the only real FPU arithmetic outside the
   control-word setup is the two integer square-root helpers (`FUN_000233BD`/`FUN_00023452`);
 * the FPU flag `[0x21190]` (set by `FUN_00021255`, read by `FUN_0002124F`) is the capability flag
   used by those sqrt helpers and copied into the multiplayer session packet
   (`FUN_00059AE3`); it does not select the trig tables;
-* the CD music is not a separate set of files in these archives — the `.HMP`/`.SMP` entry names
+* the CD music is not a separate set of files in these archives â€” the `.HMP`/`.SMP` entry names
   and sizes are identical on both sides (the `.HMP` sequences now export to General MIDI; playback
   is still deferred).

@@ -315,14 +315,18 @@ drawn at all.
 * **A flat panel is a shade, not a colour.**  A `.MAT` record's bytes at +0x10/+0x11 are the two ends of
   a ramp of *palette indices*, and the renderer paints an untextured panel with an index inside it:
   `FUN_0001a290` does `EAX = mat[+0x14] - mat[+0x10]; MUL BP; SHRD AX,DX,0xe; ADD EAX,mat[+0x10]`
-  (`0x1a313`..`0x1a321`), where `BP` is the panel's light term - `ambient + diffuse * dot(normal, light)`
-  from `FUN_00019571`/`FUN_00019560`/`FUN_0001958f`.  The track mode fixes the light: `0x595dd` calls
-  `FUN_00034caa` with direction (0, 0xC000, 0) - straight up - ambient 0x4000 and diffuse 0x1000, which
-  the renormalisation turns into 0x3333/0x0CCC ([mat.md](./mat.md) "the shade ramp").  That is why every
-  track palette's entries 0..186 are a grey ramp and why CAN's tunnel floor (`TrackFloor1`, ramp 4..18,
-  normal facing up) is palette **17** = (22,22,22) 6-bit, a light grey: a nearest-RGB read of (4,18,3)
-  painted it near-black, which is what the race scene showed as a black floor.  TrackMeshBuilder.ShadeIndex
-  is that formula and `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it.
+  (`0x1a313`..`0x1a321`).  Measured in the running game (fill probe, tools/README.md), the track's shade
+  is **0x1000** - the fog is off from the race (`[0x18228] = 0`) - so a flat panel is `base + (top-base)/4`:
+  `TrackFloor1` (4..18) fills with **7** and `SDYellow` (80..92) with **83** ([mat.md](./mat.md) "the shade
+  ramp").  TrackMeshBuilder.ShadeIndex is that formula and
+  `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it.
+* **A flat panel is drawn as three polygons plus a six-row stipple.**  `FUN_0001a1c8` returns the shade and
+  its two neighbours (`0x1a27b`/`0x1a27c`), and the mode's routine fills the panel body, then a loop over
+  the mode's own table (`0x410b8` for mode 9, `0x40bbc` for 6, `0x4124c` for 0x0A) calls `0x19f48` with
+  colour+1 or colour-1 per record - a procedural stipple mapped onto the panel's corners by
+  `FUN_0001ab34`/`FUN_0001ac5d`, never a `.SPR`.  Two further passes use a **second material**
+  (`[0x3f034]`, measured 15 = `SDYellow`) and draw the yellow edges of the road.  **Not transcribed yet**:
+  the stipple's mapping and the two border polygons.
 * **Which member of a texture family a panel uses is decided by what lies on it.**  A surface with another
   layer laid over it draws the family's *cut-out* member, a bare one the ordinary member
   (`TextureFamily.Resolve(registry, name, prefer)`; the predicate is "this sprite's header names a

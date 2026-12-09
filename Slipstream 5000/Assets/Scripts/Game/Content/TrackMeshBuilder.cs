@@ -186,37 +186,32 @@ namespace Slipstream.Game
         public const int PaintChannel = 1;
 
         /// <summary>
-        /// The ambient half of the light term the renderer shades a flat panel by, in 2.14: the track mode
-        /// calls `FUN_00034caa` (0x595dd) with ambient 0x4000 and diffuse 0x1000, and `FUN_0001958f`
-        /// normalises the two so they sum to 0x4000 - which is these values.
+        /// The shade the renderer paints a flat panel with, in 2.14.  Measured in the running game at a
+        /// race frame (`SLIP_FILL_LOG`, see tools/README.md): with the fog off (`[0x18228] = 0`) the fill
+        /// keeps `FUN_0001c57e`'s returned fraction at 0 and takes the shade from `[0x1825c]`, which the
+        /// track pass leaves at 0x1000 - the diffuse half of `FUN_00034caa`'s (0x4000, 0x1000) after
+        /// `FUN_0001958f` renormalises it.  Logged colours confirm it on two materials at two depths:
+        /// TrackFloor1 (ramp 4..18) fills with 7 and SDYellow (80..92) with 83, both = base + (top-base)/4.
         /// </summary>
-        public const int ShadeAmbient = 0x3333;
-        /// <summary>The diffuse half of the same light term (see <see cref="ShadeAmbient"/>).</summary>
-        public const int ShadeDiffuse = 0x0CCC;
-        /// <summary>The light the track mode sets: `FUN_00034caa` is called with direction (0, 0xC000, 0).</summary>
-        public static readonly Vector3 ShadeDirection = Vector3.up;
+        public const int Shade = 0x1000;
 
         /// <summary>
-        /// The palette index a flat panel is painted with.  `FUN_0001a290` lerps the record's ramp by the
-        /// panel's light term, truncating the product:
+        /// The palette index a flat panel is painted with.  `FUN_0001a290`/`FUN_0001a1c8` lerp the record's
+        /// ramp by the panel's shade, truncating the product:
         /// <code>
         ///   0x1a313  EAX = mat[+0x14] - mat[+0x10]     ; the ramp's top minus its base
-        ///   0x1a319  MUL BP                            ; BP = the light term, 0..0x4000
+        ///   0x1a319  MUL BP                            ; BP = the shade, 0..0x4000
         ///   0x1a31c  SHRD AX,DX,0xe                    ; >> 14
         ///   0x1a321  ADD EAX,mat[+0x10]                ; + the base
         /// </code>
-        /// The light term is `ambient + diffuse * dot(normal, light)`, clamped to 0..0x4000.  CAN's tunnel
-        /// floor (TrackFloor1, ramp 4..18) comes out at 17 because its normal faces the light; the same
-        /// record's roof comes out near its base.
+        /// The two neighbours (0x1a27b EBX = colour - 1, 0x1a27c ECX = colour + 1) are what the filler mixes
+        /// over the panel's spans; that pattern is not transcribed yet (docs/formats/mat.md).
         /// </summary>
-        public static int ShadeIndex(int baseIndex, int topIndex, float normalY)
+        public static int ShadeIndex(int baseIndex, int topIndex)
         {
-            int shade = (int)(ShadeAmbient + ShadeDiffuse * normalY);
-            if (shade < 0) shade = 0;
-            else if (shade > 0x4000) shade = 0x4000;
             int delta = topIndex - baseIndex;
             if (delta <= 0) return baseIndex;
-            return baseIndex + (delta * shade >> 14);
+            return baseIndex + (delta * Shade >> 14);
         }
 
         /// <summary>

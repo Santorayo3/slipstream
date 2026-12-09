@@ -1,4 +1,4 @@
-/*
+﻿/*
  * recomp32.h - the machine the recompiled 32-bit DOS/4GW program runs on.
  *
  * Slipstream 5000 is a Watcom C/C++32 program loaded by DOS/4GW into one flat 32-bit
@@ -191,6 +191,8 @@ static inline double   bits_f64(uint64_t u) { double d;   memcpy(&d, &u, 8); ret
 /* ENTRY(addr) is called on entry to every translated function: the runtime records it
  * for the call trace (`--log-calls`) and for state fixtures.  A no-op hook is valid. */
 void guest_entry(uint32_t addr);
+/* the track fill probe (runtime32.c): called from the generated bodies at the fill sites */
+void fill_probe(const char *tag, unsigned a, unsigned b, unsigned c);
 #define ENTRY(a) guest_entry(a)
 
 /* A store made by anything other than the translated code (the driver interpreter, the
