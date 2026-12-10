@@ -204,6 +204,17 @@ fixture's entry, so a config written after the fixture cannot change the car thr
 3. **`RaceConfig.cs`** as the typed mirror of the measured table, and `MachineHost` using it.
    *Exit:* the Unity scene reaches a race with no click script, on at least two tracks and both
    single-player modes.
+
+   **Code done (2026-12-10), host verification owed.**  `Slipstream.Sim.RaceConfig` carries only
+   measured words (`Fixture`/`Track`/`Row`; a caller cannot name an unmeasured one) and
+   `MachineHost.StartFromFixture` opens the fixture, writes the words and runs to the race;
+   `RaceSession` prefers the fixture when one exists and keeps the walk as the fallback.  The
+   fixture is looked for at `SLIP_RACE_FIXTURE` or `<persistentDataPath>/race-0x<mode>.slips32`,
+   one per mode because the mode is consumed before the fixture's entry.  Compiles clean and the
+   Unity tests pass; the *scene-level* exit (two tracks, both modes, in play mode) still needs the
+   native plugin reinstalled and the editor restarted - the editor maps the DLL for its lifetime,
+   and the running one predates `slip_machine_open_state`.  Until then the parity evidence is
+   machinecheck's, which uses the same managed calls.
 4. **Cover the surface.**  Measure the remaining choices (all ten track rows, the three modes,
    vehicles, opponents), one differential at a time.  *Exit:* `docs/formats/race-config.md` complete,
    and per-configuration parity for a representative set (not all permutations: it is the *mapping*

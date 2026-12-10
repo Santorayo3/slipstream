@@ -409,6 +409,13 @@ row/id pair that disagrees with the guest's table is refused too.  Measured: rac
 37 223 520 polls in **2.0 s** per session (walked path: 7.2 s), `parity: identical` over 200 frames
 for two sessions in one process, and the same fixture with row 2 loads track 1, no script.
 
+The Unity side is `Slipstream.Sim.RaceConfig` (the typed mirror of the table: `Fixture(mode)`,
+`Track(mode, id)`, `Row(mode, row)`) and `MachineHost.StartFromFixture`, which `RaceSession` prefers
+over the walk when a fixture exists - looked for at `SLIP_RACE_FIXTURE` or
+`<persistentDataPath>/race-0x<mode>.slips32`, one file per mode because the mode is consumed before
+the fixture's entry and a mismatch is refused rather than guessed.  The walk stays as the fallback
+and as the way a fixture is recorded (plan section 0c, item 5).
+
 Until Phase 2 the walk stays, and afterwards it stays as the fallback and as the way a fixture is
 recorded.
 

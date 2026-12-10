@@ -167,6 +167,12 @@ slip_run_to_race(20000);
   `parity: identical` over 200 frames for two sessions in one process, and `row 2` on the same
   fixture loads **track 1** with ten driver records and no script.
 
+The Unity side is `Slipstream.Sim.RaceConfig` (the typed mirror: `Fixture(mode)`,
+`Track(mode, id)`, `Row(mode, row)`) and `Slipstream.Game.MachineHost.StartFromFixture`, which
+`RaceSession` prefers over the walk when a fixture exists.  The fixture is looked for at
+`SLIP_RACE_FIXTURE` or `<persistentDataPath>/race-0x<mode>.slips32` - one file per mode, because the
+mode is consumed before the fixture's entry and a mismatch is refused, not guessed.
+
 ## Open questions (what a later session owes)
 
 * **The vehicle/driver choice** - blocked above; needs the car screen's rect table or its key path.

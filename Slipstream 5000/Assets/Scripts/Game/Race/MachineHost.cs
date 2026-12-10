@@ -28,6 +28,8 @@ namespace Slipstream.Game
         static string _plugin = "";
         static string _exe = "";
         static string _res = "";
+        static string _fixture = "";
+        static RaceConfig _config;
         static RaceBootMode _mode;
         static bool _aiPlayer;
 
@@ -76,6 +78,26 @@ namespace Slipstream.Game
         /// </param>
         public static bool Start(string exePath, string resRoot, RaceBootMode mode, bool aiPlayer = false)
         {
+            return Start(exePath, resRoot, "", default, mode, aiPlayer);
+        }
+
+        /// <summary>
+        /// Boots from a recorded machine fixture instead of walking the front end: the fixture
+        /// is applied over the booted machine and the guest enters the race setup directly, so
+        /// a race starts in about two seconds and without a click script
+        /// (docs/unity-plan.md section 0c).  The words of <paramref name="config"/> are
+        /// written between the two, before anything has run.
+        /// </summary>
+        public static bool StartFromFixture(string exePath, string resRoot, string fixture,
+                                            RaceConfig config, bool aiPlayer = false)
+        {
+            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)) return false;
+            return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer);
+        }
+
+        static bool Start(string exePath, string resRoot, string fixture, RaceConfig config,
+                          RaceBootMode mode, bool aiPlayer)
+        {
             Stop();
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
 
@@ -86,6 +108,8 @@ namespace Slipstream.Game
                 _error = "";
                 _exe = exePath;
                 _res = resRoot;
+                _fixture = fixture ?? "";
+                _config = config;
                 _mode = mode;
                 _aiPlayer = aiPlayer;
                 _log = LogPath();
@@ -94,6 +118,27 @@ namespace Slipstream.Game
                 _thread = thread;
                 thread.Start();
                 return true;
+            }
+        }
+
+        /// <summary>
+        /// Where the fixture for a mode is looked for: <c>SLIP_RACE_FIXTURE</c> when the
+        /// environment names one (the tools' override), otherwise one file per mode in the
+        /// player's data folder, named by the mode word the fixture was recorded in - the mode
+        /// is part of a fixture, not a word a boot can change.
+        /// </summary>
+        public static string FixturePath(RaceBootMode mode)
+        {
+            string named = Environment.GetEnvironmentVariable("SLIP_RACE_FIXTURE");
+            if (!string.IsNullOrEmpty(named)) return named;
+            try
+            {
+                return Path.Combine(UnityEngine.Application.persistentDataPath,
+                                    "race-0x" + ((int)mode).ToString("x") + ".slips32");
+            }
+            catch (Exception)
+            {
+                return "";
             }
         }
 
@@ -146,12 +191,30 @@ namespace Slipstream.Game
                     return;
                 }
                 machine = new OriginalMachine();
-                if (!machine.Open(_exe, _res))
+                if (_fixture.Length > 0)
                 {
-                    lock (Gate) _error = "machine: " + machine.Status;
-                    return;
+                    if (!machine.OpenState(_exe, _res, _fixture))
+                    {
+                        lock (Gate) _error = "machine: " + machine.Status;
+                        return;
+                    }
+                    if (!machine.SetRaceConfig(_config.ModeWord, _config.Vehicle,
+                                               _config.TrackRow, _config.TrackId))
+                    {
+                        string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                        lock (Gate) _error = "machine: race config: " + why;
+                        return;
+                    }
                 }
-                OriginalRaceScript.Enqueue(machine, _mode);
+                else
+                {
+                    if (!machine.Open(_exe, _res))
+                    {
+                        lock (Gate) _error = "machine: " + machine.Status;
+                        return;
+                    }
+                    OriginalRaceScript.Enqueue(machine, _mode);
+                }
                 if (_aiPlayer) machine.Poke(AiPlayerPokeAt, AiPlayerAddress, 2, 1);
                 for (int chunk = 0; chunk < 200 && !_abort; chunk++)
                 {

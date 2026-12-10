@@ -259,6 +259,24 @@ namespace Slipstream.Game
         {
             string source = ContentPreview.ResolveSourcePath();
             string exe = string.IsNullOrEmpty(source) ? "" : Path.Combine(source, "SLIPSTRM.EXE");
+            // The normal way in is the recorded machine (docs/unity-plan.md section 0c): the
+            // fixture is applied and the measured words are written, so the original's own
+            // setup builds the race - about two seconds, no click script.  The front-end walk
+            // stays as the fallback for a machine that has no fixture yet.
+            string fixture = MachineHost.FixturePath(bootMode);
+            if (fixture.Length > 0 && File.Exists(fixture))
+            {
+                if (!MachineHost.StartFromFixture(exe, source, fixture,
+                                                  RaceConfig.Track(bootMode, trackId), aiPlayer))
+                {
+                    Status = "cannot boot from " + Path.GetFileName(fixture);
+                    Debug.LogError("RaceSession: " + Status, this);
+                    return false;
+                }
+                _hostStarted = true;
+                Status = "booting the original machine from " + Path.GetFileName(fixture);
+                return true;
+            }
             if (!MachineHost.Start(exe, source, bootMode, aiPlayer))
             {
                 Status = "no SLIPSTRM.EXE in the content source - using the capture";
