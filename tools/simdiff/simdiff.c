@@ -1,6 +1,6 @@
 /* simdiff - compare two simulation-state snapshot streams by field name.
  *
- *   simdiff A.simrec B.simrec [-q] [-max N]
+ *   simdiff A.simrec B.simrec [-q] [-max N] [-from POLL]
  *
  * Both files must carry the same format version and the same field table; then every record
  * pair is compared field by field, except the fields the writer marked SIM_F_CONTEXT (the
@@ -12,6 +12,11 @@
  *
  * and the tool exits 1.  The format is tools/recomp32/simstate.h; the semantics are in
  * docs/sim-contract.md.
+ *
+ * -from POLL aligns two runs that start at different points (a recorded front end versus a
+ * replay from a fixture): each stream is advanced to its first record whose `polls` is at
+ * least POLL, so the pair compared at every step is the same guest instant.  Records are
+ * paired by index afterwards - two runs that agree are then record-for-record the same.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +33,8 @@ typedef struct {
     FILE    *fp;
     uint32_t version, record_size, nfields;
     field    f[32];
+    uint8_t  pending[8192];             /* a record read while seeking, not yet compared */
+    int      has_pending;
 } stream;
 
 static int read_header(stream *s, const char *path)
@@ -89,6 +96,45 @@ static size_t field_width(const field *f)
     }
 }
 
+/* The guest instant a record belongs to, by the field's name so no offset is guessed. */
+static uint64_t rec_polls(const stream *s, const uint8_t *rec)
+{
+    for (uint32_t i = 0; i < s->nfields; i++)
+        if (s->f[i].kind == SIM_U64 && !strcmp(s->f[i].name, "polls")) {
+            uint64_t v;
+            memcpy(&v, rec + s->f[i].off, 8);
+            return v;
+        }
+    return 0;
+}
+
+static int next_record(stream *s, uint8_t *rec)
+{
+    if (s->has_pending) {
+        memcpy(rec, s->pending, s->record_size);
+        s->has_pending = 0;
+        return 1;
+    }
+    return fread(rec, 1, s->record_size, s->fp) == s->record_size;
+}
+
+/* --from POLL: advance to the first record at or after that poll, keeping it for the
+ * comparison.  Returns how many records were skipped. */
+static long skip_to(stream *s, uint8_t *rec, uint64_t from)
+{
+    long n = 0;
+    if (from == 0) return 0;
+    for (;;) {
+        if (!next_record(s, rec)) return n;
+        if (rec_polls(s, rec) >= from) {
+            memcpy(s->pending, rec, s->record_size);
+            s->has_pending = 1;
+            return n;
+        }
+        n++;
+    }
+}
+
 static void format_value(const field *f, const uint8_t *rec, char *out, size_t n)
 {
     switch (f->kind) {
@@ -122,15 +168,18 @@ int main(int argc, char **argv)
     uint8_t *ra, *rb;
     long diffs = 0, max = 5, steps = 0, first = -1;
     int quiet = 0;
+    unsigned long long skip_from = 0;
     const char *pa = NULL, *pb = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-q")) quiet = 1;
         else if (!strcmp(argv[i], "-max") && i + 1 < argc) max = strtol(argv[++i], NULL, 0);
+        else if ((!strcmp(argv[i], "-from") || !strcmp(argv[i], "--from")) && i + 1 < argc)
+            skip_from = strtoull(argv[++i], NULL, 0);
         else if (!pa) pa = argv[i];
         else if (!pb) pb = argv[i];
     }
-    if (!pa || !pb) { fprintf(stderr, "usage: simdiff A.simrec B.simrec [-q] [-max N]\n"); return 2; }
+    if (!pa || !pb) { fprintf(stderr, "usage: simdiff A.simrec B.simrec [-q] [-max N] [-from POLL]\n"); return 2; }
     memset(&a, 0, sizeof a);
     memset(&b, 0, sizeof b);
     if (!read_header(&a, pa) || !read_header(&b, pb)) return 2;
@@ -138,9 +187,14 @@ int main(int argc, char **argv)
     ra = (uint8_t *)malloc(a.record_size);
     rb = (uint8_t *)malloc(b.record_size);
     if (!ra || !rb) { fprintf(stderr, "simdiff: out of memory\n"); return 2; }
+    if (skip_from) {
+        long sa = skip_to(&a, ra, skip_from);
+        long sb = skip_to(&b, rb, skip_from);
+        printf("simdiff: from poll %llu (skipped %ld + %ld record(s))\n", skip_from, sa, sb);
+    }
     for (;;) {
-        size_t na = fread(ra, 1, a.record_size, a.fp);
-        size_t nb = fread(rb, 1, b.record_size, b.fp);
+        size_t na = next_record(&a, ra) ? a.record_size : 0;
+        size_t nb = next_record(&b, rb) ? b.record_size : 0;
         if (na != a.record_size || nb != b.record_size) {
             if (na != nb) {
                 printf("simdiff: the streams have different lengths (A %ld, B %ld record(s))\n",

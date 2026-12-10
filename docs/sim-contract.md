@@ -24,8 +24,11 @@ the three-word PRNG state (`0x24254`, `0x24256`, `0x24258`).
 A **step** is one capture of the state.  The harness captures on its poll clock (the same clock the
 state hashes use, so a capture cadence is exactly reproducible); the record carries the step
 index and the poll it was taken at.  Equality is defined **per index**: the k-th record of one
-stream is compared with the k-th record of the other.  `polls` and `pc` are written for context
-and are **never** compared - a reimplementation has no poll counter and no guest pc.
+stream is compared with the k-th record of the other.  `polls`, `pc` and `step` are written for
+context and are **never** compared - a reimplementation has no poll counter, no guest pc, and a
+stream that starts mid-run (a fixture replay) numbers its first record 0.  A comparison of two
+streams that start at different points first aligns them by `polls`
+(`simdiff A B -from <poll>`, the fixture's poll).
 
 ## Wire format
 
@@ -45,7 +48,7 @@ header                                    24 bytes
   name bytes, padded with zeros to a 4-byte boundary
 
 record, record size bytes each, back to back
-  +0x000 u32 step               the capture index
+  +0x000 u32 step               the capture index (context: a stream from a fixture starts at 0)
   +0x004 u32 0
   +0x008 u64 polls              context
   +0x010 u32 pc                 context

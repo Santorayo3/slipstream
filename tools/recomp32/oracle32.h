@@ -51,6 +51,11 @@ void oracle_record_entry(uint32_t entry);
  * first entry is often far from the call whose state a poll divergence points at. */
 void oracle_state_at(uint32_t entry, unsigned long long n);
 
+/* --state-entry ADDR:FILE: the same fixture, taken at the first entry of one body.  This
+ * is how a race boot's fixture is recorded: the entry address says *where* the machine
+ * must be, without a menu walk's entry count. */
+void oracle_state_entry(uint32_t entry);
+
 /* --state FILE: restore that fixture and call --call ADDR (or the recorded entry)
  * instead of booting; --state-out FILE writes the state the replay produced. */
 int  oracle_want_replay(void);          /* --state was given */
@@ -58,7 +63,8 @@ uint32_t oracle_replay_entry(void);
 int  oracle_replay_begin(void);         /* restores the fixture; returns the address */
 void oracle_replay_end(const char *cause);
 
-/* --state-dir/--state/--state-out/--call/--diff-state on the command line. */
+/* --state-dir/--state/--state-out/--state-at/--state-entry/--call/--diff-state on the
+ * command line. */
 void oracle_option(int argc, char **argv);
 
 /* --bodies-report: count the distinct translated bodies a run enters (the oracle's

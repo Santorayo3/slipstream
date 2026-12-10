@@ -1,69 +1,174 @@
 # The race configuration: the words a race is started from
 
-**Status: being measured (2026-12-10).**  This document is the table `Slipstream.Sim.RaceConfig`
-mirrors and the plugin writes (docs/unity-plan.md §0c).  A row exists here only when a *measurement*
-puts it here - the diff of two runs that differ in exactly one menu choice.  A field nobody has
-measured is not in the table and not in `RaceConfig`; the open questions at the end list what is
-still owed.
+**Status: measured at the race setup (2026-12-10, docs/unity-plan.md §0c Phase 1).**  This document
+is the table `Slipstream.Sim.RaceConfig` mirrors.  A row exists here only when a *measurement* puts
+it here - the diff of two fixtures captured at the same body entry from two walks that differ in
+exactly one menu choice - and each row names the site that **writes** the word and the site that
+**reads** it.  A changed byte without a reading site is not a row.
 
 Why this table exists: the original's front end does not build a race, it *publishes a few words*,
 and the race setup reads them and derives everything else - which track to open, how many driver
 records, which `RACER<n>.ART` each one gets, the grid slots.  So the port can boot into a fixed
-machine state, write these words, and let the original build the chosen race.  Nothing is enumerated
-per track or per vehicle; the mapping below is what makes that true.
+machine state, write these words, and let the original build the chosen race.
+
+## Where the setup begins (measured)
+
+There is no single "race setup function".  The words are read by the **mode branch of the front-end
+screen loop `FUN_000557B6`**, which then builds the driver records and enters the race:
+
+```
+FUN_000557B6 (front-end screen loop, entered once; PUSHAD at 0x557B6)
+  test [0x54004] ... dispatch on the selected item          0x557E5
+  0x559D8 / 0x55ADF / 0x55C09   switch on [0x543F0] (0x11 / 0x12 / 0x13)
+    Single Race (0x12), 0x55B4E:
+      [0x54444] = [0x54440]                                0x55B4E-0x55B58   record count
+      AX = [0x543F8], BX = [0x543FA], ESI = 0x54444
+      CALL FUN_00058448                                    0x55B68           builds the driver records
+      ... screens / countdown (0x5BC8C)                    0x55B99-0x55BB9
+      AX = [0x543FC]
+      CALL FUN_0005A7F8                                    0x55BC4           -> sets [0x543D9]=0
+        CALL FUN_000586F2                                  0x5A805           the race (setup + loop)
+    Practice (0x11), 0x55A16:
+      AX = [0x543F8] ... [0x54444] = 1 (2 with two players) 0x55A85-0x55A9A
+      CALL FUN_00058448                                    0x55AAA
+      AX = [0x543FC]; [0x543D9] = 0
+      CALL FUN_000586F2                                    0x55AD0           directly
+```
+
+Evidence, in the project's order:
+
+* **the entry ring at the first instant `slip_is_race()` is true** (poll 37 223 520): the recent
+  entries are `000586f2 ...` and the ring under them holds `0005a7f8 00055bc4 000557b6` - the chain
+  above;
+* **the guest stack at the first entry of `0x586f2`** (fixture `esp=0x0007a644`): `[esp] = 0x55BC9`,
+  the instruction after `CALL 0x5A7F8`, so the caller is the Single Race branch of `FUN_000557B6`;
+* **the captured entry**: `--state-entry 586f2:<file>` reports `poll 34718480`, i.e. the setup body
+  is first entered 2.5 M polls before the race is detectable (`slip_is_race()` also needs the
+  spawned craft, which the loader writes);
+* the decompiled bodies in `build32/decomped/` (`5a7f8.c` = `FUN_0005a7f8`) and the listing
+  (`re/disasm/slipstrm.asm`, sections at the addresses above).
+
+**Consequence for a fixture.**  The fixture the port boots from is captured at the **first entry of
+`FUN_000586F2`** (`--state-entry 586f2:...`): one file for every race.  But the record builder
+(`FUN_00058448`) has already run at that point, so the words it consumed are *derived* into the
+driver records, not read again.  `RaceConfig` therefore cannot change the player's car by writing
+`[0x543F8]` after this fixture; it has to write `[0x543FC]`/`[0x54444]` (read after the fixture) and,
+for the car, either capture at `FUN_00058448`'s entry or call the builder after writing the words.
+Measured, not assumed: see "What the fixture carries" below.
 
 ## The table
 
-| address | width | meaning | values | where the setup reads it / who writes it | evidence |
+Each value in the "measured" column is read out of a fixture captured at `586f2` (Single Race,
+Arizona, player record 0 unless stated).
+
+| address | width | meaning | measured | written by | read by |
 |---|---|---|---|---|---|
-| `0x543F0` | word | mode | `0x11` Practice, `0x12` Single Race, `0x13` Championship | written from the selected menu item's record by `0x59C76` (`[0x543F0] = word[item+6]`) | `formats/constants.md` §9a |
-| `0x54440` | word | player count | 1, 2 | same store (`word[item+8]`) | `formats/constants.md` §9a |
-| `0x543F8` | word | selected vehicle | 1..10 (console sprite is `CON<n>` with `n = [0x543F8] - 1`) | the select screen cycles it at `0x5587A`, stores at `0x5588E` | `race-screen.md` §2 |
-| `0x5B358` | word | chosen track **row** | 1..10 | confirm gate `0x5B1BB` stores the hovered row | `formats/constants.md` §10 |
-| `0x543FC` | word | track **id** | 1..10 (the row maps through `byte[0x54E0F + row]`) | the front end's track write | Step 5's write list, `docs/unity-plan.md` |
-| `0x54008` | word | the front end's "allowed track" gate | 1 during the list | boot path `0x104FC` validates it against `1..10` | `formats/constants.md` §10 - **not** part of a race config; it only gates the menu |
+| `0x543F0` | dword | mode: `0x11` Practice, `0x12` Single Race, `0x13` Championship | `0x12` (single), `0x11` (practice) | menu item dispatch `0x4CE7F` / `0x4CED0`; also `0x5584C`, `0x5598B` | mode branch `0x559D8`/`0x55ADF`/`0x55C09`; post-race `0x5A82F` (`CMP [0x543F0],0x13`) |
+| `0x54440` | dword | **field size** the mode needs: `0xA` = ten driver records, `0x2` = two players | `0xA` in both single-player modes | `0x4CE5E` (2), `0x4CE6D`/`0x4CED6` (10) | copied into `[0x54444]` at `0x558A2`, `0x55B53`, `0x55C75`; HUD `0x4417B`/`0x441BD` |
+| `0x54444` | word | driver-record **count** (the array at `0x54446` is walked with it) | `0x000A` (single), `0x0001` (practice) | **the front end**: `0x55B58` (= `[0x54440]`), `0x55A9A` (1, or 2 with two players), `0x55C7A` | `FUN_00058448` at `0x584AC` (the builder's loop count); `FUN_000557B6`'s own record walk `0x559A4` |
+| `0x543F8` | word | driver/vehicle `1..10` (record 0's first word becomes the `.ART` index) | `7` in all three fixtures | `0x5588E` (attract), `0x55A30` (practice), `0x55AF9` (single), `0x55C23` (championship), from `[0x53FDC]` or `FUN_000458C8`'s return | `0x55B5B` -> `FUN_00058448` (builds record 0; **before** the fixture); `0x5A841` -> `0x5842C`; `0x5A17B`; console `0x43CF8` |
+| `0x5B358` | word | chosen track **row** `1..10` - menu state, **not read by the race** | `1` (row 1), `2` (row 2) | confirm gate `0x5B1BB` (the row under the pointer, gated by `[0x54008]`) | only the track list itself (`0x5B284`, `0x5B313`); the setup reads `[0x543FC]` instead |
+| `0x543FC` | word | track **id** `1..10` | `6` (row 1), `1` (row 2) | from the row: `byte[0x54E0F+row]` at `0x55B3D`/`0x55C94`; menu write at `0x55874` | **`FUN_0004B298` at `0x4B2C3`** (the track loader, called by `FUN_000586F2` and `FUN_00057A79`); per-track physics `0x51950`, `0x51C1C`, `0x51C55` (`FUN_00051B0A`); passed as `AX` at `0x55BBE` |
+| `0x54008` | dword | the track list's **confirm gate** (`FUN_00049A23` returns it, or `[0x493E6]` when zero) | `0` normally; `2` when the harness pokes it | nothing in the program - a shared scratch word (the boot path also validates it as `AllowedTrack`) | confirm gate `0x5A862` -> `0x5A867` (`CMP EAX,0xA`) |
 
-`0x54444` (driver-record count) is **not** in this table on purpose: the loader writes it from the
-mode, so writing it ourselves would be inventing what the loader derives.
+`0x54444` was previously listed as "written by the loader": **that is wrong** and the measurement
+replaces it.  It is written by the front end's mode branch, and the *builder* reads it to know how
+many drivers to create.  Likewise `0x54440` is not "the player count": it is the mode's field size
+(ten drivers, or two records for two players).
 
-## How a row gets here (the recipe)
+## The measured pairs
 
-The project's method, applied to configuration:
+Two walks, identical except for one choice, both captured at the first entry of `0x586f2`
+(`--state-entry 586f2:<file>`), then the two fixtures' RAM compared below the first 512 KiB.  Every
+difference at a config address is in the table above; the rest of a pair's diff is the screen's own
+state (the list cursors, the background buffer), which is why a word is only a row when the listing
+shows a reader for it.
 
-1. run the front end twice through the harness (`build32/slipstrm32.exe`), identical except for **one**
-   choice - the track row via `SLIP_POKE=<poll>:0x54008:4:<row>`, the vehicle via a select-screen
-   click, the mode via the race-type item;
-2. stop both at the same point (`--polls`) - the race setup's entry, or any poll before it;
-3. `--dump-mem <range>` on both, and diff the two files: the differing bytes are the words that
-   choice wrote;
-4. confirm by writing the word back on the other side and checking the race that results, not by
-   reading the value's shape.  A row is only accepted with the *site* that reads it, not just the
-   address that changes - otherwise a store of a derived copy looks like the input.
+**Track row 1 vs 2** (one click row lower, `SLIP_POKE=1b00000:0x54008:4:2` opening the gate; the
+"Start Race" move then has to be `dy=127` instead of `143`, because the pointer starts 16 px lower):
 
-Two runs that differ in one choice also differ in "everything downstream of that choice", so the dump
-range has to be taken **before** the loader runs.  Taking it after the loader starts reports the whole
-driver table as a difference, which is a true statement about the race and a useless one about the
-config.
+| fixture | polls | `[0x5B358]` | `[0x543FC]` | `[0x543F8]` | `[0x543F0]` | `[0x54444]` |
+|---|---|---|---|---|---|---|
+| `cfg-single-row1` | 34 718 480 | 1 | 6 | 7 | 0x12 | 0x0A |
+| `cfg-single-row2` | 34 718 480 | 2 | 1 | 7 | 0x12 | 0x0A |
+
+`byte[0x54E0F + 2] = 1`, so the row picks the id and nothing else at a config address moves.
+
+**Mode Single Race vs Practice** (the race-type row is `(60,38)` instead of `(60,55)`, and the
+vehicle click then has to be `dy=57` because the pointer starts 17 px higher):
+
+| fixture | polls | `[0x543F0]` | `[0x54444]` | `[0x543F8]` | `[0x543FC]` |
+|---|---|---|---|---|---|
+| `cfg-single-row1` | 34 718 480 | 0x12 | 0x000A | 7 | 6 |
+| `cfg-practice` | 30 555 752 | 0x11 | 0x0001 | 7 | 6 |
+
+The practice race has **one** driver record (the player, no opponents) and reaches the setup body
+4.2 M polls earlier; that is the free ride `docs/formats/constants.md` §9a describes, and it is now
+measured at the word that carries it.
+
+**Vehicle 1 vs 5: not measured end to end, and why.**  `[0x543F8]` is the word (measured `7` in all
+three fixtures; write and read sites in the table).  What is missing is a *front-end route* to
+another value:
+
+* the car screen's hit-test table is **built at run time** (like the track list), so the click
+  geometry cannot be read out of the image; the static candidate at `0x4E3A6` (ten rows, and the row
+  the script hits is row 10) has not been proved to be that screen;
+* `Driver=` / `driver=` in `CONFIG.INI` (the boot path's `0x10739` store into `[0x53FDC]`, which
+  `0x55ADF` prefers when non-zero) was tried in a copy of the game folder and **did not change**
+  `[0x53FDC]` (measured: still 0, vehicle still 7), so that route is not usable as it stands.
+
+What a future session needs: capture the screen's rect table at run time (a `--dump-mem` of the
+table address while the car screen is up) or find the key path that moves the selection, then repeat
+the pair diff.  Until then `RaceConfig` must not carry a vehicle choice - the row is not measured.
+
+## How a row gets here (the recipe, as run)
+
+1. capture the setup entry for each variant from the *same* walk, varying one choice:
+   `build32\slipstrm32.exe re\import\slipstrm.img --polls 0x3000000 --state-entry 586f2:Temp\cfg-<variant>.bin`
+   with `SLIP_PRESS`/`SLIP_MOUSE` from `machinecheck --print-script --mode single` (or `practice`);
+2. decode both fixtures' RAM below `0x80000` and diff the bytes - every difference is a candidate;
+3. keep only the words for which the listing shows a **reader** that runs *after* the capture point
+   (the table's last column), and record the writer too;
+4. a pair whose diff is a single word at a config address is the strong case; a word that only the
+   menu reads (`0x5B358`) is menu state, not configuration.
+
+The fixtures are derived content (never committed): `build32\cfg-*.slips32` came from this
+measurement, `build32\race.slips32` is the one the port boots from, and
+`build32\resumed-singlerace.simrec` is the stream the gate compared.
+
+## What the fixture carries (measured by the §0c gate)
+
+The fixture at the first entry of `FUN_000586F2` resumes into a race **byte-identically**: 404 frame
+records (37 223 520 -> 71 291 472 polls) match the walked run field by field
+(`simdiff -from 34718480`: `identical - 404 step(s), 22 field(s)`).  Three things it did *not* carry
+until this measurement, all now fixed in the container: the DOS **file handles by number** (they
+were saved compacted, so the first seek after a replay read the wrong handle), the **selector half
+of the interrupt vectors**, and the **real-mode segment -> selector alias cache**.  Script inputs
+whose poll is already past are dropped on a replay (`input_skip_before`), because the fixture's
+machine had already delivered them.
 
 ## Open questions (what a later session owes)
 
-* **Opponents and their order.**  Nine records are built by the loader; whether the front end
-  *chooses* the field or the loader derives it from the mode is not measured yet.  If the front end
-  chooses, those words belong in the table; if the loader derives it, the field is content and stays
-  out (Tier B choice or the original's own rule, decided by reading the code).
-* **The player's tuned record.**  The garage writes the player's damage/power/weapon fields into the
-  driver record (or into a profile the loader copies).  Which of the two decides whether a config can
-  carry a tuned vehicle, or whether the original's garage routine has to be called with the values.
-* **Difficulty / number of laps.**  Both are likely words; neither is measured.
-* **Championship state** (round, points carried between races): the loader may read a series table
-  that a single race does not.
-* **Two players.**  `[0x54440] = 2` changes the view and the second record; whether anything else is
-  read is unmeasured.
+* **The vehicle/driver choice** - blocked above; needs the car screen's rect table or its key path.
+* **Opponents and their order.**  `FUN_00058448` shuffles the ten entrants (`0x58467-0x584A7`: ten
+  entries at `0x586C9` swapped by `FUN_000242C0`) and then builds the records, so the field is
+  *derived* by the builder, not published as a word.  Whether the shuffle's seed (the PRNG at
+  `[0x24254]`, part of the simulation-state record) is configurable is unmeasured.
+* **The player's tuned record.**  The garage writes damage/power/weapon fields into record 0; whether
+  that happens before or after `FUN_00058448` decides whether a config can carry a tuned car.
+* **Difficulty / number of laps.**  `[0x5440E]` (laps) is read by the HUD and written by the front
+  end; not measured as a menu choice yet.
+* **Championship state** (round, points carried between races): the mode's branch reads `[0x543FE]`
+  (the round) before the track; unmeasured.
+* **Two players.** `[0x543F4] = 1` makes the mode branch build two player records and passes
+  `[0x543FA]` as the second car; the words it writes are in the table, the two-player race is not
+  captured.
 
 ## The fixture this table is written into
 
-`state32.c`'s container (registers, x87, guest RAM, every device model, the virtual clock) captured at
-the race setup's entry - one file for every race, because the differences between races are the words
-above.  Captured by the original's own code, from the user's own `SLIPSTRM.EXE`, stored with the rest
-of the derived content (never committed, never shipped), and re-recorded whenever the script that
-produces it changes.
+`state32.c`'s container (registers, x87, guest RAM, every device model, the virtual clock) captured
+at the first entry of `FUN_000586F2`.  Recorded by the original's own code from the user's own
+`SLIPSTRM.EXE`, stored with the rest of the derived content (never committed, never shipped), and
+re-recorded whenever the script that produces it or the container's contents change - the DOS block
+grew on 2026-12-10 (file handles by number, interrupt-vector selectors, the real-mode alias cache),
+and a fixture from before that change is rejected by the block-length check.

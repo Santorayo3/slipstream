@@ -1172,14 +1172,24 @@ int dos32_int(uint8_t vector)
  */
 struct dos32_state {
     uint32_t psp_selector, exited, dos_next, dos_end, dpmi_next, file_count;
-    uint32_t ivt[256], rm_ivt[256];
+    uint32_t ivt[256], rm_ivt[256], ivt_sel[256];
     struct { uint16_t sel; uint32_t base, limit, rights; int used; } desc[MAX_DESC];
     struct { uint32_t base, size; } blocks[MAX_BLOCKS];
+    /* real-mode segment -> selector aliases: the selectors are in `desc`, but *which*
+     * segment got which selector must replay too, or the first chained BIOS tick allocates
+     * a different one and the guest's frame names a selector it never saw */
+    uint32_t rm_alias_n;
+    uint16_t rm_alias_seg[8], rm_alias_sel[8];
     struct {
         int x, y, buttons, shown, minx, maxx, miny, maxy, dx, dy;
         uint16_t handler_off, handler_sel, handler_mask;
     } mouse;
-    struct { char name[128]; uint32_t used; long pos; } files[MAX_FILES];
+    struct {
+        char name[128];
+        uint32_t used;
+        uint32_t handle;                /* the DOS handle number: the guest keeps it */
+        long pos;
+    } files[MAX_FILES];
 };
 
 size_t dos32_state_size(void) { return sizeof(struct dos32_state); }
@@ -1193,8 +1203,14 @@ void dos32_state_save(void *p)
     s->dos_next = g_dos_next; s->dos_end = g_dos_end; s->dpmi_next = dpmi_next;
     memcpy(s->ivt, g_ivt, sizeof s->ivt);
     memcpy(s->rm_ivt, g_rm_ivt, sizeof s->rm_ivt);
+    /* the selector half of each far pointer: the *offset* alone does not say whether a
+     * vector is flat client code or a module body (base 0x800000), and the delivery has to
+     * know exactly that (machine_enter runs module code in the interpreter) */
+    for (int i = 0; i < 256; i++) s->ivt_sel[i] = g_ivt_sel[i];
     memcpy(s->desc, g_desc, sizeof s->desc);
     memcpy(s->blocks, g_blocks, sizeof s->blocks);
+    s->rm_alias_n = (uint32_t)rm_alias_n;
+    for (int i = 0; i < 8; i++) { s->rm_alias_seg[i] = rm_alias_cache[i].seg; s->rm_alias_sel[i] = rm_alias_cache[i].sel; }
     s->mouse.x = g_mouse.x; s->mouse.y = g_mouse.y;
     s->mouse.buttons = g_mouse.buttons; s->mouse.shown = g_mouse.shown;
     s->mouse.minx = g_mouse.minx; s->mouse.maxx = g_mouse.maxx;
@@ -1206,6 +1222,7 @@ void dos32_state_save(void *p)
     for (int i = 0; i < MAX_FILES; i++) {
         if (!g_files[i]) continue;
         s->files[s->file_count].used = 1;
+        s->files[s->file_count].handle = (uint32_t)i;
         snprintf(s->files[s->file_count].name, sizeof s->files[s->file_count].name, "%s",
                  g_files_name[i]);
         s->files[s->file_count].pos = ftell(g_files[i]);
@@ -1222,8 +1239,11 @@ void dos32_state_load(const void *p)
     g_dos_next = s->dos_next; g_dos_end = s->dos_end; dpmi_next = s->dpmi_next;
     memcpy(g_ivt, s->ivt, sizeof g_ivt);
     memcpy(g_rm_ivt, s->rm_ivt, sizeof g_rm_ivt);
+    for (int i = 0; i < 256; i++) g_ivt_sel[i] = (uint16_t)s->ivt_sel[i];
     memcpy(g_desc, s->desc, sizeof g_desc);
     memcpy(g_blocks, s->blocks, sizeof g_blocks);
+    rm_alias_n = (int)(s->rm_alias_n <= 8 ? s->rm_alias_n : 0);
+    for (int i = 0; i < 8; i++) { rm_alias_cache[i].seg = s->rm_alias_seg[i]; rm_alias_cache[i].sel = s->rm_alias_sel[i]; }
     g_mouse.x = s->mouse.x; g_mouse.y = s->mouse.y;
     g_mouse.buttons = s->mouse.buttons; g_mouse.shown = s->mouse.shown;
     g_mouse.minx = s->mouse.minx; g_mouse.maxx = s->mouse.maxx;
@@ -1236,14 +1256,20 @@ void dos32_state_load(const void *p)
         if (g_files[i]) { fclose(g_files[i]); g_files[i] = NULL; g_files_name[i][0] = 0; }
     }
     for (uint32_t k = 0; k < s->file_count && k < MAX_FILES; k++) {
+        unsigned h = s->files[k].handle;
+        /* The guest holds the handle number in its own memory, so the replay has to
+         * reopen the file at that *same* slot: compacting them shifts every handle and
+         * the first seek on one reads the wrong file (or none). */
+        if (h < 5 || h >= MAX_FILES) continue;
         host_path(s->files[k].name, path, sizeof path);
-        g_files[k] = fopen(path, "rb");
-        if (!g_files[k]) {
+        g_files[h] = fopen(path, "rb");
+        if (!g_files[h]) {
             fprintf(stderr, "state: cannot reopen \"%s\" (%s) for a replay\n",
                     s->files[k].name, path);
             continue;
         }
-        fseek(g_files[k], s->files[k].pos, SEEK_SET);
-        snprintf(g_files_name[k], sizeof g_files_name[k], "%s", s->files[k].name);
+        fseek(g_files[h], s->files[k].pos, SEEK_SET);
+        snprintf(g_files_name[h], sizeof g_files_name[h], "%s", s->files[k].name);
+        g_files_used[h] = 1;
     }
 }

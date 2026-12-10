@@ -70,6 +70,7 @@ void oracle_set_active(int on) { g_oracle_active = on; }
  * --state FILE      replay that fixture instead of booting
  * --call ADDR       ... entering ADDR instead of the recorded entry
  * --state-out FILE  write the state the replay produced
+ * --state-entry ADDR:FILE  record the machine at the first entry of one body
  * --diff-state A --diff-state B   compare two fixtures
  * --bodies-report   count the distinct bodies the run enters (coverage, no fixtures)
  *
@@ -81,6 +82,8 @@ static const char *g_state_in;
 static const char *g_state_out;
 static long long    g_state_at = -1;      /* --state-at N:FILE: capture at entry N */
 static const char  *g_state_at_path;
+static uint32_t     g_state_entry;        /* --state-entry ADDR:FILE: capture there */
+static const char  *g_state_entry_path;
 static const char *g_diff_a, *g_diff_b;
 static uint32_t    g_call_addr;
 static uint32_t    g_replay_entry, g_replay_target;
@@ -98,6 +101,11 @@ void oracle_option(int argc, char **argv)
             const char *v = argv[++i];
             const char *c = strchr(v, ':');
             if (c) { g_state_at = atoll(v); g_state_at_path = c + 1; }
+        }
+        else if (!strcmp(argv[i], "--state-entry") && i + 1 < argc) {
+            const char *v = argv[++i];
+            const char *c = strchr(v, ':');
+            if (c) { g_state_entry = (uint32_t)strtoul(v, 0, 16); g_state_entry_path = c + 1; }
         }
         else if (!strcmp(argv[i], "--bodies-report")) g_body_report = 1;
         else if (!strcmp(argv[i], "--call") && i + 1 < argc)
@@ -155,6 +163,7 @@ int oracle_replay_begin(void)
             st.entry_esp);
     if (!state_apply(&st)) fprintf(stderr, "state: the fixture did not apply completely\n");
     state_free(&st);
+    input_skip_before(host_polls());
     g_replay_active = 1;
     return (int)g_replay_target;
 }
@@ -188,6 +197,19 @@ void oracle_record_entry(uint32_t entry)
     oracle_flush_state();
     if (state_save_file(path, entry, entry))
         fprintf(stderr, "state: recorded %s\n", path);
+}
+
+/* --state-entry ADDR:FILE: a fixture at the first entry of one named body.  A race boot
+ * wants the machine *before* the loader runs, and the caller cannot say which entry
+ * number that is - the count depends on the menu walk.  The body's address can. */
+void oracle_state_entry(uint32_t entry)
+{
+    if (!g_state_entry_path || entry != g_state_entry) return;
+    oracle_flush_state();
+    if (state_save_file(g_state_entry_path, entry, entry))
+        fprintf(stderr, "state: wrote %s at the first entry of %08x (poll %llu)\n",
+                g_state_entry_path, entry, host_polls());
+    g_state_entry_path = 0;                      /* once */
 }
 
 /* --state-at N:FILE: the same container, but taken at the Nth entry of the run - the

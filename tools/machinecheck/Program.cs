@@ -11,6 +11,7 @@
 //
 // Usage (from the repository root):
 //   dotnet run --project tools\machinecheck -- --mode single --frames 300
+//   dotnet run --project tools\machinecheck -- --print-script --mode single
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -37,12 +38,14 @@ namespace MachineCheck
         static bool _dump;
         static bool _pace;
         static int _sessions = 1;
+        static bool _printScript;
 
         static int Main(string[] args)
         {
             try
             {
                 if (!ParseArgs(args)) { Usage(); return 2; }
+                if (_printScript) return PrintScript();
                 _root = FindRoot();
                 _exe = Default(_exe, Path.Combine(_root, "res", "game", "SLIPSTRM.EXE"));
                 _res = Default(_res, Path.Combine(_root, "res", "game"));
@@ -117,6 +120,7 @@ namespace MachineCheck
                     case "--dump": _dump = true; break;
                     case "--pace": _pace = true; break;
             case "--sessions": _sessions = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+            case "--print-script": _printScript = true; break;
                     case "--help": case "-h": return false;
                     default: Console.Error.WriteLine("unknown argument " + a); return false;
                 }
@@ -130,6 +134,17 @@ namespace MachineCheck
             Console.WriteLine("                     [--exe SLIPSTRM.EXE] [--res DIR] [--image IMG]");
             Console.WriteLine("                     [--plugin DIR] [--harness EXE] [--out DIR]");
             Console.WriteLine("                     [--polls HEX] [--no-reference] [--no-image]");
+            Console.WriteLine("                     [--print-script] [--sessions N]");
+        }
+
+        /// <summary>The harness's own SLIP_PRESS / SLIP_MOUSE strings for this mode, so a
+        /// capture or a replay can be run by hand exactly as the reference was.</summary>
+        static int PrintScript()
+        {
+            Console.WriteLine("mode=" + _mode + " phase=0x" + ((int)_mode).ToString("x", CultureInfo.InvariantCulture));
+            Console.WriteLine("SLIP_PRESS=" + OriginalRaceScript.PressSpec());
+            Console.WriteLine("SLIP_MOUSE=" + OriginalRaceScript.MouseSpec(_mode));
+            return 0;
         }
 
         static string FindRoot()

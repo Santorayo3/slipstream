@@ -7,7 +7,9 @@
  * is that the whole translation links and starts, so the next step (the VGA/VESA,
  * PIT/PIC, DOS 21h and DPMI 31h models) has a program to run.
  *
- * Usage:  slipstrm32 [image] [--polls N] [--max-entries N]
+ * Usage:  slipstrm32 [image] [--polls N] [--max-entries N] [--dump-mem lo:hi]
+ *         [--state FILE] [--state-entry ADDR:FILE] [--state-out FILE] [--call ADDR]
+ *         [--state-dir DIR] [--state-at N:FILE] [--diff-state A --diff-state B]
  *         image defaults to ../import/slipstrm.img relative to the working directory.
  *
  * Everything the guest observably changes lives in g_mem / g_regs / g_st, so the
@@ -1018,6 +1020,19 @@ static void mouse_tick(void)
     }
 }
 
+void input_skip_before(unsigned long long polls)
+{
+    for (int i = 0; i < g_presses; i++) {
+        if (g_press[i].at == ~0ull || g_press[i].at >= polls) continue;
+        if (g_press[i].release_at < polls) g_press[i].at = ~0ull;   /* make and break past */
+        else g_press[i].down = 1;                                   /* held across the start */
+    }
+    for (int i = 0; i < g_mouse_ev_n; i++)
+        if (g_mouse_ev[i].at != ~0ull && g_mouse_ev[i].at < polls) g_mouse_ev[i].at = ~0ull;
+    for (int i = 0; i < g_pokes; i++)
+        if (!g_poke[i].done && g_poke[i].at < polls) g_poke[i].done = 1;
+}
+
 
 /* ---- the closed-loop keyboard driver (SLIP_AUTO) --------------------------------------
  * A lap needs the craft flown, and this harness has no window, so the input has to be
@@ -1968,7 +1983,7 @@ static void entry_set_write(void)
  *   SLIP_SIM_SNAPSHOT=<path>[:<every N polls>]     (default cadence: 0x10000 polls, a frame)
  */
 static const sim_field g_sim_fields[] = {
-    { SIM_U32,   1,                  SIM_OFF_STEP,        0,                "step" },
+    { SIM_U32,   1,                  SIM_OFF_STEP,        SIM_F_CONTEXT,    "step" },
     { SIM_U64,   1,                  SIM_OFF_POLLS,       SIM_F_CONTEXT,    "polls" },
     { SIM_U32,   1,                  SIM_OFF_PC,          SIM_F_CONTEXT,    "pc" },
     { SIM_U64,   1,                  SIM_OFF_GAME_CLOCK,  0,                "game_clock" },
@@ -2231,6 +2246,7 @@ void guest_entry(uint32_t addr)
         if (g_count[i].a == addr) g_count[i].n++;
     g_pc_hint = addr;
     oracle_state_at(addr, g_entries);
+    oracle_state_entry(addr);
     g_trace[g_trace_n % TRACE_RING] = addr;
     g_trace_n++;
     if (g_entries <= (unsigned long long)trace_entry() || entry_in_window(g_entries)) {
@@ -2562,6 +2578,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--dump-regs") && i + 1 < argc) g_dump_regs = argv[++i];
         else if (!strcmp(argv[i], "--state-dir") || !strcmp(argv[i], "--state")
               || !strcmp(argv[i], "--state-out") || !strcmp(argv[i], "--state-at")
+              || !strcmp(argv[i], "--state-entry")
               || !strcmp(argv[i], "--call")
               || !strcmp(argv[i], "--diff-state")) i++;   /* parsed by oracle_option() */
         else if (!strcmp(argv[i], "--bodies-report")) ;      /* parsed by oracle_option() */

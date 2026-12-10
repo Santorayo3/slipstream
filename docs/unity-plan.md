@@ -141,18 +141,24 @@ the same bytes, for any track, vehicle, mode and field, with nothing enumerated 
 
 | word | meaning | where it comes from |
 |---|---|---|
-| `[0x543F0]` | mode `0x11` Practice / `0x12` Single Race / `0x13` Championship | written from the menu item's own record by `0x59C76` (`formats/constants.md` §9a) |
-| `[0x54440]` | player count | same store |
+| `[0x543F0]` | mode `0x11` Practice / `0x12` Single Race / `0x13` Championship | written from the menu item's own record by `0x59C76` (`formats/constants.md` §9a); **measured** at the setup entry |
+| `[0x54440]` | field size: `0xA` ten driver records / `0x2` two players (not the player count - measured) | `0x4CE5E`/`0x4CE6D`/`0x4CED6`, copied into `[0x54444]` |
 | `[0x543F8]` | vehicle `1..10` (the console index is `[0x543F8] - 1`) | `0x5588E` (`race-screen.md` §2) |
-| `[0x5B358]` | chosen track **row** `1..10`, mapped to a track id by `byte[0x54E0F + row]` | `0x5B1BB` (`formats/constants.md` §10) |
+| `[0x5B358]` | chosen track **row** `1..10`, mapped to a track id by `byte[0x54E0F + row]` | `0x5B1BB` (`formats/constants.md` §10) - **menu state**: only the list reads it |
 | `[0x543FC]` | the track **id** the race setup reads | the write list of Step 5 (measured, this document) |
 | `[0x54008]` | the front end's "allowed track" gate (not part of the race) | same section |
-| `[0x54444]` | driver-record count - **written by the loader**, not by us | `formats/records.md` |
+| `[0x54444]` | driver-record count - written by the **front end**, read by the record builder `FUN_00058448` at `0x584AC` (measured; it was listed as loader-written until 2026-12-10) | `0x55B58`/`0x55A9A`/`0x55C7A` |
 
 Everything else in the table still has to be measured each way (opponents and their order, the
 garage's tuned record for the player, difficulty words if the setup reads any).  A field nobody has
 measured is **not** filled in with a plausible value: it stays out of `RaceConfig` and the gap is
-listed here.
+listed here.  **Measured 2026-12-10** (fixtures captured at the setup entry, `formats/race-config.md`):
+the track-row pair (row 1 -> id 6, row 2 -> id 1, nothing else moves) and the mode pair (Single Race
+-> `0x12` with ten records, Practice -> `0x11` with one).  The vehicle pair is **open**: the car
+screen's hit-test table is built at run time, so the front end has no mapped route to a second value
+and `[0x543F8]` stays out of `RaceConfig` as a choice (it is a measured *word*, not a measured
+*menu*).  Also measured, and it shapes Phase 2: the record builder `FUN_00058448` runs before the
+fixture's entry, so a config written after the fixture cannot change the car through `[0x543F8]`.
 
 ### Phases and their exit criteria
 
@@ -164,6 +170,21 @@ listed here.
    run's frame records are `parity: identical` to a walked run of the same race, matched by poll
    (`machinecheck --state ...`).  If they are not, the difference names what the fixture does not
    carry, and that is the next thing to close - not something to work around.
+
+   **Done (2026-12-10).**  The entry is the first entry of `FUN_000586F2` at poll **34 718 480**,
+   reached from the Single Race branch of `FUN_000557B6` at `0x55BC4` -> `FUN_0005A7F8` (and directly
+   from `0x55AD0` for Practice); the ring and the guest stack at the capture name the chain, and
+   `docs/formats/race-config.md` has it with the sites.  The gate: `build32/race.slips32` replayed with
+   `--state` and the measured script, `SLIP_SIM_FRAME=1` on both sides, compared with
+   `simdiff build32\reference-singlerace.simrec build32\resumed.simrec -from 34718480` ->
+   **`identical - 404 step(s), 22 field(s)`, 37 223 520 -> 71 291 472 polls** (the whole race the
+   walked run covers).  The gate found and closed three container gaps (DOS file handles were saved
+   compacted instead of by number; the interrupt vectors' selector half was not saved; the real-mode
+   alias cache was not saved) and one input gap (a replay re-delivered the whole past script -
+   `input_skip_before()` drops it).  Measured consequence for Phase 2: the record builder
+   `FUN_00058448` runs *before* this entry, so `[0x543F8]` written after the fixture does not change
+   the player's car; `[0x543FC]` and `[0x54444]` do change the race.  `machinecheck --sessions 2`
+   stays green, so the walked path is unchanged.
 2. **Plugin API.**  `slip_machine_open` with a fixture, `slip_race_config_set`, and the entry the
    plugin calls.  *Exit:* a host can boot straight into a race in under a second, no script.
 3. **`RaceConfig.cs`** as the typed mirror of the measured table, and `MachineHost` using it.

@@ -220,6 +220,11 @@ void host_set_clock(unsigned long long polls, unsigned long long vt_us);
 int  press_add(unsigned long long at, unsigned long long release_at, unsigned scan);
 int  mouse_add(unsigned long long at, int event, int dx, int dy);
 int  poke_add(unsigned long long at, uint32_t addr, unsigned len, unsigned value);
+/* A replay starts mid-run: a script event whose poll has already passed was delivered to
+ * the machine the fixture was recorded from, and the fixture carries its effect.  Drop it,
+ * or the replay delivers the whole past schedule again at its first poll.  A press still
+ * held across the start keeps its break (the fixture has the key down). */
+void input_skip_before(unsigned long long polls);
 /* One scan code through the machine's keyboard path (the INT 15h hook, then the BIOS
  * buffer) - what IRQ1 delivers.  Only the host thread may call it. */
 void guest_key(uint8_t scan);

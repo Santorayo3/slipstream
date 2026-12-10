@@ -338,26 +338,68 @@ names the reason.  The guest's own messages (`fprintf(stderr)`) go to
 `%USERPROFILE%\AppData\LocalLow\<company>\<product>\slipstream-machine.log` (unbuffered, truncated per
 session) - without that file a fault inside a player is invisible.
 
-## Booting into a race without the front end (planned, docs/unity-plan.md §0c)
+## Booting into a race from a fixture (docs/unity-plan.md §0c Phase 1, 2026-12-10)
 
 The plugin's scripted front end walk (37 223 520 polls, ~10 s per race start) is a bridge, not the
-design.  §0c replaces it with a recorded machine fixture plus a measured configuration:
+design.  §0c replaces it with a recorded machine fixture plus a measured configuration.  Phase 1 is
+the proof that a resumed run *is* the walked run, and it is green:
 
-* **The fixture already exists**: `state32.c` packs registers, x87, all 64 MiB of guest RAM, every
-  device model and the virtual clock, and `state_apply()` loads it into a live machine (the oracle's
-  replay uses it).  The fixture for a race boot is captured **at the entry of the race setup**, so one
-  file serves every race.
-* **The configuration is measured, not invented**: vary one menu choice, capture both, diff guest
-  memory.  The known words so far are `[0x543F0]` (mode), `[0x54440]` (player count), `[0x543F8]`
-  (vehicle), `[0x5B358]` (track row) and `[0x543FC]` (track id); `docs/formats/race-config.md` is
-  where the table lives and grows.
-* **Boot becomes**: `slip_machine_open(exe, res, fixture)` -> write the config words -> enter the race
-  setup routine.  No script, no click geometry, no poll-number schedule.
-* **Parity is unchanged**: whatever the config, the resumed run's frame records must equal a walked
-  run of the same race, matched by poll (`machinecheck`).  That comparison is the exit criterion of
-  §0c's Phase 1, before any plugin or UI work.
+* **The capture.**  `--state-entry ADDR:FILE` writes the fixture container at the **first entry of
+  one named body** - not `--state-dir`, which would write one for every body in the run.  The race
+  fixture is taken at the first entry of `FUN_000586F2`, the body every race path enters to build
+  and then run the race (the mode branch of `FUN_000557B6` calls it through `FUN_0005A7F8` for a
+  Single Race / Championship, and directly at `0x55AD0` for Practice).
+* **The replay.**  `--state FILE` restores the fixture and *enters* the recorded entry instead of
+  the program entry.  Script inputs (`SLIP_PRESS`/`SLIP_MOUSE`/`SLIP_POKE`) whose poll is already
+  in the past are dropped (`input_skip_before()`): the fixture was recorded from a machine that had
+  already delivered them, and re-delivering them at the first poll re-walks the menu inside the
+  race.  A press still held across the start keeps only its break.
+* **The verdict.**  Both runs write the version-2 stream (`SLIP_SIM_FRAME=1`,
+  `SLIP_SIM_SNAPSHOT=<path>`), and `simdiff A B -from <poll>` aligns them at the fixture's poll
+  before comparing field by field (`-from` advances each stream to its first record at or after
+  that poll; `step` is context, so a stream that starts mid-run may number its first record 0).
 
-Until then the walk stays, and afterwards it stays as the fallback and as the way a fixture is
+Measured 2026-12-10 (Single Race, Arizona, player record 0, vehicle 7):
+
+```
+# 1. the reference: the walked run, frame records at every retrace edge
+dotnet run --project tools\machinecheck -- --frames 200 --polls 0x4400000
+#    -> build32\reference-singlerace.simrec (1 664 records)
+# 2. the fixture, from the same walk (SLIP_PRESS / SLIP_MOUSE from `machinecheck --print-script`)
+build32\slipstrm32.exe re\import\slipstrm.img --polls 0x4400000 --state-entry 586f2:build32\race.slips32
+#    -> "state: wrote build32\race.slips32 at the first entry of 000586f2 (poll 34718480)"
+# 3. the replay, same script, frame records from the fixture on
+SLIP_SIM_FRAME=1 SLIP_SIM_SNAPSHOT=build32\resumed.simrec build32\slipstrm32.exe re\import\slipstrm.img `
+    --polls 0x4400000 --state build32\race.slips32
+# 4. the comparison
+build32\simdiff.exe build32\reference-singlerace.simrec build32\resumed.simrec -from 34718480
+#    -> "simdiff: identical - 404 step(s), 22 field(s) in the table"
+```
+
+404 frame records (37 223 520 -> 71 291 472 polls, the whole race the reference run covers) are
+identical in the clock, the axes, the PRNG, all ten driver records and all twenty entity records.
+`machinecheck --sessions 2` stays green on the same build, so the walked path is unchanged.
+
+**What the fixture did not carry, found by the gate and fixed** (each one a difference that only
+shows up when a run starts mid-machine):
+
+| gap | symptom | fix |
+|---|---|---|
+| file handles were saved **compacted** (`files[k]` = the k-th open file, not its DOS handle) | the first seek after the replay read the wrong handle: "LoadFile - attempted to load a file which is missing", and the program exited 12 000 polls in | the DOS block stores `handle` and reopens each file at that same slot (`dos32_state_load`) |
+| the **selector half** of each interrupt vector (`g_ivt_sel`) was not saved | the SB16's IRQ7 handler was entered with selector 0, so `machine_enter` took the flat path and `bad_call` stopped the run at `0x00800680` | `ivt_sel[256]` is part of the DOS block |
+| the real-mode segment -> selector alias cache was not saved | the first chained BIOS tick would allocate a *new* selector, so the frame names one the guest never saw | the alias table is part of the DOS block |
+| the input schedule is host state | every script event whose poll had passed was delivered again at the replay's first poll | `input_skip_before(polls)` after `state_apply()` |
+
+**What the fixture cannot carry, measured: the config words are consumed before it.**  At the
+`FUN_000586F2` entry the front end has already written the record count and built the driver
+records (`FUN_00058448` at `0x55B68`), so `[0x543F8]` written *after* the fixture changes the
+console and the `0x5842C` lookups but **not** the player's car.  `[0x543FC]` (track id) and
+`[0x54444]` (record count) are read *after* it (by `FUN_0004B298` and the record walk), so those do
+change the race.  Phase 2 therefore either captures the fixture a body earlier (`FUN_00058448`'s
+entry, entering it with the vehicle in `AX` and `ESI = 0x54444`) or calls that builder after writing
+the words; `docs/formats/race-config.md` carries the table and the constraint.
+
+Until Phase 2 the walk stays, and afterwards it stays as the fallback and as the way a fixture is
 recorded.
 
 ## Memory: what went wrong, and what guards it now
@@ -513,6 +555,8 @@ build32\slipstrm32.exe --mem-hash 1000       # ... and every 1000 polls
                                              #   generated C (the other half of every diff)
     --state-dir DIR                          # --oracle + record a fixture per body entry
     --state FILE [--oracle] --state-out FILE # replay one fixture and write what it produced
+    --state-entry ADDR:FILE                  # the same fixture, at the FIRST entry of one body
+    --state-at N:FILE                        # ... or at the Nth entry of the run
     --call ADDR                              # ... entering at ADDR instead of the recorded EIP
     --diff-state A --diff-state B            # diff two states, byte by byte (exit 1 if they differ)
     --bodies-report                          # (--oracle) how many of the 3 833 bodies were entered
