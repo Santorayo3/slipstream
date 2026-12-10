@@ -281,6 +281,13 @@ editor loaded no opponents, because the machine faulted (`call to 0x0000fea5 ...
 * **`pit.c`'s counter phase** (epoch, wraps) belongs to the previous boot's clock: with the plugin
   restarting the virtual clock at zero, `pit_ticks(now) - pit_epoch_ticks` underflowed and read as a
   wrap - a phantom IRQ0 during initialisation.  `pit_init()` is called from `machine_prepare()`.
+* **The scheduled-input lists** (`g_press`, `g_poke`, `g_mouse_ev`) only ever grew: `press_init()` and
+  its siblings *added* the env's entries without clearing the previous session's.  `MAX_PRESSES` is 16
+  and a front-end script is a dozen presses, so the third play session of one editor had a list with no
+  room left, scheduled nothing, never walked the front end and never reached a race - with no fault to
+  point at it (polls just kept climbing).  Each init clears its list now: a session's script is its
+  own.  `machinecheck --sessions 4` is the guard (four machines, 200 frames each, all at the same
+  poll count).
 
 The rule for anything added to the machine: **state that is not the guest's own must be reset in
 `machine_prepare()`** (which already calls `sb16_init`, `dma_init`, `intr_init`, `dos32_init`,
@@ -295,6 +302,15 @@ Two diagnostics came out of that session and stay:
   `MachineHost.Error` and `machinecheck` now report (before it, everything said "machine: stopped").
 * The session log is the *guest's* stream: `slip_machine_open` saves the host's `stderr` and
   `slip_machine_close` restores it, so a host's own error output does not disappear into the log.
+
+**A frame is not a fixed number of milliseconds.**  `slip_step`'s wait used to be a flat 5 s, which
+is right for a frame and wrong for the frames around a load: the slowest measured (the first frames
+after a race loads) took up to 10 s on a busy box, and the wait timed out, the host read it as a dead
+machine and the scene fell back to its capture - "no opponents" again, with nothing wrong with the
+program.  The wait is now decided by the machine's own progress: as long as its poll clock moves the
+guest is working and the wait goes on; a guest that has not polled for 5 s is reported as stopped, and
+one that polls but reaches no boundary in 30 s is reported as *being on a screen that does not wait
+for the display* (the standings screen - docs/unity-plan.md, Step 4, item 1).
 
 `SLIP_SIM_FRAME=1` also flushes the input tape at the same edge, so a frame-boundary capture is a
 complete reference; `SLIP_TRACE_FAR` and `SLIP_TRACE_CPU` turn back on the two banners (far calls into

@@ -745,6 +745,13 @@ static unsigned long long g_keys_served;
 
 static void press_init(void)
 {
+    /* The script belongs to this machine: a host that boots the program again in the same
+     * process (a Unity play session does not unload the plugin) has to schedule its own
+     * presses, and a list that still held the previous session's would silently drop them
+     * once it was full.  Measured: the third play session of one editor never reached a
+     * race, because MAX_PRESSES was reached and the front end was never walked. */
+    g_presses = 0;
+    g_keys_served = 0;
     const char *s = getenv("SLIP_PRESS");
     while (s && *s) {
         unsigned long at = 0, scan = 0, hold = 8;
@@ -852,6 +859,7 @@ static int g_pokes;
 
 static void poke_init(void)
 {
+    g_pokes = 0;                        /* per session, for the reason press_init() gives */
     const char *s = getenv("SLIP_POKE");
     while (s && *s) {
         unsigned long at = 0, addr = 0, len = 0, value = 0;
@@ -900,6 +908,8 @@ static unsigned long long g_mouse_served;
 
 static void mouse_init(void)
 {
+    g_mouse_ev_n = 0;                   /* per session, for the reason press_init() gives */
+    g_mouse_served = 0;
     const char *s = getenv("SLIP_MOUSE");
     while (s && *s) {
         unsigned long at = 0, ev = 0, dx = 0, dy = 0;

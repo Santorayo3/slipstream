@@ -398,13 +398,46 @@ int slip_script_poke(unsigned long long at, uint32_t addr, int len, uint32_t val
     return poke_add(at, addr, (unsigned)len, (unsigned)value);
 }
 
+/* Waits for the guest to reach its next frame boundary.  A fixed timeout is wrong in both
+ * directions: the program legitimately spends seconds on a load (measured: 8 to 10 s to the
+ * race on a busy box, and the first frames after a race loads are the slowest), while a
+ * screen that never waits for the display would hang the host for ever.  So the *progress*
+ * of the machine decides: as long as its poll clock moves, the guest is working and the wait
+ * goes on; only a guest that has stopped polling is reported, and a wait that outlasts a
+ * whole race is reported too. */
+static int wait_for_frame(unsigned *idle_ms_out)
+{
+    unsigned long long last = host_polls();
+    unsigned waited = 0, idle = 0;
+    for (;;) {
+        if (WaitForSingleObject(g_parked, 200) == WAIT_OBJECT_0) {
+            if (idle_ms_out) *idle_ms_out = idle;
+            return 1;
+        }
+        waited += 200;
+        unsigned long long now = host_polls();
+        if (now != last) { last = now; idle = 0; }
+        else idle += 200;
+        /* not a single poll in 5 s: the thread is gone, not busy */
+        if (idle >= 5000) { if (idle_ms_out) *idle_ms_out = idle; return 0; }
+        /* polling, but no frame boundary in half a minute: the program is on a screen that
+         * does not wait for the display (the standings screen is the one we know; the
+         * slowest legitimate frame measured is a load of about ten seconds) */
+        if (waited >= 30000) { if (idle_ms_out) *idle_ms_out = idle; return 0; }
+    }
+}
+
 int slip_step(void)
 {
     if (!g_open || InterlockedCompareExchange(&g_ended, 1, 1)) return 0;
     if (!start_guest()) return 0;
     SetEvent(g_go);
-    if (WaitForSingleObject(g_parked, 5000) != WAIT_OBJECT_0) {
-        fprintf(stderr, "plugin: no frame boundary within 5 s (polls %llu)\n", host_polls());
+    unsigned idle = 0;
+    if (!wait_for_frame(&idle)) {
+        fprintf(stderr, "plugin: no frame boundary (polls %llu, %u ms without progress)\n",
+                host_polls(), idle);
+        set_error(idle >= 5000 ? "the machine stopped running"
+                               : "the program is on a screen that does not wait for the display");
         return 0;
     }
     return InterlockedCompareExchange(&g_ended, 1, 1) ? 0 : 1;

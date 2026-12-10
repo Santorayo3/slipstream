@@ -1214,6 +1214,19 @@ poll (37 223 520), 200 frames each, `parity: identical`, nine opponents moving w
 along travel` - and in the editor all ten driver records are present again (ten craft children, named
 from their own `RACER<type-1>.ART`), moving along the track when the machine runs.
 
+A third session found a second one of the same kind: the scheduled-input lists only ever grew, so after
+a couple of play sessions `MAX_PRESSES` (16) was reached, the front-end script scheduled nothing, no
+race was ever entered and - with no fault to point at it - the scene simply sat at "booting".  The
+lists are cleared by their `*_init()` now, and `--sessions 4` passes.  Measured in the editor: three
+consecutive play sessions, each with ten driver records and ten craft.
+
+That search also exposed a host-side bug worth knowing: `slip_step` waited a flat 5 s for a frame
+boundary, which a *slow* frame trips (a load can take ten seconds on a busy machine, and the host then
+reads it as a dead machine and falls back to the capture - the same "no opponents" symptom, with
+nothing wrong with the program).  The wait follows the machine's progress instead: polls moving means
+the guest is working, 5 s without a poll means stopped, and 30 s with polls but no boundary means "on
+a screen that does not wait for the display".
+
 Two smaller things that made this hard to see, both fixed:
 
 * a stopped machine reported only `machine: stopped`; the native side keeps its reason now
