@@ -20,6 +20,12 @@
 // So a floor panel reaches the ramp's top, a roof reaches its bottom, and a wall sits at the ambient.
 // This is why CAN's tunnel floor is a light grey in the original and not the near-black a nearest-RGB
 // read of (4,18,3) gives.
+//
+// That is the *mode's* shade (`[0x1825c]`, 0x1000).  A panel the walker fills itself - every ordinary
+// panel and every low mode's body - takes a shade from its own normal instead (`FUN_0001CE38`:
+// `max(0, -(n . L))`, the light straight up, and the data's normals point into the solid, so a floor is
+// lit), and its fill is a *stipple* of neighbouring ramp entries (`FUN_0002D614` lays them down in
+// error-diffused runs).  `_ShadedFill` selects that; `TrackMeshGroup.IsShadedFill` says which groups.
 Shader "Slipstream/PaletteLit"
 {
     Properties
@@ -32,6 +38,9 @@ Shader "Slipstream/PaletteLit"
         _LightLit ("Palette index of a lit ceiling light", Float) = 0
         _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
         _Shade ("The shade the panel is painted at (2.14)", Range(0,1)) = 0.25
+        // A *shaded* fill (TrackMeshGroup.IsShadedFill): the walker's own fill takes its shade from the
+        // panel normal against the track light and then dithers the index across the ramp's neighbours.
+        _ShadedFill ("Shade from the panel normal and dither the index", Range(0,1)) = 0
         _Tint ("Tint", Color) = (1,1,1,1)
         _Ambient ("Ambient", Range(0,1)) = 0.62
         // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
@@ -65,6 +74,7 @@ Shader "Slipstream/PaletteLit"
             float _UseLightBlink;
             float _LightLit;
             float _Shade;
+            float _ShadedFill;
             float _LayerDepthBias;
             float _ViewDepthBias;
             fixed4 _Tint;
@@ -143,14 +153,36 @@ Shader "Slipstream/PaletteLit"
                 }
                 if (_UseShadeRamp > 0.5)
                 {
-                    // The shade is a constant of the track mode, measured in the running game (it fills
-                    // TrackFloor1, ramp 4..18, with 7 and SDYellow, ramp 80..92, with 83 at two depths - both
-                    // base + (top - base)/4).  The fog is off during the race, so the depth does not move it.
-                    float index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * _Shade + 1e-4);
+                    float index;
+                    if (_ShadedFill > 0.5)
+                    {
+                        // The walker's own fill (`FUN_00019DD8` -> `FUN_0001DFA8` -> `FUN_0001CE38`,
+                        // 0x1CEA6..0x1CEDC): `shade = max(0, -(n . light)) * ambient`, and the track's
+                        // light is straight up (`FUN_00034CAA` sets (0, 0xC000, 0), so `[0x181F7]+0x18..20`
+                        // is +-y).  A `.TRC` panel's normal points *into* the surface - CAN's bridge deck
+                        // carries n = (0, -1, 0) - so the visible face of a floor is the lit one.
+                        float shade = saturate(-normalize(i.worldNormal).y);
+                        float ramp = _PaletteIndex + (_PaletteTop - _PaletteIndex) * shade;
+                        // The fill is not one colour: its scanline writer (`FUN_0002D614`) walks the index
+                        // ramp with error-diffused runs, so a panel is a *stipple* of neighbouring ramp
+                        // entries.  Measured on CAN's bridge (ramp 9..22) the original shows 20, 21 and 22
+                        // (8-bit 105, 109, 117) mixed per pixel; `frac(ramp)` is how much of the surface
+                        // takes the entry above, and the hash is what makes the stipple irregular.
+                        float step = frac(ramp);
+                        float hash = frac(sin(dot(floor(i.pos.xy), float2(12.9898, 78.233))) * 43758.5453);
+                        index = floor(ramp) + (hash < step ? 1.0 : 0.0);
+                    }
+                    else
+                    {
+                        // The shade is a constant of the track mode, measured in the running game (it fills
+                        // TrackFloor1, ramp 4..18, with 7 and SDYellow, ramp 80..92, with 83 at two depths -
+                        // both base + (top - base)/4).  The fog is off during the race, so the depth does
+                        // not move it.  A strip fill's spans step one entry inside the same ramp
+                        // (`[0x3f06c]`/`[0x3f068]` in FUN_00040FAA - measured 8 and 6 around
+                        // TrackFloor1's 7), applied after the shade, which is where the original does it.
+                        index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * _Shade + 1e-4);
+                    }
                     index = clamp(index, _PaletteIndex, _PaletteTop);
-                    // A strip fill's spans step one entry inside the same ramp (`[0x3f06c]`/`[0x3f068]` in
-                    // FUN_00040FAA - measured 8 and 6 around TrackFloor1's 7).  The step is applied after the
-                    // shade, which is where the original applies it too, and stays inside the palette.
                     index = clamp(index + _PaletteOffset, 0.0, 255.0);
                     // the centre of the texel the palette index names, through the point-filtered LUT
                     lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));

@@ -1234,6 +1234,22 @@ panel has five corners and draws the same four-corner pattern on a five-corner b
 `TrackMeshTests.TheBridgeIsSixteenLinesOverASolidPanel` holds the loops, the two shades, the body and that
 five-corner case.
 
+**The bridge's fill is a shaded, dithered one (2026-12-10, second pass).**  "Much more light grey, with a
+noise pattern" was two divergences in the *same* group, and both came from the walker's fill not being the
+flat one.  `FUN_00019DD8` -> `FUN_0001DFA8` picks between `FUN_0002D1CF` (a solid fill of one index) and a
+per-corner colour from `FUN_0001CE38` written by `FUN_0002D614`; the second is taken for an untextured
+record whose kind word carries `0x4000`, which is the bridge.  `FUN_0001CE38` is
+`shade = max(0, -(n . L)) * [0x1825b]`, `colour = base + ((top - base) * shade >> 14)` with `L` the light
+`FUN_00034CAA` puts straight up - and a `.TRC` panel's normal points *into* the solid, so a floor is the
+lit face (`shade = saturate(-n.y)`).  `FUN_0002D614` then walks the ramp between the edge colours and lays
+each entry down in error-diffused runs, i.e. a **stipple of neighbouring indices**, never one colour.  So
+`TrackMeshGroup.IsShadedFill` separates the two fills (a low mode and every ordinary panel are shaded, a
+high mode's passes keep `[0x1825C]` = 0x1000), `PaletteLit.shader` computes
+`shade = saturate(-n.y)`, mixes `floor(ramp)` and the entry above it by `frac(ramp)` with a per-pixel hash,
+and the bridge now paints `TrackOuter1`'s 9..22 ramp at 21/22 (8-bit 109/117) instead of 12 (60).
+Measured on the original: 105, 109 and 117 with 117 the majority = `9 + 13 * 0.98 = 21.7`.
+`TrackMeshTests.TheBridgeTakesTheShadedFillAndItsLinesDoNot` holds the group split and the index.
+
 **The ceiling lights (2026-12-09).**  `+0x09` mode `0x01` is the other procedural fill: the roof panel is
 not filled at all, it draws **24 quads** out of a 146-slot block (four states of two, then - when
 `FUN_0001ABCB` returns 3, measured - eight states of two), every quad in palette index 18 and the ones
@@ -1242,9 +1258,9 @@ clock stepping every 128 ms (`TrackLightTable.UnitsPerSecond`).  `TrackLightTabl
 block, the pointer tables and the quads; `TrackMeshBuilder` emits them with the quad's state in
 `TEXCOORD1.y`, `PaletteLit.shader` lights the ones `_Time` names, and the block's slots resolve
 **recursively** because the inner corners (slots `0x8E..0x91`) are referenced by earlier slots.  The mode
-paints nothing but the quads, so the panel behind them is drawn in its own material as well (ramp 2..8 at
-the measured shade = index 3, the black the original's cleared screen shows there) - otherwise the port's
-skybox shines through the tunnel roof.
+paints nothing but the quads, so the panel behind them is drawn in its own material as well (ramp 2..8,
+which the walker's shaded fill takes to 6..8 - the dark the original's cleared screen shows there) -
+otherwise the port's skybox shines through the tunnel roof.
 
 * **The quads' depth lean is a world distance (2026-12-10).**  A quad is a bilinear point of the panel's
   corners while the panel is drawn as a fan of them, so the two differ by up to 0.0079 units (measured

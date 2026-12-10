@@ -320,6 +320,22 @@ drawn at all.
   `TrackFloor1` (4..18) fills with **7** and `SDYellow` (80..92) with **83** ([mat.md](./mat.md) "the shade
   ramp").  TrackMeshBuilder.ShadeIndex is that formula and
   `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it.
+* **A panel the walker fills itself takes its shade from its own normal, and its fill is dithered.**
+  `+0x09 < 0x80` is the *low* half of the mode dispatch (`0x39510`/`0x395A8`): the walker projects and
+  clips the panel and then fills it through `FUN_00019DD8` -> `FUN_0001DFA8`, which is **not** the flat
+  filler `FUN_0001D1CF`.  Its colour comes from `FUN_0001CE38` (`0x1CEA6`..`0x1CEDC`):
+  `shade = max(0, -(n . L))`, `colour = base + ((top - base) * shade >> 14)`, where `n` is the panel's
+  (or the corner's) normal and `L` is the light at `[0x181F7]+0x18/+0x1C/+0x20` - `FUN_00034CAA` puts the
+  track's light straight up, so `shade = saturate(-n.y)`.  A `.TRC` panel's normal points *into* the
+  solid, which is why a floor is the lit surface and a roof is not.  `FUN_0002D614` then writes the
+  colour: it walks the ramp between the edge colours and lays each entry down in **error-diffused runs**,
+  so the surface is a stipple of neighbouring ramp indices, not one colour.  Measured in the original on
+  CAN's bridge (`TrackOuter1`, ramp 9..22, deck normal `(0, -0.98, 0.05)`): 8-bit **105, 109 and 117** -
+  indices 20, 21 and 22, with 22 (the ramp's top) the majority, exactly `9 + 13 * 0.98 = 21.7`.  A *high*
+  mode (0x86..0x8B, the strip fills below) has no such base - it paints its passes at the mode's constant
+  `[0x1825C]` = 0x1000 (0.25) - so the two fills are two materials
+  (`TrackMeshGroup.IsShadedFill`, `_ShadedFill` in `PaletteLit.shader`) and
+  `TheBridgeTakesTheShadedFillAndItsLinesDoNot` holds the split.
 * **A flat panel is drawn as three polygons plus a six-row stipple.**  `FUN_0001a1c8` returns the shade and
   its two neighbours (`0x1a27b`/`0x1a27c`), and the mode's routine fills the panel body, then a loop over
   the mode's own table (`0x410b8` for mode 9, `0x40bbc` for 6, `0x4124c` for 0x0A, `0x40dd8` for 0x87/0x88)

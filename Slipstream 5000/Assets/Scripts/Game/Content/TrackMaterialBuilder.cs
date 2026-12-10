@@ -76,6 +76,9 @@ namespace Slipstream.Game
                 flat.SetFloat("_PaletteOffset", group.PaletteOffset);
                 flat.SetFloat("_UseShadeRamp", 1f);
                 flat.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
+                // the walker's own fill takes its shade from the panel normal and stipples the ramp
+                // neighbours (TrackMeshGroup.IsShadedFill); a high mode's passes keep the constant shade
+                flat.SetFloat("_ShadedFill", group.IsShadedFill ? 1f : 0f);
                 if (group.IsCeilingLight)
                 {
                     // a ceiling light is two fixed palette entries, not a ramp: base 18, lit 47

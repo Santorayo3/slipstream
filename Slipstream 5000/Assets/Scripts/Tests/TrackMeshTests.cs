@@ -741,6 +741,70 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// The bridge's own fill is the walker's *shaded* one, and its girder lines are not.
+        /// `FUN_00019DD8` -> `FUN_0001DFA8` -> `FUN_0001CE38` (0x1CEA6..0x1CEDC) takes a colour per corner
+        /// from the panel normal against the track's light - `shade = max(0, -(n . light))`, the light
+        /// straight up from `FUN_00034CAA` - and the fill's scanline writer `FUN_0002D614` lays that index
+        /// down as error-diffused runs, i.e. a stipple of the neighbouring ramp entries.  A high mode
+        /// (0x86..0x8B) paints its passes at the mode's own constant instead (`[0x1825c]`, 0x1000 = 0.25),
+        /// so the two fills cannot share a material and `TrackMeshBuilder` puts them in two groups.
+        ///
+        /// Measured in the original: the bridge is 8-bit 105, 109 and 117 - the top of TrackOuter1's
+        /// 9..22 ramp - where the constant 0.25 would give index 12 (8-bit 60).
+        /// </summary>
+        [Test]
+        public void TheBridgeTakesTheShadedFillAndItsLinesDoNot()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("CAN");
+            try
+            {
+                bool body = false, spans = false;
+                int floorIndex = 0;
+                float deckRamp = 0f;
+                int deck = 0;
+                var normals = built.Mesh.normals;
+                for (int s = 0; s < built.Mesh.subMeshCount; s++)
+                {
+                    var group = built.Groups[s];
+                    if (group.MaterialName != "TrackOuter1") continue;
+                    if (group.PaletteOffset != 0)
+                    {
+                        spans |= group.IsShadedFill;
+                        continue;
+                    }
+                    body |= group.IsShadedFill;
+                    if (!group.IsShadedFill) continue;
+                    // the deck panels are pitched down in the data (n.y = -0.98), so the shaded fill takes
+                    // them to the top of the ramp; the mode 0x07 panels are vertical (n.y = 0) and stay at
+                    // its base, which is the dark plane the girder lines are painted on
+                    var indices = built.Mesh.GetIndices(s);
+                    for (int t = 0; t < indices.Length; t++)
+                    {
+                        float shade = Mathf.Clamp01(-normals[indices[t]].y);
+                        if (shade < 0.9f) continue;
+                        float ramp = group.PaletteIndex +
+                                     (group.PaletteTop - group.PaletteIndex) * shade;
+                        deckRamp = Mathf.Max(deckRamp, ramp);
+                        floorIndex = Mathf.Max(floorIndex, Mathf.FloorToInt(ramp));
+                        deck++;
+                    }
+                }
+                Assert.IsTrue(body, "the bridge's own fill is the shaded one");
+                Assert.IsFalse(spans, "a girder line is the mode's constant shade");
+                Assert.That(deck, Is.GreaterThan(0), "the bridge has a deck that faces away from the light");
+                // 9 + 13 * 0.98 = 21.7: the stipple is 21 and 22 with 22 the majority, which is the
+                // measured 109/117 (and 105 where the normal is a little steeper)
+                Assert.AreEqual(21, floorIndex, "the deck's own entry is 21");
+                Assert.AreEqual(22, Mathf.RoundToInt(deckRamp), "and most of its stipple is 22");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
         /// Every strip mode's three passes tile the panel they replace.  The panel is the block's first
         /// `CornerCount` slots - a unit square for a 4-corner mode, a unit triangle for a 3-corner one - so a
         /// pass is a set of points of that shape and a gap is an uncovered sample of it.  This is the check
