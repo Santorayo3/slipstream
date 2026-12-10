@@ -16,7 +16,8 @@ index word is 10 of 10, and in Practice (1 record) it is 1):
 
 | offset | type | meaning | evidence |
 |---|---|---|---|
-| `+0x00` | u32 | record type / flags (player `0x00000007`, opponents `0x00020001`..`0x00020009`) | dump below |
+| `+0x00` | u16 | **vehicle type**, 1..10; the race loader indexes the ART table at `0x54D78` (RACER0..RACER9) with `type - 1` (`0x588A5`), so type 7 is `RACER6.ART` | `0x588A5..0x588B7`, dumps |
+| `+0x02` | u16 | player slot: **0 on player 1's record**, 1 for player 2, **2 on every AI record**; the loader copies the record pointer into `0x543DD`/`0x543DF` for the values 0 and 1 (`0x588BD`..`0x588E5`).  The value 2's own branch is not read | dumps, `0x588BD` |
 | `+0x04` | u32 | cash, `750` - the garage screen prints `CASH: $750` | dump below |
 | `+0x0A` | u16 | index in the field, 1-based (player 10, opponents 1..9) | dump below |
 | `+0x0C` | u32 | `+0x0D` = **finished** (the byte) | `0x5A676` writes it, `0x51549` tests it |
@@ -47,10 +48,12 @@ A doubly-linked list of `0xAE`-byte records: the head is the list itself (`+0` l
 | `+0x04`, `+0x08` | u32 | next / previous record |
 | `+0x14`, `+0x18`, `+0x1C` | i32 | position x, y, z, 16.16 |
 | `+0x20` | u32 | the driver record this entity belongs to |
-| `+0x2C` | i32 | speed |
+| `+0x2C` | i32 | speed, as the vehicle update leaves it |
 | `+0x30` | u32 | state: four values `0x156`..`0x159` on the AI opponents, a pointer on entity 16 |
-| `+0x38` | u32 | **handler** - the per-entity update body (`0x5047C` the player's car, `0x42BD5` the AI opponents, `0x5C481` a shot) |
-| `+0x3C` | u32 | the handler's EDX argument |
+| `+0x38` | u32 | **not a handler**: 0x42BD5 on the Practice field's AI entities and 0x5047C on the player, but in a Single Race every entity of the built field reads 0x5047C, and 0x42BD5 is *data* in the listing, not a body - so the earlier "per-entity update body" reading is withdrawn; the field is unidentified |
+| `+0x3C` | u32 | the value `0x42B99` in the same Practice records; unidentified |
+| `+0x54`, `+0x56`, `+0x58` | i16 | an earlier direction triple (the vehicle update's previous heading) |
+| `+0x5A`, `+0x5C`, `+0x5E` | i16 | **the craft's direction**, three components with `0x4000` = 1.0.  Measured against the movement of all nine AI cars in a Single Race over ten frames: dot product 0.99..1.00 (`single-arizona.simrec`, records 880/890) |
 | `+0x6C` | i32 | power (the vehicle update writes it from the thrust table at `0x51D6B`) |
 | `+0x90`, `+0x9C` | u32 | fire state (the trigger changes `+0x90` 0 -> `0x1F4` and `+0x9C` 0 -> 1) |
 | `+0xD0` | u32 | **past the stride** (see below): the reference script read it anyway |
@@ -61,19 +64,22 @@ A doubly-linked list of `0xAE`-byte records: the head is the list itself (`+0` l
 every field up to `+0x9C` and not this one; it needs a re-measurement (a watchpoint on the slot it is
 supposed to mirror) before anything may use it.
 
-The entity list in a Practice race, measured with `SLIP_TRACE_ENTER` and a memory dump:
+The entity list in a Practice race, measured with `SLIP_TRACE_ENTER` and a memory dump (the third
+column is the `+0x38` word; it is **not** a handler - see the table above - so it is reported as the
+value it holds):
 
-| slot | handler | what it is |
+| slot | `+0x38` | what it is |
 |---|---|---|
 | 0 | - | the list head at `0x8C32F0` |
 | 1 | `0x5047C` | the player's car |
-| 2-15 | `0x42BD5` | the fourteen AI opponents |
+| 2-15 | `0x42BD5` | the fourteen AI opponents (inert in Practice: their positions never change) |
 | 16 | `0x4A3B2` | one more entity (`+0x30` is a pointer) |
 | 17, 18 | `0x5C481` | a shot, two projectiles (one per barrel) once the trigger is held |
 
-After a race the same dump shows all ten records carrying handler `0x5047C` (the field has stopped
-being AI-driven and the cars are parked at their finish positions), so the handler at `+0x38` is a
-*phase* attribute, not a per-entity constant.
+A real Single Race builds a *different* field: entities 1..9 are the nine opponents and entity 10 is
+the player (`handle 0x6CC`), all ten records carry a vehicle type and a player index (`+0x02`), and
+every entity's `+0x38` reads `0x5047C` once the field is built.  The word is therefore a phase or
+class attribute of whatever built the record, not an update pointer.
 
 ## Proof
 

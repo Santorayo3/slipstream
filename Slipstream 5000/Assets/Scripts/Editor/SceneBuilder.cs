@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using Slipstream.Content;
 using Slipstream.Game;
+using Slipstream.Sim;
 using TMPro;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -556,7 +557,8 @@ namespace Slipstream.Editor
             var sessionObject = new GameObject("Race Session");
             sessionObject.transform.SetParent(root.transform, false);
             var session = sessionObject.AddComponent<RaceSession>();
-            session.Configure(RaceSession.DefaultTrackId, RaceTracePath, "racer0.art", "cars.mat", false);
+            session.Configure(RaceSession.DefaultTrackId, RaceTracePath, "racer0.art", "cars.mat", true);
+            session.ConfigureSource(RaceBootMode.SingleRace, true);
 
             var raceCamera = cameraObject.AddComponent<RaceCamera>();
             raceCamera.Session = session;

@@ -287,8 +287,8 @@ drawn at all.
   "every reachable slot's box, placed at that slot's origin" - 8 850 panels, 35 320 corners.
 * **The vertices stay in the game's own axes** (`x, y, z`, `+Y` up).  The simulation's positions - slot
   origins, entity records - live in that frame, so a track mesh and a placed craft share one coordinate
-  system.  The `.SHP` builder's `(x, y, -z)` is *model space* and will be reconciled when step 3 places
-  a craft by its entity position.
+  system.  The `.SHP`/`.ART` builders use the same frame and no correction (the model's `+Z` is its
+  nose, the third column of the entity matrix - see [shp.md](./shp.md), "The Unity side").
 * **Triangulation is ear clipping in the panel's plane**, not a fan: 158 of the 8 850 panels are
   concave (a fan would cover area outside them) and 303 have a collinear corner (a fan emits a sliver
   there).  Each triangle is wound to agree with the stored normal - the file does not say which side is

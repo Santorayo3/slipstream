@@ -17,6 +17,28 @@ namespace Slipstream.Game
         {
             if (ContentRuntime.Ready) return true;
 
+            var resolved = ResolveSettings(settings);
+            if (resolved == null)
+            {
+                Debug.LogError("Slipstream content: no content settings are available (" + SettingsAssetPath + ")");
+                return false;
+            }
+
+            var opened = ContentRuntime.Initialize(resolved);
+            if (!opened.Ok)
+            {
+                Debug.LogError("Slipstream content: " + opened.Problem);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>The user's content path as the settings resolve it (a folder, a .RES or an ISO).</summary>
+        public static string ResolveSourcePath(ContentSettings settings = null) =>
+            ResolveSettings(settings)?.ResolveSourcePath() ?? "";
+
+        static ContentSettings ResolveSettings(ContentSettings settings)
+        {
             var resolved = settings;
 #if UNITY_EDITOR
             if (resolved == null)
@@ -30,17 +52,12 @@ namespace Slipstream.Game
             // instance is enough.
             if (resolved == null && !string.IsNullOrEmpty(ContentPaths.SourceOverride()))
                 resolved = ScriptableObject.CreateInstance<ContentSettings>();
-            if (resolved == null)
-            {
-                Debug.LogError("Slipstream content: no content settings are available (" + SettingsAssetPath + ")");
-                return false;
-            }
 
 #if UNITY_EDITOR
             // A checkout keeps the user's copy next to the project (res/game, git-ignored).  When the
             // settings asset names no source, that folder is the obvious one to try; a runtime copy of
             // the settings is used so the committed asset is never rewritten.
-            if (string.IsNullOrEmpty(resolved.ResolveSourcePath()))
+            if (resolved != null && string.IsNullOrEmpty(resolved.ResolveSourcePath()))
             {
                 string guess = System.IO.Path.GetFullPath(
                     System.IO.Path.Combine(Application.dataPath, "..", "..", "res", "game"));
@@ -52,14 +69,7 @@ namespace Slipstream.Game
                 }
             }
 #endif
-
-            var opened = ContentRuntime.Initialize(resolved);
-            if (!opened.Ok)
-            {
-                Debug.LogError("Slipstream content: " + opened.Problem);
-                return false;
-            }
-            return true;
+            return resolved;
         }
     }
 }

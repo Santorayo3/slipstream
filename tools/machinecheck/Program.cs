@@ -1,0 +1,430 @@
+// machinecheck - proves the Unity player's native machine is the machine the harness
+// verified (tools/recomp32/plugin32.c running the translation in re\recomp32).
+//
+//   1. the image: build it from res\game\SLIPSTRM.EXE with le32.c and compare it byte for
+//      byte with re\import\slipstrm.img, the file le-image.ps1 produced and every analysis
+//      address in tools\README.md is an offset into;
+//   2. the race: boot the plugin through the measured front-end script, then compare every
+//      frame's simulation-state record with a harness run of the same script that snapshots
+//      at the same retrace boundary (SLIP_SIM_FRAME=1).  A difference is a byte at an
+//      address, and the tool names the field and the first record that differs.
+//
+// Usage (from the repository root):
+//   dotnet run --project tools\machinecheck -- --mode single --frames 300
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using Slipstream.Sim;
+
+namespace MachineCheck
+{
+    static class Program
+    {
+        static string _root = "";
+        static string _exe = "";
+        static string _res = "";
+        static string _image = "";
+        static string _plugin = "";
+        static string _harness = "";
+        static string _out = "";
+        static RaceBootMode _mode = RaceBootMode.SingleRace;
+        static int _frames = 300;
+        static long _pollBudget = 0x3000000;
+        static bool _skipReference;
+        static bool _skipImage;
+        static bool _dump;
+        static bool _pace;
+
+        static int Main(string[] args)
+        {
+            try
+            {
+                if (!ParseArgs(args)) { Usage(); return 2; }
+                _root = FindRoot();
+                _exe = Default(_exe, Path.Combine(_root, "res", "game", "SLIPSTRM.EXE"));
+                _res = Default(_res, Path.Combine(_root, "res", "game"));
+                _image = Default(_image, Path.Combine(_root, "re", "import", "slipstrm.img"));
+                _plugin = Default(_plugin, Path.Combine(_root, "Slipstream 5000", "Assets", "Plugins", "x86_64"));
+                _harness = Default(_harness, Path.Combine(_root, "build32", "slipstrm32.exe"));
+                _out = Default(_out, Path.Combine(_root, "build32"));
+
+                Console.WriteLine("machinecheck: " + _mode + ", " + _frames + " frame(s)");
+                Console.WriteLine("  exe    : " + _exe);
+                Console.WriteLine("  res    : " + _res);
+
+                if (!File.Exists(_exe)) { Console.Error.WriteLine("missing " + _exe); return 2; }
+                if (!OriginalMachine.TryLocatePlugin(_plugin, out var loadError))
+                {
+                    Console.Error.WriteLine("plugin: " + loadError);
+                    return 2;
+                }
+
+                bool ok = true;
+                if (!_skipImage) ok &= CheckImage();
+
+                var reference = _skipReference ? null : RunReference();
+                ok &= CheckRace(reference);
+
+                Console.WriteLine(ok ? "machinecheck: OK" : "machinecheck: FAILED");
+                return ok ? 0 : 1;
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("machinecheck: " + e);
+                return 1;
+            }
+        }
+
+        static string Default(string value, string fallback) =>
+            string.IsNullOrEmpty(value) ? fallback : Path.GetFullPath(value);
+
+        static bool ParseArgs(string[] args)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i];
+                string Next() => i + 1 < args.Length ? args[++i] : null;
+                switch (a)
+                {
+                    case "--exe": _exe = Next(); break;
+                    case "--res": _res = Next(); break;
+                    case "--image": _image = Next(); break;
+                    case "--plugin": _plugin = Next(); break;
+                    case "--harness": _harness = Next(); break;
+                    case "--out": _out = Next(); break;
+                    case "--frames": _frames = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+                    case "--polls": _pollBudget = long.Parse(Next().Replace("0x", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture); break;
+                    case "--mode":
+                        string m = (Next() ?? "").ToLowerInvariant();
+                        if (m == "practice") _mode = RaceBootMode.Practice;
+                        else if (m == "single" || m == "race") _mode = RaceBootMode.SingleRace;
+                        else if (m == "championship" || m == "champ") _mode = RaceBootMode.Championship;
+                        else return false;
+                        break;
+                    case "--no-reference": _skipReference = true; break;
+                    case "--no-image": _skipImage = true; break;
+                    case "--dump": _dump = true; break;
+                    case "--pace": _pace = true; break;
+                    case "--help": case "-h": return false;
+                    default: Console.Error.WriteLine("unknown argument " + a); return false;
+                }
+            }
+            return true;
+        }
+
+        static void Usage()
+        {
+            Console.WriteLine("usage: machinecheck [--mode practice|single|championship] [--frames N]");
+            Console.WriteLine("                     [--exe SLIPSTRM.EXE] [--res DIR] [--image IMG]");
+            Console.WriteLine("                     [--plugin DIR] [--harness EXE] [--out DIR]");
+            Console.WriteLine("                     [--polls HEX] [--no-reference] [--no-image]");
+        }
+
+        static string FindRoot()
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                if (Directory.Exists(Path.Combine(dir.FullName, "res", "game")) ||
+                    Directory.Exists(Path.Combine(dir.FullName, "tools", "recomp32")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+            return Directory.GetCurrentDirectory();
+        }
+
+        // ------------------------------------------------------------------ the image
+
+        static bool CheckImage()
+        {
+            Console.WriteLine("image: building from " + Path.GetFileName(_exe));
+            var built = OriginalMachine.BuildImage(_exe);
+            if (built == null) { Console.Error.WriteLine("image: the loader failed"); return false; }
+            if (!File.Exists(_image))
+            {
+                Console.WriteLine("image: " + built.Length + " bytes (no reference file to compare)");
+                return true;
+            }
+            var reference = File.ReadAllBytes(_image);
+            if (built.Length != reference.Length)
+            {
+                Console.Error.WriteLine("image: " + built.Length + " bytes, le-image.ps1 produced " + reference.Length);
+                return false;
+            }
+            for (int i = 0; i < built.Length; i++)
+            {
+                if (built[i] == reference[i]) continue;
+                Console.Error.WriteLine($"image: first difference at 0x{i:x}: {built[i]:x2} != {reference[i]:x2}");
+                return false;
+            }
+            Console.WriteLine("image: " + built.Length + " bytes, identical to " + Path.GetFileName(_image));
+            return true;
+        }
+
+        // ------------------------------------------------------------------ the reference
+
+        static byte[][] RunReference()
+        {
+            Directory.CreateDirectory(_out);
+            string path = Path.Combine(_out, "reference-" + _mode.ToString().ToLowerInvariant() + ".simrec");
+            if (File.Exists(path)) File.Delete(path);
+            if (!File.Exists(_harness))
+            {
+                Console.WriteLine("reference: no harness at " + _harness + " (the plugin is still checked)");
+                return null;
+            }
+
+            Console.WriteLine("reference: " + Path.GetFileName(_harness) + " -> " + Path.GetFileName(path));
+            var psi = new ProcessStartInfo(_harness)
+            {
+                WorkingDirectory = _root,
+                UseShellExecute = false,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add(Path.Combine(_root, "re", "import", "slipstrm.img"));
+            psi.ArgumentList.Add("--polls");
+            psi.ArgumentList.Add("0x" + _pollBudget.ToString("x", CultureInfo.InvariantCulture));
+            var env = psi.Environment;
+            env["SLIP_RES"] = _res;
+            env["SLIP_PRESS"] = OriginalRaceScript.PressSpec();
+            env["SLIP_MOUSE"] = OriginalRaceScript.MouseSpec(_mode);
+            env["SLIP_SIM_FRAME"] = "1";
+            env["SLIP_SIM_SNAPSHOT"] = path;
+
+            var sw = Stopwatch.StartNew();
+            using (var p = Process.Start(psi))
+            {
+                string err = p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                sw.Stop();
+                foreach (var line in err.Split('\n'))
+                    if (line.StartsWith("sim:") || line.StartsWith("guest: stopping"))
+                        Console.WriteLine("  " + line.TrimEnd());
+            }
+            Console.WriteLine("reference: " + sw.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s");
+            return File.Exists(path) ? ReadRecords(path) : null;
+        }
+
+        /// <summary>The records of a .simrec, without the header (docs/sim-contract.md).</summary>
+        static byte[][] ReadRecords(string path)
+        {
+            var b = File.ReadAllBytes(path);
+            uint version = BitConverter.ToUInt32(b, 0x08);
+            uint recordSize = BitConverter.ToUInt32(b, 0x0C);
+            uint fields = BitConverter.ToUInt32(b, 0x10);
+            if (version != SnapshotWriter.Version)
+                throw new InvalidDataException("reference version " + version);
+            int at = 0x18;
+            for (int i = 0; i < fields; i++)
+            {
+                int nameLength = BitConverter.ToUInt16(b, at + 8);
+                at += 12 + nameLength;
+                at += (4 - (nameLength & 3)) & 3;
+            }
+            int count = (b.Length - at) / (int)recordSize;
+            var records = new byte[count][];
+            for (int i = 0; i < count; i++)
+            {
+                records[i] = new byte[recordSize];
+                Array.Copy(b, at + i * (int)recordSize, records[i], 0, recordSize);
+            }
+            return records;
+        }
+
+        // ------------------------------------------------------------------ the race
+
+        static bool CheckRace(byte[][] reference)
+        {
+            using var machine = new OriginalMachine();
+            Console.WriteLine("plugin: opening the machine");
+            var sw = Stopwatch.StartNew();
+            if (!machine.Open(_exe, _res)) { Console.Error.WriteLine("plugin: " + machine.Status); return false; }
+            OriginalRaceScript.Enqueue(machine, _mode);
+            if (!machine.RunToRace())
+            {
+                Console.Error.WriteLine("plugin: no race loaded" + (machine.Status.Length > 0 ? ": " + machine.Status : ""));
+                return false;
+            }
+            sw.Stop();
+            Console.WriteLine("plugin: race loaded at " + machine.Polls + " polls, " + sw.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s");
+
+            var mine = new List<SimulationState>();
+            var mineRaw = new List<byte[]>();
+            for (int i = 0; i < _frames; i++)
+            {
+                if (_pace)
+                {
+                    // The runner's cadence: one 70 Hz tick per step, and the machine runs whole
+                    // frames until its own clock has caught up (the race scene's path exactly).
+                    long ran = machine.RunUntilMilliseconds(machine.GuestMilliseconds + 14, 8);
+                    if (ran < 0) break;
+                }
+                else if (!machine.Step()) break;
+                var raw = machine.ReadRecordBytes();
+                if (raw == null) break;
+                mineRaw.Add(raw);
+                mine.Add(OriginalMachine.Parse(raw));
+            }
+            if (mine.Count == 0) { Console.Error.WriteLine("plugin: no frame records"); return false; }
+
+            bool ok = true;
+            var first = new RaceState();
+            first.Restore(mine[0]);
+            var lastState = new RaceState();
+            lastState.Restore(mine[mine.Count - 1]);
+            ulong span = lastState.GameClock > first.GameClock ? lastState.GameClock - first.GameClock : 0;
+            ulong simMs = span >> 32;
+            Console.WriteLine($"race: phase 0x{first.Phase:x}, track {first.Track}, laps {first.Laps}, " +
+                              $"records {first.Drivers.Count}, opponents {first.Opponents}, " +
+                              $"delta {first.FrameDelta} ms, {simMs} ms of racing over {mine.Count} frame(s)");
+
+            // The driver records and their entities, as the original wrote them.
+            int drivers = Math.Min((int)first.Drivers.Count, DriverRecordTable.MaxRecords);
+            var vehicles = new HashSet<int>();
+            int opponents = 0, moving = 0;
+            for (int r = 0; r < drivers; r++)
+            {
+                vehicles.Add(first.Drivers.VehicleType(r));
+                int handle = first.Drivers.EntityHandle(r);
+                if (handle <= 0 || handle % EntityRecordTable.Stride != 0) continue;
+                int entity = handle / EntityRecordTable.Stride;
+                if (entity >= EntityRecordTable.Records) continue;
+                if (r != 0) opponents++;
+                int x0 = first.Entities.X(entity), y0 = first.Entities.Y(entity), z0 = first.Entities.Z(entity);
+                int x1 = lastState.Entities.X(entity), y1 = lastState.Entities.Y(entity), z1 = lastState.Entities.Z(entity);
+                long d = Math.Abs(x1 - x0) + Math.Abs(y1 - y0) + Math.Abs(z1 - z0);
+                if (d > 0) moving++;
+                // Does the entity's direction vector (+0x5A/5C/5E) point where the craft goes?  The craft
+                // models and the cockpit camera are turned by it, so the sign is asserted, not assumed.
+                double along = 0;
+                int measured = 0;
+                var prev = new RaceState();
+                var next = new RaceState();
+                for (int i = 1; i < mine.Count; i++)
+                {
+                    prev.Restore(mine[i - 1]);
+                    next.Restore(mine[i]);
+                    double mx = next.Entities.X(entity) - prev.Entities.X(entity);
+                    double my = next.Entities.Y(entity) - prev.Entities.Y(entity);
+                    double mz = next.Entities.Z(entity) - prev.Entities.Z(entity);
+                    double fx = next.Entities.DirectionX(entity);
+                    double fy = next.Entities.DirectionY(entity);
+                    double fz = next.Entities.DirectionZ(entity);
+                    double m = Math.Sqrt(mx * mx + my * my + mz * mz);
+                    double f = Math.Sqrt(fx * fx + fy * fy + fz * fz);
+                    if (m < 1 || f < 1) continue;
+                    along += (mx * fx + my * fy + mz * fz) / (m * f);
+                    measured++;
+                }
+                string heading = measured > 0
+                    ? ", heading " + (along / measured).ToString("0.00", CultureInfo.InvariantCulture) + " along travel"
+                    : "";
+                Console.WriteLine($"  record {r}: vehicle {first.Drivers.VehicleType(r)} -> racer{first.Drivers.VehicleType(r) - 1}.art, " +
+                                  $"entity {entity}, {d} unit(s) of travel over {mine.Count} frame(s){heading}");
+            }
+            Console.WriteLine($"race: {opponents} opponent(s), {moving} of {drivers} craft moved");
+            if (_mode != RaceBootMode.Practice && drivers < 2)
+            {
+                Console.Error.WriteLine("race: a " + _mode + " has only " + drivers + " driver record(s)");
+                ok = false;
+            }
+            if (_mode != RaceBootMode.Practice && simMs > 6000 && moving < drivers)
+                Console.WriteLine("race: warning - " + (drivers - moving) + " craft did not move");
+
+            if (reference != null)
+            {
+                // Align by the machine's own poll clock: the two runs decide independently
+                // which retrace edge is "the race's first frame", so the records are matched
+                // by the instant they were taken, not by their index.
+                var byPolls = new Dictionary<ulong, int>(reference.Length);
+                for (int i = 0; i < reference.Length; i++)
+                {
+                    ulong polls = BitConverter.ToUInt64(reference[i], 0x08);
+                    if (!byPolls.ContainsKey(polls)) byPolls[polls] = i;
+                }
+                int compared = 0, missing = 0, mismatches = 0;
+                for (int i = 0; i < mineRaw.Count; i++)
+                {
+                    ulong polls = BitConverter.ToUInt64(mineRaw[i], 0x08);
+                    if (!byPolls.TryGetValue(polls, out int at))
+                    {
+                        if (missing++ < 3)
+                            Console.WriteLine($"parity: frame {i} at poll {polls} is not in the reference");
+                        continue;
+                    }
+                    compared++;
+                    if (mismatches < 5 && Diff(reference[at], mineRaw[i], out int offset, out byte a, out byte b))
+                    {
+                        mismatches++;
+                        Console.WriteLine($"parity: frame {i} (poll {polls}) differs at 0x{offset:x} " +
+                                          $"({FieldName(offset)}): {a:x2} != {b:x2} (reference/plugin)");
+                    }
+                }
+                Console.WriteLine($"parity: {compared} frame(s) matched by poll, {missing} not found");
+                if (mismatches == 0 && missing == 0 && compared > 0)
+                    Console.WriteLine("parity: identical - clock, axes, PRNG, driver and entity records");
+                else
+                    ok = false;
+            }
+
+            if (_dump)
+            {
+                Console.WriteLine("frame  polls      cd  phase  ent1 x,y,z                          ent10 x,y,z");
+                foreach (var raw in mineRaw)
+                {
+                    var st = new RaceState();
+                    st.Restore(OriginalMachine.Parse(raw));
+                    Console.WriteLine($"{st.Snapshot(0).Step,5}  {st.GameClock >> 32,8}  {st.Countdown,2}  0x{st.Phase:x2}   " +
+                                      $"{st.Entities.X(1),8},{st.Entities.Y(1),8},{st.Entities.Z(1),8}   " +
+                                      $"{st.Entities.X(10),8},{st.Entities.Y(10),8},{st.Entities.Z(10),8}");
+                }
+            }
+
+            return ok;
+        }
+
+        static bool Diff(byte[] reference, byte[] mine, out int offset, out byte a, out byte b)
+        {
+            offset = -1; a = 0; b = 0;
+            int n = Math.Min(reference.Length, mine.Length);
+            for (int i = 4; i < n; i++)         // 0..3 is the capture's own step index
+            {
+                if (reference[i] == mine[i]) continue;
+                offset = i;
+                a = reference[i];
+                b = mine[i];
+                return true;
+            }
+            return false;
+        }
+
+        static string FieldName(int offset)
+        {
+            SimField best = default;
+            bool found = false;
+            foreach (var f in SimulationState.Fields)
+            {
+                if (offset < f.Offset) continue;
+                int size = f.Kind == SimKind.Bytes ? f.Count : f.Count * ElementSize(f.Kind);
+                if (offset >= f.Offset + size) continue;
+                best = f;
+                found = true;
+            }
+            return found ? best.Name + "+" + (offset - best.Offset) : "?";
+        }
+
+        static int ElementSize(SimKind kind) => kind switch
+        {
+            SimKind.U8 => 1,
+            SimKind.U16 => 2,
+            SimKind.I16 => 2,
+            SimKind.U32 => 4,
+            SimKind.I32 => 4,
+            SimKind.U64 => 8,
+            _ => 1,
+        };
+    }
+}

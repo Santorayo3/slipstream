@@ -10,8 +10,9 @@
 //   * the file's positions use a unit ~1.199x the .SHP's 1/64 (art.md, "Measured cross-checks"), so a
 //     position is divided by that factor before it meets a vertex.  The factor's cause is unknown, so
 //     it is a presentation constant here, not a format claim.
-// The axis convention is the mesh builder's: the game's +Z points away from Unity's, so z is negated
-// exactly as ShpMeshBuilder negates it - a mount and the mesh it belongs to stay in one frame.
+// The axis convention is the mesh builder's and the game's: a model's +Z is its nose and +X its right
+// (the entity matrix's columns 2 and 0, docs/formats/shp.md "The Unity side"), so a file position
+// stays (x, y, z) - a mount and the mesh it belongs to stay in one frame with the track's own axes.
 using System;
 using System.Collections.Generic;
 using Slipstream.Content;
@@ -37,7 +38,7 @@ namespace Slipstream.Game
 
         /// <summary>A file position as a local offset, in the mesh builder's axis order and unit.</summary>
         public static Vector3 ToLocal(long x, long y, long z) =>
-            new Vector3(x, y, -z) * WorldUnitsPerArtUnit;
+            new Vector3(x, y, z) * WorldUnitsPerArtUnit;
 
         /// <summary>
         /// Builds the hierarchy.  A mesh the <paramref name="meshes"/> source cannot supply is still an

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The proof that the Unity player's native machine is the same machine the harness
+       verified: it builds the image from the user's SLIPSTRM.EXE and compares it with the
+       one le-image.ps1 produced, then boots the plugin to a race and compares every frame's
+       simulation-state record with a harness capture taken at the same retrace boundary
+       (SLIP_SIM_FRAME).  It links the Unity project's own C# binding, so the code proven
+       here is the code the scene uses. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>machinecheck</AssemblyName>
+    <RootNamespace>MachineCheck</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\GameplayConstants.cs" Link="Sim\GameplayConstants.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceRecords.cs" Link="Sim\RaceRecords.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceState.cs" Link="Sim\RaceState.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\OriginalMachine.cs" Link="Sim\OriginalMachine.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\OriginalRaceScript.cs" Link="Sim\OriginalRaceScript.cs" />
+  </ItemGroup>
+
+</Project>

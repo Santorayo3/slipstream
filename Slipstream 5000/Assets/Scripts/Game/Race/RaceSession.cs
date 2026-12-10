@@ -1,17 +1,20 @@
 // The race scene's driver: it owns the race state for the scene and runs it from the fixed-step
 // runner (docs/unity-plan.md, D1).
 //
-// Two sources of state, and the scene says which one it uses:
+// Three sources of state, in the order the scene prefers them:
 //
-//   * **trace** - a .simrec captured from the translation (SLIP_SIM_SNAPSHOT).  The state is the
-//     oracle's, so the scene can show a real race - the real track, the real craft positions - while
-//     the vehicle update is still being transcribed.  It is presentation of *measured* state, not a
-//     simulation, and the HUD says so.
-//   * **live** - the C# race (Slipstream.Sim.RaceSimulation) stepped with the player's input.  Today
-//     only the rules that are transcribed run (countdown, slot bookkeeping, laps), because the
-//     vehicle update is still a seam; see RaceSimulation.
+//   * **original** - the recompiled program running in the native machine
+//     (Slipstream.Sim.OriginalMachine, tools/recomp32/plugin32.c).  This is the one that counts:
+//     the AI, the physics, the weapons, the laps and the standings are the original's own code,
+//     executed, so every rule is at parity by construction (Tier A).  The scene only reads the
+//     frame's records and presents them.  The front end is walked by the measured script
+//     (OriginalRaceScript) until the race has started.
+//   * **trace** - a .simrec captured from the translation (SLIP_SIM_SNAPSHOT) when the machine
+//     cannot run (no plugin, no user copy).  Presentation of *measured* state.
+//   * **transcribed** - the C# race (Slipstream.Sim.RaceSimulation), only the rules transcribed so
+//     far.  A last resort, and labelled as such in the status line.
 //
-// Nothing renders here: the session publishes the state and places the craft transform, the camera
+// Nothing renders here: the session publishes the state and places the craft transforms, the camera
 // and the HUD read it.  The renderer never runs a step.
 using System;
 using System.IO;
@@ -21,6 +24,15 @@ using UnityEngine;
 
 namespace Slipstream.Game
 {
+    /// <summary>Where the race state comes from (the scene says which; see the file header).</summary>
+    public enum RaceSource
+    {
+        None = 0,
+        Original = 1,
+        Trace = 2,
+        Transcribed = 3,
+    }
+
     [AddComponentMenu("Slipstream/Race session")]
     [DisallowMultipleComponent]
     public sealed class RaceSession : MonoBehaviour, ISimulationStep
@@ -28,25 +40,32 @@ namespace Slipstream.Game
         /// <summary>Arizona's game id: the Choose Track row 1 returns track 6 (constants.md section 10).</summary>
         public const int DefaultTrackId = 6;
 
-        /// <summary>The entity handler of the player's car (docs/formats/records.md).</summary>
+        /// <summary>The entity handler recorded for the player's car (docs/formats/records.md).</summary>
         public const uint PlayerHandler = 0x5047Cu;
 
         [Header("Race")]
         [Tooltip("The game's track id (1..10).  6 is Arizona, which the data calls CAN.")]
         [SerializeField] int trackId = DefaultTrackId;
 
-        [Tooltip("A .simrec captured from the translation.  Empty or missing: the scene runs the C# race.")]
+        [Tooltip("Which one-player mode the machine's own front end is walked into.")]
+        [SerializeField] RaceBootMode bootMode = RaceBootMode.SingleRace;
+
+        [Tooltip("Run the original program in the native machine (Assets/Plugins/x86_64).  " +
+                 "When it cannot start, the scene falls back to the trace.")]
+        [SerializeField] bool useOriginalMachine = true;
+
+        [Tooltip("A .simrec captured from the translation, used when the machine is unavailable.")]
         [SerializeField] string tracePath = "build32/practice-arizona.simrec";
 
         [Header("Craft")]
-        [Tooltip("The .ART model the player's craft is assembled from.")]
+        [Tooltip("Fallback .ART model when a record's vehicle type is outside 1..10.")]
         [SerializeField] string assemblyId = "racer0.art";
 
-        [Tooltip("The .MAT library the model's parts resolve against.")]
+        [Tooltip("The .MAT library the models' parts resolve against.")]
         [SerializeField] string materialId = "cars.mat";
 
-        [Tooltip("Show the opponent entities the state carries (Practice parks them on the grid).")]
-        [SerializeField] bool showOpponents;
+        [Tooltip("Draw the opponent cars the state carries.")]
+        [SerializeField] bool showOpponents = true;
 
         SimulationRunner _runner;
         InputRouter _input;
@@ -60,6 +79,13 @@ namespace Slipstream.Game
         TrackSky _sky;
         uint _skyNearAccumulator;
         uint _skyFarAccumulator;
+
+        OriginalMachine _machine;
+        bool _hostStarted;
+        ulong _guestBaseMs;
+        long _simBaseMs = -1;
+        RaceSource _source;
+
         /// <summary>
         /// The ship model's own unit against the race's world unit.  An .ART/.SHP model is authored in
         /// units 64x the ones the track and the entity positions use (the baked assembly of RACER0 is
@@ -72,15 +98,18 @@ namespace Slipstream.Game
         /// </summary>
         public const float CraftScale = 1f / 64f;
 
-        Transform _playerCraft;
-        Renderer[] _playerRenderers;
-        Transform[] _opponentCrafts;
+        /// <summary>One craft root per live entity record (records 0..19), null when there is none.</summary>
+        Transform[] _crafts;
+        Transform[] _craftHeads;
+        Renderer[][] _craftRenderers;
         Transform _cockpit;
-        float _modelYawOffset;
         Vector3 _forward = Vector3.forward;
 
         /// <summary>The state of the last step, or null before the first one.</summary>
         public RaceState State { get; private set; }
+
+        /// <summary>Where this state comes from.</summary>
+        public RaceSource Source => _source;
 
         /// <summary>
         /// Whether the player's own craft is drawn.  The game is first person, so a race never shows it;
@@ -88,8 +117,8 @@ namespace Slipstream.Game
         /// </summary>
         public bool ShowOwnCraft { get; set; }
 
-        /// <summary>True while the state is a captured trace rather than the C# race.</summary>
-        public bool IsTrace => _trace != null;
+        /// <summary>True while the state is a captured trace rather than a live source.</summary>
+        public bool IsTrace => _source == RaceSource.Trace;
 
         /// <summary>
         /// The player's cockpit: the `head` mount anchor the .ART assembly carries (docs/assemblies.md).
@@ -121,6 +150,9 @@ namespace Slipstream.Game
         /// <summary>The game's track id this scene races on.</summary>
         public int TrackId => trackId;
 
+        /// <summary>The machine, once it has been opened (null otherwise).</summary>
+        public OriginalMachine Machine => _machine;
+
         /// <summary>The ids and the trace the scene was built with (used by the Editor scene builder).</summary>
         public void Configure(int track, string trace, string model, string materials, bool opponents)
         {
@@ -129,6 +161,13 @@ namespace Slipstream.Game
             assemblyId = model;
             materialId = materials;
             showOpponents = opponents;
+        }
+
+        /// <summary>Picks the source and the mode (the Editor's scene builder and tests use this).</summary>
+        public void ConfigureSource(RaceBootMode mode, bool originalMachine)
+        {
+            bootMode = mode;
+            useOriginalMachine = originalMachine;
         }
 
         void Awake()
@@ -151,6 +190,7 @@ namespace Slipstream.Game
 
             _runner.Attach(this);
             LoadTrack();
+            if (useOriginalMachine && StartMachineBoot()) return;
             LoadTraceOrSpawn();
             CreateCrafts();
         }
@@ -158,6 +198,16 @@ namespace Slipstream.Game
         void OnDestroy()
         {
             if (_runner != null) _runner.Attach(null);
+            if (_hostStarted || _machine != null) MachineHost.Stop();
+            _hostStarted = false;
+            _machine = null;
+        }
+
+        void OnApplicationQuit()
+        {
+            MachineHost.Stop();
+            _hostStarted = false;
+            _machine = null;
         }
 
         // ---------------------------------------------------------------- content
@@ -192,6 +242,64 @@ namespace Slipstream.Game
             }
         }
 
+        // ---------------------------------------------------------------- the original machine
+
+        /// <summary>
+        /// Starts the machine (on its own thread, owned by <see cref="MachineHost"/>): opening
+        /// it builds the flat image from the user's SLIPSTRM.EXE and boots the DOS/4GW
+        /// program; the host then walks the measured front-end script to the race while this
+        /// scene keeps rendering.
+        /// </summary>
+        bool StartMachineBoot()
+        {
+            string source = ContentPreview.ResolveSourcePath();
+            string exe = string.IsNullOrEmpty(source) ? "" : Path.Combine(source, "SLIPSTRM.EXE");
+            if (!MachineHost.Start(exe, source, bootMode))
+            {
+                Status = "no SLIPSTRM.EXE in the content source - using the capture";
+                return false;
+            }
+            _hostStarted = true;
+            Status = "booting the original machine";
+            return true;
+        }
+
+        /// <summary>Adopts the machine once it has reached the race.</summary>
+        bool AdoptMachine()
+        {
+            if (!_hostStarted) return false;
+            var machine = MachineHost.Current;
+            if (machine == null)
+            {
+                string error = MachineHost.Error;
+                if (error.Length == 0) return false;          // still booting
+                _hostStarted = false;
+                Status = error;
+                return false;
+            }
+
+            var state = machine.ReadState();
+            if (state == null)
+            {
+                Status = "the machine has no state";
+                MachineHost.Stop();
+                _hostStarted = false;
+                return false;
+            }
+
+            _machine = machine;
+            _current.Restore(state);
+            State = _current;
+            _source = RaceSource.Original;
+            _guestBaseMs = _machine.GuestMilliseconds;
+            _simBaseMs = -1;
+            Status = "original machine: " + bootMode;
+            CreateCrafts();
+            return true;
+        }
+
+        // ---------------------------------------------------------------- trace / fallback
+
         void LoadTraceOrSpawn()
         {
             if (!string.IsNullOrEmpty(tracePath))
@@ -206,6 +314,7 @@ namespace Slipstream.Game
                         if (_traceIndex < 0) _traceIndex = 0;
                         _current.Restore(_trace.RecordAt(_traceIndex));
                         State = _current;
+                        _source = RaceSource.Trace;
                         if (_track != null && State.Track != 0 && State.Track != trackId)
                             Status = "trace is track " + State.Track + ", the scene is track " + trackId;
                         return;
@@ -256,6 +365,7 @@ namespace Slipstream.Game
             }
 
             State = state;
+            _source = RaceSource.Transcribed;
             _race = new RaceSimulation(_track, state);
         }
 
@@ -281,40 +391,53 @@ namespace Slipstream.Game
             return Vector3.forward;
         }
 
+        // ---------------------------------------------------------------- crafts
+
+        /// <summary>
+        /// One craft per driver record, assembled from the model that record's vehicle type names:
+        /// the race loader picks `RACER&lt;type-1&gt;.ART` from the table at 0x54D78 with the type
+        /// word at record +0x00 (0x588A5..0x588B7), so type 1 is RACER0 and type 10 is RACER9.
+        /// The opponents therefore get their own ships, not the player's.
+        /// </summary>
         void CreateCrafts()
         {
             if (State == null) return;
-            if (_track != null) _forward = ForwardFromSlot(State.Drivers.Slot(RaceSimulation.PlayerRecord));
+            if (_track != null && State.Drivers.EntityHandle(RaceSimulation.PlayerRecord) != 0)
+                _forward = ForwardFromSlot(State.Drivers.Slot(RaceSimulation.PlayerRecord));
 
-            var player = new GameObject("Player craft");
-            player.transform.SetParent(transform, false);
-            player.transform.localScale = Vector3.one * CraftScale;
-            AttachCraft(player);
-            _playerCraft = player.transform;
-            _cockpit = FindAnchor(player.transform, "head");
-            _modelYawOffset = ModelYawOffset(player.transform, _cockpit);
-            PlaceCrafts();
+            _crafts = new Transform[EntityRecordTable.Records];
+            _craftHeads = new Transform[EntityRecordTable.Records];
+            _craftRenderers = new Renderer[EntityRecordTable.Records][];
 
-            if (showOpponents)
+            int records = Mathf.Min(State.Drivers.Count, Slipstream.Sim.DriverRecordTable.MaxRecords);
+            for (int r = 0; r < records; r++)
             {
-                _opponentCrafts = new Transform[EntityRecordTable.Records];
-                for (int i = 2; i < EntityRecordTable.Records; i++)
-                {
-                    if (State.Entities.Handler(i) == 0) continue;
-                    var go = new GameObject("Craft " + i);
-                    go.transform.SetParent(transform, false);
-                    AttachCraft(go);
-                    _opponentCrafts[i] = go.transform;
-                }
+                int entity = RaceSimulation.EntityIndexOf(State.Drivers.EntityHandle(r));
+                if (entity < 0 || entity >= EntityRecordTable.Records) continue;
+                bool player = r == RaceSimulation.PlayerRecord;
+
+                string model = "racer" + Mathf.Clamp(State.Drivers.VehicleType(r) - 1, 0, 9) + ".art";
+                var go = new GameObject((player ? "Player " : "Opponent ") + r + " (" + model + ")");
+                go.transform.SetParent(transform, false);
+                go.transform.localScale = Vector3.one * CraftScale;
+                AttachCraft(go, model, out string problem);
+                if (problem != null) Status = problem;
+
+                _crafts[entity] = go.transform;
+                _craftHeads[entity] = FindAnchor(go.transform, "head");
+                _craftRenderers[entity] = go.GetComponentsInChildren<Renderer>(true);
+                if (player) _cockpit = _craftHeads[entity];
             }
+            PlaceCrafts();
         }
 
         /// <summary>The ship assembly on a craft root: the baked prefab in the Editor, the archive in a player.</summary>
-        void AttachCraft(GameObject root)
+        void AttachCraft(GameObject root, string model, out string problem)
         {
+            problem = null;
 #if UNITY_EDITOR
             var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                ContentPaths.BakedPath("Assemblies", assemblyId + ".prefab"));
+                ContentPaths.BakedPath("Assemblies", model + ".prefab"));
             if (prefab != null)
             {
                 var instance = (GameObject)UnityEditor.PrefabUtility.InstantiatePrefab(prefab, root.transform);
@@ -323,12 +446,13 @@ namespace Slipstream.Game
                 CentreOnBounds(root.transform);
                 return;
             }
+            problem = "no baked assembly for " + model;
 #endif
             var assembly = new GameObject("Assembly");
             assembly.transform.SetParent(root.transform, false);
             assembly.transform.localRotation = Quaternion.identity;
             var hydrator = assembly.AddComponent<ShipAssemblyHydrator>();
-            hydrator.Configure(assemblyId, materialId, ContentRequirements.TrackName(trackId).ToLowerInvariant() + ".pal");
+            hydrator.Configure(model, materialId, ContentRequirements.TrackName(trackId).ToLowerInvariant() + ".pal");
         }
 
         /// <summary>
@@ -358,22 +482,6 @@ namespace Slipstream.Game
             return null;
         }
 
-        /// <summary>
-        /// The yaw that points an assembly's own front along its root's +Z.
-        ///
-        /// PROTOTYPE: the cockpit (`head`) sits in front of the model's origin, so the direction to that
-        /// mount is a measured stand-in for the model's forward.  The real orientation comes from the
-        /// vehicle update (docs/unity-plan.md Step 3, item 1).
-        /// </summary>
-        static float ModelYawOffset(Transform root, Transform head)
-        {
-            if (head == null) return 0f;
-            Vector3 local = root.InverseTransformPoint(head.position);
-            local.y = 0f;
-            if (local.sqrMagnitude < 1e-6f) return 0f;
-            return -Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
-        }
-
         // ---------------------------------------------------------------- stepping
 
         /// <summary>One original frame: the runner calls this (once per simulation step).</summary>
@@ -383,7 +491,23 @@ namespace Slipstream.Game
             if (_sky != null)
                 TrackSky.Advance(ref _skyNearAccumulator, ref _skyFarAccumulator, _sky.ScrollSpeed, frame.DeltaScale);
 
+            if (_source == RaceSource.None)
+            {
+                if (!AdoptMachine())
+                {
+                    if (_hostStarted || MachineHost.Booting) return;   // the machine is still booting
+                    LoadTraceOrSpawn();                               // it failed: present the capture
+                    CreateCrafts();
+                }
+            }
             if (State == null) return;
+
+            if (_source == RaceSource.Original)
+            {
+                StepOriginal(frame);
+                return;
+            }
+
             State.CopyTo(_previous);
             _hasPrevious = true;
 
@@ -405,43 +529,92 @@ namespace Slipstream.Game
             State = _race.State;
         }
 
+        /// <summary>
+        /// One step of the recompiled original.  The controls go in first (the machine applies them at
+        /// the frame boundary it is parked on), then the machine runs whole frames until its *own* clock
+        /// has reached the moment this step represents - so the race keeps the original's speed and a
+        /// render frame may see 0, 1 or N frames (D1).
+        /// </summary>
+        void StepOriginal(in SimFrame frame)
+        {
+            var sample = _input != null ? _input.Sample() : default;
+            _machine.SetControls(ControlsOf(sample));
+
+            if (_simBaseMs < 0) _simBaseMs = frame.Milliseconds;
+            long target = (long)_guestBaseMs + (long)(frame.Milliseconds - (uint)_simBaseMs);
+            long ran = _machine.RunUntilMilliseconds((ulong)Math.Max(0, target), 8);
+            if (ran < 0) Status = _machine.Status.Length > 0 ? _machine.Status : "the machine stopped";
+
+            State.CopyTo(_previous);
+            _hasPrevious = true;
+            var state = _machine.ReadState();
+            if (state != null) _current.Restore(state);
+            State = _current;
+        }
+
+        /// <summary>The player's controls as the keys the original reads (GameplayConstants bits).</summary>
+        static MachineControls ControlsOf(in InputSample sample)
+        {
+            var c = MachineControls.None;
+            if (sample.IsDown(GameplayConstants.ButtonThrottle)) c |= MachineControls.Throttle;
+            if (sample.IsDown(GameplayConstants.ButtonFire)) c |= MachineControls.Fire;
+            if (sample.IsDown(GameplayConstants.ButtonSelectWeapon)) c |= MachineControls.Select;
+            const int dead = 0x400;
+            if (sample.Yaw > dead) c |= MachineControls.Right;
+            else if (sample.Yaw < -dead) c |= MachineControls.Left;
+            if (sample.Pitch > dead) c |= MachineControls.Up;
+            else if (sample.Pitch < -dead) c |= MachineControls.Down;
+            return c;
+        }
+
         /// <summary>Places the craft transforms from the last two states (presentation only).</summary>
         void PlaceCrafts()
         {
-            if (State == null) return;
+            if (State == null || _crafts == null) return;
 
             float alpha = _runner != null ? _runner.Alpha : 1f;
-            Vector3 player = PlayerWorld(State);
-            if (_hasPrevious)
+            for (int entity = 0; entity < _crafts.Length; entity++)
             {
-                Vector3 before = PlayerWorld(_previous);
-                player = Vector3.Lerp(before, player, alpha);
-                var move = PlayerWorld(State) - before;
-                if (move.sqrMagnitude > 1e-6f) _forward = move.normalized;
+                var craft = _crafts[entity];
+                if (craft == null) continue;
+
+                Vector3 now = WorldOf(State, entity);
+                if (_hasPrevious)
+                    now = Vector3.Lerp(WorldOf(_previous, entity), now, alpha);
+
+                Quaternion rotation = RotationOf(State, entity);
+                if (_hasPrevious)
+                    rotation = Quaternion.Slerp(RotationOf(_previous, entity), rotation, alpha);
+
+                craft.position = now;
+                craft.rotation = rotation;
+
+                bool player = entity == PlayerEntity;
+                if (player && _craftRenderers[entity] != null)
+                    foreach (var renderer in _craftRenderers[entity])
+                        if (renderer != null) renderer.enabled = ShowOwnCraft;
+                else if (!player)
+                    craft.gameObject.SetActive(showOpponents);
             }
 
-            if (_playerCraft != null)
+            if (PlayerEntity >= 0)
             {
-                _playerCraft.position = player;
-                if (_forward.sqrMagnitude > 1e-6f)
-                    _playerCraft.rotation = Quaternion.LookRotation(_forward, Vector3.up) *
-                                            Quaternion.Euler(0f, _modelYawOffset, 0f);
-
-                if (_playerRenderers == null) _playerRenderers = _playerCraft.GetComponentsInChildren<Renderer>(true);
-                foreach (var renderer in _playerRenderers)
-                    if (renderer != null) renderer.enabled = ShowOwnCraft;
+                Vector3 direction = DirectionOf(State, PlayerEntity);
+                if (direction.sqrMagnitude > 1e-6f) _forward = direction;
             }
-
-            if (_opponentCrafts != null)
-                for (int i = 2; i < _opponentCrafts.Length; i++)
-                {
-                    var craft = _opponentCrafts[i];
-                    if (craft == null) continue;
-                    craft.position = WorldOf(State, i);
-                }
         }
 
         void LateUpdate() => PlaceCrafts();
+
+        /// <summary>The player's entity record index, or -1.</summary>
+        public int PlayerEntity
+        {
+            get
+            {
+                if (State == null) return -1;
+                return RaceSimulation.EntityIndexOf(State.Drivers.EntityHandle(RaceSimulation.PlayerRecord));
+            }
+        }
 
         /// <summary>The player's world position (the game's axes, 1 world unit = 1 Unity unit).</summary>
         public Vector3 PlayerWorld(RaceState state)
@@ -454,16 +627,51 @@ namespace Slipstream.Game
             new Vector3(state.Entities.X(entity) / 65536f, state.Entities.Y(entity) / 65536f,
                         state.Entities.Z(entity) / 65536f);
 
-        /// <summary>Where the player's craft faces: the movement direction, else the slot's own.</summary>
+        /// <summary>
+        /// The craft's own direction: the three signed 16-bit components at entity +0x5A/+0x5C/+0x5E,
+        /// 0x4000 = 1.0.  Measured against the movement of every AI car in a Single Race (dot product
+        /// 0.99..1.00 over ten frames), so it is the heading the vehicle update left behind.
+        /// </summary>
+        public static Vector3 DirectionOf(RaceState state, int entity)
+        {
+            var d = new Vector3(state.Entities.DirectionX(entity), state.Entities.DirectionY(entity),
+                                state.Entities.DirectionZ(entity)) / 16384f;
+            return d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.zero;
+        }
+
+        /// <summary>The craft's heading: its direction vector, with no presentation correction.</summary>
+        public static Quaternion HeadingOf(RaceState state, int entity)
+        {
+            Vector3 direction = DirectionOf(state, entity);
+            return direction.sqrMagnitude < 1e-6f ? Quaternion.identity : Quaternion.LookRotation(direction, Vector3.up);
+        }
+
+        /// <summary>
+        /// The craft's rotation: its heading.  The assembly's own +Z is its nose - the axis the entity
+        /// matrix's third column maps the direction onto - so nothing else turns it.
+        /// </summary>
+        public static Quaternion RotationOf(RaceState state, int entity) => HeadingOf(state, entity);
+
+        /// <summary>Where the player's craft faces: the craft's own direction, else the slot's.</summary>
         public Vector3 PlayerForward => _forward;
 
         /// <summary>
         /// The craft's own rotation - the matrix the cockpit view copies into the camera
-        /// (FUN_00027152, docs/race-screen.md section 3).  Only the heading is reconstructed so far: the
-        /// pitch and roll come out of the vehicle update (FUN_00051B0A), which is still to be read.
+        /// (FUN_00027152, docs/race-screen.md section 3).  The heading comes from the entity's own
+        /// direction vector; pitch and roll are carried by the same vector.
         /// </summary>
-        public Quaternion PlayerRotation =>
-            _forward.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(_forward, Vector3.up) : transform.rotation;
+        public Quaternion PlayerRotation
+        {
+            get
+            {
+                int entity = PlayerEntity;
+                if (State == null || entity < 0) return transform.rotation;
+                Quaternion heading = HeadingOf(State, entity);
+                if (heading == Quaternion.identity)
+                    return _forward.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(_forward, Vector3.up) : transform.rotation;
+                return heading;
+            }
+        }
 
         /// <summary>The player entity's speed word, as the state carries it (the HUD divides it: 715 metric, 444 imperial).</summary>
         public int PlayerSpeed
@@ -471,7 +679,7 @@ namespace Slipstream.Game
             get
             {
                 if (State == null) return 0;
-                int entity = RaceSimulation.EntityIndexOf(State.Drivers.EntityHandle(RaceSimulation.PlayerRecord));
+                int entity = PlayerEntity;
                 return entity >= 0 ? State.Entities.Speed(entity) : 0;
             }
         }

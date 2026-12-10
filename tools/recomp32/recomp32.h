@@ -187,6 +187,39 @@ static inline float    bits_f32(uint32_t u) { float f;    memcpy(&f, &u, 4); ret
 static inline uint64_t f64_bits(double d)   { uint64_t u; memcpy(&u, &d, 8); return u; }
 static inline double   bits_f64(uint64_t u) { double d;   memcpy(&d, &u, 8); return d; }
 
+/* ---- the host's frame boundary -------------------------------------------------
+ * The guest's frame is its own: FUN_0002CB82 waits for the VGA status register's retrace
+ * bit to rise, and everything else in a frame happens between two of those edges.  A host
+ * that wants to step the machine one frame at a time (the Unity plugin, plugin32.c) sets
+ * this hook; port_in() calls it on the rising edge of the retrace bit (bit 3 of 0x3DA).
+ * The harness leaves it null and snapshots by poll count instead. */
+extern void (*g_frame_hook)(void);
+
+/* The machine's clock, owned by the runtime (runtime32.c): polls executed and the virtual
+ * microseconds the device models derive their rates from. */
+unsigned long long host_polls(void);
+unsigned long long host_virtual_us(void);
+
+/* ---- host controls the harness also exposes programmatically --------------------
+ * The harness builds these lists from SLIP_PRESS / SLIP_MOUSE / SLIP_POKE; the plugin host
+ * calls the same functions so its script is the same script (docs: tools/README.md). */
+int  press_add(unsigned long long at, unsigned long long release_at, unsigned scan);
+int  mouse_add(unsigned long long at, int event, int dx, int dy);
+int  poke_add(unsigned long long at, uint32_t addr, unsigned len, unsigned value);
+/* One scan code through the machine's keyboard path (the INT 15h hook, then the BIOS
+ * buffer) - what IRQ1 delivers.  Only the host thread may call it. */
+void guest_key(uint8_t scan);
+/* The boot sequence main() runs once the image is in g_mem: registers, the device models
+ * and the resource root.  `res_root` NULL means SLIP_RES. */
+int  machine_prepare(const char *res_root);
+/* Fills a version-2 simulation-state record (simstate.h, SIM_RECORD_SIZE bytes) from the
+ * machine as it stands. */
+void simstate_build(uint8_t *record);
+
+/* The harness exits at DOS termination and at its poll budget; a plugin host owns the
+ * process and parks its guest thread instead.  runtime32.c calls this when set. */
+extern void (*g_plugin_terminate)(const char *why);
+
 /* ---- instrumentation hooks ---------------------------------------------------- */
 /* ENTRY(addr) is called on entry to every translated function: the runtime records it
  * for the call trace (`--log-calls`) and for state fixtures.  A no-op hook is valid. */

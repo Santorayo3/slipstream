@@ -63,7 +63,7 @@ namespace Slipstream.Tests
                 foreach (var group in built.Groups)
                     Assert.That(group.PaletteIndex, Is.InRange(0, PaletteFile.TrackPaletteEntries - 1));
 
-                // the bounds are the pooled vertices in Unity units (1/64), mirrored in Z
+                // the bounds are the pooled vertices in Unity units (1/64), in the game's own axes
                 Bounds bounds = built.Mesh.bounds;
                 Assert.AreEqual(3596 / 64f, bounds.extents.x, 0.01f);
                 Assert.AreEqual(1055 / 64f, bounds.extents.y, 0.7f);   // y is not symmetric about 0

@@ -213,6 +213,7 @@ namespace Slipstream.Game
                                 (view != null ? view.Mode.ToString() : "?") +
                                 (view != null && !view.IsTranscribed ? " (not transcribed)" : "");
                 if (session.IsTrace) status += "  (measured trace)";
+                if (session.Source == RaceSource.Original) status += "  (original machine)";
                 if (!string.IsNullOrEmpty(session.Status)) status += "  " + session.Status;
                 _status.text = status;
             }

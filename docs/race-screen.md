@@ -29,7 +29,7 @@ what it needs out of the entity and driver records each frame.
 | `0x54408` | word | countdown digit; 0 = no countdown | race setup `FUN_00057A79` |
 | `0x543F8` | word | selected vehicle, **1..10** (the select screen cycles 1..10 at `0x5587A`) | `0x5588E` |
 | `0x543F4` | dword | 1 = two players | front end |
-| `0x543DD` / `0x543DF` | word | the two players' object handles | front end |
+| `0x543DD` / `0x543DF` | word | **driver-record pointer** of player 1 / player 2 (the race loader stores the record address at `0x588C3`/`0x588D7`; the vehicle update compares the entity's own record pointer with it) | front end, `0x51B0A` |
 | `0x492FC` | word | 1 = cockpit overlay (toggled at `0x49E6F`) | `0x49E6F` |
 | `0x492DE` | word | 1 = imperial units (miles) | configuration |
 | `0x53FF0` | dword | debug FPS line | configuration |
@@ -95,8 +95,9 @@ The player's own craft is not drawn from inside the cockpit: the view routine re
 (`FUN_00044906` → the per-track callback in `0x42C40`), never the player's model.
 
 **Chase (mode 4), from `0x44DFE`:** `d = 0x5000 + (speed >> 16 … >> 4)`, clamped by `FUN_00034CED`,
-`offset = d/2` scaled by `>>14` along the craft's −forward (the matrix row at `+0xC`), and a random
-`0x2000` shake added afterwards.
+`offset = d/2` scaled by `>>14` along the craft's −forward (the matrix's third column at `+0xC`, which
+is the image of the model's local `+Z` - [formats/shp.md](./formats/shp.md) "The Unity side"), and a
+random `0x2000` shake added afterwards.
 
 ## 4. The viewport (`FUN_00044812`, `FUN_00018B71`)
 
@@ -200,6 +201,13 @@ not identified).  The port draws the turbo lamp and both bars, and leaves the we
 | item | state |
 |---|---|
 | cockpit camera on the model's `head` node, craft rotation | implemented (`RaceCamera`, mode 3) |
+
+The camera takes the craft's **own** matrix (`FUN_00027152`), which is the entity's direction vector and
+nothing else - no model-space yaw.  The port's assemblies need none: their local `+Z` is the nose (the
+axis the entity matrix's third column maps the direction onto, [formats/shp.md](./formats/shp.md) "The
+Unity side"), so a craft root's heading is its whole rotation.  The earlier `ModelYawOffset` stand-in
+(direction to the `head` mount) is gone; with it the cockpit camera pointed 180 degrees away from the
+direction the craft was flying in, which is how the correction was caught.
 | chase camera, `d = 0x5000 + speed>>4`, `offset = d/2 >> 14` | implemented (mode 4) |
 | view keys `;` `<` and the chase ⇄ dropped cycle | implemented |
 | rear / TV / external cameras | **not implemented** — the routines are read but their parameters are not (`0x44F64`, `0x45196`, `0x44FB4`, `0x45356`) |

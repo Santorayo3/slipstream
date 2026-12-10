@@ -1,0 +1,103 @@
+/*
+ * plugin32.h - the recompiled machine as a native plugin for the Unity player.
+ *
+ * The gameplay of the original runs as its own translated code (re\recomp32, emitted from
+ * the program's p-code) on the machine in tools\recomp32.  That is the fidelity rule for
+ * behaviour this project must reproduce exactly (docs/unity-plan.md, "How an item is
+ * implemented"): the rule is not re-written in C#, it is executed.
+ *
+ * The host owns one guest thread.  The guest parks itself at its own frame boundary - the
+ * rising edge of the VGA retrace bit it waits on (FUN_0002CB82) - so the caller steps the
+ * program exactly one original frame per call, and the state it reads is the state at that
+ * instant.  Pausing adds no time to the machine (the virtual clock advances in host_poll,
+ * which is not reached while parked).
+ *
+ * Input is delivered the way IRQ1 delivers it (the guest's INT 15h hook, then the BIOS
+ * buffer), at the frame boundary, so the frame about to run samples exactly the keys the
+ * caller asked for.  The front end is walked by a poll-scheduled script - the same script
+ * tools/README.md measures for the harness - until the race's own phase word says a race
+ * has loaded.
+ */
+#ifndef SLIPSTREAM_PLUGIN32_H
+#define SLIPSTREAM_PLUGIN32_H
+
+#include <stdint.h>
+
+#define SLIP_API __declspec(dllexport)
+
+/* The player's controls, as the keys the original binds them to. */
+enum {
+    SLIP_CONTROL_THROTTLE = 1u << 0,   /* Space 0x39, button 0 */
+    SLIP_CONTROL_FIRE     = 1u << 1,   /* Alt   0x38, button 1 */
+    SLIP_CONTROL_SELECT   = 1u << 2,   /* Ctrl  0x1D, button 2 */
+    SLIP_CONTROL_UP       = 1u << 3,   /* Up    0x48, axis 1 positive */
+    SLIP_CONTROL_DOWN     = 1u << 4,   /* Down  0x50, axis 1 negative */
+    SLIP_CONTROL_LEFT     = 1u << 5,   /* Left  0x4B, axis 0 negative */
+    SLIP_CONTROL_RIGHT    = 1u << 6,   /* Right 0x4D, axis 0 positive */
+};
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Builds the flat image from `exe_path` (the user's own SLIPSTRM.EXE), boots the machine
+ * with `res_root` as the archive directory and starts the guest.  Returns 1, or 0 with the
+ * reason in `err`. */
+SLIP_API int slip_machine_open(const char *exe_path, const char *res_root, char *err, int err_len);
+SLIP_API void slip_machine_close(void);
+
+/* Where the guest's own progress and fault messages are written (the harness's stderr).
+ * Call before slip_machine_open; the file is truncated by the open, so one session's log
+ * is that session.  Without it the messages go to SLIP_LOG, and to nothing. */
+SLIP_API void slip_set_log(const char *path);
+
+/* Builds the flat image from `exe_path` into `dst` (tools/recomp32/le32.c), for the check
+ * against the file le-image.ps1 produced.  Returns the image length, or 0 with `err`. */
+SLIP_API int slip_build_image(const char *exe_path, void *dst, int capacity, char *err, int err_len);
+
+/* The front-end script, in polls (the harness's SLIP_PRESS / SLIP_MOUSE / SLIP_POKE).
+ * Add before the machine boots past the poll they are scheduled at. */
+SLIP_API int slip_script_press(unsigned long long at, unsigned long long release_at, int scan);
+SLIP_API int slip_script_mouse(unsigned long long at, int event, int dx, int dy);
+SLIP_API int slip_script_poke(unsigned long long at, uint32_t addr, int len, uint32_t value);
+
+/* Runs whole original frames back to back, parked between each: the machine never runs
+ * unparked, so a host can stop it at any moment (a Unity play-mode exit) without a race. */
+SLIP_API long long slip_run_frames(int frames);
+
+/* Runs whole original frames until a race has loaded (phase 0x11/0x12/0x13 and a driver
+ * record).  Returns the frames stepped, or -1 when the budget ran out. */
+SLIP_API long long slip_run_to_race(long long max_frames);
+/* Also runs until the loaded race's countdown has finished (phase word 0). */
+SLIP_API long long slip_run_to_start(long long max_frames);
+
+/* One original frame.  Returns 1 when the machine is parked at the next frame boundary,
+ * 0 when the program ended (DOS exit). */
+SLIP_API int slip_step(void);
+
+/* The original's own run length: run whole frames until its clock ([0x12E54], ms) reaches
+ * `target_ms`, so a host that renders at the display's rate sees 0, 1 or N frames per
+ * render frame - which is what D1 asks for.  Returns the frames run, or -1 when the
+ * program ended. */
+SLIP_API long long slip_run_until_ms(unsigned long long target_ms, int max_frames);
+
+/* [0x12E54]: the guest's millisecond clock. */
+SLIP_API unsigned long long slip_guest_ms(void);
+
+/* The player's controls, applied at the next frame boundary. */
+SLIP_API void slip_set_controls(unsigned controls);
+
+/* State at the parked boundary. */
+SLIP_API unsigned long long slip_polls(void);
+SLIP_API int  slip_record(void *dst, int len);          /* SIM_RECORD_SIZE bytes (0x1100) */
+SLIP_API int  slip_read(uint32_t addr, void *dst, int len);
+SLIP_API uint32_t slip_read32(uint32_t addr);
+SLIP_API int  slip_is_race(void);
+SLIP_API int  slip_ended(void);
+SLIP_API int  slip_frame_count(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SLIPSTREAM_PLUGIN32_H */

@@ -36,8 +36,11 @@ Both are choices of the port, not readings of the file, and both are testable:
    racer's body is evidently another file - which is why it is `ShipAssemblyBuilder.ArtUnitsPerMeshUnit`
    with the measurement in the comment, not a claim about the format.
 
-The axis convention is `ShpMeshBuilder`'s: the game's +Z points away from Unity's, so `z` is negated
-exactly as the vertices are.  A mount and the mesh it belongs to therefore stay in one frame.
+The axis convention is the game's own, read out of the entity matrix rather than chosen
+([shp.md](./formats/shp.md), "The Unity side"): a model's `+Z` is its nose and `+X` its right, so a
+file position stays `(x, y, z)` - exactly as a `.SHP` vertex does - and a mount and the mesh it belongs
+to stay in one frame, with the track's axes and the entity records' axes too.  There is no per-model
+yaw correction anywhere in the port; the craft root's heading is the whole rotation.
 
 ## What the bake writes
 

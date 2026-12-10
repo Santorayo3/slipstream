@@ -17,6 +17,7 @@
     <Compile Include="TapeTests.cs" />
     <Compile Include="MathTests.cs" />
     <Compile Include="RaceTests.cs" />
+    <Compile Include="OriginalMachineTests.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationClock.cs" Link="Sim\SimulationClock.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimFrame.cs" Link="Sim\SimFrame.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
@@ -30,6 +31,8 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceState.cs" Link="Sim\RaceState.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceSimulation.cs" Link="Sim\RaceSimulation.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceTrace.cs" Link="Sim\RaceTrace.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\OriginalMachine.cs" Link="Sim\OriginalMachine.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\OriginalRaceScript.cs" Link="Sim\OriginalRaceScript.cs" />
 
     <!-- The track graph and the archive reader the track model is parsed from (engine-free, the
          same sources the Unity project compiles). -->

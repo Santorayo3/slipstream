@@ -445,6 +445,18 @@ namespace Slipstream.Tests
                 Assert.That(lasr, Is.Not.Null);
                 Assert.That(lasl.localPosition.x, Is.EqualTo(-lasr.localPosition.x).Within(1e-4f));
                 Assert.That(lasl.localPosition.y, Is.EqualTo(lasr.localPosition.y).Within(1e-4f));
+
+                // the model's own frame (docs/formats/shp.md, "The Unity side"): its +Z is the nose -
+                // the axis the entity matrix's third column maps the direction onto - and its +X is the
+                // pilot's right, so the cockpit is in front of the origin, the exhaust behind it and
+                // the left laser at -X.  A mirrored model (z negated) fails all three.
+                var head = runtimeTransforms.Find(t => t.name == "mount[3] head");
+                var smoke = runtimeTransforms.Find(t => t.name == "mount[4] smok");
+                Assert.That(head, Is.Not.Null);
+                Assert.That(smoke, Is.Not.Null);
+                Assert.That(head.localPosition.z, Is.GreaterThan(0f), "the cockpit is in front of the origin");
+                Assert.That(smoke.localPosition.z, Is.LessThan(0f), "the exhaust is behind it");
+                Assert.That(lasl.localPosition.x, Is.LessThan(0f), "lasl is on the pilot's left");
             }
             finally
             {

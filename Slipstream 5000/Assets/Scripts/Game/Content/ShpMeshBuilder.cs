@@ -5,13 +5,24 @@
 // carries them and the face normal otherwise, and one submesh per .SHP material name so a face's
 // material is a real material slot.
 //
-// Two presentation choices are marked as such:
-//   * the game's +Y is the model's up axis and its +Z points the other way from Unity's, so a vertex
-//     becomes (x, y, -z) / 64;
-//   * the palette LUT index of a material is the nearest entry of the track palette to the .MAT
-//     record's RGB.  The original shades with that RGB directly; the viewer samples the real palette
-//     because the plan's PaletteLit material is built around the LUT, and the material's exact index
-//     is not decoded.
+// The axes are the game's own, unchanged - read out of the code, not chosen:
+//   * the entity matrix's third column is the craft's direction of travel
+//     (FUN_0002260a writes it to word 6..8 of the 3x3, i.e. column 2, and the chase camera reads that
+//     same +0xC as "forward", docs/race-screen.md section 3), and the point transform dots the model
+//     point with each column in turn (FUN_00021fab / FUN_00022023: component j is x*M[j] + y*M[3+j] +
+//     z*M[6+j]).  So the model's own +Z is its nose, and its +X is the horizontal perpendicular the
+//     builder stores in column 0 ((CX, 0, -AX), which is +x for a craft looking down +Z).
+//   * the race screen's projection puts +X to the right of the screen and +Y up
+//     (FUN_0001cb9b: screenX = centre + x*K/z, screenY = centre - y*K/z) - the same right-handed
+//     screen convention Unity uses.
+// A vertex therefore stays (x, y, z) / 64 and a normal (nx, ny, nz) / 16384.  The track mesh is built
+// in the same frame (docs/formats/trc-geometry.md), so a craft and its track share one coordinate
+// system with no correction anywhere.
+//
+// One presentation choice is marked as such: the palette LUT index of a material is the nearest entry
+// of the track palette to the .MAT record's RGB.  The original shades with that RGB directly; the
+// viewer samples the real palette because the plan's PaletteLit material is built around the LUT, and
+// the material's exact index is not decoded.
 using System;
 using System.Collections.Generic;
 using Slipstream.Content;
@@ -139,11 +150,11 @@ namespace Slipstream.Game
                 {
                     var vertex = shape.Vertices[face.Indices[v]];
                     positions[at] = new Vector3(vertex.X * VertexScale, vertex.Y * VertexScale,
-                                                -vertex.Z * VertexScale);
+                                                vertex.Z * VertexScale);
 
                     var normal = face.VertexNormals != null ? face.VertexNormals[v] : face.Normal;
                     normals[at] = new Vector3(normal.X * DirectionScale, normal.Y * DirectionScale,
-                                              -normal.Z * DirectionScale);
+                                              normal.Z * DirectionScale);
 
                     if (face.TextureCoordinates != null)
                     {

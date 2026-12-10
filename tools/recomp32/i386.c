@@ -2111,7 +2111,7 @@ static int run_cpu(uint32_t offset, uint16_t selector, int opsize)
      * restores CS from the return frame, and the program relies on it (`PUSH CS; POP ES`
      * hands the *program's* code selector to INT 33h 000Ch, not the last module's). */
     uint16_t saved_cs = R16(0x102);
-    if (!g_cpu_quiet)
+    if (!g_cpu_quiet && getenv("SLIP_TRACE_CPU"))
         fprintf(stderr, "cpu: enter %04x:%08x eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x"
                 " edi=%08x esp=%08x ds=%04x fs=%04x%s\n", selector, (unsigned)offset, c.r[EAX],
                 c.r[EBX], c.r[ECX], c.r[EDX], c.r[ESI], c.r[EDI], c.r[ESP], c.s[S_DS], c.s[S_FS],
@@ -2119,7 +2119,7 @@ static int run_cpu(uint32_t offset, uint16_t selector, int opsize)
     while (step(&c)) {
         if ((long)g_steps >= g_budget) cpu_stop(&c, "step budget exhausted");
     }
-    if (!g_cpu_quiet)
+    if (!g_cpu_quiet && getenv("SLIP_TRACE_CPU"))
         fprintf(stderr, "cpu: return to caller eax=%08x edx=%08x ebx=%08x ecx=%08x esp=%08x"
                 " (steps %lu)\n", c.r[EAX], c.r[EDX], c.r[EBX], c.r[ECX], c.r[ESP], g_steps);
     cpu_store(&c);

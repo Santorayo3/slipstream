@@ -1,0 +1,197 @@
+// One machine per process, and one owner of its lifetime.
+//
+// The recompiled program runs on a thread of its own (tools/recomp32/plugin32.c).  Unity does
+// not stop managed threads when play mode ends and a domain reload discards the objects that
+// started them, so a single static host owns both the thread and the machine: starting a
+// session parks and closes whatever came before it, and nothing else touches the machine.
+// (Without that, a boot thread from an earlier play session keeps stepping the guest while a
+// new session rebuilds its memory - and the two run the same program on the same RAM.)
+//
+// The boot itself runs in chunks of whole frames, parked in between, so stopping it is a
+// matter of one frame and never leaves the guest mid-frame.
+using System;
+using System.IO;
+using System.Threading;
+using Slipstream.Sim;
+
+namespace Slipstream.Game
+{
+    public static class MachineHost
+    {
+        static readonly object Gate = new object();
+        static OriginalMachine _machine;
+        static Thread _thread;
+        static volatile bool _abort;
+        static volatile bool _ready;
+        static string _error = "";
+        static string _log = "";
+        static string _plugin = "";
+        static string _exe = "";
+        static string _res = "";
+        static RaceBootMode _mode;
+
+        /// <summary>The machine once a race is loaded, or null.</summary>
+        public static OriginalMachine Current
+        {
+            get { lock (Gate) return _ready ? _machine : null; }
+        }
+
+        /// <summary>True when a race is running on the machine.</summary>
+        public static bool Ready => Current != null;
+
+        /// <summary>True while the boot thread is still walking the front end.</summary>
+        public static bool Booting
+        {
+            get { lock (Gate) return _thread != null && !_ready && _error.Length == 0; }
+        }
+
+        /// <summary>Why the boot failed, or empty.</summary>
+        public static string Error
+        {
+            get { lock (Gate) return _error; }
+        }
+
+        /// <summary>The plugin directory this session uses (see PluginPath).</summary>
+        public static string PluginSource
+        {
+            get { lock (Gate) return _plugin; }
+        }
+
+        /// <summary>
+        /// Boots a machine on the user's copy and walks the measured front end into a race.
+        /// Any previous machine is stopped first.  False when the files are missing.
+        /// </summary>
+        public static bool Start(string exePath, string resRoot, RaceBootMode mode)
+        {
+            Stop();
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
+
+            lock (Gate)
+            {
+                _abort = false;
+                _ready = false;
+                _error = "";
+                _exe = exePath;
+                _res = resRoot;
+                _mode = mode;
+                _log = LogPath();
+                _plugin = PluginPath();
+                var thread = new Thread(Boot) { IsBackground = true, Name = "slipstream machine" };
+                _thread = thread;
+                thread.Start();
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// One file per session for the guest's own diagnoses.  The paths here are read on the
+        /// main thread: Application.persistentDataPath cannot be touched from the boot thread.
+        /// </summary>
+        static string LogPath()
+        {
+            try
+            {
+                return Path.Combine(UnityEngine.Application.persistentDataPath, "slipstream-machine.log");
+            }
+            catch (Exception)
+            {
+                return "";
+            }
+        }
+
+        /// <summary>
+        /// The plugin Unity loaded at startup.  The loader maps that file for the life of the
+        /// process, so a rebuilt DLL only takes effect after the editor is restarted; managed
+        /// changes need no restart.  (Copying the DLL elsewhere does not work: Unity's Mono
+        /// resolves a DllImport only against the plugins it registered, not against the
+        /// loader's search path.)
+        /// </summary>
+        static string PluginPath()
+        {
+            try
+            {
+                return Path.Combine(UnityEngine.Application.dataPath, "Plugins", "x86_64");
+            }
+            catch (Exception)
+            {
+                return "";
+            }
+        }
+
+        static void Boot()
+        {
+            OriginalMachine machine = null;
+            try
+            {
+                // The guest's own diagnoses (progress, faults) go to one file per session;
+                // without it they would be invisible once the machine runs inside a player.
+                if (_log.Length > 0) OriginalMachine.SetLog(_log);
+                if (!OriginalMachine.TryLocatePlugin(_plugin, out string loadError))
+                {
+                    lock (Gate) _error = "machine: " + loadError;
+                    return;
+                }
+                machine = new OriginalMachine();
+                if (!machine.Open(_exe, _res))
+                {
+                    lock (Gate) _error = "machine: " + machine.Status;
+                    return;
+                }
+                OriginalRaceScript.Enqueue(machine, _mode);
+                for (int chunk = 0; chunk < 200 && !_abort; chunk++)
+                {
+                    if (machine.RunFrames(200) <= 0)
+                    {
+                        lock (Gate) _error = "machine: " + (machine.Status.Length > 0 ? machine.Status : "stopped");
+                        break;
+                    }
+                    if (!machine.IsRace) continue;
+
+                    lock (Gate)
+                    {
+                        if (_abort) break;
+                        _machine = machine;
+                        _ready = true;
+                        machine = null;               // ownership passes to the host
+                    }
+                    return;
+                }
+                if (!_abort && machine != null)
+                    lock (Gate) { if (_error.Length == 0) _error = "machine: no race loaded"; }
+            }
+            catch (Exception e)
+            {
+                lock (Gate) _error = "machine: " + e.GetType().Name + ": " + e.Message;
+            }
+            finally
+            {
+                machine?.Close();
+            }
+        }
+
+        /// <summary>Parks and closes the machine, and waits for its thread to end.</summary>
+        public static void Stop()
+        {
+            Thread thread;
+            OriginalMachine machine;
+            lock (Gate)
+            {
+                _abort = true;
+                thread = _thread;
+                _thread = null;
+                machine = _machine;
+                _machine = null;
+                _ready = false;
+            }
+            if (thread != null && thread.IsAlive && !thread.Join(10000))
+                System.Diagnostics.Debug.WriteLine("MachineHost: the boot thread did not end");
+            machine?.Close();
+        }
+
+        /// <summary>Forgets the last error (a new race, a retry).</summary>
+        public static void ClearError()
+        {
+            lock (Gate) _error = "";
+        }
+    }
+}

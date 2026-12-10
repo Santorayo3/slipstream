@@ -50,8 +50,58 @@ one-player game is at parity.
 
 ---
 
-## 0a. How an item is implemented (decision, 2026-12-08)
+## 0b. Gameplay executes the original's code (decision, 2026-12-09)
 
+The rule in §0a - transcribe each rule into C# and check it against the oracle - is replaced for
+**gameplay** by a stronger one: the race runs the original program's own translated code, in process,
+on the machine the translation was verified against.  Physics, the AI, weapons, laps, ranks and the
+standings are then the original's instructions, so Tier A holds *by construction* rather than by a
+transcription being faithful, and the proof is a byte comparison instead of a reading.
+
+**The host.**  `tools/recomp32/plugin32.c` (built by `tools/recomp32/build-plugin.ps1` into
+`Assets/Plugins/x86_64/slipstream_native.dll`) runs `re\recomp32` on the machine in
+`tools/recomp32`.  Two properties make it a game rather than a batch job:
+
+* the guest **parks itself at its own frame boundary** - the rising edge of the VGA retrace bit it
+  waits on (`FUN_0002CB82`) - so the caller advances exactly one original frame per call, and the
+  state it reads is a consistent frame.  Parking adds no time to the machine: the virtual clock
+  advances in `host_poll`, which a parked guest never reaches;
+* the caller asks for a **millisecond the original's clock must reach** (`slip_run_until_ms`), so
+  the simulation keeps the original's speed and a render frame sees 0, 1 or N frames - D1, exactly.
+
+The player's keys are delivered the way IRQ1 delivers them (the guest's own INT 15h hook, then the
+BIOS buffer), at the frame boundary the machine is parked on.  The front end is walked by the
+measured click script (`OriginalRaceScript`, the numbers in tools/README.md) until the race's own
+phase word says a race has started.
+
+**The proof.**  `tools/machinecheck` (dotnet, links the Unity project's own
+`Slipstream.Sim.OriginalMachine`) builds the image from the user's `SLIPSTRM.EXE` and compares it
+byte for byte with `re/import/slipstrm.img`, then boots the plugin to a race and compares **every
+frame's version-2 simulation-state record** with a harness run of the same script that snapshots at
+the same retrace edge (`SLIP_SIM_FRAME=1`).  400 frames of a Single Race and 60 of a Practice race
+are identical in the clock, the axes, the PRNG and all ten driver and twenty entity records.
+
+**What changes in this plan.**
+
+* **the translation is part of the game** - `build32\slipstrm32.exe` is no longer only the oracle.
+  What stays absolute is that **no original byte ships**: the image is built at run time from the
+  user's own executable by `le32.c` (a C port of `le-image.ps1`, verified byte-identical), and the
+  plugin itself is this repository's own compiled code;
+* `Slipstream.Sim`'s C# race keeps two jobs: it *is* the contract (the record layout, snapshots,
+  `RaceState`) and it is the fallback for a machine that cannot start (no plugin, no user copy).
+  It is no longer the road to parity;
+* presentation stays the port's work (Tier B): the ships, the camera, the HUD, the sky.  What is
+  *drawn* is still only what the code and data say - the opponents' ships are `RACER<type-1>.ART`,
+  their heading is the entity's own direction vector at `+0x5A`;
+* the front end, once Step 5 exists, drives the same machine through the original's own hit tests;
+  until then a measured script stands in, and that is written down here rather than hidden.
+
+**Known gaps of the bridge**, all named: the machine needs the game's *installed folder*
+(`SLIPSTRM.EXE` + `SLIP*.RES`), not an ISO; there is no sound and no music from the machine yet
+(the models exist, the mixer does not); the weapons' projectiles execute but are not drawn; and the
+boot costs a few seconds (33-37 M polls of front end) before a race appears.
+
+## 0a. How an item is implemented (decision, 2026-12-08)
 **Every item that goes into the final project is transcribed from the original's code.**  Before an
 item is implemented, the function(s) that implement it are read - decompiled C, the p-code translation
 in `re/recomp32`, the listing in `re/disasm/slipstrm.asm`, and the data the original reads - and what
@@ -938,6 +988,16 @@ stream; it is labelled as such and must be replaced by implementations read out 
   * `RaceTrace` - reads the version-2 state stream back (`SLIP_SIM_SNAPSHOT`), which is how the scene
     shows a measured race today and how a test compares a replay with a capture.
 
+**The race now runs the original program (2026-12-09).**  `RaceSession`'s preferred source is the
+native machine (§0b): `20_Race` boots the user's `SLIPSTRM.EXE`, walks the measured front end into a
+Single Race on Arizona, and then presents the frame the machine parks on.  The player's keys go to
+the machine, the opponents are driven by the original's AI, and laps, ranks, damage and the finish
+are the original's own writes.  Every driver record becomes one ship, assembled from the model its
+vehicle type names (`RACER<type-1>.ART`, the loader's own table at `0x54D78`), placed at the entity's
+16.16 position and turned to the entity's own direction vector (`+0x5A`, measured against movement
+at a dot product of 0.99-1.00).  The trace and the C# race remain as fallbacks for a machine that
+cannot start, and the status line says which source is live.
+
 **Prototype presentation (marked as such, to be replaced).**  A scene of its own - `20_Race.unity`,
 `SceneBuilder.BuildRace` - shows the Arizona track (the data's `CAN`, id 6) as the baked prefab with the
 player's craft assembled from `RACER0.ART`, and a camera and HUD whose values come from the state.
@@ -1012,21 +1072,117 @@ skybox shines through the tunnel roof.
 
 **What Step 3 still needs, in order.**
 
-1. `FUN_00051B0A` and its transform library (`0x134BC`, `0x2723A`, `0x2708F`, `0x228A0`, â€¦): the axis
-   ramps, the thrust curve, the track-class table, the velocity damping and the position integration, as
-   integer C# - then `IRaceVehicleModel` has a real implementation and the craft moves on its own.
+1. ~~`FUN_00051B0A` and its transform library~~ - **closed by the machine (§0b)**: the vehicle update
+   is executed, not transcribed, so a C# version is no longer needed for parity.
 2. The panel plane test of `FUN_00038524` (needs the `.TRC` normals `FUN_00021DC8` builds) so a craft
-   behind a wall is not "in" the slot.
+   behind a wall is not "in" the slot.  (The machine answers it for its own state; the C# `TrackModel`
+   still stops at the bounds.)
 3. The lap-time arithmetic of `FUN_0005A4EC` (`+0x0E`/`+0x12`/`+0x16`), and `FUN_0003BD0D`'s progress.
-4. The entity's own orientation and vehicle type, so the camera can use the `head` mount and the
-   opponents get their own ships.
+   (Executed by the machine; the C# rules remain the partial version.)
+4. ~~The entity's own orientation and vehicle type~~ - **done (2026-12-09)**: the vehicle type is
+   record `+0x00` (the loader's model index, `RACER<type-1>.ART`), the heading is the entity direction
+   vector at `+0x5A` (measured against movement, dot 0.99-1.00), and the opponents get their own ships.
 5. The per-panel texture selector, once `+0x09` is proved.
 6. Then the exit criterion: a tape of the whole Practice run whose every v2 snapshot step is identical.
+   **Met for the machine** by `tools/machinecheck` (400 Single-Race frames and 60 Practice frames,
+   record for record - §0b); what is still owed is a *whole* race through to the standings.
 
 **Artifact.** `20_Race.unity`, the two capture scripts, the driven capture, and the ten race tests in
 `tools/simtests`.
 
 ### Step 4 â€” Race completeness
+
+**Progress (2026-12-09, evening).**  With §0b the *rules* of this step are executed by the machine: the AI
+controller (`0x5135E`) drives all nine opponents in a Single Race, weapons and projectiles exist in
+the entity list, and laps, ranks, the finish and the standings are the original's own writes - all at
+parity in `tools/machinecheck`.  What this step still owes is everything around them: drawing the
+projectiles, the results screen in Unity, the other nine tracks actually presented (the machine loads
+them; the scene's track/sky/HUD content is Arizona-only), and the attract race as a visible mode.
+
+**Where the gameplay implementation stands (written 2026-12-09, end of session)**
+
+Everything below is *the original executing*, not a C# transcription of it: `20_Race` boots the
+user's own `SLIPSTRM.EXE` on the machine of `tools/recomp32` (loaded by `le32.c` at run time) and
+walks the measured front end into a Single Race with the script `tools/README.md` proves.
+`SLIP_SIM_FRAME`-matched parity: `tools/machinecheck --polls 0x4400000 --frames 400` -> `machinecheck: OK`,
+i.e. 400 frames of clock, axes, PRNG, ten driver records and every entity record **identical** to the
+harness run of the same script; the image is byte-identical to `re/import/slipstrm.img`; nine AI
+opponents move, each `heading 1.00 along travel` (the new column in `machinecheck`'s report: the
+entity's `+0x5A/+0x5C/+0x5E` vector against its own movement, which is the fact the craft models and
+the cockpit camera are turned by).
+
+* **The plugin** (`tools/recomp32/plugin32.c`, built by `build-plugin.ps1` into
+  `Assets/Plugins/x86_64/slipstream_native.dll`): one guest thread that parks itself at the rising edge
+  of the retrace bit the original waits on, so a caller steps exactly one original frame per call and
+  reads a consistent state.  API: `slip_machine_open/close`, `slip_set_log`, `slip_script_press/mouse/poke`,
+  `slip_run_frames`, `slip_run_to_race`, `slip_run_to_start`, `slip_step`, `slip_run_until_ms`,
+  `slip_guest_ms`, `slip_set_controls`, `slip_polls`, `slip_record`, `slip_read/read32`, `slip_is_race`,
+  `slip_ended`, `slip_frame_count`, `slip_build_image`.
+* **The managed side**: `Assets/Scripts/Sim/OriginalMachine.cs` (bindings, record parse,
+  `MachineControls`), `OriginalRaceScript.cs` (the measured click script and the boot modes),
+  `Assets/Scripts/Game/Race/MachineHost.cs` (single owner of the machine's lifetime: the boot thread,
+  the parked-only stepping, a synchronous stop, and the paths it hands the boot thread because
+  `Application.*` may only be read on the main thread).
+* **The scene**: `RaceSession` has three sources (`Original`, `Trace`, `Transcribed`); the Original one
+  paces the machine by its *own* clock (`RunUntilMilliseconds`), reads a version-2 record per step and
+  presents it: one craft per driver record, the assembly named by the record's vehicle type
+  (`RACER<type-1>.ART`), turned by the entity's direction vector.  Player keys go in as the scan codes
+  the original binds (Space/Alt/Ctrl/arrows) through the guest's INT 15h hook.
+* **The camera**: `PlayerRotation` is the craft's own heading (the matrix `FUN_00027152` copies into
+  the camera), and the craft models are turned by the same heading - their local `+Z` is the nose (the
+  entity matrix's third column), so no per-assembly correction exists any more.  The rest camera uses
+  the raw heading too.  Nothing else was added to the view: the pose is the heading and the eye is the
+  `head` node, both the original's.
+* **Diagnostics**: the guest's own messages go to
+  `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Slipstream 5000\slipstream-machine.log` (unbuffered,
+  truncated per session, first line names the build), and `runtime32.c`'s `END_RUN` means a guest fault
+  parks the guest and reports through `MachineHost.Error` instead of calling `exit()` - a `fault` used
+  to take the whole editor down with it (that is what the two hung editors were).
+
+**What is still owed, in the order to do it tomorrow**
+
+1. A *whole* race from the machine: a driven Single Race needs the game's own AI switch `[0x50254]`
+   set **before** the race loop builds its per-record AI state.  Measured today: poked mid-race
+   (`slip_script_poke(0, 0x50254, 2, 1)` at 114 M polls) the player's craft does not move - its entity
+   position is the same at 696.6 M and 795.9 M polls - while `FUN_000512d9` only *reads* the switch to
+   choose `FUN_0005135e` over the keyboard; the capture scripts set it at poll `0x3200000`.  So the boot
+   needs a poke option (`MachineHost.Start(..., aiPlayer)` -> `OriginalRaceScript`), then the same race
+   under `tools/machinecheck` against a harness run of the same script - that is Step 3's last exit
+   criterion and the first honest check of the finish/rank/standings path.
+   *What the finish path already writes, measured in the plugin*: a CAN Single Race left running for
+   ~2 min of guest time had most of the field's driver records at `+0x0C = finished`, `+0x20 = 2`
+   (crossed the line on lap 1) with ranks 1..9 and their total/best times, while the standing player's
+   record stayed at lap 1 - the original's own finish/rank writes, live, not a tape.
+2. Presentation the machine's state already carries but the scene does not draw: projectiles and
+   weapon sight, the standings screen, the attract race.  The cockpit overlay sprites (`CON<n>_TN1` /
+   `_BN1`, chosen by `PlayerConsoleIndex` = `[0x543F8] - 1`) are already drawn; the weapon/sight layer
+   (`FUN_000521E4` / `FUN_000522C0` / `0x5C12D` / `0x5BE65`) still needs its records read - the
+   decompiler's register-passed arguments have to be followed through each body before any of it is
+   implemented.
+3. Tracks 2..10: the machine loads them; the scene's track, sky and HUD content is Arizona-only, and
+   the boot script only clicks the first Choose Track row ("Arizona (233,33)"), so the row geometry of
+   the other nine is a measurement still to make.
+4. Sound: the SB16/OPL model runs inside the machine, but nothing in Unity listens yet.
+6. ~~The craft's yaw correction is a **prototype** (`ModelYawOffset`, the `head` anchor as a stand-in for
+   the assembly's forward axis) - replace it with the axis the assembly data actually gives.~~
+   **Done (2026-12-10).**  The axis is read out of the code, not measured: the entity matrix's third
+   column is the craft's direction (`FUN_0002260a` writes it to word 6..8) and the point transform dots
+   the model point with each column (`FUN_00021fab` / `FUN_00022023`), so a model's local **+Z is its
+   nose** and **+X its right**; the screen projection (`FUN_0001cb9b`: `+x*K/z`, `-y*K/z`) is Unity's
+   convention.  `ShpMeshBuilder` and `ShipAssemblyBuilder` therefore keep `(x, y, z)` - the old `(x, y,
+   -z)` was a mirror - `RaceSession.ModelYawOffset` is gone, and `AssetPipelineTests` pins the frame
+   (cockpit at `+Z`, exhaust at `-Z`, `lasl` at `-X`).  The baked assemblies were rebuilt.
+
+**Editor workflow (learned the hard way today).**  Managed changes need no restart: the editor
+recompiles and the next play session runs them.  A **native** rebuild does: the DLL is mapped by
+Unity at startup, so after `build-plugin.ps1` quit the editor and reopen - a play session before that
+still runs the old binary, and once the file on disk is newer the binding fails
+(`DllNotFoundException`).  Loading a copy from elsewhere does not help (Unity's Mono resolves a
+`DllImport` only against the plugins it registered at startup - measured).  A killed editor leaves a
+"Recovering Scene Backups" dialog (answer **No**: the scene on disk is the saved one and
+`SceneBuilder.BuildRace()` regenerates it), and compile errors stop the editor at "Enter Safe Mode?"
+(answer **Quit**, fix, reopen).  `unity command script eval` mangles string literals: call a static
+method or read a property instead.
 
 **Work.**
 

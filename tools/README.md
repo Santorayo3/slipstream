@@ -217,12 +217,69 @@ ground truth, an interpretation of it is not.
 | `recomp32/state32.c` | the fixture container and the state diff: registers, x87 stack, RLE-packed 64 MiB RAM, every device model, the clock |
 | `recomp32/gen-oracle-tables.ps1` | derives the 3 833 body ranges and the poll sites from the emitted C (the interpreter's clock, exactly) |
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` + the generated tables into `build32\slipstrm32.exe` (MSVC x86); it stops at a compile error instead of linking the previous run's objects, which is how a broken `runtime32.c` once shipped a stale `.exe` |
+| `recomp32/le32.c`, `recomp32/le32.h` | `le-image.ps1`'s loader in C, so the machine can build its flat image from the user's own `SLIPSTRM.EXE` at run time; `tools/machinecheck` proves the output byte-identical to `re\import\slipstrm.img` |
+| `recomp32/plugin32.c`, `recomp32/plugin32.h` | the host that runs the translation *as the Unity player's native plugin*: a guest thread that parks at its own retrace boundary, one original frame per call, the player's keys through the INT 15h hook, and the frame's state as a version-2 record |
+| `recomp32/build-plugin.ps1` | builds `re\recomp32` + the machine + the host into `build64plugin\slipstream_native.dll` (x64, `-DSLIP_PLUGIN_NO_MAIN`) and copies it to `Slipstream 5000\Assets\Plugins\x86_64`, where Unity loads it |
+| `machinecheck/` | the proof of the plugin: the image, then every frame's record against a harness run taken at the same retrace edge (`SLIP_SIM_FRAME=1`) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
 | `ghidra/run-ghidra-16bit.ps1` | the old 16-bit runner â€” the template for the new one |
 | `ghidra/entries/example-part2.txt` | example of the extra-entry-point list format |
 | `oracle/*.ps1` | differential-oracle harness: `function-diff.ps1` (16-bit) and `function-diff32.ps1` (this port - per-function replay, synthetic entries, state diff) |
 | `recomp/*.ps1`, `recomp/*.py` | code-emission/build/package helpers |
+
+## The machine as the player's plugin (2026-12-09)
+
+The Unity game executes the original's gameplay (docs/unity-plan.md §0b).  Three pieces make that a
+game and not a batch run:
+
+* **`le32.c`** - the DOS/4GW loader in C.  It is `le-image.ps1`'s algorithm (the LE header found by
+  scanning, the object bases DOS/4GW really uses, the page area located through the offset32 fixup
+  records, both fixup kinds applied), so a player who supplies `SLIPSTRM.EXE` gets the image the
+  analysis was made from - no derived file ships.  Checked: 501 408 bytes, identical to
+  `re\import\slipstrm.img`.
+* **`plugin32.c`** - the host.  The guest is a recursive C call stack and cannot be paused from
+  outside, so it runs on a thread of its own and **parks itself at its frame boundary**: the rising
+  edge of the retrace bit, which is exactly what `FUN_0002CB82` waits for
+  (`g_frame_hook`, called from `port_in`).  The caller wakes it for one frame and waits for the next
+  park; a parked guest adds no time to the machine (the virtual clock advances in `host_poll`).
+  `slip_run_until_ms` runs whole frames until the *original's own clock* reaches a millisecond, which
+  is D1: a render frame sees 0, 1 or N frames.  The player's keys enter the way IRQ1 does - `guest_key`
+  calls the guest's INT 15h hook, then the BIOS buffer - and are applied at the frame boundary, so the
+  frame about to run samples them.
+* **`machinecheck`** - the proof, and the only thing that may be called parity:
+  `dotnet run --project tools\machinecheck -- --mode single --frames 400`.  It rebuilds the image,
+  boots the plugin through the measured front end, then compares each frame's version-2 record with a
+  harness run of the same script under `SLIP_SIM_FRAME=1` (one record per retrace edge instead of per
+  N polls), matched by the machine's poll clock.  Measured: 400 Single-Race frames and 60 Practice
+  frames **identical** in clock, axes, PRNG and all driver and entity records.
+
+`SLIP_SIM_FRAME=1` also flushes the input tape at the same edge, so a frame-boundary capture is a
+complete reference; `SLIP_TRACE_FAR` and `SLIP_TRACE_CPU` turn back on the two banners (far calls into
+loaded modules, the interpreter's entry/return) that used to be unconditional.
+
+A Unity play session does not unload this DLL, so the host treats the machine as a process-wide
+resource: `slip_machine_open` parks and closes any thread a previous session left behind (a thread
+whose session is not the current one parks for good in the frame hook), and the managed side owns the
+lifecycle in one place (`Slipstream.Game.MachineHost`, which joins the boot thread before closing).
+
+**Working on the plugin with the editor open.**  The build itself succeeds while the editor runs
+(`build-plugin.ps1` replaces the DLL under `Assets\Plugins\x86_64`), but Unity keeps the module it
+mapped at startup: a play session after a **native** rebuild still runs the old binary, and once the
+file on disk is newer the `DllImport` resolution fails altogether (`DllNotFoundException`, measured).
+So the loop is: build, quit the editor, reopen.  Loading a copy from somewhere else does not avoid
+this - Unity's Mono resolves a `DllImport` only against the plugins it registered at startup, not
+against the loader's search path (measured, with the copy loaded by full path and its directory added
+with `AddDllDirectory`).  Managed (C#) changes need no restart at all.
+
+**Nothing the guest does may end the host.**  `runtime32.c` ends the run with `exit()` where the
+harness must stop - a guest memory fault, an unmodelled INT, the DOS termination, a budget.  Inside the
+plugin that would kill the whole editor (measured: the process went into a shutdown that never
+finished and had to be terminated), so those sites go through `END_RUN`, which hands the reason to
+`g_plugin_terminate`: the guest thread parks for good, `slip_ended()` is true, and `MachineHost.Error`
+names the reason.  The guest's own messages (`fprintf(stderr)`) go to
+`%USERPROFILE%\AppData\LocalLow\<company>\<product>\slipstream-machine.log` (unbuffered, truncated per
+session) - without that file a fault inside a player is invisible.
 
 ## Memory: what went wrong, and what guards it now
 

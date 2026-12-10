@@ -46,6 +46,21 @@ static unsigned long long g_max_polls;
 static unsigned long long g_entries;
 static unsigned long long g_max_entries;
 
+/* set by a host that owns the machine (plugin32.c): the hook that parks the guest thread
+ * when the program ends or the machine faults.  Declared here because the fault paths
+ * below come before the port model that defines the pointers. */
+void (*g_plugin_terminate)(const char *why);
+
+/* A run that cannot continue - a guest memory fault, an unmodelled INT, the DOS
+ * termination, a budget - ends the process the harness runs in.  A build loaded into
+ * another program must not do that: the whole Editor or player would go with it.  There
+ * the host is told why the run ended and parks this thread for good, and the caller sees
+ * `slip_ended()` instead of a vanishing application. */
+#define END_RUN(why, code) do {                    \
+        if (g_plugin_terminate) g_plugin_terminate(why); \
+        exit(code);                                \
+    } while (0)
+
 /* defined with the tape writer; the input delivery calls it before the section is reached */
 static void tape_event(uint8_t kind, uint8_t code, int16_t x, int16_t y, uint16_t buttons);
 static unsigned long long g_int_calls[256];
@@ -437,7 +452,7 @@ static void guest_bad_mem(uint32_t a, unsigned n)
     /* --dump-mem is the way the state at a fault is kept: without it the run exits with
      * the evidence still in g_mem and nothing to diff. */
     dump_now("fault");
-    exit(4);
+    END_RUN("fault", 4);
 }
 
 static inline void mem_check(uint32_t a, unsigned n, unsigned write, const void *ret)
@@ -478,6 +493,10 @@ void mem_write_n(uint32_t a, unsigned n, uint64_t v)
  * evidence a card model has to answer. */
 static long g_port_trace;
 
+/* set by a host that steps the machine frame by frame (recomp32.h) */
+void (*g_frame_hook)(void);
+static int g_retrace_up;
+
 static void port_trace_hit(int out, uint16_t port, unsigned value)
 {
     if (g_port_trace == 0) return;
@@ -501,6 +520,14 @@ uint8_t port_in(uint16_t port)
     else if (pit_has_port(port)) v = pit_in(port);  /* 0x40: the delay counter */
     else if (intr_has_port(port)) v = intr_in(port); /* 0x20/0x21, 0xA0/0xA1: the PICs */
     else if (port == 0x201) v = 0xf0;               /* gameport: axes timed out, no buttons */
+    if (port == 0x3da || port == 0x3ba) {
+        /* The guest's frame boundary: FUN_0002CB82 leaves its second loop on the first
+         * read with the retrace bit set, so the rising edge of bit 3 is the moment every
+         * frame's work starts.  A host that wants one frame per call parks here. */
+        int up = (v & 0x08) != 0;
+        if (up && !g_retrace_up && g_frame_hook) g_frame_hook();
+        g_retrace_up = up;
+    }
     port_trace_hit(0, port, v);
     return v;
 }
@@ -717,20 +744,28 @@ static unsigned long long g_keys_served;
 static void press_init(void)
 {
     const char *s = getenv("SLIP_PRESS");
-    while (s && *s && g_presses < MAX_PRESSES) {
+    while (s && *s) {
         unsigned long at = 0, scan = 0, hold = 8;
         int n = 0;
         if (sscanf(s, "%lx:%lx:%lx%n", &at, &scan, &hold, &n) < 2 || !n) break;
-        if (scan > 0x7f) break;
-        g_press[g_presses].at = at;
-        g_press[g_presses].release_at = at + (hold ? hold : 8);
-        g_press[g_presses].scan = (uint8_t)scan;
-        g_press[g_presses].down = 0;
-        g_presses++;
+        if (!press_add(at, at + (hold ? hold : 8), (unsigned)scan)) break;
         s += n;
         while (*s == ',' || *s == ' ') s++;
     }
     if (s && *s) fprintf(stderr, "key: SLIP_PRESS list truncated at %d presses\n", g_presses);
+}
+
+/* One scheduled press; the harness fills the list from SLIP_PRESS, a plugin host calls it
+ * directly (recomp32.h).  The make code goes in at `at` and the break at `release_at`. */
+int press_add(unsigned long long at, unsigned long long release_at, unsigned scan)
+{
+    if (g_presses >= MAX_PRESSES || scan > 0x7f) return 0;
+    g_press[g_presses].at = at;
+    g_press[g_presses].release_at = release_at;
+    g_press[g_presses].scan = (uint8_t)scan;
+    g_press[g_presses].down = 0;
+    g_presses++;
+    return 1;
 }
 
 static uint8_t ascii_of(uint8_t sc)
@@ -800,6 +835,8 @@ static void press_tick(void)
     }
 }
 
+void guest_key(uint8_t scan) { machine_key(scan); }
+
 /* SLIP_POKE=<poll>:<addr>:<len>:<value>[, ...] writes `len` bytes of `value` (little endian,
  * len 1..4) into guest RAM once, when the poll count first reaches `poll`.  It is a *harness
  * input*, applied to both builds from the same command line, so a parity run stays a parity
@@ -814,21 +851,27 @@ static int g_pokes;
 static void poke_init(void)
 {
     const char *s = getenv("SLIP_POKE");
-    while (s && *s && g_pokes < MAX_POKES) {
+    while (s && *s) {
         unsigned long at = 0, addr = 0, len = 0, value = 0;
         int n = 0;
         if (sscanf(s, "%lx:%lx:%lx:%lx%n", &at, &addr, &len, &value, &n) < 4 || !n) break;
-        if (len == 0 || len > 4) break;
-        g_poke[g_pokes].at = at;
-        g_poke[g_pokes].addr = (uint32_t)addr;
-        g_poke[g_pokes].len = len;
-        g_poke[g_pokes].value = (unsigned)value;
-        g_poke[g_pokes].done = 0;
-        g_pokes++;
+        if (!poke_add(at, (uint32_t)addr, (unsigned)len, (unsigned)value)) break;
         s += n;
         while (*s == ',' || *s == ' ') s++;
     }
     if (s && *s) fprintf(stderr, "poke: SLIP_POKE list truncated at %d pokes\n", g_pokes);
+}
+
+int poke_add(unsigned long long at, uint32_t addr, unsigned len, unsigned value)
+{
+    if (g_pokes >= MAX_POKES || len == 0 || len > 4) return 0;
+    g_poke[g_pokes].at = at;
+    g_poke[g_pokes].addr = addr;
+    g_poke[g_pokes].len = len;
+    g_poke[g_pokes].value = value;
+    g_poke[g_pokes].done = 0;
+    g_pokes++;
+    return 1;
 }
 
 static void poke_tick(void)
@@ -856,19 +899,28 @@ static unsigned long long g_mouse_served;
 static void mouse_init(void)
 {
     const char *s = getenv("SLIP_MOUSE");
-    while (s && *s && g_mouse_ev_n < MAX_EVENTS) {
+    while (s && *s) {
         unsigned long at = 0, ev = 0, dx = 0, dy = 0;
         int n = 0;
         if (sscanf(s, "%lx:%lx:%ld:%ld%n", &at, &ev, &dx, &dy, &n) < 2 || !n) break;
-        g_mouse_ev[g_mouse_ev_n].at = at;
-        g_mouse_ev[g_mouse_ev_n].event = (int)ev;
-        g_mouse_ev[g_mouse_ev_n].dx = (int)(int32_t)(uint32_t)dx;
-        g_mouse_ev[g_mouse_ev_n].dy = (int)(int32_t)(uint32_t)dy;
-        g_mouse_ev_n++;
+        if (!mouse_add(at, (int)ev, (int)(int32_t)(uint32_t)dx, (int)(int32_t)(uint32_t)dy)) break;
         s += n;
         while (*s == ',' || *s == ' ') s++;
     }
     if (s && *s) fprintf(stderr, "mouse: SLIP_MOUSE list truncated at %d events\n", g_mouse_ev_n);
+}
+
+/* One scheduled mouse event (recomp32.h); the plugin host's front-end script is the same
+ * list the harness's SLIP_MOUSE builds. */
+int mouse_add(unsigned long long at, int event, int dx, int dy)
+{
+    if (g_mouse_ev_n >= MAX_EVENTS) return 0;
+    g_mouse_ev[g_mouse_ev_n].at = at;
+    g_mouse_ev[g_mouse_ev_n].event = event;
+    g_mouse_ev[g_mouse_ev_n].dx = dx;
+    g_mouse_ev[g_mouse_ev_n].dy = dy;
+    g_mouse_ev_n++;
+    return 1;
 }
 
 static void machine_mouse(int event, int dx, int dy)
@@ -1508,7 +1560,7 @@ void dos_int(uint8_t vector)
     if (dos32_exited()) {
         fprintf(stderr, "guest: the program terminated (INT 21h 4Ch)\n");
         oracle_replay_end("exit");
-        exit(0);
+        END_RUN("dos", 0);
     }
 }
 
@@ -1525,14 +1577,19 @@ void call_far(uint32_t pointer_address)
     uint32_t base = dos32_seg_base(sel);
     uint32_t lin = base + off;
 
-    fprintf(stderr, "guest: CALL FAR %08x:%04x (slot %08x) -> linear %08x",
-            off, sel, pointer_address, lin);
-    if (lin + 8 <= GUEST_RAM_SIZE)
-        fprintf(stderr, ", bytes %02x %02x %02x %02x %02x %02x %02x %02x\n",
-                g_mem[lin], g_mem[lin + 1], g_mem[lin + 2], g_mem[lin + 3],
-                g_mem[lin + 4], g_mem[lin + 5], g_mem[lin + 6], g_mem[lin + 7]);
-    else
-        fprintf(stderr, "\n");
+    /* A far call is the DOS/4GW callback path; the banner was the bring-up's main tool and
+     * is off by default now (SLIP_TRACE_FAR=1): it costs a line per call and the boot makes
+     * thousands of them.  Nothing it prints is state. */
+    if (getenv("SLIP_TRACE_FAR")) {
+        fprintf(stderr, "guest: CALL FAR %08x:%04x (slot %08x) -> linear %08x",
+                off, sel, pointer_address, lin);
+        if (lin + 8 <= GUEST_RAM_SIZE)
+            fprintf(stderr, ", bytes %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                    g_mem[lin], g_mem[lin + 1], g_mem[lin + 2], g_mem[lin + 3],
+                    g_mem[lin + 4], g_mem[lin + 5], g_mem[lin + 6], g_mem[lin + 7]);
+        else
+            fprintf(stderr, "\n");
+    }
 
     if (base == 0 && dos32_is_our_selector(sel)) {
         /* The program's own far pointers are `(CS, linear)` - the client's code selector is
@@ -1558,7 +1615,7 @@ void call_far(uint32_t pointer_address)
         uint32_t resume = R32(0x010) <= GUEST_RAM_SIZE - 4 ? mem_read32(R32(0x010)) : 0;
         if (!i386_call_far(off, sel)) {
             fprintf(stderr, "guest: the loaded module stopped without returning\n");
-            exit(10);
+            END_RUN("fault", 10);
         }
         if (resume == 0x64e32u || resume == 0x699c4u) {
             fprintf(stderr, "guest: module returned its record at DS:%08x -> linear %08x\n",
@@ -1571,7 +1628,7 @@ void call_far(uint32_t pointer_address)
     fprintf(stderr, "       the target has no base of its own: a real-mode callback,"
             " which this machine does not model yet\n");
     trace_print();
-    exit(5);
+    END_RUN("fault", 5);
 }
 
 /* ---- control transfer -------------------------------------------------------- */
@@ -1613,7 +1670,7 @@ void bad_call(uint32_t offset)
             " (esp=%08x ret=%08x prev=%08x in_isr=%d, cs=%04x)\n",
             offset, esp, ret, g_prev_entry, g_in_isr, R16(0x102));
     trace_print();
-    exit(6);
+    END_RUN("fault", 6);
 }
 
 void bad_entry(uint32_t offset)
@@ -1700,7 +1757,7 @@ void host_poll(void)
      * ends instead of executing whatever follows the INT. */
     if (dos32_exited()) {
         fprintf(stderr, "guest: stopping at the DOS termination (INT 21h 4Ch)\n");
-        exit(0);
+        END_RUN("dos", 0);
     }
     if (g_hash_on && g_hash_every && g_polls % g_hash_every == 0) hash_report("poll");
     if (g_max_polls && g_polls >= g_max_polls) {
@@ -1708,7 +1765,7 @@ void host_poll(void)
                 g_polls, g_pc_hint);
         trace_ring_print();
         oracle_replay_end("budget");
-        exit(0);                                /* atexit(report) prints the summary */
+        END_RUN("budget", 0);                   /* the harness prints its summary at exit */
     }
 }
 
@@ -1926,6 +1983,7 @@ static const sim_field g_sim_fields[] = {
 static FILE    *g_sim_fp;
 static uint32_t g_sim_every = 0x10000;
 static unsigned long long g_sim_next, g_sim_step;
+static int      g_sim_frame_mode;       /* SLIP_SIM_FRAME: one record per retrace edge */
 
 static void sim_w32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static void sim_w64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
@@ -1948,6 +2006,7 @@ static void simstate_init(void)
     }
     g_sim_fp = fopen(path, "wb");
     if (!g_sim_fp) { fprintf(stderr, "sim: cannot write %s\n", path); return; }
+    g_sim_frame_mode = getenv("SLIP_SIM_FRAME") != 0;
     memset(hdr, 0, sizeof hdr);
     memcpy(hdr, SIM_MAGIC, SIM_MAGIC_LEN);
     hdr[2] = SIM_VERSION;
@@ -1970,11 +2029,12 @@ static void simstate_init(void)
             path, g_sim_every, SIM_FIELD_COUNT, (unsigned)SIM_RECORD_SIZE);
 }
 
-static void simstate_record(void)
+/* Fills one record (recomp32.h).  The snapshot writer and a plugin host both want the
+ * same bytes, so the layout lives here once. */
+void simstate_build(uint8_t *rec)
 {
-    static uint8_t rec[SIM_RECORD_SIZE];
     uint32_t ents;
-    memset(rec, 0, sizeof rec);
+    memset(rec, 0, SIM_RECORD_SIZE);
     sim_w32(rec + SIM_OFF_STEP, (uint32_t)g_sim_step++);
     sim_w64(rec + SIM_OFF_POLLS, (uint64_t)g_polls);
     sim_w32(rec + SIM_OFF_PC, g_pc_hint);
@@ -2000,12 +2060,18 @@ static void simstate_record(void)
     memcpy(rec + SIM_OFF_RNG_A, g_mem + 0x24254, 2);
     memcpy(rec + SIM_OFF_RNG_B, g_mem + 0x24256, 2);
     memcpy(rec + SIM_OFF_RNG_C, g_mem + 0x24258, 2);
+}
+
+static void simstate_record(void)
+{
+    static uint8_t rec[SIM_RECORD_SIZE];
+    simstate_build(rec);
     fwrite(rec, 1, sizeof rec, g_sim_fp);
 }
 
 static void simstate_tick(void)
 {
-    if (!g_sim_fp || g_polls < g_sim_next) return;
+    if (!g_sim_fp || g_sim_frame_mode || g_polls < g_sim_next) return;
     g_sim_next = g_polls + g_sim_every;
     simstate_record();
 }
@@ -2111,7 +2177,7 @@ static void tape_record(void)
 
 static void tape_tick(void)
 {
-    if (!g_tape_fp || g_polls < g_tape_next) return;
+    if (!g_tape_fp || g_sim_frame_mode || g_polls < g_tape_next) return;
     g_tape_next = g_polls + g_tape_every;
     tape_record();
 }
@@ -2171,14 +2237,14 @@ void guest_entry(uint32_t addr)
     if (g_max_entries && g_entries >= g_max_entries) {
         fprintf(stderr, "guest: stopping after %llu function entries (--max-entries) at 0x%08x\n",
                 g_entries, addr);
-        exit(0);
+        END_RUN("budget", 0);
     }
 }
 
 uint64_t guest_div_zero(void)
 {
     fprintf(stderr, "guest: divide by zero at 0x%08x (#DE)\n", g_pc_hint);
-    exit(8);
+    END_RUN("fault", 8);
 }
 
 void guest_pc(uint32_t linear) { g_pc_hint = linear; }
@@ -2376,39 +2442,21 @@ static void parse_hash_range(const char *s)
     }
 }
 
-int main(int argc, char **argv)
+/* SLIP_SIM_FRAME: one record per original frame instead of per N polls.  The frame is the
+ * guest's own retrace edge (recomp32.h), which is the instant a host that steps the machine
+ * frame by frame sees - so a reference capture and the Unity plugin's state are taken at
+ * the same point and can be compared record by record. */
+static void simstate_frame_hook(void)
 {
-    const char *image = "re/import/slipstrm.img";
-    int oracle = 0;
+    if (g_sim_fp) simstate_record();
+    if (g_tape_fp) tape_record();
+}
 
-    oracle_option(argc, argv);      /* --state-dir/--state/--state-out/--call/--diff-state */
-    if (getenv("SLIP_ORACLE") && *getenv("SLIP_ORACLE")) oracle = 1;
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--polls") && i + 1 < argc) g_max_polls = strtoull(argv[++i], 0, 0);
-        else if (!strcmp(argv[i], "--max-entries") && i + 1 < argc) g_max_entries = strtoull(argv[++i], 0, 0);
-        else if (!strcmp(argv[i], "--oracle")) oracle = 1;
-        else if (!strcmp(argv[i], "--mem-hash")) {
-            g_hash_on = 1;
-            /* a bare --mem-hash hashes at exit only */
-            if (i + 1 < argc && argv[i + 1][0] != '-') g_hash_every = strtoull(argv[++i], 0, 0);
-        }
-        else if (!strcmp(argv[i], "--hash-range") && i + 1 < argc) parse_hash_range(argv[++i]);
-        else if (!strcmp(argv[i], "--dump-mem") && i + 1 < argc) parse_dump(argv[++i]);
-        else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) g_dump_at = strtoull(argv[++i], 0, 0);
-        else if (!strcmp(argv[i], "--dump-every") && i + 1 < argc) g_dump_every = strtoull(argv[++i], 0, 0);
-        else if (!strcmp(argv[i], "--port-report")) g_port_report = 1;
-        else if (!strcmp(argv[i], "--dump-fb") && i + 1 < argc) g_dump_fb = argv[++i];
-        else if (!strcmp(argv[i], "--dump-regs") && i + 1 < argc) g_dump_regs = argv[++i];
-        else if (!strcmp(argv[i], "--state-dir") || !strcmp(argv[i], "--state")
-              || !strcmp(argv[i], "--state-out") || !strcmp(argv[i], "--state-at")
-              || !strcmp(argv[i], "--call")
-              || !strcmp(argv[i], "--diff-state")) i++;   /* parsed by oracle_option() */
-        else if (!strcmp(argv[i], "--bodies-report")) ;      /* parsed by oracle_option() */
-        else image = argv[i];
-    }
-    if (oracle_diff_requested()) return oracle_diff_and_exit();
-    if (!load_image(image)) return 2;
-
+/* The boot sequence: registers, the device models, the resource root.  The image is
+ * already in g_mem (load_image for the harness, le32.c for the plugin).  main() and
+ * plugin32.c both call this so the two hosts start the machine identically. */
+int machine_prepare(const char *res_root)
+{
     /* DOS/4GW hands the program a flat address space and a stack; ESP comes from the
      * LE header (e32_esp = obj3:0xA6A0 -> linear 0x7A6A0).  Segments are 0.
      * SLIP_ESP / SLIP_ENTRY override both so that another LE image built by
@@ -2422,7 +2470,8 @@ int main(int argc, char **argv)
     R8(0x200) = 0;    /* CF */
     g_iflag = 1;
 
-    { const char *r = getenv("SLIP_RES"); if (r && *r) dos32_set_root(r); }
+    { const char *r = res_root && *res_root ? res_root : getenv("SLIP_RES");
+      if (r && *r) dos32_set_root(r); }
     { const char *t = getenv("SLIP_TRACE_PORT"); g_port_trace = t ? atol(t) : 0; }
     g_trace_regs = getenv("SLIP_TRACE_REGS") != 0;
     g_dump_verbose = getenv("SLIP_DUMP_LOG") != 0;
@@ -2465,6 +2514,44 @@ int main(int argc, char **argv)
      * 0xFED6 - the program's own arithmetic, which the machine now reproduces instead of
      * correcting.  INT 33h reports no driver unless SLIP_MOUSE asks for one.) */
     R16(0x102) = dos32_flat_selector();
+    if (g_sim_frame_mode) g_frame_hook = simstate_frame_hook;
+    return 1;
+}
+
+#ifndef SLIP_PLUGIN_NO_MAIN
+int main(int argc, char **argv)
+{
+    const char *image = "re/import/slipstrm.img";
+    int oracle = 0;
+
+    oracle_option(argc, argv);      /* --state-dir/--state/--state-out/--call/--diff-state */
+    if (getenv("SLIP_ORACLE") && *getenv("SLIP_ORACLE")) oracle = 1;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--polls") && i + 1 < argc) g_max_polls = strtoull(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--max-entries") && i + 1 < argc) g_max_entries = strtoull(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--oracle")) oracle = 1;
+        else if (!strcmp(argv[i], "--mem-hash")) {
+            g_hash_on = 1;
+            /* a bare --mem-hash hashes at exit only */
+            if (i + 1 < argc && argv[i + 1][0] != '-') g_hash_every = strtoull(argv[++i], 0, 0);
+        }
+        else if (!strcmp(argv[i], "--hash-range") && i + 1 < argc) parse_hash_range(argv[++i]);
+        else if (!strcmp(argv[i], "--dump-mem") && i + 1 < argc) parse_dump(argv[++i]);
+        else if (!strcmp(argv[i], "--dump-at") && i + 1 < argc) g_dump_at = strtoull(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--dump-every") && i + 1 < argc) g_dump_every = strtoull(argv[++i], 0, 0);
+        else if (!strcmp(argv[i], "--port-report")) g_port_report = 1;
+        else if (!strcmp(argv[i], "--dump-fb") && i + 1 < argc) g_dump_fb = argv[++i];
+        else if (!strcmp(argv[i], "--dump-regs") && i + 1 < argc) g_dump_regs = argv[++i];
+        else if (!strcmp(argv[i], "--state-dir") || !strcmp(argv[i], "--state")
+              || !strcmp(argv[i], "--state-out") || !strcmp(argv[i], "--state-at")
+              || !strcmp(argv[i], "--call")
+              || !strcmp(argv[i], "--diff-state")) i++;   /* parsed by oracle_option() */
+        else if (!strcmp(argv[i], "--bodies-report")) ;      /* parsed by oracle_option() */
+        else image = argv[i];
+    }
+    if (oracle_diff_requested()) return oracle_diff_and_exit();
+    if (!load_image(image)) return 2;
+    if (!machine_prepare(NULL)) return 3;
 
     atexit(report);
 
@@ -2507,3 +2594,4 @@ int main(int argc, char **argv)
       return 0;
     }
 }
+#endif /* SLIP_PLUGIN_NO_MAIN */

@@ -1,0 +1,306 @@
+// The original program as a live machine inside the game (docs/unity-plan.md, Tier A):
+// the gameplay rules are executed, not re-implemented, so a race the player drives here is
+// the same code path the reference build runs.
+//
+// The native side is tools/recomp32/plugin32.c, built by tools/recomp32/build-plugin.ps1
+// into Assets/Plugins/x86_64/slipstream_native.dll.  It boots the user's own SLIPSTRM.EXE
+// (the DOS/4GW loader is le32.c) on the machine the translation was verified against, and
+// steps one original frame per call: the guest parks at its own retrace boundary
+// (FUN_0002CB82), which is the instant this class reads the simulation state.
+//
+// This file is Unity-free (System + System.Runtime.InteropServices) so tools/machinecheck
+// can link it and prove the plugin's records equal the harness's captures.
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace Slipstream.Sim
+{
+    /// <summary>The player's controls, as the keys the original binds them to (plugin32.h).</summary>
+    [Flags]
+    public enum MachineControls
+    {
+        None = 0,
+        Throttle = 1 << 0,
+        Fire = 1 << 1,
+        Select = 1 << 2,
+        Up = 1 << 3,
+        Down = 1 << 4,
+        Left = 1 << 5,
+        Right = 1 << 6,
+    }
+
+    /// <summary>One live instance of the original program, stepped one frame at a time.</summary>
+    public sealed class OriginalMachine : IDisposable
+    {
+        const string Dll = "slipstream_native";
+
+        [DllImport(Dll, EntryPoint = "slip_machine_open", CallingConvention = CallingConvention.Cdecl)]
+        static extern int MachineOpen([MarshalAs(UnmanagedType.LPStr)] string exePath,
+                                      [MarshalAs(UnmanagedType.LPStr)] string resRoot,
+                                      byte[] error, int errorLen);
+
+        [DllImport(Dll, EntryPoint = "slip_machine_close", CallingConvention = CallingConvention.Cdecl)]
+        static extern void MachineClose();
+
+        [DllImport(Dll, EntryPoint = "slip_set_log", CallingConvention = CallingConvention.Cdecl)]
+        static extern void SetLogNative([MarshalAs(UnmanagedType.LPStr)] string path);
+
+        [DllImport(Dll, EntryPoint = "slip_script_press", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ScriptPress(ulong at, ulong releaseAt, int scan);
+
+        [DllImport(Dll, EntryPoint = "slip_script_mouse", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ScriptMouse(ulong at, int ev, int dx, int dy);
+
+        [DllImport(Dll, EntryPoint = "slip_script_poke", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ScriptPoke(ulong at, uint addr, int len, uint value);
+
+        [DllImport(Dll, EntryPoint = "slip_run_to_race", CallingConvention = CallingConvention.Cdecl)]
+        static extern long RunToRaceNative(long maxFrames);
+
+        [DllImport(Dll, EntryPoint = "slip_run_frames", CallingConvention = CallingConvention.Cdecl)]
+        static extern long RunFramesNative(int frames);
+
+        [DllImport(Dll, EntryPoint = "slip_run_to_start", CallingConvention = CallingConvention.Cdecl)]
+        static extern long RunToStartNative(long maxFrames);
+
+        [DllImport(Dll, EntryPoint = "slip_step", CallingConvention = CallingConvention.Cdecl)]
+        static extern int StepOnce();
+
+        [DllImport(Dll, EntryPoint = "slip_run_until_ms", CallingConvention = CallingConvention.Cdecl)]
+        static extern long RunUntilMsNative(ulong targetMs, int maxFrames);
+
+        [DllImport(Dll, EntryPoint = "slip_guest_ms", CallingConvention = CallingConvention.Cdecl)]
+        static extern ulong GuestMsNative();
+
+        [DllImport(Dll, EntryPoint = "slip_set_controls", CallingConvention = CallingConvention.Cdecl)]
+        static extern void SetControlsNative(uint controls);
+
+        [DllImport(Dll, EntryPoint = "slip_polls", CallingConvention = CallingConvention.Cdecl)]
+        static extern ulong PollsNative();
+
+        [DllImport(Dll, EntryPoint = "slip_record", CallingConvention = CallingConvention.Cdecl)]
+        static extern int RecordNative(byte[] dst, int len);
+
+        [DllImport(Dll, EntryPoint = "slip_read", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ReadNative(uint addr, byte[] dst, int len);
+
+        [DllImport(Dll, EntryPoint = "slip_is_race", CallingConvention = CallingConvention.Cdecl)]
+        static extern int IsRaceNative();
+
+        [DllImport(Dll, EntryPoint = "slip_ended", CallingConvention = CallingConvention.Cdecl)]
+        static extern int EndedNative();
+
+        [DllImport(Dll, EntryPoint = "slip_frame_count", CallingConvention = CallingConvention.Cdecl)]
+        static extern int FrameCountNative();
+
+        [DllImport(Dll, EntryPoint = "slip_build_image", CallingConvention = CallingConvention.Cdecl)]
+        static extern int BuildImageNative([MarshalAs(UnmanagedType.LPStr)] string exePath,
+                                           byte[] dst, int capacity,
+                                           byte[] error, int errorLen);
+
+        readonly byte[] _record = new byte[SimulationState.RecordSize];
+        readonly byte[] _error = new byte[512];
+        bool _open;
+
+        /// <summary>Why the last call failed, or empty.</summary>
+        public string Status { get; private set; } = "";
+
+        /// <summary>True when the native machine is open.</summary>
+        public bool IsOpen => _open;
+
+        /// <summary>Original frames stepped since the race was reached.</summary>
+        public int Frames => FrameCountNative();
+
+        /// <summary>The machine's poll clock (<c>host_polls</c>).</summary>
+        public ulong Polls => PollsNative();
+
+        /// <summary>True when a race is loaded ([0x543F0] is a race mode and records exist).</summary>
+        public bool IsRace => IsRaceNative() != 0;
+
+        /// <summary>True when the program ended (returned to DOS or stopped).</summary>
+        public bool Ended => EndedNative() != 0;
+
+        /// <summary>
+        /// Makes the plugin directory findable by the loader.  Unity loads
+        /// Assets/Plugins/x86_64 by itself, so the Editor and a player need no call; a host
+        /// outside Unity (tools/machinecheck) passes the directory that holds the DLL.
+        /// </summary>
+        public static bool TryLocatePlugin(string directory, out string error)
+        {
+            error = "";
+            try
+            {
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    string dll = Path.Combine(directory, "slipstream_native.dll");
+                    if (File.Exists(dll) && LoadLibraryW(dll) == IntPtr.Zero)
+                    {
+                        error = "cannot load " + dll + " (error " + Marshal.GetLastWin32Error() + ")";
+                        return false;
+                    }
+                }
+                // a call that does no work proves the module loads and exports what we bind
+                FrameCountNative();
+                return true;
+            }
+            catch (Exception e)
+            {
+                error = e.GetType().Name + ": " + e.Message;
+                return false;
+            }
+        }
+
+        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr LoadLibraryW(string path);
+
+        /// <summary>
+        /// Where the machine writes the guest's own progress and fault messages (the
+        /// harness's stderr).  Call before <see cref="Open"/>; the file is truncated there.
+        /// </summary>
+        public static void SetLog(string path) => SetLogNative(path);
+
+        /// <summary>Builds the flat image from an LE executable (the check against le-image.ps1).</summary>
+        public static byte[] BuildImage(string exePath)
+        {
+            var probe = new byte[1 << 20];
+            int n = BuildImageNative(exePath, probe, probe.Length, new byte[512], 512);
+            if (n <= 0) return null;
+            var image = new byte[n];
+            Array.Copy(probe, image, n);
+            return image;
+        }
+
+        /// <summary>Boots the machine on the user's files and waits for the first frame.</summary>
+        public bool Open(string exePath, string resRoot)
+        {
+            if (_open) return true;
+            if (!File.Exists(exePath))
+            {
+                Status = "no SLIPSTRM.EXE at " + exePath;
+                return false;
+            }
+            Array.Clear(_error, 0, _error.Length);
+            if (MachineOpen(exePath, resRoot, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            _open = true;
+            Status = "";
+            return true;
+        }
+
+        /// <summary>The front-end script, in polls (the harness's SLIP_PRESS / SLIP_MOUSE).</summary>
+        public bool Press(ulong at, ulong releaseAt, int scan) => ScriptPress(at, releaseAt, scan) != 0;
+        public bool Mouse(ulong at, int ev, int dx, int dy) => ScriptMouse(at, ev, dx, dy) != 0;
+        public bool Poke(ulong at, uint addr, int len, uint value) => ScriptPoke(at, addr, len, value) != 0;
+
+        /// <summary>
+        /// Runs the program until a race has loaded, then leaves it parked at a frame
+        /// boundary.  False on timeout or when the program ended.
+        /// </summary>
+        public bool RunToRace(long maxFrames = 20000) => RunToRaceNative(maxFrames) >= 0;
+
+        /// <summary>Runs up to <paramref name="frames"/> whole frames, parked in between.</summary>
+        public long RunFrames(int frames = 200) => RunFramesNative(frames);
+
+        /// <summary>Runs whole frames until the race's countdown is over.</summary>
+        public bool RunToStart(long maxFrames = 1200) => RunToStartNative(maxFrames) >= 0;
+
+        /// <summary>
+        /// Runs whole original frames until the original's own clock reaches
+        /// <paramref name="targetMs"/> (D1: a render frame may see 0, 1 or N frames).  The
+        /// machine's clock advances at the original's rate, so the caller only has to supply
+        /// the millisecond it wants the simulation to have reached.
+        /// </summary>
+        public long RunUntilMilliseconds(ulong targetMs, int maxFrames = 16) =>
+            RunUntilMsNative(targetMs, maxFrames);
+
+        /// <summary><c>[0x12E54]</c>: the original's millisecond clock.</summary>
+        public ulong GuestMilliseconds => GuestMsNative();
+
+        /// <summary>One original frame.  False when the program ended.</summary>
+        public bool Step() => StepOnce() != 0;
+
+        /// <summary>The controls the next frame will see.</summary>
+        public void SetControls(MachineControls controls) => SetControlsNative((uint)controls);
+
+        /// <summary>The simulation state at the parked frame boundary.</summary>
+        public SimulationState ReadState()
+        {
+            var raw = ReadRecordBytes();
+            return raw == null ? null : Parse(raw);
+        }
+
+        /// <summary>The raw contract record at the parked frame boundary (0x1100 bytes), or null.</summary>
+        public byte[] ReadRecordBytes()
+        {
+            var bytes = new byte[_record.Length];
+            return RecordNative(bytes, bytes.Length) > 0 ? bytes : null;
+        }
+
+        /// <summary>Guest memory (for a diagnosis or a field the contract does not carry).</summary>
+        public byte[] Read(uint addr, int length)
+        {
+            var bytes = new byte[length];
+            return ReadNative(addr, bytes, length) == length ? bytes : null;
+        }
+
+        /// <summary>The contract record as a state (the same offsets <see cref="RaceTrace"/> reads).</summary>
+        public static SimulationState Parse(byte[] b)
+        {
+            if (b == null) throw new ArgumentNullException(nameof(b));
+            if (b.Length < SimulationState.RecordSize)
+                throw new ArgumentException("a record is " + SimulationState.RecordSize + " bytes", nameof(b));
+            var st = new SimulationState
+            {
+                Step = U32(b, 0x000),
+                Polls = U64(b, 0x008),
+                Pc = U32(b, 0x010),
+                GameClock = U64(b, 0x018),
+                Phase = U32(b, 0x020),
+                Track = U16(b, 0x024),
+                Laps = U16(b, 0x026),
+                Countdown = U16(b, 0x028),
+                Drivers = U16(b, 0x02a),
+                Opponents = U16(b, 0x02c),
+                AiPlayer = U16(b, 0x02e),
+                AxisYaw = I32(b, 0x030),
+                AxisPitch = I32(b, 0x034),
+                AxisRoll = I32(b, 0x038),
+                FrameDelta = U32(b, 0x10e4),
+                DeltaScale = U32(b, 0x10e8),
+                InverseDelta = U32(b, 0x10ec),
+                RngA = U16(b, 0x10f0),
+                RngB = U16(b, 0x10f2),
+                RngC = U16(b, 0x10f4),
+            };
+            Buffer.BlockCopy(b, 0x040, st.DriverRecords, 0, SimulationState.DriverBytes);
+            Buffer.BlockCopy(b, 0x34c, st.EntityRecords, 0, SimulationState.EntityBytes);
+            return st;
+        }
+
+        public void Close()
+        {
+            if (!_open) return;
+            MachineClose();
+            _open = false;
+        }
+
+        public void Dispose() => Close();
+
+        static string Ascii(byte[] bytes)
+        {
+            int n = Array.IndexOf(bytes, (byte)0);
+            if (n < 0) n = bytes.Length;
+            return System.Text.Encoding.ASCII.GetString(bytes, 0, n);
+        }
+
+        static ushort U16(byte[] b, int o) => (ushort)(b[o] | (b[o + 1] << 8));
+        static uint U32(byte[] b, int o) => (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24));
+        static int I32(byte[] b, int o) => (int)U32(b, o);
+        static ulong U64(byte[] b, int o) => U32(b, o) | ((ulong)U32(b, o + 4) << 32);
+    }
+}

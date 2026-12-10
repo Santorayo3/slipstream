@@ -1,0 +1,446 @@
+/*
+ * plugin32.c - the host (plugin32.h).
+ *
+ * Threading.  The guest is a recursive call stack of translated bodies; it cannot be
+ * paused and resumed from another thread.  So it runs on a thread of its own and *parks*
+ * itself inside the machine's retrace hook (runtime32.c port_in -> g_frame_hook).  The
+ * caller wakes it for exactly one frame and waits for the next park.  Nothing else touches
+ * g_mem while the guest is parked, so the state a caller reads is a consistent frame.
+ *
+ * Booting to a race does not need the handshake: the hook runs at full speed until the
+ * race phase appears in guest RAM and only then parks, which is the same free run the
+ * harness makes (and the same poll counts).
+ */
+#include "recomp32.h"
+#include "le32.h"
+#include "simstate.h"
+#include "dos32.h"
+#include "slipstrm_recomp.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "plugin32.h"
+
+/* The scan codes the profile binds (docs/unity-plan.md section 6: bit 0 = throttle,
+ * bit 1 = fire, bit 2 = weapon; the arrows drive the two sticky axes). */
+#define SCAN_THROTTLE 0x39
+#define SCAN_FIRE     0x38
+#define SCAN_SELECT   0x1d
+#define SCAN_UP       0x48
+#define SCAN_DOWN     0x50
+#define SCAN_LEFT     0x4b
+#define SCAN_RIGHT    0x4d
+
+static HANDLE g_go;                 /* caller -> guest: run one frame */
+static HANDLE g_parked;             /* guest -> caller: at a frame boundary */
+static HANDLE g_closed;             /* guest -> caller: parked for good (the host is closing) */
+static HANDLE g_thread;
+static volatile LONG g_park;        /* 1 = park at every retrace edge */
+static volatile LONG g_ended;       /* 1 = the program ended */
+static volatile LONG g_closing;
+static volatile LONG g_want;        /* the controls the caller asked for */
+static unsigned g_applied;          /* the keys currently held */
+static volatile LONG g_frames;      /* frame boundaries reached */
+static volatile LONG g_session;     /* incremented by every open: a stale thread sees a new one */
+static __declspec(thread) LONG t_session;   /* the guest thread's own session id */
+static volatile LONG g_open;
+static int g_started;
+static char g_error[512];
+static char g_log_path[1024];       /* where the guest's own diagnoses go (slip_set_log) */
+
+void slip_set_log(const char *path)
+{
+    snprintf(g_log_path, sizeof g_log_path, "%s", path ? path : "");
+}
+
+static void set_error(const char *what)
+{
+    snprintf(g_error, sizeof g_error, "%s", what ? what : "");
+}
+
+/* ---- termination ----------------------------------------------------------------- */
+/* runtime32.c calls this where the harness exits (DOS termination, a machine fault, its
+ * poll budget) through END_RUN.  A plugin host cannot exit the player process - that would
+ * take the whole Editor with it - so the guest thread blocks here for ever, and the caller
+ * learns `slip_ended()` and `g_error`.  `g_closed` is set as well: the thread will never
+ * park at a frame boundary again, and the host's next open must not wait 15 s for it. */
+static void plugin_terminate(const char *why)
+{
+    InterlockedExchange(&g_ended, 1);
+    if (!strcmp(why, "dos")) set_error("the program returned to DOS");
+    else if (!strcmp(why, "fault")) set_error("the machine stopped on a fault");
+    else if (!strcmp(why, "budget")) set_error("the machine stopped at its budget");
+    else if (!g_error[0]) set_error("the machine stopped");
+    SetEvent(g_parked);
+    SetEvent(g_closed);
+    for (;;) Sleep(1000);
+}
+
+/* ---- the frame boundary ------------------------------------------------------------ */
+static void apply_controls(void)
+{
+    unsigned want = (unsigned)InterlockedCompareExchange(&g_want, 0, 0);
+    unsigned diff = want ^ g_applied;
+    for (int i = 0; i < 7; i++) {
+        unsigned bit = 1u << i, code;
+        if (!(diff & bit)) continue;
+        switch (bit) {
+            case SLIP_CONTROL_THROTTLE: code = SCAN_THROTTLE; break;
+            case SLIP_CONTROL_FIRE:     code = SCAN_FIRE; break;
+            case SLIP_CONTROL_SELECT:   code = SCAN_SELECT; break;
+            case SLIP_CONTROL_UP:       code = SCAN_UP; break;
+            case SLIP_CONTROL_DOWN:     code = SCAN_DOWN; break;
+            case SLIP_CONTROL_LEFT:     code = SCAN_LEFT; break;
+            case SLIP_CONTROL_RIGHT:    code = SCAN_RIGHT; break;
+            default: code = 0; break;
+        }
+        if (!code) continue;
+        guest_key((uint8_t)((want & bit) ? code : (code | 0x80)));
+    }
+    g_applied = want;
+}
+
+static int guest_u32(uint32_t addr)
+{
+    if (addr + 4 > GUEST_RAM_SIZE) return 0;
+    return (int)((uint32_t)g_mem[addr] | ((uint32_t)g_mem[addr + 1] << 8) |
+                 ((uint32_t)g_mem[addr + 2] << 16) | ((uint32_t)g_mem[addr + 3] << 24));
+}
+
+static unsigned guest_u16(uint32_t addr)
+{
+    if (addr + 2 > GUEST_RAM_SIZE) return 0;
+    return (unsigned)g_mem[addr] | ((unsigned)g_mem[addr + 1] << 8);
+}
+
+int slip_is_race(void)
+{
+    uint32_t phase = (uint32_t)guest_u32(0x543f0);
+    uint32_t ents;
+    if (phase != 0x11u && phase != 0x12u && phase != 0x13u) return 0;
+    if (guest_u16(0x54444u) == 0) return 0;
+    /* The phase word and the record count are written during the load, before the race
+     * exists.  A race is running when the entity list has been built and the first craft
+     * has a world position - the spawn writes it (docs/formats/records.md). */
+    ents = (uint32_t)guest_u32(0x26628);
+    if (ents < 0x10000u || (uint64_t)ents + 20u * 0xaeu > GUEST_RAM_SIZE) return 0;
+    {
+        uint32_t p = ents + 0xaeu + 0x14u;
+        if (!guest_u32(p) && !guest_u32(p + 4) && !guest_u32(p + 8)) return 0;
+    }
+    return 1;
+}
+
+static void plugin_frame_hook(void)
+{
+    if (InterlockedCompareExchange(&g_closing, 1, 1) || t_session != g_session) {
+        /* The host is closing, or this thread belongs to a session that ended: it must never
+         * touch g_mem again.  Tell the host it is parked for good, then sleep here for the
+         * life of the process. */
+        fprintf(stderr, "plugin: guest thread %ld parks for good (session %ld, closing %d)\n",
+                (long)t_session, (long)InterlockedCompareExchange(&g_session, 0, 0),
+                (int)InterlockedCompareExchange(&g_closing, 0, 0));
+        SetEvent(g_closed);
+        for (;;) Sleep(1000);
+    }
+    if (!InterlockedCompareExchange(&g_park, 0, 0)) return;
+    InterlockedIncrement(&g_frames);
+    SetEvent(g_parked);
+    if (WaitForSingleObject(g_go, INFINITE) != WAIT_OBJECT_0) return;
+    /* The frame about to run samples its input from the key table, so the caller's keys
+     * are delivered here - before the guest continues. */
+    apply_controls();
+}
+
+/* ---- the guest thread --------------------------------------------------------------- */
+static DWORD WINAPI guest_thread(LPVOID unused)
+{
+    t_session = (LONG)(intptr_t)unused;
+    fprintf(stderr, "plugin: session %ld guest thread started\n", (long)t_session);
+    call_near(RECOMP_ENTRY_ADDR);
+    fprintf(stderr, "plugin: the program's entry returned\n");
+    set_error("the program's entry returned");
+    InterlockedExchange(&g_ended, 1);
+    SetEvent(g_closed);
+    SetEvent(g_parked);
+    return 0;
+}
+
+static int start_guest(void)
+{
+    if (g_started) return 1;
+    if (InterlockedCompareExchange(&g_ended, 1, 1)) return 0;
+    g_thread = CreateThread(NULL, 4u << 20, guest_thread, (LPVOID)(intptr_t)InterlockedCompareExchange(&g_session, 0, 0), 0, NULL);
+    if (!g_thread) { set_error("cannot start the machine thread"); return 0; }
+    g_started = 1;
+    if (WaitForSingleObject(g_parked, 180000) != WAIT_OBJECT_0) {
+        set_error("the machine did not reach its first frame");
+        return 0;
+    }
+    if (InterlockedCompareExchange(&g_ended, 1, 1) && !g_frames) {
+        set_error(g_error[0] ? g_error : "the machine stopped before its first frame");
+        return 0;
+    }
+    return 1;
+}
+
+static int read_file(const char *path, uint8_t **data, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    long n;
+    uint8_t *b;
+    if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 0; }
+    n = ftell(f);
+    if (n <= 0) { fclose(f); return 0; }
+    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return 0; }
+    b = (uint8_t *)malloc((size_t)n);
+    if (!b) { fclose(f); return 0; }
+    if (fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); fclose(f); return 0; }
+    fclose(f);
+    *data = b;
+    *len = (size_t)n;
+    return 1;
+}
+
+int slip_build_image(const char *exe_path, void *dst, int capacity, char *err, int err_len)
+{
+    uint8_t *exe = NULL, *image = NULL;
+    size_t exe_len = 0, image_len = 0;
+    uint32_t entry = 0, stack = 0;
+    char why[512];
+    int result = 0;
+
+    if (err && err_len) err[0] = 0;
+    if (!read_file(exe_path, &exe, &exe_len)) {
+        if (err && err_len) snprintf(err, err_len, "cannot read %s", exe_path);
+        return 0;
+    }
+    if (!le_build_image(exe, exe_len, le_slipstrm_bases, &image, &image_len,
+                        &entry, &stack, why, sizeof why)) {
+        if (err && err_len) snprintf(err, err_len, "%s", why);
+    } else if ((int)image_len > capacity) {
+        if (err && err_len) snprintf(err, err_len, "the image is %u bytes, the buffer %d", (unsigned)image_len, capacity);
+    } else {
+        memcpy(dst, image, image_len);
+        result = (int)image_len;
+    }
+    (void)entry;
+    (void)stack;
+    free(exe);
+    free(image);
+    return result;
+}
+
+/* Parks the guest for good and waits until it can no longer touch the machine.  A Unity
+ * play session reloads the managed side while this DLL keeps its statics, so a second
+ * session must be able to start from a machine whose previous thread is out of the way. */
+static int shutdown_guest(unsigned timeout_ms)
+{
+    if (!g_thread) return 1;
+    InterlockedExchange(&g_closing, 1);
+    SetEvent(g_go);
+    if (WaitForSingleObject(g_closed, timeout_ms) != WAIT_OBJECT_0) return 0;
+    CloseHandle(g_thread);
+    g_thread = NULL;
+    g_started = 0;
+    return 1;
+}
+
+int slip_machine_open(const char *exe_path, const char *res_root, char *err, int err_len)
+{
+    uint8_t *exe = NULL, *image = NULL;
+    size_t exe_len = 0, image_len = 0;
+    uint32_t entry = 0, stack = 0;
+    char why[512];
+    int stale = 0;
+
+    if (err && err_len) err[0] = 0;
+    g_error[0] = 0;
+
+    /* One machine per process, and a Unity play session does not unload this DLL: whatever
+     * thread a previous session left behind is parked for good before the machine's memory
+     * is rebuilt.  (A managed session that ended without OnDestroy - a domain reload - is
+     * exactly this case.) */
+    stale = g_thread != NULL;
+    if (stale && !shutdown_guest(15000)) {
+        set_error("the machine from the previous session did not stop");
+        goto failed;
+    }
+    InterlockedIncrement(&g_session);        /* a new generation; a stale thread sees it */
+    InterlockedExchange(&g_open, 0);
+    g_started = 0;
+    g_thread = NULL;
+    if (g_go) { CloseHandle(g_go); g_go = NULL; }
+    if (g_parked) { CloseHandle(g_parked); g_parked = NULL; }
+    if (g_closed) { CloseHandle(g_closed); g_closed = NULL; }
+
+    /* the guest's own progress messages are diagnoses, not the game's output: they go to
+     * the file the host named (slip_set_log, or SLIP_LOG) and nowhere else.  The file must
+     * be readable while the machine runs - a fault that parks the guest never reaches the
+     * flush at exit - so stderr is unbuffered here. */
+    { const char *log = g_log_path[0] ? g_log_path : getenv("SLIP_LOG");
+      if (log && *log) { (void)!freopen(log, "w", stderr); }
+      else { (void)!freopen("NUL", "w", stderr); }
+      setvbuf(stderr, NULL, _IONBF, 0); }
+    fprintf(stderr, "plugin: session %ld open (build " __DATE__ " " __TIME__ ")%s\n",
+            (long)InterlockedCompareExchange(&g_session, 0, 0), stale ? " (a previous machine was parked)" : "");
+
+    if (!read_file(exe_path, &exe, &exe_len)) {
+        set_error("cannot read SLIPSTRM.EXE");
+        goto failed;
+    }
+    if (!le_build_image(exe, exe_len, le_slipstrm_bases, &image, &image_len,
+                        &entry, &stack, why, sizeof why)) {
+        set_error(why);
+        goto failed;
+    }
+    free(exe);
+    exe = NULL;
+    (void)entry;
+    if (image_len > GUEST_RAM_SIZE || stack > GUEST_RAM_SIZE) {
+        set_error("the image does not fit the machine's RAM");
+        goto failed;
+    }
+
+    memset(g_mem, 0, sizeof g_mem);
+    memcpy(g_mem, image, image_len);
+    free(image);
+    image = NULL;
+
+    g_go = CreateEventW(NULL, FALSE, FALSE, NULL);
+    g_parked = CreateEventW(NULL, FALSE, FALSE, NULL);
+    g_closed = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!g_go || !g_parked || !g_closed) { set_error("cannot create the machine's events"); goto failed; }
+
+    g_plugin_terminate = plugin_terminate;
+    if (!machine_prepare(res_root)) { set_error("the machine did not boot"); goto failed; }
+    g_frame_hook = plugin_frame_hook;
+    InterlockedExchange(&g_park, 1);
+    InterlockedExchange(&g_ended, 0);
+    InterlockedExchange(&g_closing, 0);
+    InterlockedExchange(&g_want, 0);
+    g_applied = 0;
+    g_frames = 0;
+    g_started = 0;
+    g_open = 1;
+    return 1;
+
+failed:
+    free(exe);
+    free(image);
+    if (err && err_len) snprintf(err, err_len, "%s", g_error);
+    return 0;
+}
+
+void slip_machine_close(void)
+{
+    /* The guest thread cannot be unwound, so it is parked for good in the frame hook and
+     * the caller waits until it is there: after this returns nothing touches g_mem again,
+     * which is what lets a new play session open a fresh machine. */
+    if (!g_open) return;
+    InterlockedExchange(&g_open, 0);
+    shutdown_guest(15000);
+    if (g_go) { CloseHandle(g_go); g_go = NULL; }
+    if (g_parked) { CloseHandle(g_parked); g_parked = NULL; }
+    if (g_closed) { CloseHandle(g_closed); g_closed = NULL; }
+}
+
+int slip_script_press(unsigned long long at, unsigned long long release_at, int scan)
+{
+    return press_add(at, release_at, (unsigned)scan);
+}
+
+int slip_script_mouse(unsigned long long at, int event, int dx, int dy)
+{
+    return mouse_add(at, event, dx, dy);
+}
+
+int slip_script_poke(unsigned long long at, uint32_t addr, int len, uint32_t value)
+{
+    return poke_add(at, addr, (unsigned)len, (unsigned)value);
+}
+
+int slip_step(void)
+{
+    if (!g_open || InterlockedCompareExchange(&g_ended, 1, 1)) return 0;
+    if (!start_guest()) return 0;
+    SetEvent(g_go);
+    if (WaitForSingleObject(g_parked, 5000) != WAIT_OBJECT_0) {
+        fprintf(stderr, "plugin: no frame boundary within 5 s (polls %llu)\n", host_polls());
+        return 0;
+    }
+    return InterlockedCompareExchange(&g_ended, 1, 1) ? 0 : 1;
+}
+
+unsigned long long slip_guest_ms(void) { return (unsigned long long)(uint32_t)guest_u32(0x12e54u); }
+
+long long slip_run_until_ms(unsigned long long target_ms, int max_frames)
+{
+    int n = 0;
+    while (slip_guest_ms() < target_ms) {
+        if (n >= max_frames) break;
+        if (!slip_step()) return -1;
+        n++;
+    }
+    return n;
+}
+
+long long slip_run_frames(int frames)
+{
+    int n = 0;
+    if (frames <= 0) return 0;
+    for (; n < frames; n++) if (!slip_step()) return -1;
+    return n;
+}
+
+long long slip_run_to_race(long long max_frames)
+{
+    if (!g_open || InterlockedCompareExchange(&g_ended, 1, 1)) return -1;
+    if (!start_guest()) return -1;
+    if (slip_is_race()) return 0;
+    for (long long i = 0; i < max_frames; i++) {
+        if (!slip_step()) return -1;
+        if (slip_is_race()) return i + 1;
+    }
+    return -1;
+}
+
+long long slip_run_to_start(long long max_frames)
+{
+    if (!slip_is_race()) return -1;
+    for (long long i = 0; i < max_frames; i++) {
+        if (!guest_u16(0x54408u)) return i;
+        if (!slip_step()) return -1;
+    }
+    return -1;
+}
+
+void slip_set_controls(unsigned controls)
+{
+    InterlockedExchange(&g_want, (LONG)controls);
+}
+
+unsigned long long slip_polls(void) { return host_polls(); }
+
+int slip_record(void *dst, int len)
+{
+    if (!dst || len < (int)SIM_RECORD_SIZE) return 0;
+    simstate_build((uint8_t *)dst);
+    return (int)SIM_RECORD_SIZE;
+}
+
+int slip_read(uint32_t addr, void *dst, int len)
+{
+    if (!dst || len < 0 || addr + (uint32_t)len > GUEST_RAM_SIZE) return 0;
+    memcpy(dst, g_mem + addr, (size_t)len);
+    return len;
+}
+
+uint32_t slip_read32(uint32_t addr) { return (uint32_t)guest_u32(addr); }
+int slip_ended(void) { return InterlockedCompareExchange(&g_ended, 1, 1) ? 1 : 0; }
+int slip_frame_count(void) { return (int)g_frames; }

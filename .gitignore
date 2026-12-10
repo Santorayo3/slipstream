@@ -31,6 +31,12 @@ Slipstream 5000/Assets/Generated.meta
 # Unity plugin needs (tools/recomp32/build32.ps1 -VcVars ...vcvars64.bat -Out build64)
 /build64/
 
+# Recompiled machine as a native plugin (tools/recomp32/build-plugin.ps1): the editor loads a
+# copy of this build output, and a player build takes it from Assets/Plugins via -Install.
+/build64plugin/
+Slipstream 5000/Assets/Plugins/x86_64/slipstream_native.dll
+Slipstream 5000/Assets/Plugins/x86_64/slipstream_native.dll.meta
+
 # Unity player output (unity build ... --output build\Slipstream.exe)
 /build/
 

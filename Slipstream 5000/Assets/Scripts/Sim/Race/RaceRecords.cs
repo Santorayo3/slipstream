@@ -134,6 +134,7 @@ namespace Slipstream.Sim
         uint U32(int r, int off) => (uint)(_records[OffsetOf(r) + off] | (_records[OffsetOf(r) + off + 1] << 8) |
                                            (_records[OffsetOf(r) + off + 2] << 16) | (_records[OffsetOf(r) + off + 3] << 24));
         int I32(int r, int off) => (int)U32(r, off);
+        int I16(int r, int off) => (short)U16(r, off);
 
         void W16(int r, int off, ushort value)
         {
@@ -195,6 +196,15 @@ namespace Slipstream.Sim
         /// <summary>+0x2C: speed, as the vehicle update leaves it.</summary>
         public int Speed(int record) => I32(record, 0x2C);
 
+        /// <summary>
+        /// +0x5A/+0x5C/+0x5E: the craft's direction, three signed 16-bit components with
+        /// 0x4000 = 1.0 (measured: over ten frames of a Single Race the normalised
+        /// displacement agrees with this vector to a dot product of 0.99-1.00).
+        /// </summary>
+        public int DirectionX(int record) => I16(record, 0x5A);
+        public int DirectionY(int record) => I16(record, 0x5C);
+        public int DirectionZ(int record) => I16(record, 0x5E);
+
         /// <summary>+0x38: the per-frame handler (0x5047C the player's car, 0x42BD5 an AI opponent).</summary>
         public uint Handler(int record) => U32(record, 0x38);
 
@@ -229,6 +239,7 @@ namespace Slipstream.Sim
         uint U32(int r, int off) => (uint)(_records[OffsetOf(r) + off] | (_records[OffsetOf(r) + off + 1] << 8) |
                                            (_records[OffsetOf(r) + off + 2] << 16) | (_records[OffsetOf(r) + off + 3] << 24));
         int I32(int r, int off) => (int)U32(r, off);
+        int I16(int r, int off) => (short)U16(r, off);
 
         void W32(int r, int off, uint value)
         {
