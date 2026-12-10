@@ -205,16 +205,20 @@ fixture's entry, so a config written after the fixture cannot change the car thr
    *Exit:* the Unity scene reaches a race with no click script, on at least two tracks and both
    single-player modes.
 
-   **Code done (2026-12-10), host verification owed.**  `Slipstream.Sim.RaceConfig` carries only
-   measured words (`Fixture`/`Track`/`Row`; a caller cannot name an unmeasured one) and
+   **Done (2026-12-10).**  `Slipstream.Sim.RaceConfig` carries only measured words
+   (`Fixture`/`Track`/`Row`; a caller cannot name an unmeasured one) and
    `MachineHost.StartFromFixture` opens the fixture, writes the words and runs to the race;
    `RaceSession` prefers the fixture when one exists and keeps the walk as the fallback.  The
    fixture is looked for at `SLIP_RACE_FIXTURE` or `<persistentDataPath>/race-0x<mode>.slips32`,
-   one per mode because the mode is consumed before the fixture's entry.  Compiles clean and the
-   Unity tests pass; the *scene-level* exit (two tracks, both modes, in play mode) still needs the
-   native plugin reinstalled and the editor restarted - the editor maps the DLL for its lifetime,
-   and the running one predates `slip_machine_open_state`.  Until then the parity evidence is
-   machinecheck's, which uses the same managed calls.
+   one per mode because the mode is consumed before the fixture's entry.  Verified in play mode
+   (20_Race, the installed plugin, `unity command script eval` reading the session's own state):
+   read from `race-0x12.slips32` the scene runs `Source = Original` on **track 6** and, with the
+   scene's `trackId` set to 1, on **track 1** (`State.Track = 1`, `State.Phase = 0x12`); from
+   `race-0x11.slips32` it runs **Practice** (`State.Phase = 0x11`).  No click script in any of
+   them; the machine log names the fixture, its poll and the recorded entry (`000586f2`) for
+   each.  The scene was restored to its committed values afterwards, and `machinecheck` against
+   the installed plugin stays green on both paths (walk 7.4 s, fixture 1.9 s, `parity:
+   identical`, two sessions each).
 4. **Cover the surface.**  Measure the remaining choices (all ten track rows, the three modes,
    vehicles, opponents), one differential at a time.  *Exit:* `docs/formats/race-config.md` complete,
    and per-configuration parity for a representative set (not all permutations: it is the *mapping*

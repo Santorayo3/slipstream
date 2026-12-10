@@ -413,8 +413,10 @@ The Unity side is `Slipstream.Sim.RaceConfig` (the typed mirror of the table: `F
 `Track(mode, id)`, `Row(mode, row)`) and `MachineHost.StartFromFixture`, which `RaceSession` prefers
 over the walk when a fixture exists - looked for at `SLIP_RACE_FIXTURE` or
 `<persistentDataPath>/race-0x<mode>.slips32`, one file per mode because the mode is consumed before
-the fixture's entry and a mismatch is refused rather than guessed.  The walk stays as the fallback
-and as the way a fixture is recorded (plan section 0c, item 5).
+the fixture's entry and a mismatch is refused rather than guessed.  Verified in play mode: track 6
+and track 1 (`trackId` 1) in Single Race and Practice from `race-0x11.slips32`, `Source = Original`
+in each; the walk stays as the fallback and as the way a fixture is recorded (plan section 0c,
+item 5).
 
 Until Phase 2 the walk stays, and afterwards it stays as the fallback and as the way a fixture is
 recorded.

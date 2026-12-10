@@ -171,7 +171,9 @@ The Unity side is `Slipstream.Sim.RaceConfig` (the typed mirror: `Fixture(mode)`
 `Track(mode, id)`, `Row(mode, row)`) and `Slipstream.Game.MachineHost.StartFromFixture`, which
 `RaceSession` prefers over the walk when a fixture exists.  The fixture is looked for at
 `SLIP_RACE_FIXTURE` or `<persistentDataPath>/race-0x<mode>.slips32` - one file per mode, because the
-mode is consumed before the fixture's entry and a mismatch is refused, not guessed.
+mode is consumed before the fixture's entry and a mismatch is refused, not guessed.  Verified in
+play mode (20_Race): track 6 and track 1 in Single Race, and Practice from its own fixture, each
+with `Source = Original` and no click script.
 
 ## Open questions (what a later session owes)
 
