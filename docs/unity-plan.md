@@ -1220,6 +1220,15 @@ pixel wide on a 320x200 screen; a baked quad is `TrackPatternTable.SpanThickness
 the far branch (the original fills flat beyond a projected depth of `0x29B300`; the port always draws the
 near form).
 
+**The bridge (2026-12-10).**  Fill mode `0x07` (`FUN_00040523`, the low table at `0x3F080`) is the opposite
+extreme: 16 span records at `0x40580` out of the 44-slot block at `0x405E2` that close four outlined struts,
+and **no pass polygons at all** - the panel's own surface is never filled, so the sky shows between the lines
+as it does in the original.  CAN is the only track that uses it (the eight `TrackOuter1` panels of the bridge
+and four `DamSide` of the dam).  `TrackMeshBuilder.PatternFor` now accepts a panel with *more* corners than the
+block expects, because `FUN_0003F32A` projects exactly the descriptor's corner count - one bridge panel has
+five corners and draws the same four-corner pattern.  `TrackMeshTests.TheBridgeIsSixteenLinesAndNoFill` holds
+the loops, the two shades and the empty body.
+
 **The ceiling lights (2026-12-09).**  `+0x09` mode `0x01` is the other procedural fill: the roof panel is
 not filled at all, it draws **24 quads** out of a 146-slot block (four states of two, then - when
 `FUN_0001ABCB` returns 3, measured - eight states of two), every quad in palette index 18 and the ones

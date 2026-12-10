@@ -414,6 +414,41 @@ Every transcribed mode's three passes tile the panel they replace, and
 is the block's first `CornerCount` slots, so a pass is a set of points of that square or triangle and a
 gap shows up as an uncovered sample.
 
+## The bridge: `+0x09` mode `0x07` (spans only)
+
+The low table at `0x3F080` dispatches modes below `0x80` (`0x3F2ED`: `SHL EBX,2; CALL [EBX+0x3F080]`), and
+its entry 7 is `FUN_00040523` - the only fill in the game that draws **nothing but spans**.  It builds the
+block from the descriptor at `0x405E2` (4 corners, 44 slots, words from `0x405E6`; a *different*
+subdivision from mode `0x86`'s `0x40C18`) and then loops over the 16 records at `0x40580`, calling
+`FUN_00019F48` for each and never calling `FUN_0003F53B` at all: **the panel's own polygon is not filled**,
+so in the original the cleared screen - the sky - shows between the lines.
+
+The records close four elongated quadrilaterals of four segments each, and inside a group the first two
+segments carry the flag word `0` and the last two carry `1`, i.e. the two long edges take different shades
+and the pattern reads as relief:
+
+| outline | segments (slots) | shades |
+|---|---|---|
+| 1 | 24→23, 23→42, 42→43, 43→24 | +1, +1, −1, −1 |
+| 2 | 21→20, 20→39, 39→40, 40→21 | +1, +1, −1, −1 |
+| 3 | 17→16, 16→35, 35→36, 36→17 | +1, +1, −1, −1 |
+| 4 | 14→13, 13→32, 32→33, 33→14 | +1, +1, −1, −1 |
+
+The colour is the current ramp entry `+1`/`-1` (`FUN_0001a98c` with `EBX = +1` then `-1`), the same pair of
+steps the strip modes' spans use - on CAN's `TrackOuter1` (ramp 9..22, filled at 12) that is 13 and 11.
+
+Only CAN uses the mode, on 12 panels: the eight `TrackOuter1` panels of the bridge (boxes `0x2E40` and
+`0x2B7A`) and the four `DamSide` panels of the dam (`0x04AE`).  Measured on `0x2E40` panel 9 (slot `0xF28`),
+the four outlines come out as four vertical struts side by side across the panel's face, 0.28 world units
+wide and 0.45..0.57 tall - the bridge's girder.
+
+`FUN_0003F32A` projects exactly the **descriptor's** corner count (4) and never looks at the panel's own
+count, so `0x2E40` panel 11 - which has five corners - draws the same four-corner pattern with its fifth
+corner ignored.  The port does the same (`TrackMeshBuilder.PatternFor` accepts a panel with more corners;
+a panel with *fewer* keeps the flat fill, because the original would project past the end of its list), and
+the mesh carries **32 triangles per panel in the `+1`/`-1` groups and none in the body**: measured on CAN,
+`TrackOuter1` has no plain group at all any more, because every panel of the record runs mode `0x07`.
+
 ## The ceiling lights: `+0x09` mode `0x01`
 
 The other procedural fill: mode `0x01` (`FUN_0003F5BE`, `0x3F080[1]`) never fills the panel either.  It

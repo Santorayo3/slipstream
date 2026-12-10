@@ -637,6 +637,96 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// CAN's bridge (`TrackOuter1`) and its dam (`DamSide`) run fill mode 0x07, the one fill that draws
+        /// **nothing but spans**: 16 records at `0x40580` that close four elongated quadrilaterals of four
+        /// segments each, built from the 44-slot block at `0x405E2`, two edges in one ramp step and two in
+        /// the other (that is the relief of the pattern).  The panel's own polygon is never filled - in the
+        /// original the cleared screen, i.e. the sky, shows between the lines - so the mesh must hold no
+        /// plain `TrackOuter1` triangles for those panels.
+        ///
+        /// One of them (`0x2E40` panel 11) is a *five*-corner panel: `FUN_0003F32A` projects exactly the
+        /// descriptor's corner count, so it draws the same 4-corner pattern and its fifth corner is ignored.
+        /// </summary>
+        [Test]
+        public void TheBridgeIsSixteenLinesAndNoFill()
+        {
+            var table = TrackPatternTable.For(0x07);
+            Assert.IsNotNull(table, "mode 0x07 is transcribed");
+            Assert.AreEqual(4, table.CornerCount);
+            Assert.AreEqual(44, table.BlockSize);
+            Assert.AreEqual(0, table.Passes.Count, "the mode never calls the pass fill");
+            Assert.AreEqual(16, table.Spans.Count, "four outlines of four segments");
+            for (int slot = 0; slot < table.BlockSize; slot++)
+            {
+                var lambda = table.Lambda(slot);
+                float sum = 0f;
+                for (int j = 0; j < lambda.Length; j++)
+                {
+                    Assert.That(lambda[j], Is.GreaterThanOrEqualTo(-1e-6f), "slot " + slot + " is inside the panel");
+                    sum += lambda[j];
+                }
+                Assert.That(sum, Is.EqualTo(1f).Within(1e-5f), "slot " + slot);
+            }
+
+            for (int outline = 0; outline < 4; outline++)
+            {
+                int at = outline * 4;
+                string label = "outline " + outline;
+                Assert.AreEqual(table.Spans[at].To, table.Spans[at + 1].From, label + " continues");
+                Assert.AreEqual(table.Spans[at + 1].To, table.Spans[at + 2].From, label + " continues");
+                Assert.AreEqual(table.Spans[at + 2].To, table.Spans[at + 3].From, label + " continues");
+                Assert.AreEqual(table.Spans[at + 3].To, table.Spans[at].From, label + " closes");
+                Assert.AreEqual(table.Spans[at].Offset, table.Spans[at + 1].Offset, label + ": one shade");
+                Assert.AreEqual(table.Spans[at + 2].Offset, table.Spans[at + 3].Offset, label + ": the other shade");
+                Assert.AreNotEqual(table.Spans[at].Offset, table.Spans[at + 2].Offset,
+                                   label + ": the two long edges take different ramp steps");
+            }
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("CAN");
+            try
+            {
+                var panels = new HashSet<string> { "2e40/8", "2e40/9", "2e40/10", "2e40/11",
+                                                   "2b7a/9", "2b7a/10", "2b7a/11", "2b7a/12" };
+                var lines = new Dictionary<string, int>();
+                var filled = new Dictionary<string, int>();
+                for (int s = 0; s < built.Mesh.subMeshCount; s++)
+                {
+                    var group = built.Groups[s];
+                    var triangles = built.Mesh.GetTriangles(s);
+                    for (int t = 0; t < triangles.Length; t += 3)
+                    {
+                        var source = built.CornerSources[triangles[t]];
+                        string key = source.BoxOffset.ToString("x") + "/" + source.PanelIndex;
+                        if (!panels.Contains(key)) continue;
+                        int n;
+                        if (group.PaletteOffset == 0)
+                        {
+                            filled.TryGetValue(key, out n);
+                            filled[key] = n + 1;
+                        }
+                        else
+                        {
+                            lines.TryGetValue(key, out n);
+                            lines[key] = n + 1;
+                        }
+                    }
+                }
+                foreach (string key in panels)
+                {
+                    Assert.IsFalse(filled.ContainsKey(key), "panel " + key + " is not filled at all");
+                    int count;
+                    Assert.IsTrue(lines.TryGetValue(key, out count), "panel " + key + " draws its lines");
+                    Assert.AreEqual(32, count, "panel " + key + " draws sixteen spans of two triangles");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
         /// Every strip mode's three passes tile the panel they replace.  The panel is the block's first
         /// `CornerCount` slots - a unit square for a 4-corner mode, a unit triangle for a 3-corner one - so a
         /// pass is a set of points of that shape and a gap is an uncovered sample of it.  This is the check

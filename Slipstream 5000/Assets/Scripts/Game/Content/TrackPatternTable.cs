@@ -162,6 +162,7 @@ namespace Slipstream.Content
         {
             switch (mode)
             {
+                case 0x07: return Mode07;
                 case 0x86: return Mode86;
                 case 0x87: return Mode87;
                 case 0x88: return Mode87;   // FUN_00040E76 is FUN_00040CCC word for word, tables included
@@ -290,6 +291,45 @@ namespace Slipstream.Content
                 new TrackPatternPass(false, 6, 11, 13, 8),
             },
             new TrackPatternSpan[0]);
+
+        /// <summary>
+        /// Mode 0x07 (`FUN_00040523`): the one fill that draws **nothing but spans**.  It builds the block
+        /// at `0x405E2` (4 corners, 44 slots, words from `0x405E6` - a *different* subdivision from mode
+        /// 0x86's), then loops over the 16 records at `0x40580` calling `FUN_00019F48` and never calls
+        /// `FUN_0003F53B` at all: the panel's own polygon is not filled, so the gaps between the lines show
+        /// whatever is behind them, exactly as the original's cleared screen does.
+        ///
+        /// The records are four closed quadrilaterals of four segments each (`24-23-42-43-24`,
+        /// `21-20-39-40-21`, `17-16-35-36-17`, `14-13-32-33-14`), and inside a group the first two segments
+        /// carry the flag word 0 and the last two carry 1 - i.e. one shade for the two edges that face one
+        /// way and the other shade for the other two, which is what gives the pattern its relief.  The
+        /// colour is the current ramp entry +-1 (`FUN_0001a98c` with `EBX = +1` and `-1`), the same pair of
+        /// steps the strip modes' spans use.
+        ///
+        /// CAN is the only track that uses it, on 12 panels: the eight `TrackOuter1` panels of the bridge
+        /// (boxes `0x2E40` and `0x2B7A`) and the four `DamSide` panels of the dam (`0x04AE`).
+        /// </summary>
+        static readonly TrackPatternTable Mode07 = new TrackPatternTable(
+            0x07, 4, 44,
+            Words("ffff ffff ffff ffff ffff ffff ffff ffff 0000 0003 0000 0004 0000 0005 0001 0002" +
+                  " 0001 0007 0001 0008 0009 0006 0009 000a 0009 000b 0009 000c 000c 000b 000a 000b" +
+                  " 000b 000f 000a 000f 0006 000a 000a 0012 000a 0013 0012 0013 0006 0012 0016 0012" +
+                  " 0006 0016 0003 0004 0003 0019 0002 0007 0002 001b 001c 001a 001c 001d 001c 001e" +
+                  " 001c 001f 001e 001f 001e 001d 001e 0022 0022 001d 001a 001d 001d 0025 001d 0026" +
+                  " 0025 0026 0025 001a 0025 0029 001a 0029"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                // two edges one way, two the other: the closed outlines are the data's own groups
+                new TrackPatternSpan(24, 23, +1), new TrackPatternSpan(23, 42, +1),
+                new TrackPatternSpan(42, 43, -1), new TrackPatternSpan(43, 24, -1),
+                new TrackPatternSpan(21, 20, +1), new TrackPatternSpan(20, 39, +1),
+                new TrackPatternSpan(39, 40, -1), new TrackPatternSpan(40, 21, -1),
+                new TrackPatternSpan(17, 16, +1), new TrackPatternSpan(16, 35, +1),
+                new TrackPatternSpan(35, 36, -1), new TrackPatternSpan(36, 17, -1),
+                new TrackPatternSpan(14, 13, +1), new TrackPatternSpan(13, 32, +1),
+                new TrackPatternSpan(32, 33, -1), new TrackPatternSpan(33, 14, -1),
+            });
 
         /// <summary>Reads a transcribed word array: four hex digits per word, whitespace separated.</summary>
         static int[] Words(string hex)

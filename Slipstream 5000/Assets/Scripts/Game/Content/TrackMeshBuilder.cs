@@ -708,6 +708,10 @@ namespace Slipstream.Game
 
                         int lightGroup = Group(-1, false, 0, true);
                         tintByGroup[lightGroup] = new Color32(255, 255, 255, 255);
+                        // the block projects the descriptor's four corners; a fifth corner of the panel is
+                        // not part of the pattern (FUN_0003F32A never looks at it)
+                        var lightCorner = new Vector3[lights.CornerCount];
+                        for (int v = 0; v < lightCorner.Length; v++) lightCorner[v] = cornerPos[v];
                         for (int q = 0; q < lights.Quads.Count; q++)
                         {
                             var quad = lights.Quads[q];
@@ -722,7 +726,7 @@ namespace Slipstream.Game
                             var paint = new Vector2(panelIndex, quad.State);
                             for (int s = 0; s < quad.Slots.Count; s++)
                             {
-                                var position = PatternPoint(lights, quad.Slots[s], cornerPos, n);
+                                var position = PatternPoint(lights, quad.Slots[s], lightCorner, lightCorner.Length);
                                 Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, position,
                                     normal, Vector2.zero, tintByGroup[lightGroup], paint, slotIndex, slot,
                                     panelIndex, panel, quad.Slots[s], material);
@@ -740,9 +744,12 @@ namespace Slipstream.Game
                         // The strip fill: the block's pass polygons, then its spans.  A pass vertex is the
                         // weighted sum of the panel's own corners (TrackPatternTable.Lambda: every slot
                         // after the corners is the midpoint of two earlier slots), so the strip is part of
-                        // the mesh and moves with the model exactly like the panel it replaces.
-                        var cornerPos = new Vector3[n];
-                        for (int v = 0; v < n; v++)
+                        // the mesh and moves with the model exactly like the panel it replaces.  The block
+                        // takes the *descriptor's* corner count (`FUN_0003F32A` projects exactly that many),
+                        // so a panel with more corners than the block expects simply has the rest ignored.
+                        int patternCorners = pattern.CornerCount;
+                        var cornerPos = new Vector3[patternCorners];
+                        for (int v = 0; v < patternCorners; v++)
                         {
                             var vertex = box.Pool.Vertices[panel.Indices[v]];
                             cornerPos[v] = new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
@@ -759,7 +766,7 @@ namespace Slipstream.Game
                                 int slotNumber = pass.Slots[s];
                                 var lambda = pattern.Lambda(slotNumber);
                                 var position = Vector3.zero;
-                                for (int j = 0; j < n; j++) position += cornerPos[j] * lambda[j];
+                                for (int j = 0; j < patternCorners; j++) position += cornerPos[j] * lambda[j];
                                 Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, position,
                                     normal, Vector2.zero, tintByGroup[passGroup], new Vector2(panelIndex, 0f),
                                     slotIndex, slot, panelIndex, panel, slotNumber, material);
@@ -774,8 +781,8 @@ namespace Slipstream.Game
                         for (int s = 0; s < pattern.Spans.Count; s++)
                         {
                             var span = pattern.Spans[s];
-                            var from = PatternPoint(pattern, span.From, cornerPos, n);
-                            var to = PatternPoint(pattern, span.To, cornerPos, n);
+                            var from = PatternPoint(pattern, span.From, cornerPos, patternCorners);
+                            var to = PatternPoint(pattern, span.To, cornerPos, patternCorners);
                             var delta = to - from;
                             if (delta.sqrMagnitude < 1e-10f) continue;
                             var side = Vector3.Cross(normal, delta);
@@ -878,27 +885,31 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The strip table a panel's flag byte `+0x09` names, or null when the panel is an ordinary one -
-        /// its mode has no strip fill in the code, its table has not been read yet, or its corner count is
-        /// not the one the block expects.  A panel that is not understood stays an ordinary flat surface
-        /// (never an invented pattern).
+        /// its mode has no fill in the code or its table has not been read yet.  A panel with *fewer*
+        /// corners than the block expects keeps the flat fill (the original would project past the end of
+        /// its corner list); a panel with more is fine, because `FUN_0003F32A` projects exactly the
+        /// descriptor's corner count and ignores the rest - CAN's bridge has one five-corner panel that
+        /// draws the same 4-corner pattern as its neighbours.
+        ///
+        /// A panel that is not understood stays an ordinary flat surface (never an invented pattern).
         /// </summary>
         public static TrackPatternTable PatternFor(TrackPanel panel, MaterialFile materials, int borderMaterial)
         {
             if (panel == null || borderMaterial < 0) return null;
             var pattern = TrackPatternTable.For(panel.Unknown09);
-            if (pattern == null || pattern.CornerCount != panel.Indices.Count) return null;
+            if (pattern == null || panel.Indices.Count < pattern.CornerCount) return null;
             return pattern;
         }
 
         /// <summary>
         /// The ceiling-light table a panel's flag byte `+0x09` names (mode 0x01), or null.  Its block expects
-        /// four corners, so a panel with another corner count keeps the ordinary fill.
+        /// four corners, so a panel with fewer keeps the ordinary fill (extra corners are ignored, as above).
         /// </summary>
         public static TrackLightTable LightFor(TrackPanel panel)
         {
             if (panel == null) return null;
             var lights = TrackLightTable.For(panel.Unknown09);
-            if (lights == null || lights.CornerCount != panel.Indices.Count) return null;
+            if (lights == null || panel.Indices.Count < lights.CornerCount) return null;
             return lights;
         }
 
