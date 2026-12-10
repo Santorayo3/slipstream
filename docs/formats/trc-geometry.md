@@ -435,6 +435,17 @@ port draws the panel itself in its own material too (`TrackRoof1`'s ramp 2..8 at
 index 3) rather than letting its skybox through.  Beyond a projected depth of `0x20C380` the mode draws nothing at all (`CMP EAX,0x20C380; JG 0x3F6BD`), so the lights
 disappear with distance; the port draws them at every distance (a documented choice).
 
+A quad is a **bilinear point of the panel's four corners** (its slots are the block's, and every slot's
+weights are over the corners), while the panel itself is drawn as a triangle fan of those same corners:
+the two surfaces are coplanar only up to that warp.  Measured over the eight shipped tracks (96 light
+panels, 2 472 quads; CAN alone has 25 panels and 600 quads), a quad's corner is at most **0.0079 world
+units** off the panel's triangles, and the port leans the quads towards the camera by that gap to win the
+depth tie (`TrackMeshBuilder.LightQuadsLean`, 0.05 units, applied by `_ViewDepthBias` in
+`PaletteLit.shader`).  The lean is a *world* distance on purpose: the paint-order step every other
+coincident surface uses is an NDC offset, and the same NDC offset is a world distance that grows with the
+square of the depth - 1 000 of those steps (what this lean first was) is 9 cm at 3 units and 16 units at
+40, which drew the lights *over* walls that stood metres in front of them.
+
 ## What is *not* decoded
 
 Written down rather than guessed - each of these was a plausible reading that the data refuted:

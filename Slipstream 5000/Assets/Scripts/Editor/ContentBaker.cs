@@ -1036,6 +1036,9 @@ namespace Slipstream.Editor
                 // the ceiling lights: the base index is the record's, the lit one is fixed
                 material.SetFloat("_UseLightBlink", 1f);
                 material.SetFloat("_LightLit", TrackLightTable.LitIndex);
+                // they sit on the roof panel's bilinear surface while the panel is drawn as a fan of its
+                // corners, so they are leaned by that gap in world units (TrackMeshBuilder.LightQuadsLean)
+                material.SetFloat("_ViewDepthBias", TrackMeshBuilder.LightQuadsLean);
             }
             material.SetFloat("_LayerDepthBias", layerDepthBias);
 

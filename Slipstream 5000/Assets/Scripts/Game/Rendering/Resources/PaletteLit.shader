@@ -38,6 +38,12 @@ Shader "Slipstream/PaletteLit"
         // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
         // the order the original's drawer paints them in; no vertex moves.
         _LayerDepthBias ("Layer depth bias per paint step", Float) = 0
+        // The same lean for a surface that must clear a *world* gap instead of a paint step: the
+        // ceiling lights sit on a roof panel's bilinear surface while the panel is drawn as a fan of its
+        // corners, so the two differ by up to 0.008 world units.  A world distance is the right unit - an
+        // NDC offset is a world distance that grows with the square of the depth, which draws the lights
+        // over walls (TrackMeshBuilder.LightQuadsLean).
+        _ViewDepthBias ("Lean towards the camera (world units)", Float) = 0
     }
     SubShader
     {
@@ -60,6 +66,7 @@ Shader "Slipstream/PaletteLit"
             float _LightLit;
             float _Shade;
             float _LayerDepthBias;
+            float _ViewDepthBias;
             fixed4 _Tint;
             float _Ambient;
 
@@ -94,7 +101,15 @@ Shader "Slipstream/PaletteLit"
                 // wins a coincident tie in the depth test (no vertex moves - the lean is in clip space only).
                 // Clip-space z grows towards the camera where the depth range is reversed and shrinks where
                 // it is not.
+                //
+                // The lean is in NDC, so its *world* size grows with the square of the depth: that is what a
+                // paint step should be (it only ever settles a coincidence), but a surface that has to clear
+                // a real gap is given the gap in world units instead (_ViewDepthBias, d^2 in the divisor).
                 float lean = _LayerDepthBias * v.paint.x;
+                float depth = max(o.pos.w, 1e-4);
+                float worldLean = _ViewDepthBias * 2.0 * _ProjectionParams.y * _ProjectionParams.z /
+                                  max(1e-4, _ProjectionParams.z - _ProjectionParams.y) / (depth * depth);
+                lean += worldLean;
                 #if UNITY_REVERSED_Z
                 o.pos.z += lean * o.pos.w;
                 #else

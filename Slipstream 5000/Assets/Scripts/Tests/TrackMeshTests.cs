@@ -526,6 +526,117 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// The ceiling lights are leaned towards the camera by the *gap* they have to clear, measured in
+        /// world units - not by a paint step.  A paint step is an NDC offset, and an NDC offset is a world
+        /// distance that grows with the square of the depth: the 1 000 steps this lean used to be are 9 cm
+        /// at 3 units and 16 units at 40, which drew the lights over walls that stood metres in front of
+        /// them.
+        ///
+        /// Measured here on every track that has light panels (CAN: 25 roof panels, 600 quads; 96 panels
+        /// over the eight shipped tracks): a quad's corner is at most 0.0079 world units off the roof
+        /// panel's own triangles, so the lean only has to clear that.  The mesh's paint channel keeps
+        /// meaning what it says - the panel's index in its box - and the lean is the light material's
+        /// business, not a 1 000-step offset in the channel.
+        /// </summary>
+        [Test]
+        public void TheCeilingLightsLeanByTheGapTheyHaveToClear()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            float worst = 0f;
+            int panels = 0;
+            foreach (string track in new[] { "CAN", "NORWAY", "CAVE", "AMAZON", "LONDON", "HAWAII", "TOKYO" })
+            {
+                var graph = TrackSlotGraph.Parse(Entry(track, ".TRD"), track + ".TRD");
+                if (!graph.Ok) continue;
+                var offsets = new List<int>();
+                foreach (var slot in graph.Value.Slots)
+                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+                var geometry = TrackGeometry.Parse(Entry(track, ".TRC"), offsets, track + ".TRC");
+                if (!geometry.Ok) continue;
+
+                var boxes = new HashSet<int>();
+                foreach (var slot in graph.Value.Slots)
+                {
+                    TrackBoxGeometry box;
+                    if (slot.BoxOffset == 0 || !geometry.Value.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
+                    if (!boxes.Add(slot.BoxOffset)) continue;
+                    foreach (var panel in box.Panels)
+                    {
+                        var lights = TrackLightTable.For(panel.Unknown09);
+                        if (lights == null || panel.Indices.Count < 3) continue;
+                        panels++;
+                        int n = panel.Indices.Count;
+                        var corner = new Vector3[n];
+                        for (int v = 0; v < n; v++)
+                        {
+                            var vertex = box.Pool.Vertices[panel.Indices[v]];
+                            corner[v] = new Vector3((float)vertex.WorldX, (float)vertex.WorldY, (float)vertex.WorldZ);
+                        }
+                        // the panel as Triangulate draws it: a fan of its corners
+                        var fans = new List<Vector3[]>();
+                        for (int t = 1; t + 1 < n; t++) fans.Add(new[] { corner[0], corner[t], corner[t + 1] });
+                        foreach (var quad in lights.Quads)
+                        {
+                            foreach (int slotNumber in quad.Slots)
+                            {
+                                var lambda = lights.Lambda(slotNumber);
+                                var point = Vector3.zero;
+                                for (int j = 0; j < n; j++) point += corner[j] * lambda[j];
+                                foreach (var fan in fans)
+                                {
+                                    var normal = Vector3.Cross(fan[1] - fan[0], fan[2] - fan[0]);
+                                    if (normal.sqrMagnitude < 1e-12f) continue;
+                                    float gap = Mathf.Abs(Vector3.Dot(point - fan[0], normal.normalized));
+                                    if (gap > worst) worst = gap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Assert.Greater(panels, 50, "the tracks that carry ceiling lights");
+            Assert.Greater(worst, 0f, "the quads are not exactly on the panel's triangles, so a lean is needed");
+            Assert.Less(worst, TrackMeshBuilder.LightQuadsLean * 0.5f,
+                        "a " + TrackMeshBuilder.LightQuadsLean.ToString("0.###") + "-unit lean clears the " +
+                        worst.ToString("0.00000") + "-unit gap a quad can have to the roof it lights");
+
+            var built = BuildTrack("CAN");
+            Material light = null;
+            try
+            {
+                var palette = PaletteFile.ParseTrackPalette(Entry("CAN", ".PAL"), "CAN.PAL");
+                Assert.IsTrue(palette.Ok, palette.Problem?.ToString());
+                var groups = new List<TrackMeshGroup>(built.Groups);
+                int index = groups.FindIndex(g => g.IsCeilingLight);
+                Assert.GreaterOrEqual(index, 0, "CAN's ceiling lights are a group of the mesh");
+                Assert.Greater(groups[index].TriangleCount, 0);
+
+                // the channel still means "the panel's position in its box"
+                var paint = built.Mesh.uv2;
+                var vertices = built.Mesh.GetTriangles(index);
+                for (int i = 0; i < vertices.Length; i++)
+                {
+                    int vertex = vertices[i];
+                    Assert.AreEqual(built.CornerSources[vertex].PanelIndex, Mathf.RoundToInt(paint[vertex].x),
+                                    "corner " + vertex + " carries its panel's index, not a lean");
+                }
+
+                // and the lean itself is the light material's, in world units
+                light = TrackMaterialBuilder.Build(new[] { groups[index] }, palette.Value, "CAN", null)[0];
+                Assert.That(light.GetFloat("_ViewDepthBias"), Is.EqualTo(TrackMeshBuilder.LightQuadsLean),
+                            "the light material leans by the gap, in world units");
+                Assert.That(light.GetFloat("_LayerDepthBias"), Is.EqualTo(TrackMeshBuilder.LayerDepthBias),
+                            "and keeps the ordinary paint step for a coincident tie");
+            }
+            finally
+            {
+                if (light != null) UnityEngine.Object.DestroyImmediate(light);
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
         /// The four-corner strip (mode 0x86) has its own block: 44 slots over a quad panel, 15 spans; its
         /// table is transcribed the same way, and building CAN shows the fills reaching the mesh as groups.
         /// </summary>

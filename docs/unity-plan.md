@@ -1228,6 +1228,16 @@ paints nothing but the quads, so the panel behind them is drawn in its own mater
 the measured shade = index 3, the black the original's cleared screen shows there) - otherwise the port's
 skybox shines through the tunnel roof.
 
+* **The quads' depth lean is a world distance (2026-12-10).**  A quad is a bilinear point of the panel's
+  corners while the panel is drawn as a fan of them, so the two differ by up to 0.0079 units (measured
+  over 96 light panels of the eight tracks) and the quads need a lean to win the depth tie.  That lean
+  used to be 1 000 paint steps - and a step is an *NDC* offset, i.e. a world distance that grows with the
+  square of the depth: 9 cm at 3 units, 16 units at 40, which drew the lights over walls standing metres
+  in front of them.  It is now `TrackMeshBuilder.LightQuadsLean` (0.05 world units) applied by
+  `_ViewDepthBias` in `PaletteLit.shader`, and the paint channel again carries only the panel's index in
+  its box; `TrackMeshTests.TheCeilingLightsLeanByTheGapTheyHaveToClear` measures the gap and holds the
+  constant to it.
+
 * **Measured, not invented**: `build32/capture-practice.ps1` and `capture-practice-drive.ps1` run the
   translation through the documented menu script (Practice at `(60,38)`, Arizona row 1, Start Race) and
   write `practice-arizona-drive.simrec` + `.tape`.  The driven capture flies the harness's closed-loop

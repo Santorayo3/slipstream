@@ -81,6 +81,10 @@ namespace Slipstream.Game
                     // a ceiling light is two fixed palette entries, not a ramp: base 18, lit 47
                     flat.SetFloat("_UseLightBlink", 1f);
                     flat.SetFloat("_LightLit", TrackLightTable.LitIndex);
+                    // the quads sit on the roof panel's bilinear surface, the panel is drawn as a fan of
+                    // its corners: lean them towards the camera by that gap in *world* units, so they win
+                    // the tie against the roof and still lose it against a wall in front of them
+                    flat.SetFloat("_ViewDepthBias", TrackMeshBuilder.LightQuadsLean);
                 }
                 flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                 built[i] = flat;

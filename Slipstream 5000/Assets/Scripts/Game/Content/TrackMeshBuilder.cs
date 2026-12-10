@@ -195,14 +195,19 @@ namespace Slipstream.Game
         public const float LayerDepthBias = 1e-6f;
 
         /// <summary>
-        /// How far the ceiling-light quads lean towards the camera, in units of the paint step.  They lie on a
-        /// roof panel that is a non-planar quad (up to 1/16 unit of warp), so the panel's surface and theirs
-        /// differ by millimetres: one paint step (1e-6 in NDC) is not enough and the quads lost the depth test
-        /// from inside the tunnel, while winning it from above.  1 000 steps is ~1e-3 in NDC, centimetres at
-        /// tunnel distance - enough to clear the warp without moving a vertex (the original has no depth
-        /// buffer and simply paints the quads after the panel).
+        /// How far the ceiling-light quads lean towards the camera, in **world units** - not in paint steps,
+        /// because a step is an NDC offset and an NDC offset is a world distance that grows with the square
+        /// of the distance: the 1 000 steps this constant used to be are 9 cm at 3 units and 16 units at 40,
+        /// which is why the lights were drawn over walls that stood metres in front of them.
+        ///
+        /// The quads are built from a block of the roof panel's own corners (TrackLightTable), i.e. they are
+        /// bilinear points of the panel's four corners, while the panel itself is drawn as a triangle fan of
+        /// the same corners: the two surfaces are coplanar only up to that warp.  Measured over every
+        /// shipped track's light panels (25 roof panels and 600 quads on CAN, 96 panels in all), the worst
+        /// distance between a quad's corner and the panel's triangles is **0.0079 world units**, so 0.05
+        /// clears it six times over while staying far below the clearance to a wall in front.
         /// </summary>
-        public const float LightQuadsPaintStep = 1000f;
+        public const float LightQuadsLean = 0.05f;
         /// <summary>
         /// The mesh UV channel that carries a panel's paint order - its position in its box's panel list,
         /// 0 for the first panel the box draws.  The track shaders read it as `TEXCOORD1.x` and lean the
@@ -707,13 +712,14 @@ namespace Slipstream.Game
                         {
                             var quad = lights.Quads[q];
                             int quadFirst = at;
-                            // Painted after the panel *and* leaned far enough to beat the panel's own warp: a
-                            // roof panel is a non-planar quad (the project measured panels bending up to 1/16
-                            // unit), so the two surfaces differ by millimetres and the half-step lean of a
-                            // coincident pair (5e-7 in NDC) cannot settle it - the lights won the depth test from
-                            // above the roof and lost it from inside the tunnel.  LightQuadsPaintStep is the
-                            // clip-space lean that clears that warp; no vertex moves.
-                            var paint = new Vector2(panelIndex + LightQuadsPaintStep, quad.State);
+                            // Painted after the panel (their group is drawn last) and leaned towards the
+                            // camera by a fixed *world* distance: the panel's surface and theirs differ by up
+                            // to 0.0079 units of warp (TrackMeshBuilder.LightQuadsLean), and the lean is a
+                            // material property (_ViewDepthBias) rather than a paint-order step, because a
+                            // step is an NDC offset - a world distance that grows with the square of the
+                            // depth and let the quads through walls.  The paint channel still carries the
+                            // panel's own index, so the channel keeps meaning "position in the box".
+                            var paint = new Vector2(panelIndex, quad.State);
                             for (int s = 0; s < quad.Slots.Count; s++)
                             {
                                 var position = PatternPoint(lights, quad.Slots[s], cornerPos, n);
