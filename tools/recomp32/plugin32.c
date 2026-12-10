@@ -20,6 +20,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
+#include <io.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -51,6 +52,7 @@ static volatile LONG g_open;
 static int g_started;
 static char g_error[512];
 static char g_log_path[1024];       /* where the guest's own diagnoses go (slip_set_log) */
+static int g_host_stderr = -1;      /* the host's own stderr, restored when the session closes */
 
 void slip_set_log(const char *path)
 {
@@ -135,18 +137,30 @@ int slip_is_race(void)
     return 1;
 }
 
+/* The host is closing, or this thread belongs to a session that ended: it must never touch
+ * g_mem again.  Tell the host it is parked for good, then sleep here for the life of the
+ * process.  Reached from the frame hook *and* from the poll hook: the program does not always
+ * come back to its retrace wait, and a thread that could not be reclaimed would make every
+ * later session's slip_machine_open fail ("the machine from the previous session did not
+ * stop" - measured, and what made the race scene fall back to its one-record capture). */
+static int guest_must_park(void)
+{
+    if (!InterlockedCompareExchange(&g_closing, 1, 1) && t_session == g_session) return 0;
+    fprintf(stderr, "plugin: guest thread %ld parks for good (session %ld, closing %d, polls %llu)\n",
+            (long)t_session, (long)InterlockedCompareExchange(&g_session, 0, 0),
+            (int)InterlockedCompareExchange(&g_closing, 0, 0), host_polls());
+    SetEvent(g_closed);
+    for (;;) Sleep(1000);
+}
+
+static void plugin_poll_hook(void)
+{
+    (void)guest_must_park();
+}
+
 static void plugin_frame_hook(void)
 {
-    if (InterlockedCompareExchange(&g_closing, 1, 1) || t_session != g_session) {
-        /* The host is closing, or this thread belongs to a session that ended: it must never
-         * touch g_mem again.  Tell the host it is parked for good, then sleep here for the
-         * life of the process. */
-        fprintf(stderr, "plugin: guest thread %ld parks for good (session %ld, closing %d)\n",
-                (long)t_session, (long)InterlockedCompareExchange(&g_session, 0, 0),
-                (int)InterlockedCompareExchange(&g_closing, 0, 0));
-        SetEvent(g_closed);
-        for (;;) Sleep(1000);
-    }
+    if (guest_must_park()) return;
     if (!InterlockedCompareExchange(&g_park, 0, 0)) return;
     InterlockedIncrement(&g_frames);
     SetEvent(g_parked);
@@ -282,8 +296,11 @@ int slip_machine_open(const char *exe_path, const char *res_root, char *err, int
     /* the guest's own progress messages are diagnoses, not the game's output: they go to
      * the file the host named (slip_set_log, or SLIP_LOG) and nowhere else.  The file must
      * be readable while the machine runs - a fault that parks the guest never reaches the
-     * flush at exit - so stderr is unbuffered here. */
+     * flush at exit - so stderr is unbuffered here.  The host's own stderr is put aside
+     * first: this is a library, and a host that loses its error stream cannot report a
+     * failure to open the machine at all. */
     { const char *log = g_log_path[0] ? g_log_path : getenv("SLIP_LOG");
+      if (g_host_stderr < 0) g_host_stderr = _dup(_fileno(stderr));
       if (log && *log) { (void)!freopen(log, "w", stderr); }
       else { (void)!freopen("NUL", "w", stderr); }
       setvbuf(stderr, NULL, _IONBF, 0); }
@@ -318,8 +335,17 @@ int slip_machine_open(const char *exe_path, const char *res_root, char *err, int
     if (!g_go || !g_parked || !g_closed) { set_error("cannot create the machine's events"); goto failed; }
 
     g_plugin_terminate = plugin_terminate;
+    /* A new session is a new machine, and its clock starts at zero.  Everything the host
+     * schedules - the front-end presses and clicks, the pokes, the tape - is an *absolute*
+     * poll count, so a session that inherited the previous one's clock would find every
+     * scheduled event already in the past: the presses and clicks would all fire at once
+     * and the front end would never be walked (measured: the second play session of an
+     * editor could not reach a race).  It goes before machine_prepare() because every
+     * device model samples this clock while it initialises. */
+    host_set_clock(0, 0);
     if (!machine_prepare(res_root)) { set_error("the machine did not boot"); goto failed; }
     g_frame_hook = plugin_frame_hook;
+    g_poll_hook = plugin_poll_hook;
     InterlockedExchange(&g_park, 1);
     InterlockedExchange(&g_ended, 0);
     InterlockedExchange(&g_closing, 0);
@@ -348,6 +374,13 @@ void slip_machine_close(void)
     if (g_go) { CloseHandle(g_go); g_go = NULL; }
     if (g_parked) { CloseHandle(g_parked); g_parked = NULL; }
     if (g_closed) { CloseHandle(g_closed); g_closed = NULL; }
+    /* the host's own error stream comes back to it */
+    if (g_host_stderr >= 0) {
+        (void)!freopen("CONOUT$", "w", stderr);
+        _dup2(g_host_stderr, _fileno(stderr));
+        _close(g_host_stderr);
+        g_host_stderr = -1;
+    }
 }
 
 int slip_script_press(unsigned long long at, unsigned long long release_at, int scan)
@@ -443,4 +476,14 @@ int slip_read(uint32_t addr, void *dst, int len)
 
 uint32_t slip_read32(uint32_t addr) { return (uint32_t)guest_u32(addr); }
 int slip_ended(void) { return InterlockedCompareExchange(&g_ended, 1, 1) ? 1 : 0; }
+
+/* Why the machine stopped, or why the last call failed - the string slip_machine_open would
+ * have returned, kept current afterwards.  Without it a session whose guest faulted long
+ * after a successful open reports only that it stopped, which names no cause. */
+int slip_error(char *dst, int len)
+{
+    if (!dst || len <= 0) return 0;
+    snprintf(dst, (size_t)len, "%s", g_error);
+    return (int)strlen(dst);
+}
 int slip_frame_count(void) { return (int)g_frames; }

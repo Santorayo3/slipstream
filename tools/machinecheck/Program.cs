@@ -36,6 +36,7 @@ namespace MachineCheck
         static bool _skipImage;
         static bool _dump;
         static bool _pace;
+        static int _sessions = 1;
 
         static int Main(string[] args)
         {
@@ -65,7 +66,15 @@ namespace MachineCheck
                 if (!_skipImage) ok &= CheckImage();
 
                 var reference = _skipReference ? null : RunReference();
-                ok &= CheckRace(reference);
+                // Several sessions in one process is the game's own life cycle: a Unity play
+                // session does not unload this DLL, so the second race opens a machine whose
+                // predecessor is still parked in the same statics.  Anything a session leaves
+                // behind - the poll clock, the retrace latch, a thread - shows up right here.
+                for (int session = 1; session <= _sessions && ok; session++)
+                {
+                    if (_sessions > 1) Console.WriteLine("session " + session + " of " + _sessions);
+                    ok &= CheckRace(reference);
+                }
 
                 Console.WriteLine(ok ? "machinecheck: OK" : "machinecheck: FAILED");
                 return ok ? 0 : 1;
@@ -107,6 +116,7 @@ namespace MachineCheck
                     case "--no-image": _skipImage = true; break;
                     case "--dump": _dump = true; break;
                     case "--pace": _pace = true; break;
+            case "--sessions": _sessions = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--help": case "-h": return false;
                     default: Console.Error.WriteLine("unknown argument " + a); return false;
                 }
@@ -245,7 +255,9 @@ namespace MachineCheck
             OriginalRaceScript.Enqueue(machine, _mode);
             if (!machine.RunToRace())
             {
-                Console.Error.WriteLine("plugin: no race loaded" + (machine.Status.Length > 0 ? ": " + machine.Status : ""));
+                string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                Console.Error.WriteLine("plugin: no race loaded" + (why.Length > 0 ? ": " + why : "") +
+                                        " (polls " + machine.Polls + ", ended " + machine.Ended + ")");
                 return false;
             }
             sw.Stop();
@@ -267,6 +279,14 @@ namespace MachineCheck
                 if (raw == null) break;
                 mineRaw.Add(raw);
                 mine.Add(OriginalMachine.Parse(raw));
+            }
+            // Why a run stopped before its frame budget is part of the result: a machine that
+            // ends at a screen which never waits for retrace is a finding, not a short run.
+            if (mine.Count < _frames)
+            {
+                string why = machine.NativeError;
+                Console.WriteLine($"plugin: the run ended after {mine.Count} frame(s) at poll {machine.Polls}" +
+                                  (why.Length > 0 ? ": " + why : "") + (machine.Ended ? " (ended)" : ""));
             }
             if (mine.Count == 0) { Console.Error.WriteLine("plugin: no frame records"); return false; }
 
@@ -326,6 +346,19 @@ namespace MachineCheck
                                   $"entity {entity}, {d} unit(s) of travel over {mine.Count} frame(s){heading}");
             }
             Console.WriteLine($"race: {opponents} opponent(s), {moving} of {drivers} craft moved");
+            // The end of a race is the standings: who finished, in what order, with what time.
+            // A run that reaches the screen after the finish says so here rather than only in
+            // the phase word.
+            int finished = 0;
+            var order = new List<string>();
+            for (int r = 0; r < drivers; r++)
+            {
+                if (!first.Drivers.Finished(r) && !lastState.Drivers.Finished(r)) continue;
+                finished++;
+                order.Add($"record {r} (vehicle {first.Drivers.VehicleType(r)}) at {lastState.Drivers.TotalMs(r)} ms");
+            }
+            if (finished > 0)
+                Console.WriteLine($"race: {finished} of {drivers} driver record(s) finished: " + string.Join(", ", order));
             if (_mode != RaceBootMode.Practice && drivers < 2)
             {
                 Console.Error.WriteLine("race: a " + _mode + " has only " + drivers + " driver record(s)");

@@ -167,16 +167,23 @@ static uint32_t dos_ptrsi(void) { return seg_base(DS()) + R32(0x018); }
  * client's own code selector means (see dos32_mouse_handler). */
 #define DOS32_CODE_WINDOW 0x10000u
 
+/* Real-mode segment -> selector aliases.  This cache is *machine* state, not process state:
+ * the descriptors it names are renumbered by dos32_init() on every boot, so a cache that
+ * survived a session would hand the next one a selector whose base is no longer that
+ * segment.  Measured: the second machine in one process resolved the timer chain's
+ * F000:FEA5 with a stale alias, whose base is now 0, and the call landed on 0x0000FEA5 -
+ * "not inside any translated function" - the first time the guest chained a tick. */
+static struct { uint16_t seg, sel; } rm_alias_cache[8];
+static int rm_alias_n;
+
 static uint16_t rm_alias(uint16_t seg)
 {
-    static struct { uint16_t seg, sel; } cache[8];
-    static int n;
-    for (int i = 0; i < n; i++) if (cache[i].seg == seg) return cache[i].sel;
+    for (int i = 0; i < rm_alias_n; i++) if (rm_alias_cache[i].seg == seg) return rm_alias_cache[i].sel;
     uint16_t sel = alloc_desc();
     if (!sel) return 0;
     g_desc[desc_index(sel)].base = (uint32_t)seg * 16u;
     g_desc[desc_index(sel)].limit = 0xffff;
-    if (n < 8) { cache[n].seg = seg; cache[n].sel = sel; n++; }
+    if (rm_alias_n < 8) { rm_alias_cache[rm_alias_n].seg = seg; rm_alias_cache[rm_alias_n].sel = sel; rm_alias_n++; }
     return sel;
 }
 
@@ -485,6 +492,7 @@ void dos32_init(void)
      * chains its own handler (see MACHINE_BIOS_TICK in recomp32.h). */
     g_ivt[0x08] = MACHINE_BIOS_TICK;
     memset(g_desc, 0, sizeof g_desc);
+    rm_alias_n = 0;                 /* the aliases name descriptors that no longer exist */
     memset(g_files, 0, sizeof g_files);
     memset(g_files_used, 0, sizeof g_files_used);
     memset(g_blocks, 0, sizeof g_blocks);

@@ -495,6 +495,8 @@ static long g_port_trace;
 
 /* set by a host that steps the machine frame by frame (recomp32.h) */
 void (*g_frame_hook)(void);
+/* set by a host that must be able to stop the guest from any poll site (recomp32.h) */
+void (*g_poll_hook)(void);
 static int g_retrace_up;
 
 static void port_trace_hit(int out, uint16_t port, unsigned value)
@@ -1718,6 +1720,7 @@ static void tape_tick(void);
 void host_poll(void)
 {
     g_polls++;
+    if (g_poll_hook && (g_polls % POLL_HOOK_STRIDE) == 0) g_poll_hook();
     if (g_dump_every && g_dumps_n && (g_polls % g_dump_every) == 0) dump_sequence();
     /* SLIP_TRACE_POLL=lo:hi prints the poll-site address of every poll in that range: the
      * two builds must visit the same sites in the same order, and a delivery that lands on
@@ -2469,6 +2472,10 @@ int machine_prepare(const char *res_root)
     R16(0x104) = 0;   /* SS */
     R8(0x200) = 0;    /* CF */
     g_iflag = 1;
+    /* A frame boundary is a *rising* edge, so a machine that started with the edge already up
+     * would miss the first one - and a host that steps frame by frame would then wait for a
+     * boundary that never comes.  The edge belongs to the session, not to the process. */
+    g_retrace_up = 0;
 
     { const char *r = res_root && *res_root ? res_root : getenv("SLIP_RES");
       if (r && *r) dos32_set_root(r); }
@@ -2499,6 +2506,7 @@ int machine_prepare(const char *res_root)
     sb16_init();
     dma_init();
     intr_init();
+    pit_init();                              /* the counter's phase is per machine, not per process */
     watch_init();
     fill_probe_init();
     dos32_init();

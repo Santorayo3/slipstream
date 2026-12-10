@@ -157,7 +157,10 @@ namespace Slipstream.Game
                 {
                     if (machine.RunFrames(200) <= 0)
                     {
-                        lock (Gate) _error = "machine: " + (machine.Status.Length > 0 ? machine.Status : "stopped");
+                        // The native side keeps its own reason after a successful open - a guest
+                        // fault, the DOS exit, a budget - so report that instead of "stopped".
+                        string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                        lock (Gate) _error = "machine: " + (why.Length > 0 ? why : "stopped");
                         break;
                     }
                     if (!machine.IsRace) continue;

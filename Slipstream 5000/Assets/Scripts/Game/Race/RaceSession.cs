@@ -262,6 +262,7 @@ namespace Slipstream.Game
             if (!MachineHost.Start(exe, source, bootMode, aiPlayer))
             {
                 Status = "no SLIPSTRM.EXE in the content source - using the capture";
+                Debug.LogError("RaceSession: " + Status, this);
                 return false;
             }
             _hostStarted = true;
@@ -280,6 +281,10 @@ namespace Slipstream.Game
                 if (error.Length == 0) return false;          // still booting
                 _hostStarted = false;
                 Status = error;
+                // The fallback presents a capture, which is a one-record Practice field - not the
+                // race the scene asks for.  Say so where it cannot be missed: this is how a machine
+                // that failed to start used to look like a race with no opponents.
+                Debug.LogError("RaceSession: " + error + " - presenting the capture instead", this);
                 return false;
             }
 
@@ -403,6 +408,11 @@ namespace Slipstream.Game
         /// the race loader picks `RACER&lt;type-1&gt;.ART` from the table at 0x54D78 with the type
         /// word at record +0x00 (0x588A5..0x588B7), so type 1 is RACER0 and type 10 is RACER9.
         /// The opponents therefore get their own ships, not the player's.
+        ///
+        /// The field is exactly the driver records - the original's race loader is what builds it,
+        /// and nothing else in the entity list is a car (its other members are projectiles and the
+        /// like, whose own model is a rule still to read).  A capture therefore presents its own
+        /// records too; presenting extra entities as ships would be an invention, not a reading.
         /// </summary>
         void CreateCrafts()
         {

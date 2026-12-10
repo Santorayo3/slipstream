@@ -219,7 +219,7 @@ ground truth, an interpretation of it is not.
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` + the generated tables into `build32\slipstrm32.exe` (MSVC x86); it stops at a compile error instead of linking the previous run's objects, which is how a broken `runtime32.c` once shipped a stale `.exe` |
 | `recomp32/le32.c`, `recomp32/le32.h` | `le-image.ps1`'s loader in C, so the machine can build its flat image from the user's own `SLIPSTRM.EXE` at run time; `tools/machinecheck` proves the output byte-identical to `re\import\slipstrm.img` |
 | `recomp32/plugin32.c`, `recomp32/plugin32.h` | the host that runs the translation *as the Unity player's native plugin*: a guest thread that parks at its own retrace boundary, one original frame per call, the player's keys through the INT 15h hook, and the frame's state as a version-2 record |
-| `recomp32/build-plugin.ps1` | builds `re\recomp32` + the machine + the host into `build64plugin\slipstream_native.dll` (x64, `-DSLIP_PLUGIN_NO_MAIN`) and copies it to `Slipstream 5000\Assets\Plugins\x86_64`, where Unity loads it |
+| `recomp32/build-plugin.ps1` | builds `re\recomp32` + the machine + the host into `build64plugin\slipstream_native.dll` (x64, `-DSLIP_PLUGIN_NO_MAIN`) and copies it to `Slipstream 5000\Assets\Plugins\x86_64`, where Unity loads it; `-SkipInstall` builds only, so the machine can be iterated on with `machinecheck --plugin build64plugin` while the editor holds the installed DLL |
 | `machinecheck/` | the proof of the plugin: the image, then every frame's record against a harness run taken at the same retrace edge (`SLIP_SIM_FRAME=1`) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
@@ -253,6 +253,48 @@ game and not a batch run:
   harness run of the same script under `SLIP_SIM_FRAME=1` (one record per retrace edge instead of per
   N polls), matched by the machine's poll clock.  Measured: 400 Single-Race frames and 60 Practice
   frames **identical** in clock, axes, PRNG and all driver and entity records.
+
+`--sessions N` opens **N machines in one process**, one after the other, each checked the same way.
+That is the game's own life cycle - a Unity play session does not unload the DLL, so the second race
+opens a machine whose predecessor is still parked in the same statics - and it is the guard for the
+whole class of bug in "a new session is not a new process" (see below).
+
+The report also answers *how far* a run got: every driver record that finishes is listed with the
+original's own total time, and a run that stops before its frame budget says why (`the run ended after
+N frame(s) at poll P`).  Measured 2026-12-10, with the program's own AI switch set
+(`SLIP_POKE=3200000:50254:2:1,3200000:5440e:2:1`,`--polls 0x20000000 --frames 1400`): **1308 frames of a
+whole six-lap race, `parity: identical` against the harness, nine driver records finishing between
+63 543 ms and 104 943 ms**.  The run stops at poll ~190 M because the program then leaves the retrace
+wait for the post-race screen, which waits on the keyboard - see docs/unity-plan.md, Step 4, item 1.
+
+## A machine per session, not per process
+
+`slip_machine_open` has to leave the process as if it had just started, because the plugin is never
+unloaded.  What that costs was measured the hard way on 2026-12-10: the second play session of an
+editor loaded no opponents, because the machine faulted (`call to 0x0000fea5 ... in_isr=1`), and
+`RaceSession` correctly fell back to its one-record capture.  Two pieces of state had survived:
+
+* **`dos32.c`'s real-mode alias cache** (`rm_alias`) mapped a segment to a *selector*; the descriptors
+  are renumbered by `dos32_init()` on every boot, so the second session's `F000:FEA5` (the BIOS tick,
+  `MACHINE_BIOS_TICK`) resolved with a stale selector whose base was 0 - the chain landed on
+  `0x0000FEA5`.  It now lives at file scope and is cleared by `dos32_init()`.
+* **`pit.c`'s counter phase** (epoch, wraps) belongs to the previous boot's clock: with the plugin
+  restarting the virtual clock at zero, `pit_ticks(now) - pit_epoch_ticks` underflowed and read as a
+  wrap - a phantom IRQ0 during initialisation.  `pit_init()` is called from `machine_prepare()`.
+
+The rule for anything added to the machine: **state that is not the guest's own must be reset in
+`machine_prepare()`** (which already calls `sb16_init`, `dma_init`, `intr_init`, `dos32_init`,
+`vga_boot`).  A function-local `static` inside a device model is process state by construction; it may
+cache only things that do not name guest memory or a descriptor.  `vga.c`'s VESA OEM block had a
+one-shot flag guarding bytes it writes into `g_mem` (rebuilt every session) and now writes them every
+time.
+
+Two diagnostics came out of that session and stay:
+
+* `slip_error()` - the machine's own reason for stopping, current after a successful open, which
+  `MachineHost.Error` and `machinecheck` now report (before it, everything said "machine: stopped").
+* The session log is the *guest's* stream: `slip_machine_open` saves the host's `stderr` and
+  `slip_machine_close` restores it, so a host's own error output does not disappear into the log.
 
 `SLIP_SIM_FRAME=1` also flushes the input tape at the same edge, so a frame-boundary capture is a
 complete reference; `SLIP_TRACE_FAR` and `SLIP_TRACE_CPU` turn back on the two banners (far calls into

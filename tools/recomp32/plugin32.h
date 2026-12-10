@@ -94,6 +94,9 @@ SLIP_API int  slip_read(uint32_t addr, void *dst, int len);
 SLIP_API uint32_t slip_read32(uint32_t addr);
 SLIP_API int  slip_is_race(void);
 SLIP_API int  slip_ended(void);
+/* Why the machine stopped, or why the last call failed (the reason slip_machine_open would
+ * have given), kept current after a successful open.  Returns the length. */
+SLIP_API int  slip_error(char *dst, int len);
 SLIP_API int  slip_frame_count(void);
 
 #ifdef __cplusplus

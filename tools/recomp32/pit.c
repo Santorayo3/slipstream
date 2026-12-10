@@ -31,6 +31,26 @@ static unsigned long long pit_now;          /* the virtual clock, in microsecond
 static unsigned long long pit_wraps;        /* how many times the counter has reloaded */
 static unsigned long long pit_epoch_ticks;  /* the 1.193182 MHz count when it was programmed */
 
+/* The channel's phase belongs to a machine, not to the process: a host that boots the
+ * program again in the same process (a Unity play session does not unload the plugin) must
+ * not inherit it.  Left alone, `pit_ticks(now) - pit_epoch_ticks` underflows on the first
+ * poll of the new session - the epoch is the *previous* session's virtual clock, which is
+ * larger than the reset one - and the huge difference reads as a wrap, i.e. one interrupt
+ * that never happened, delivered while the program is still setting itself up.  Measured:
+ * the second session in one process faulted right after the mode 13h set (a call to 0xfea5,
+ * a real-mode callback offset, with the stack of an interrupted REP STOSD). */
+void pit_init(void)
+{
+    pit_low = pit_high = 0;
+    pit_write_phase = 0;
+    pit_divisor = 0x10000u;
+    pit_latch = 0;
+    pit_latch_phase = 0;
+    pit_now = 0;
+    pit_wraps = 0;
+    pit_epoch_ticks = 0;
+}
+
 /* The 8253's input is 1.193182 MHz, so one microsecond is 1.193182 input ticks.  The first
  * version counted one tick per *poll*, which made the guest's own calibration - it measures
  * a blanking pulse by latching this counter - depend on how many loop iterations a poll

@@ -31,6 +31,9 @@ param(
     [string]$Src = 're\recomp32',
     [string]$Out = 'build64plugin',
     [string]$Dest = 'Slipstream 5000\Assets\Plugins\x86_64',
+    # Leaves the copy in Assets alone, so the DLL can be rebuilt while the editor has it
+    # mapped and checked with tools/machinecheck --plugin <build dir>.
+    [switch]$SkipInstall,
     [string]$VcVars = '',
     # /wd4101: unreferenced uNNNN temporaries (the emitter keeps them per function)
     # /wd4102: labels that are never a static goto target (call_near() re-enters bodies)
@@ -90,10 +93,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "build failed with exit code $LASTEXITCODE" }
 
     $destDir = Join-Path $root $Dest
-    New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-    Copy-Item $dll (Join-Path $destDir 'slipstream_native.dll') -Force
+    if (-not $SkipInstall) {
+        New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+        Copy-Item $dll (Join-Path $destDir 'slipstream_native.dll') -Force
+        Write-Host "installed: $(Join-Path $destDir 'slipstream_native.dll')"
+    }
     Write-Host "plugin: $dll"
-    Write-Host "installed: $(Join-Path $destDir 'slipstream_native.dll')"
 }
 finally {
     if ($script -and (Test-Path $script)) { Remove-Item $script -Force -ErrorAction SilentlyContinue }

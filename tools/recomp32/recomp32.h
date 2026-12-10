@@ -195,10 +195,24 @@ static inline double   bits_f64(uint64_t u) { double d;   memcpy(&d, &u, 8); ret
  * The harness leaves it null and snapshots by poll count instead. */
 extern void (*g_frame_hook)(void);
 
+/* A poll boundary, for a host that must be able to stop the guest from *any* loop it runs -
+ * not only from the frame hook above.  The program does not always come back to the retrace
+ * wait (a screen that waits on the keyboard or the timer keeps polling without reading 0x3DA),
+ * so a closure that depended on g_frame_hook alone could never reclaim such a thread.  Called
+ * from host_poll() every POLL_HOOK_STRIDE polls; the harness leaves it null.
+ *
+ * POLL_HOOK_STRIDE has to be small enough that a closing host waits a fraction of a
+ * millisecond: the machine's own rate is about 10 M polls a second in the plugin. */
+#define POLL_HOOK_STRIDE 1024u
+extern void (*g_poll_hook)(void);
+
 /* The machine's clock, owned by the runtime (runtime32.c): polls executed and the virtual
  * microseconds the device models derive their rates from. */
 unsigned long long host_polls(void);
 unsigned long long host_virtual_us(void);
+/* A fixture (and a fresh host session) starts the machine's clock at a chosen point; every device
+ * model derives its rate from these two numbers. */
+void host_set_clock(unsigned long long polls, unsigned long long vt_us);
 
 /* ---- host controls the harness also exposes programmatically --------------------
  * The harness builds these lists from SLIP_PRESS / SLIP_MOUSE / SLIP_POKE; the plugin host

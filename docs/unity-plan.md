@@ -1085,7 +1085,12 @@ skybox shines through the tunnel roof.
 5. The per-panel texture selector, once `+0x09` is proved.
 6. Then the exit criterion: a tape of the whole Practice run whose every v2 snapshot step is identical.
    **Met for the machine** by `tools/machinecheck` (400 Single-Race frames and 60 Practice frames,
-   record for record - §0b); what is still owed is a *whole* race through to the standings.
+   record for record - §0b), and on 2026-12-10 for a **whole race**: with the program's own AI switch
+   set (`SLIP_POKE=3200000:50254:2:1,3200000:5440e:2:1`), `machinecheck --polls 0x20000000 --frames 1400`
+   reports `1308 frame(s) matched by poll, 0 not found` and `parity: identical - clock, axes, PRNG,
+   driver and entity records` across the finish of all six laps (nine driver records finished, each
+   with the original's own total time).  Still owed: the *standings screen* itself - the run ends when
+   the program leaves the retrace wait for the keyboard-waiting screen after the finish (Step 4, item 1).
 
 **Artifact.** `20_Race.unity`, the two capture scripts, the driven capture, and the ten race tests in
 `tools/simtests`.
@@ -1099,7 +1104,7 @@ parity in `tools/machinecheck`.  What this step still owes is everything around 
 projectiles, the results screen in Unity, the other nine tracks actually presented (the machine loads
 them; the scene's track/sky/HUD content is Arizona-only), and the attract race as a visible mode.
 
-**Where the gameplay implementation stands (written 2026-12-09, end of session)**
+**Where the gameplay implementation stands (written 2026-12-09, end of session; corrected 2026-12-10)**
 
 Everything below is *the original executing*, not a C# transcription of it: `20_Race` boots the
 user's own `SLIPSTRM.EXE` on the machine of `tools/recomp32` (loaded by `le32.c` at run time) and
@@ -1145,18 +1150,19 @@ the cockpit camera are turned by).
    set **before** the race loop builds its per-record AI state, so `RaceSession` now has a test-only
    `aiPlayer` flag that makes `MachineHost` enqueue the capture's own poke
    (`SLIP_POKE=3200000:50254:2:1,3200000:5440e:2:1`) at boot.  Measured today with it on
-   (`polls`, `State`): the player's craft is driven (`FUN_000512d9` -> `FUN_0005135e`), the field's
-   driver records end with `+0x0C = finished`, `+0x20 = 2`, ranks 1..9 and their total/best times -
-   the original's own finish/rank writes, live in the plugin, not a tape.  **But the host then
-   stalls**: at poll 253 338 507 the plugin reported `no frame boundary within 5 s` and
-   `MachineHost` stopped the machine.  `slip_step` parks only on the rising edge of the retrace bit
-   the race loop waits on; whatever the program runs after that (a screen that no longer waits for
-   retrace) never reaches the park, so the step times out.  Cause not established - it is a
-   *machine* question, so reproduce it in the harness first (`SLIP_POKE=3200000:50254:2:1,...` with
-   a Single Race script and `--polls` past 300 M) and compare its instruction trace with the plugin
-   run at the same polls, before touching the park mechanism.  Then the same race under
-   `tools/machinecheck` against a harness run of the same script - Step 3's last exit criterion and
-   the first honest check of the finish/rank/standings path.
+   (`machinecheck --frames 6000` and the same poke in the environment): the player's craft is driven
+   (`FUN_000512d9` -> `FUN_0005135e`), **nine of the ten driver records finish the six laps with the
+   original's own total times** (63 543 .. 104 943 ms, 113 885 ms of race time over 1 308 frames), and
+   the run then stops at poll ~190 M with `no frame boundary within 5 s`.  That last part is the
+   *screen after the finish*, not a fault: the standings screen waits for the keyboard and never reads
+   0x3DA, so the frame-boundary park never comes.  The machine is alive (`slip_ended()` is false, the
+   guest keeps polling) - a host just has no boundary to step by.  Two ways to close it, both honest:
+   give the plugin an explicit "run N polls" call for screens that do not wait for retrace, or let the
+   poll hook (`g_poll_hook`, already there for the close path) supply a boundary when the frame hook
+   has not fired for a frame's worth of polls.  The first is smaller and does not change what a frame
+   boundary means; it is the recommended one, and the standings screen needs its own reader anyway.
+   Then the whole race under `machinecheck` against a harness run of the same script - Step 3's last
+   exit criterion and the first honest check of the finish/rank/standings path.
 2. Presentation the machine's state already carries but the scene does not draw: projectiles and
    weapon sight, the standings screen, the attract race.  The cockpit overlay sprites (`CON<n>_TN1` /
    `_BN1`, chosen by `PlayerConsoleIndex` = `[0x543F8] - 1`) are already drawn; the weapon/sight layer
@@ -1177,12 +1183,55 @@ the cockpit camera are turned by).
    -z)` was a mirror - `RaceSession.ModelYawOffset` is gone, and `AssetPipelineTests` pins the frame
    (cockpit at `+Z`, exhaust at `-Z`, `lasl` at `-X`).  The baked assemblies were rebuilt.
 
-**Editor workflow (learned the hard way today).**  Managed changes need no restart: the editor
+**The second play session (2026-12-10): what actually broke the opponents**
+
+A play session that came *after* another one in the same editor stopped presenting opponents: the
+scene showed one craft, the status line said `machine: stopped`, and the machine's log named a fault
+right after the mode 13h set (`call to 0x0000fea5, which is not inside any translated function`,
+`in_isr=1`).  `RaceSession` was behaving correctly - a machine that cannot start falls back to the
+capture it has, which is a one-record Practice drive, hence no opponents at all.
+
+Root cause: **the plugin never unloads, so the machine's statics are process state, and the second
+boot inherited state that only a cold process may have.**  Two offenders, both in `tools/recomp32`:
+
+* `dos32.c`'s `rm_alias()` cached real-mode *segment -> selector* aliases in function statics.  The
+  descriptors they name are renumbered by `dos32_init()` on every boot, so the second session's
+  `F000:FEA5` (the BIOS tick a timer handler chains to) resolved through a stale selector whose base
+  was no longer `F0000` - the chain landed on `0x0000FEA5`, i.e. on nothing.  The trick: `0xFEA5` is
+  `MACHINE_BIOS_TICK` with its segment dropped, which is why the fault looked like a wild call in the
+  middle of unrelated code (it fired the first time the guest chained a tick, wherever that was).
+  Fixed by making the cache machine state, cleared by `dos32_init()`.
+* `pit.c` kept its counter phase (epoch, wraps) across a boot while the plugin now restarts the
+  virtual clock at zero, so `pit_ticks(now) - pit_epoch_ticks` underflowed on the first poll and read
+  as a wrap - one interrupt that never happened, delivered while the program was still initialising.
+  Fixed with `pit_init()`, called from `machine_prepare` alongside `sb16_init`/`dma_init`/`intr_init`.
+  `vga.c`'s VESA OEM block had the same shape of bug (a one-shot flag guarding bytes written into
+  `g_mem`, which is rebuilt per session); it is written on every query now.
+
+`tools/machinecheck --sessions 2` is the regression guard: two machines in one process, each checked
+frame-for-frame against the harness.  Measured after the fix: both sessions load the race at the same
+poll (37 223 520), 200 frames each, `parity: identical`, nine opponents moving with `heading 1.00
+along travel` - and in the editor all ten driver records are present again (ten craft children, named
+from their own `RACER<type-1>.ART`), moving along the track when the machine runs.
+
+Two smaller things that made this hard to see, both fixed:
+
+* a stopped machine reported only `machine: stopped`; the native side keeps its reason now
+  (`slip_error()`) and `MachineHost` shows it (and logs it as an error, as does the fallback to the
+  capture - that fallback is what "no opponents" looked like).
+* `slip_machine_open` redirected `stderr` to the session log and never gave it back, so the *host's*
+  own error output went into the log as well (that is why `machinecheck` printed nothing while
+  failing).  The host's stderr is saved and restored around a session now.
+
+**Editor workflow (learned the hard way).**  Managed changes need no restart: the editor
 recompiles and the next play session runs them.  A **native** rebuild does: the DLL is mapped by
 Unity at startup, so after `build-plugin.ps1` quit the editor and reopen - a play session before that
 still runs the old binary, and once the file on disk is newer the binding fails
 (`DllNotFoundException`).  Loading a copy from elsewhere does not help (Unity's Mono resolves a
-`DllImport` only against the plugins it registered at startup - measured).  A killed editor leaves a
+`DllImport` only against the plugins it registered at startup - measured).  To iterate on the machine
+itself without touching the editor, build with `build-plugin.ps1 -SkipInstall` (leaves `Assets\`
+alone) and point `machinecheck` at the output: `machinecheck --plugin build64plugin --sessions 2`.
+A killed editor leaves a
 "Recovering Scene Backups" dialog (answer **No**: the scene on disk is the saved one and
 `SceneBuilder.BuildRace()` regenerates it), and compile errors stop the editor at "Enter Safe Mode?"
 (answer **Quit**, fix, reopen).  `unity command script eval` mangles string literals: call a static

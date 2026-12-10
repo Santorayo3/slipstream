@@ -231,10 +231,11 @@ static const struct vesa_mode *vesa_mode_entry(uint16_t mode)
 
 static void vesa_materialise(void)
 {
-    static int done;
+    /* Written every time, not once per process: these bytes live in g_mem, and a host that
+     * boots the program again (a Unity play session does not unload the plugin) rebuilds
+     * that memory from scratch - a one-shot guard would leave the second session's VESA
+     * query answering zeros.  It is a few dozen bytes on a call the guest makes rarely. */
     uint32_t at = VESA_ROM_LIN;
-    if (done) return;
-    done = 1;
     for (unsigned i = 0; i < sizeof VESA_OEM; i++) g_mem[at + i] = (uint8_t)VESA_OEM[i];
     at = VESA_MODE_LIST;
     for (unsigned i = 0; i < sizeof g_vesa_modes / sizeof g_vesa_modes[0]; i++) {

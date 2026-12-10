@@ -92,6 +92,9 @@ namespace Slipstream.Sim
         [DllImport(Dll, EntryPoint = "slip_ended", CallingConvention = CallingConvention.Cdecl)]
         static extern int EndedNative();
 
+        [DllImport(Dll, EntryPoint = "slip_error", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ErrorNative(byte[] dst, int len);
+
         [DllImport(Dll, EntryPoint = "slip_frame_count", CallingConvention = CallingConvention.Cdecl)]
         static extern int FrameCountNative();
 
@@ -121,6 +124,21 @@ namespace Slipstream.Sim
 
         /// <summary>True when the program ended (returned to DOS or stopped).</summary>
         public bool Ended => EndedNative() != 0;
+
+        /// <summary>
+        /// The native machine's own reason for stopping, or why the last call failed - current
+        /// after a successful open, unlike <see cref="Status"/>, which is what open answered.
+        /// </summary>
+        public string NativeError
+        {
+            get
+            {
+                if (!_open && Status.Length > 0) return Status;
+                Array.Clear(_error, 0, _error.Length);
+                int n = ErrorNative(_error, _error.Length);
+                return n > 0 ? Ascii(_error) : "";
+            }
+        }
 
         /// <summary>
         /// Makes the plugin directory findable by the loader.  Unity loads
