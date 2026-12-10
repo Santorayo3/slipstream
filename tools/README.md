@@ -418,6 +418,20 @@ and track 1 (`trackId` 1) in Single Race and Practice from `race-0x11.slips32`, 
 in each; the walk stays as the fallback and as the way a fixture is recorded (plan section 0c,
 item 5).
 
+**Adopt the race at the machine's own park.**  A boot is ~2 s: 40-60 ms of open and 2.5 M polls of
+the original's own loader to the race's first frame.  The host must look for the race *there* -
+`slip_run_to_race()` checks after the machine's first park and after every frame, and the plugin
+logs both instants (`plugin: first frame boundary at poll ...`, `race: phase 0x12 at poll ...`).
+Stepping one frame before looking is not neutral: the race screen's first frame is 5.4 M polls, so
+a "200 frames per chunk" boot loop adopted the race at poll 42.7 M instead of 37.2 M and made a
+correct 2 s boot look like 6-11 s.  `MachineHost` now runs `RunToRaceFrames(200)` rounds and adopts
+between them.
+
+One more trap for a fixture boot: the editor inherits its launcher's environment, so a
+`SLIP_PRESS`/`SLIP_MOUSE`/`SLIP_POKE` script left in the shell that ran `unity open` is delivered
+*into the resumed race* (the events after the fixture's poll are still ahead of it).  Start the
+editor from a clean shell when measuring a boot.
+
 Until Phase 2 the walk stays, and afterwards it stays as the fallback and as the way a fixture is
 recorded.
 

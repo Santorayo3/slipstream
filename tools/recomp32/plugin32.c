@@ -122,10 +122,19 @@ static unsigned guest_u16(uint32_t addr)
     return (unsigned)g_mem[addr] | ((unsigned)g_mem[addr + 1] << 8);
 }
 
+static unsigned g_seen_phase = ~0u; /* the phase word last reported (a boot says when it changed) */
+
 int slip_is_race(void)
 {
     uint32_t phase = (uint32_t)guest_u32(0x543f0);
     uint32_t ents;
+    if (phase != g_seen_phase) {
+        g_seen_phase = phase;
+        if (phase == 0x11u || phase == 0x12u || phase == 0x13u)
+            fprintf(stderr, "race: phase 0x%x at poll %llu (records %u, ents %08x)\n",
+                    phase, host_polls(), (unsigned)guest_u16(0x54444u),
+                    (unsigned)guest_u32(0x26628u));
+    }
     if (phase != 0x11u && phase != 0x12u && phase != 0x13u) return 0;
     if (guest_u16(0x54444u) == 0) return 0;
     /* The phase word and the record count are written during the load, before the race
@@ -165,7 +174,10 @@ static void plugin_frame_hook(void)
 {
     if (guest_must_park()) return;
     if (!InterlockedCompareExchange(&g_park, 0, 0)) return;
-    InterlockedIncrement(&g_frames);
+    if (InterlockedIncrement(&g_frames) == 1)
+        fprintf(stderr, "plugin: first frame boundary at poll %llu (phase 0x%x, records %u, ents %08x)\n",
+                host_polls(), (unsigned)guest_u32(0x543f0u), (unsigned)guest_u16(0x54444u),
+                (unsigned)guest_u32(0x26628u));
     SetEvent(g_parked);
     if (WaitForSingleObject(g_go, INFINITE) != WAIT_OBJECT_0) return;
     /* The frame about to run samples its input from the key table, so the caller's keys
@@ -362,6 +374,7 @@ static int machine_open_common(const char *exe_path, const char *res_root, char 
     g_started = 0;
     g_guest_entry = 0;
     g_from_fixture = 0;
+    g_seen_phase = ~0u;
     g_open = 1;
     return 1;
 

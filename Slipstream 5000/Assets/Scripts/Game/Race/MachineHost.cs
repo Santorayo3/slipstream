@@ -180,6 +180,7 @@ namespace Slipstream.Game
         static void Boot()
         {
             OriginalMachine machine = null;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 // The guest's own diagnoses (progress, faults) go to one file per session;
@@ -215,27 +216,50 @@ namespace Slipstream.Game
                     }
                     OriginalRaceScript.Enqueue(machine, _mode);
                 }
+                // A boot that takes seconds should say which part is the machine: the open
+                // (image + fixture + devices) and the run to the race are separate costs, and
+                // only the second one is the original's own work.
+                UnityEngine.Debug.Log("machine: opened " +
+                                      (_fixture.Length > 0 ? Path.GetFileName(_fixture) : "at the program entry") +
+                                      " in " + clock.ElapsedMilliseconds + " ms, entry poll " + machine.Polls);
                 if (_aiPlayer) machine.Poke(AiPlayerPokeAt, AiPlayerAddress, 2, 1);
-                for (int chunk = 0; chunk < 200 && !_abort; chunk++)
+                // RunToRace, not a frame count: the native side checks for the race after the
+                // machine's *first* park and after every frame, so the adoption is never later
+                // than the frame the race appeared in.  (A `RunFrames(1)` loop steps past that
+                // first park before the host looks - measured: the race at poll 37 223 520,
+                // noticed at 42 671 040, one 5.4 M-poll frame later.)  Rounds of 200 frames
+                // keep Stop() bounded; the budget is 40 000 frames.
+                for (long budget = 0; budget < 40000 && !_abort; budget += 200)
                 {
-                    if (machine.RunFrames(200) <= 0)
-                    {
-                        // The native side keeps its own reason after a successful open - a guest
-                        // fault, the DOS exit, a budget - so report that instead of "stopped".
-                        string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
-                        lock (Gate) _error = "machine: " + (why.Length > 0 ? why : "stopped");
-                        break;
-                    }
-                    if (!machine.IsRace) continue;
-
+                    machine.RunToRaceFrames(200);
+                    if (machine.IsRace) break;
+                    if (!machine.Ended) continue;
+                    // The native side keeps its own reason after a successful open - a guest
+                    // fault, the DOS exit, a budget - so report that instead of "stopped".
+                    string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                    lock (Gate) _error = "machine: " + (why.Length > 0 ? why : "stopped");
+                    return;
+                }
+                if (!_abort && machine != null && machine.IsRace)
+                {
+                    ulong polls = machine.Polls;
+                    bool adopted = false;
                     lock (Gate)
                     {
-                        if (_abort) break;
-                        _machine = machine;
-                        _ready = true;
-                        machine = null;               // ownership passes to the host
+                        if (!_abort)
+                        {
+                            _machine = machine;
+                            _ready = true;
+                            machine = null;           // ownership passes to the host
+                            adopted = true;
+                        }
                     }
-                    return;
+                    if (adopted)
+                    {
+                        UnityEngine.Debug.Log("machine: race reached at poll " + polls + " in " +
+                                              (int)clock.ElapsedMilliseconds + " ms");
+                        return;
+                    }
                 }
                 if (!_abort && machine != null)
                     lock (Gate) { if (_error.Length == 0) _error = "machine: no race loaded"; }

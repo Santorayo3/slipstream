@@ -285,6 +285,15 @@ namespace Slipstream.Sim
         /// </summary>
         public bool RunToRace(long maxFrames = 20000) => RunToRaceNative(maxFrames) >= 0;
 
+        /// <summary>
+        /// The same run, with the native answer: the frames stepped when it returned (0 when
+        /// the race was already loaded), or -1 when <paramref name="maxFrames"/> ran out -
+        /// the caller tells "the budget is spent" from "the program stopped" with
+        /// <see cref="Ended"/>.  The check happens after the machine's first park and after
+        /// every frame, so a caller that loops on it adopts the race in the frame it appears.
+        /// </summary>
+        public long RunToRaceFrames(long maxFrames) => RunToRaceNative(maxFrames);
+
         /// <summary>Runs up to <paramref name="frames"/> whole frames, parked in between.</summary>
         public long RunFrames(int frames = 200) => RunFramesNative(frames);
 
