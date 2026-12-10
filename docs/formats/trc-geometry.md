@@ -322,11 +322,12 @@ drawn at all.
   `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it.
 * **A flat panel is drawn as three polygons plus a six-row stipple.**  `FUN_0001a1c8` returns the shade and
   its two neighbours (`0x1a27b`/`0x1a27c`), and the mode's routine fills the panel body, then a loop over
-  the mode's own table (`0x410b8` for mode 9, `0x40bbc` for 6, `0x4124c` for 0x0A) calls `0x19f48` with
-  colour+1 or colour-1 per record - a procedural stipple mapped onto the panel's corners by
-  `FUN_0001ab34`/`FUN_0001ac5d`, never a `.SPR`.  Two further passes use a **second material**
-  (`[0x3f034]`, measured 15 = `SDYellow`) and draw the yellow edges of the road.  **Not transcribed yet**:
-  the stipple's mapping and the two border polygons.
+  the mode's own table (`0x410b8` for mode 9, `0x40bbc` for 6, `0x4124c` for 0x0A, `0x40dd8` for 0x87/0x88)
+  calls `0x19f48` with colour+1 or colour-1 per record - a procedural stipple mapped onto the panel's
+  corners by `FUN_0001ab34`/`FUN_0001ac5d`, never a `.SPR`.  Two further passes use a **second material**
+  (`[0x3f034]`, measured 15 = `SDYellow`) and draw the yellow edges of the road.  All of that is
+  transcribed for the six strip modes `0x86`..`0x8B` (see "The strip pattern" below); mode `0x8B` is the
+  one that has no stipple.
 * **Which member of a texture family a panel uses is decided by what lies on it.**  A surface with another
   layer laid over it draws the family's *cut-out* member, a bare one the ordinary member
   (`TextureFamily.Resolve(registry, name, prefer)`; the predicate is "this sprite's header names a
@@ -344,7 +345,7 @@ Measured on NORWAY: 82 slots, 976 panels, 3 852 corners, 40 material slots, boun
 player rebuilds the same mesh from the archive through `TrackMeshHydrator` - which
 `AssetPipelineTests.TheBakedTrackEqualsTheRuntimeBuild` compares field by field.
 
-## The strip pattern: `+0x09` modes 0x86..0x8A
+## The strip pattern: `+0x09` modes 0x86..0x8B
 
 `+0x09` is the *fill mode*: `FUN_0003F2C8` (`0x3F2DF`: `AND EBX,0xFF`) indexes the table at `0x3F10C`
 (modes >= 0x80) or `0x3F080` (below) and calls the mode's routine.  Most modes fill the panel's own
@@ -367,8 +368,11 @@ The mode routine then fills, in order, `FUN_0003F53B` per pass and `FUN_00019F48
 | mode | routine | block | passes | spans |
 |---|---|---|---|---|
 | `0x86` | `FUN_00040AB8` | `0x40C18`: 4 corners, 44 slots | `0x40BA4` (0,1,11,6), `0x40BAC` (8,13,2,3), `0x40BB4` (6,11,13,8) | `0x40BBC`, 15 records |
+| `0x87` | `FUN_00040CCC` | `0x40DFE`: 3 corners, 29 slots | `0x40DC2` (1,12,7,0), `0x40DCA` (2,5,14), `0x40DD0` (7,12,14,5) | `0x40DD8`, 6 records |
+| `0x88` | `FUN_00040E76` | the same `0x40DFE` | `0x40F6C`, `0x40F74`, `0x40F7A` - the same three lists | `0x40F84`, the same 6 records |
 | `0x89` | `FUN_00040FAA` | `0x410DE`: 3 corners, 29 slots | `0x410A0` (12,2,0,7), `0x410A8` (1,14,5,5), `0x410AE` (5,14,12,7) | `0x410B8`, 6 records |
 | `0x8A` | `FUN_00041156` | the same `0x410DE` | `0x4124C`, `0x41254`, `0x4125A` - a copy of `0x89`'s | `0x41264`, the same 6 records |
+| `0x8B` | `FUN_0004128A` | `0x41356`: 4 corners, 14 slots | `0x4133E` (0,1,11,6), `0x41346` (8,13,2,3), `0x4134E` (6,11,13,8) | none - the routine never calls `FUN_00019F48` |
 
 Every pass record is **four words**: the listing at `0x40BA4`..`0x40BC0` holds `0,1,11,6`,
 `8,13,2,3`, `6,11,13,8`, and `0x410A0`..`0x410B6` holds `12,2,0,7`, `1,14,5,5`, `5,14,12,7`.  The
@@ -399,9 +403,16 @@ fills the panel flat with the panel material's ramp instead; the port always dra
 because the port's own resolution keeps the bands visible further out (a documented choice, not a
 rule).
 
-`0x87`, `0x88` and `0x8B` use the same machinery with their own tables, which are **not transcribed
-yet**: a panel of an untranscribed mode keeps the ordinary flat fill (`TrackPatternTable.For` returns
-null), so the gap is visible in the code and in the docs rather than hidden behind a guess.
+`0x87` and `0x88` are the **same fill**: their routines and both table sets are word for word identical
+(the border colour is parked in `0x40DC0` in one and `0x40F6A` in the other), so one transcription serves
+both, exactly as with `0x89`/`0x8A`.  `0x8B` is `0x86`'s three passes over a **14-slot** block (its
+descriptor holds only the first ten midpoint pairs of `0x40C18`'s block) and draws no spans at all, so
+that strip is the two bands and the body without the ramp dashes.
+
+Every transcribed mode's three passes tile the panel they replace, and
+`TrackMeshTests.EveryStripModesPassesTileThePanel` samples each mode's own table to hold that: the panel
+is the block's first `CornerCount` slots, so a pass is a set of points of that square or triangle and a
+gap shows up as an uncovered sample.
 
 ## The ceiling lights: `+0x09` mode `0x01`
 

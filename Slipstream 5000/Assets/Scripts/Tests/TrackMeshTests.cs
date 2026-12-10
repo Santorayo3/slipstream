@@ -637,6 +637,93 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// Every strip mode's three passes tile the panel they replace.  The panel is the block's first
+        /// `CornerCount` slots - a unit square for a 4-corner mode, a unit triangle for a 3-corner one - so a
+        /// pass is a set of points of that shape and a gap is an uncovered sample of it.  This is the check
+        /// that caught mode 0x86's middle pass stopping one slot short (a 6% triangle along one edge); it
+        /// holds every mode on the table at once, without the archive.
+        ///
+        /// The grid is offset by a fraction of a step so no sample lands exactly on a pass edge, where the
+        /// crossing test would call it outside both neighbours.
+        /// </summary>
+        [Test]
+        public void EveryStripModesPassesTileThePanel()
+        {
+            foreach (byte mode in new byte[] { 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B })
+            {
+                var table = TrackPatternTable.For(mode);
+                Assert.IsNotNull(table, "mode 0x" + mode.ToString("x2") + " is transcribed");
+                int n = table.CornerCount;
+                Assert.That(n == 3 || n == 4, "a strip panel is a triangle or a quad");
+
+                // every slot is a point of the panel: a corner or the midpoint of two earlier slots
+                for (int slot = 0; slot < table.BlockSize; slot++)
+                {
+                    var lambda = table.Lambda(slot);
+                    float sum = 0f;
+                    for (int j = 0; j < n; j++)
+                    {
+                        Assert.That(lambda[j], Is.GreaterThanOrEqualTo(-1e-6f),
+                                    "0x" + mode.ToString("x2") + " slot " + slot + " is inside the panel");
+                        sum += lambda[j];
+                    }
+                    Assert.That(sum, Is.EqualTo(1f).Within(1e-5f), "0x" + mode.ToString("x2") + " slot " + slot);
+                }
+
+                var corners = n == 3
+                    ? new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f) }
+                    : new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) };
+                var passes = new List<Vector2[]>();
+                foreach (var pass in table.Passes)
+                {
+                    var polygon = new Vector2[pass.Slots.Count];
+                    for (int i = 0; i < polygon.Length; i++)
+                    {
+                        var lambda = table.Lambda(pass.Slots[i]);
+                        var point = Vector2.zero;
+                        for (int j = 0; j < n; j++) point += corners[j] * lambda[j];
+                        polygon[i] = point;
+                    }
+                    passes.Add(polygon);
+                }
+
+                const int steps = 64;
+                int uncovered = 0, sampled = 0;
+                for (int row = 0; row < steps; row++)
+                {
+                    for (int col = 0; col < steps; col++)
+                    {
+                        float u = (col + 0.37f) / steps;
+                        float v = (row + 0.37f) / steps;
+                        if (n == 3 && u + v > 1f) continue;
+                        sampled++;
+                        var point = new Vector2(u, v);
+                        bool inside = false;
+                        foreach (var polygon in passes)
+                            if (Inside(polygon, point)) { inside = true; break; }
+                        if (!inside) uncovered++;
+                    }
+                }
+                Assert.AreEqual(0, uncovered, "samples of the panel outside mode 0x" + mode.ToString("x2") +
+                                              "'s three passes, of " + sampled);
+            }
+        }
+
+        /// <summary>Crossing-number test: true when the point is inside the polygon.</summary>
+        static bool Inside(IReadOnlyList<Vector2> polygon, Vector2 point)
+        {
+            bool inside = false;
+            for (int i = 0, j = polygon.Count - 1; i < polygon.Count; j = i++)
+            {
+                if ((polygon[i].y > point.y) == (polygon[j].y > point.y)) continue;
+                float crossing = (polygon[j].x - polygon[i].x) * (point.y - polygon[i].y) /
+                                 (polygon[j].y - polygon[i].y) + polygon[i].x;
+                if (point.x < crossing) inside = !inside;
+            }
+            return inside;
+        }
+
+        /// <summary>
         /// The four-corner strip (mode 0x86) has its own block: 44 slots over a quad panel, 15 spans; its
         /// table is transcribed the same way, and building CAN shows the fills reaching the mesh as groups.
         /// </summary>
@@ -656,7 +743,7 @@ namespace Slipstream.Tests
             }
 
             // a mode whose fill has not been read yet is not invented
-            Assert.IsNull(TrackPatternTable.For(0x87), "0x87's tables are not transcribed");
+            Assert.IsNull(TrackPatternTable.For(0x8C), "0x8C is not a strip mode of this family");
 
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
             var built = BuildTrack("CAN");

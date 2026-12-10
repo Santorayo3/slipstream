@@ -1204,17 +1204,21 @@ from the panel's corners (the corners themselves, then `FUN_0001DCF7` fills the 
 two earlier slots**, i.e. a dyadic subdivision of the panel), then fills three slot polygons
 (`FUN_0003F53B`) and a list of spans (`FUN_00019F48`).  That is why a tunnel floor has no texture - the
 mode never blits one.  `Assets/Scripts/Game/Content/TrackPatternTable.cs` transcribes the block
-descriptors, pass tables and span records of modes `0x86`, `0x89` and `0x8A` verbatim (with the code
-addresses), and `TrackMeshBuilder` emits those polygons as mesh geometry: the two border passes in a
-group named after the block's second material - looked up by name, measured `SDYellow` - and the spans
-as thin quads in the panel's own ramp `+1`/`-1` (`TrackMeshGroup.PaletteOffset`, `_PaletteOffset` in
-`PaletteLit.shader`).  Measured and pinned by tests: the slot arithmetic (slot 3 = midpoint of slots 0
-and 1, checked against the running game's projected values), the six spans at `lambda0` = 1/8..6/8, and
-the pass areas 15/64, 1/64 and 48/64 of CAN's tunnel-floor panel.  `0x87`, `0x88` and `0x8B` are **not**
-transcribed yet and keep the ordinary flat fill - an unknown rule stays unknown.  Two choices are
-presentation, not rule: the spans' width (the original draws them one pixel wide on a 320x200 screen;
-a baked quad is `TrackPatternTable.SpanThickness` of the panel instead) and the far branch (the original
-fills flat beyond a projected depth of `0x29B300`; the port always draws the near form).
+descriptors, pass tables and span records of modes `0x86`, `0x87`, `0x88`, `0x89`, `0x8A` and `0x8B`
+verbatim (with the code addresses), and `TrackMeshBuilder` emits those polygons as mesh geometry: the two
+border passes in a group named after the block's second material - looked up by name, measured
+`SDYellow` - and the spans as thin quads in the panel's own ramp `+1`/`-1` (`TrackMeshGroup.PaletteOffset`,
+`_PaletteOffset` in `PaletteLit.shader`).  Measured and pinned by tests: the slot arithmetic (slot 3 =
+midpoint of slots 0 and 1, checked against the running game's projected values), the six spans at
+`lambda0` = 1/8..6/8, the pass areas 15/64, 1/64 and 48/64 of CAN's tunnel-floor panel, and - for every
+mode at once - that the three passes tile the panel they replace
+(`TrackMeshTests.EveryStripModesPassesTileThePanel`).  The later modes (2026-12-10): `0x87` and `0x88` are
+the same fill, their routines and both table sets word for word identical (the block at `0x40DFE`, the
+passes `(1,12,7,0)`, `(2,5,14)`, `(7,12,14,5)`); `0x8B` is `0x86`'s three passes over a 14-slot block and
+draws **no** spans.  Two choices are presentation, not rule: the spans' width (the original draws them one
+pixel wide on a 320x200 screen; a baked quad is `TrackPatternTable.SpanThickness` of the panel instead) and
+the far branch (the original fills flat beyond a projected depth of `0x29B300`; the port always draws the
+near form).
 
 **The ceiling lights (2026-12-09).**  `+0x09` mode `0x01` is the other procedural fill: the roof panel is
 not filled at all, it draws **24 quads** out of a 146-slot block (four states of two, then - when

@@ -1,8 +1,8 @@
 ﻿// The procedural fill of the "road strip" panels (docs/formats/trc-geometry.md, "the strip pattern").
 //
 // A panel whose flag byte `+0x09` names one of the strip modes is not filled with its own polygon at
-// close range.  `FUN_0003F2C8` dispatches on that byte through the table at `0x3F10C`, and the strip
-// modes (0x86..0x8A) run `FUN_0003F32A` first: it projects the panel's own corners into a *block* of
+// close range.  `FUN_0003F2C8` dispatches on that byte through the table at `0x3F10C`, and every strip
+// mode (0x86..0x8B) runs `FUN_0003F32A` first: it projects the panel's own corners into a *block* of
 // 64-byte vertex records (`[0x18884]`, one per slot), and `FUN_0001DCF7` fills the rest of the block
 // from a word table in the code segment - every generated slot is the **midpoint of two earlier
 // slots** (`FUN_0003F4F2` averages the two projected positions), so the block is a dyadic subdivision
@@ -163,8 +163,11 @@ namespace Slipstream.Content
             switch (mode)
             {
                 case 0x86: return Mode86;
+                case 0x87: return Mode87;
+                case 0x88: return Mode87;   // FUN_00040E76 is FUN_00040CCC word for word, tables included
                 case 0x89: return Mode89;
                 case 0x8A: return Mode89;   // 0x4124C..0x41288 is a word-for-word copy of 0x410A0..0x410B8
+                case 0x8B: return Mode8B;
                 default: return null;
             }
         }
@@ -234,6 +237,59 @@ namespace Slipstream.Content
                 new TrackPatternSpan(24, 9, +1), new TrackPatternSpan(27, 3, -1),
                 new TrackPatternSpan(25, 8, +1), new TrackPatternSpan(28, 6, -1),
             });
+
+        /// <summary>
+        /// Modes 0x87 and 0x88 (`FUN_00040CCC`, `FUN_00040E76`): the other three-corner strip.  Both
+        /// routines build the block at `0x40DFE` (3 corners, 29 slots, words from `0x40E02`) and then fill
+        /// the passes at `0x40DC2`/`0x40DCA`/`0x40DD0` (0x87) or `0x40F6C`/`0x40F74`/`0x40F7A` (0x88) and
+        /// the six spans at `0x40DD8`/`0x40F84` - the two tables are word for word the same, and the
+        /// routines differ only in the scratch word the border colour is parked in, so one transcription
+        /// serves both modes.
+        ///
+        /// The passes are the band along the corner0-corner1 edge (`lambda2 &lt;= 1/8`, border, 15/64), the
+        /// sliver at corner 2 (`lambda0, lambda2 &lt;= 1/8`, border, 1/64 - the block's slot 5 is
+        /// `midpoint(2, 4)`, which is why the pass is a triangle here and a quad in the 4-corner modes) and
+        /// the remaining 48/64 (body).  Beyond a projected depth of 0x29B300 the panel is filled flat with
+        /// the panel material's ramp (`CMP EAX,0x29B300 / JG`).
+        /// </summary>
+        static readonly TrackPatternTable Mode87 = new TrackPatternTable(
+            0x87, 3, 29,
+            Words("ffff ffff ffff ffff ffff ffff 0000 0002 0002 0003 0002 0004 0000 0003 0000 0006" +
+                  " 0003 0006 0003 0004 0001 0002 000a 0001 0001 000b 000a 0002 0002 000d 0000 0001" +
+                  " 0000 000f 0000 0010 0010 000f 000f 0001 0012 000f 0001 0013 0013 000b 000a 000f" +
+                  " 0017 000f 0007 0018 0016 0018 0018 0019 0007 0019"),
+            new[]
+            {
+                new TrackPatternPass(true, 1, 12, 7, 0),
+                new TrackPatternPass(true, 2, 5, 14),
+                new TrackPatternPass(false, 7, 12, 14, 5),
+            },
+            new[]
+            {
+                new TrackPatternSpan(22, 5, +1), new TrackPatternSpan(26, 4, -1),
+                new TrackPatternSpan(24, 9, +1), new TrackPatternSpan(27, 3, -1),
+                new TrackPatternSpan(25, 8, +1), new TrackPatternSpan(28, 6, -1),
+            });
+
+        /// <summary>
+        /// Mode 0x8B (`FUN_0004128A`): the four-corner strip **without the spans**.  The block descriptor at
+        /// `0x41356` holds 4 corners and only 14 slots (`0x4135A`..`0x41391`, the first ten midpoint pairs of
+        /// mode 0x86's block), and the three passes at `0x4133E`/`0x41346`/`0x4134E` are mode 0x86's own
+        /// `(0,1,11,6)`, `(8,13,2,3)`, `(6,11,13,8)` - so the fill is the same three polygons and the ramp
+        /// dashes are simply absent (the routine never calls `FUN_00019F48`).  Its far branch fills the panel
+        /// flat with `EBP = 4`, i.e. it is a quad mode throughout.
+        /// </summary>
+        static readonly TrackPatternTable Mode8B = new TrackPatternTable(
+            0x8B, 4, 14,
+            Words("ffff ffff ffff ffff ffff ffff ffff ffff 0000 0003 0000 0004 0000 0005 0003 0004" +
+                  " 0003 0007 0001 0002 0001 0009 0001 000a 0002 0009 0002 000c"),
+            new[]
+            {
+                new TrackPatternPass(true, 0, 1, 11, 6),
+                new TrackPatternPass(true, 8, 13, 2, 3),
+                new TrackPatternPass(false, 6, 11, 13, 8),
+            },
+            new TrackPatternSpan[0]);
 
         /// <summary>Reads a transcribed word array: four hex digits per word, whitespace separated.</summary>
         static int[] Words(string hex)
