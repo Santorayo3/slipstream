@@ -39,6 +39,11 @@ namespace MachineCheck
         static bool _pace;
         static int _sessions = 1;
         static bool _printScript;
+        static string _fixture = "";
+        static int _row;
+        static int _trackId;
+        static int _vehicle;
+        static int _modeWord;
 
         static int Main(string[] args)
         {
@@ -121,6 +126,11 @@ namespace MachineCheck
                     case "--pace": _pace = true; break;
             case "--sessions": _sessions = int.Parse(Next(), CultureInfo.InvariantCulture); break;
             case "--print-script": _printScript = true; break;
+            case "--fixture": _fixture = Next(); break;
+            case "--row": _row = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+            case "--track": _trackId = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+            case "--vehicle": _vehicle = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+            case "--mode-word": _modeWord = int.Parse(Next().Replace("0x", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture); break;
                     case "--help": case "-h": return false;
                     default: Console.Error.WriteLine("unknown argument " + a); return false;
                 }
@@ -135,6 +145,8 @@ namespace MachineCheck
             Console.WriteLine("                     [--plugin DIR] [--harness EXE] [--out DIR]");
             Console.WriteLine("                     [--polls HEX] [--no-reference] [--no-image]");
             Console.WriteLine("                     [--print-script] [--sessions N]");
+            Console.WriteLine("                     [--fixture FILE] [--row 1-10] [--track 1-10]");
+            Console.WriteLine("                     [--vehicle 1-10] [--mode-word HEX]");
         }
 
         /// <summary>The harness's own SLIP_PRESS / SLIP_MOUSE strings for this mode, so a
@@ -259,15 +271,37 @@ namespace MachineCheck
             return records;
         }
 
+        /// <summary>Why the machine refused: the open's answer, or the machine's own.</summary>
+        static string Why(OriginalMachine machine) =>
+            machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+
         // ------------------------------------------------------------------ the race
 
         static bool CheckRace(byte[][] reference)
         {
             using var machine = new OriginalMachine();
-            Console.WriteLine("plugin: opening the machine");
+            Console.WriteLine("plugin: opening the machine" + (_fixture.Length > 0 ? " from " + Path.GetFileName(_fixture) : ""));
             var sw = Stopwatch.StartNew();
-            if (!machine.Open(_exe, _res)) { Console.Error.WriteLine("plugin: " + machine.Status); return false; }
-            OriginalRaceScript.Enqueue(machine, _mode);
+            bool opened = _fixture.Length > 0 ? machine.OpenState(_exe, _res, _fixture) : machine.Open(_exe, _res);
+            /* The plugin redirects the process's stderr to the machine's own log, so from
+             * here on a diagnosis has to go to stdout or it is written to NUL. */
+            if (!opened) { Console.WriteLine("plugin: " + Why(machine)); return false; }
+            if (_fixture.Length > 0)
+            {
+                if (_row > 0 || _trackId > 0 || _vehicle > 0 || _modeWord > 0)
+                {
+                    if (!machine.SetRaceConfig(_modeWord, _vehicle, _row, _trackId))
+                    {
+                        Console.WriteLine("plugin: race config: " + Why(machine));
+                        return false;
+                    }
+                    Console.WriteLine("plugin: race config: row " + _row + ", track " + _trackId);
+                }
+            }
+            else
+            {
+                OriginalRaceScript.Enqueue(machine, _mode);
+            }
             if (!machine.RunToRace())
             {
                 string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;

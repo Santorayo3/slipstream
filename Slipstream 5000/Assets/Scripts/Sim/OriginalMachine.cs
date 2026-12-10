@@ -44,6 +44,21 @@ namespace Slipstream.Sim
         [DllImport(Dll, EntryPoint = "slip_machine_close", CallingConvention = CallingConvention.Cdecl)]
         static extern void MachineClose();
 
+        [DllImport(Dll, EntryPoint = "slip_machine_open_state", CallingConvention = CallingConvention.Cdecl)]
+        static extern int MachineOpenState([MarshalAs(UnmanagedType.LPStr)] string exePath,
+                                           [MarshalAs(UnmanagedType.LPStr)] string resRoot,
+                                           [MarshalAs(UnmanagedType.LPStr)] string fixture,
+                                           byte[] error, int errorLen);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct NativeRaceConfig
+        {
+            public int Mode, Vehicle, TrackRow, TrackId;
+        }
+
+        [DllImport(Dll, EntryPoint = "slip_race_config_set", CallingConvention = CallingConvention.Cdecl)]
+        static extern int RaceConfigSet(ref NativeRaceConfig cfg, byte[] error, int errorLen);
+
         [DllImport(Dll, EntryPoint = "slip_set_log", CallingConvention = CallingConvention.Cdecl)]
         static extern void SetLogNative([MarshalAs(UnmanagedType.LPStr)] string path);
 
@@ -207,6 +222,55 @@ namespace Slipstream.Sim
             }
             _open = true;
             Status = "";
+            return true;
+        }
+
+        /// <summary>
+        /// Boots from a recorded machine fixture instead of the program's entry: the fixture
+        /// is applied over the booted machine and the guest is entered at the body it was
+        /// recorded at, so a race setup runs without the front-end walk.  The guest is not
+        /// started yet - <see cref="SetRaceConfig"/> writes the words first and the first
+        /// run call starts the thread.
+        /// </summary>
+        public bool OpenState(string exePath, string resRoot, string fixture)
+        {
+            if (_open) return true;
+            if (!File.Exists(exePath))
+            {
+                Status = "no SLIPSTRM.EXE at " + exePath;
+                return false;
+            }
+            if (!File.Exists(fixture))
+            {
+                Status = "no fixture at " + fixture;
+                return false;
+            }
+            Array.Clear(_error, 0, _error.Length);
+            if (MachineOpenState(exePath, resRoot, fixture, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            _open = true;
+            Status = "";
+            return true;
+        }
+
+        /// <summary>
+        /// Writes the measured race words into a machine opened from a fixture
+        /// (docs/formats/race-config.md).  A field left 0 keeps the fixture's value; a mode
+        /// or vehicle that the fixture cannot honour is refused with the reason, because the
+        /// setup has already consumed those words before the recorded entry.
+        /// </summary>
+        public bool SetRaceConfig(int mode, int vehicle, int trackRow, int trackId)
+        {
+            var cfg = new NativeRaceConfig { Mode = mode, Vehicle = vehicle, TrackRow = trackRow, TrackId = trackId };
+            Array.Clear(_error, 0, _error.Length);
+            if (RaceConfigSet(ref cfg, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
             return true;
         }
 

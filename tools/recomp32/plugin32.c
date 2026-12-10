@@ -16,6 +16,7 @@
 #include "simstate.h"
 #include "dos32.h"
 #include "slipstrm_recomp.h"
+#include "state32.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -50,6 +51,8 @@ static volatile LONG g_session;     /* incremented by every open: a stale thread
 static __declspec(thread) LONG t_session;   /* the guest thread's own session id */
 static volatile LONG g_open;
 static int g_started;
+static uint32_t g_guest_entry;      /* what the guest thread enters: 0 = the program's own */
+static int g_from_fixture;          /* 1 = opened with slip_machine_open_state */
 static char g_error[512];
 static char g_log_path[1024];       /* where the guest's own diagnoses go (slip_set_log) */
 static int g_host_stderr = -1;      /* the host's own stderr, restored when the session closes */
@@ -174,8 +177,9 @@ static void plugin_frame_hook(void)
 static DWORD WINAPI guest_thread(LPVOID unused)
 {
     t_session = (LONG)(intptr_t)unused;
-    fprintf(stderr, "plugin: session %ld guest thread started\n", (long)t_session);
-    call_near(RECOMP_ENTRY_ADDR);
+    fprintf(stderr, "plugin: session %ld guest thread started (entry %08x)\n",
+            (long)t_session, g_guest_entry ? g_guest_entry : (unsigned)RECOMP_ENTRY_ADDR);
+    call_near(g_guest_entry ? g_guest_entry : RECOMP_ENTRY_ADDR);
     fprintf(stderr, "plugin: the program's entry returned\n");
     set_error("the program's entry returned");
     InterlockedExchange(&g_ended, 1);
@@ -265,7 +269,10 @@ static int shutdown_guest(unsigned timeout_ms)
     return 1;
 }
 
-int slip_machine_open(const char *exe_path, const char *res_root, char *err, int err_len)
+/* Everything slip_machine_open() and slip_machine_open_state() share: a fresh session, the
+ * image, the devices, the events - and no guest thread yet (it starts lazily, at the entry
+ * g_guest_entry names). */
+static int machine_open_common(const char *exe_path, const char *res_root, char *err, int err_len)
 {
     uint8_t *exe = NULL, *image = NULL;
     size_t exe_len = 0, image_len = 0;
@@ -353,12 +360,123 @@ int slip_machine_open(const char *exe_path, const char *res_root, char *err, int
     g_applied = 0;
     g_frames = 0;
     g_started = 0;
+    g_guest_entry = 0;
+    g_from_fixture = 0;
     g_open = 1;
     return 1;
 
 failed:
     free(exe);
     free(image);
+    if (err && err_len) snprintf(err, err_len, "%s", g_error);
+    return 0;
+}
+
+int slip_machine_open(const char *exe_path, const char *res_root, char *err, int err_len)
+{
+    return machine_open_common(exe_path, res_root, err, err_len);
+}
+
+int slip_machine_open_state(const char *exe_path, const char *res_root,
+                            const char *fixture, char *err, int err_len)
+{
+    guest_state st;
+    if (!machine_open_common(exe_path, res_root, err, err_len)) return 0;
+    if (!fixture || !*fixture) {
+        set_error("slip_machine_open_state: no fixture");
+        goto failed;
+    }
+    if (!state_load_file(fixture, &st)) {
+        set_error("slip_machine_open_state: cannot read the fixture");
+        goto failed;
+    }
+    fprintf(stderr, "plugin: state %s entry=%08x target=%08x polls=%llu esp=%08x\n",
+            fixture, st.entry, st.target, (unsigned long long)st.polls, st.entry_esp);
+    if (!state_apply(&st)) {
+        state_free(&st);
+        set_error("slip_machine_open_state: the fixture did not apply completely");
+        goto failed;
+    }
+    if (!st.entry) {
+        state_free(&st);
+        set_error("slip_machine_open_state: the fixture names no entry");
+        goto failed;
+    }
+    g_guest_entry = st.target ? st.target : st.entry;
+    state_free(&st);
+    g_from_fixture = 1;
+    /* The fixture's machine has already been given every script event up to its poll; a
+     * host that schedules the same script must not see them delivered a second time. */
+    input_skip_before(host_polls());
+    return 1;
+
+failed:
+    slip_machine_close();
+    if (err && err_len) snprintf(err, err_len, "%s", g_error);
+    return 0;
+}
+
+/* The configuration the fixture cannot honour is refused, not silently ignored: the words
+ * the setup has already consumed are checked so a caller learns at once that (say) the
+ * car cannot change from this fixture (docs/formats/race-config.md, "What the fixture
+ * carries"). */
+int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
+{
+    unsigned mode, vehicle, row = 0, id = 0, mapped;
+    if (err && err_len) err[0] = 0;
+    if (!g_open) { set_error("slip_race_config_set: no machine is open"); goto failed; }
+    if (!g_from_fixture) {
+        set_error("slip_race_config_set: the machine was opened at the program's entry; the front "
+                  "end writes these words itself, so a fixture boot is the only one they steer");
+        goto failed;
+    }
+    if (g_started) {
+        set_error("slip_race_config_set: the configuration must be set before the guest starts");
+        goto failed;
+    }
+    if (!cfg) return 1;                          /* nothing asked for: the fixture's own race */
+
+    mode = (unsigned)guest_u32(0x543f0u);
+    vehicle = (unsigned)guest_u16(0x543f8u);
+    if (cfg->mode && (unsigned)cfg->mode != mode) {
+        fprintf(stderr, "plugin: race config refused: mode asked 0x%x, the fixture is 0x%x\n",
+                (unsigned)cfg->mode, mode);
+        set_error("the mode is decided before the fixture's entry (the countdown and the record "
+                  "count are already built); capture the fixture earlier to choose it");
+        goto failed;
+    }
+    if (cfg->vehicle && (unsigned)cfg->vehicle != vehicle) {
+        fprintf(stderr, "plugin: race config refused: vehicle asked %d, the fixture is %u\n",
+                cfg->vehicle, vehicle);
+        set_error("the vehicle is decided before the fixture's entry (FUN_00058448 has built the "
+                  "driver records); capture the fixture earlier to choose it");
+        goto failed;
+    }
+    if (cfg->track_row < 0 || cfg->track_row > 10 || cfg->track_id < 0 || cfg->track_id > 11) {
+        set_error("slip_race_config_set: the track row is 1..10 and the id 1..10");
+        goto failed;
+    }
+    row = (unsigned)cfg->track_row;
+    id = (unsigned)cfg->track_id;
+    if (row && !id) id = g_mem[0x54e0fu + row];  /* the original's own row -> id table */
+    if (row) {
+        mapped = g_mem[0x54e0fu + row];
+        if (id != mapped) {
+            fprintf(stderr, "plugin: race config refused: row %u maps to id %u\n", row, mapped);
+            set_error("the row and the track id disagree with the guest's own byte[0x54E0F+row]");
+            goto failed;
+        }
+        mem_write16(0x5b358u, (uint16_t)row);
+    }
+    if (id) {
+        mem_write16(0x543fcu, (uint16_t)id);
+        fprintf(stderr, "plugin: race config: row %u -> track id %u (mode 0x%x, vehicle %u)\n",
+                row, id, mode, vehicle);
+    }
+    g_error[0] = 0;                              /* the last call did not fail */
+    return 1;
+
+failed:
     if (err && err_len) snprintf(err, err_len, "%s", g_error);
     return 0;
 }

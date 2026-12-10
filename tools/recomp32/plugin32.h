@@ -44,6 +44,35 @@ extern "C" {
  * with `res_root` as the archive directory and starts the guest.  Returns 1, or 0 with the
  * reason in `err`. */
 SLIP_API int slip_machine_open(const char *exe_path, const char *res_root, char *err, int err_len);
+
+/* The same, from a recorded machine instead of the program's entry: the fixture
+ * (tools/recomp32/state32.h) is applied over the booted machine and the guest is entered
+ * at the body the fixture was recorded at, so a race setup runs without the front end
+ * walk (docs/unity-plan.md §0c).  The guest is not started yet: slip_race_config_set()
+ * writes the words first, and the first slip_step()/slip_run_to_race() starts the thread
+ * at the recorded entry.  Returns 1, or 0 with the reason in `err`. */
+SLIP_API int slip_machine_open_state(const char *exe_path, const char *res_root,
+                                     const char *fixture, char *err, int err_len);
+
+/* The race configuration, as the measured words (docs/formats/race-config.md).  A field
+ * set to 0 keeps the fixture's value.  Only the words a fixture captured at the race
+ * setup's entry can still honour are settable: the track (the row the menu would have
+ * chosen, and the id it maps to).  The mode and the vehicle are *checked* against the
+ * fixture and refused when they differ, because the countdown and the driver records are
+ * built before that entry - writing them there would build a race the fields do not
+ * describe. */
+typedef struct {
+    int mode;        /* 0x11 Practice / 0x12 Single Race / 0x13 Championship, or 0 */
+    int vehicle;     /* 1..10, or 0 */
+    int track_row;   /* 1..10, or 0 - the Choose Track row */
+    int track_id;    /* 1..10, or 0 to derive it from the guest's byte[0x54E0F + row] */
+} slip_race_config;
+
+/* Writes the configuration into the open machine.  Must be called after
+ * slip_machine_open_state() and before the guest is started (it changes guest RAM the
+ * setup reads as soon as it runs).  Returns 1, or 0 with the reason in `err`. */
+SLIP_API int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len);
+
 SLIP_API void slip_machine_close(void);
 
 /* Where the guest's own progress and fault messages are written (the harness's stderr).

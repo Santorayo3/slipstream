@@ -399,6 +399,16 @@ change the race.  Phase 2 therefore either captures the fixture a body earlier (
 entry, entering it with the vehicle in `AX` and `ESI = 0x54444`) or calls that builder after writing
 the words; `docs/formats/race-config.md` carries the table and the constraint.
 
+**The plugin side (Phase 2, also 2026-12-10).**  `slip_machine_open_state(exe, res, fixture)`
+prepares the machine, applies the fixture and leaves the guest thread unstarted (it starts at the
+first `slip_run_*`/`slip_step`, entering the recorded entry); `slip_race_config_set(&cfg, err,
+len)` writes the words while the guest has not run - the track (row, and the id derived from the
+guest's own `byte[0x54E0F+row]`) is settable, the mode and the vehicle are *checked* against the
+fixture and refused when they differ (those words were consumed before the recorded entry), and a
+row/id pair that disagrees with the guest's table is refused too.  Measured: race at
+37 223 520 polls in **2.0 s** per session (walked path: 7.2 s), `parity: identical` over 200 frames
+for two sessions in one process, and the same fixture with row 2 loads track 1, no script.
+
 Until Phase 2 the walk stays, and afterwards it stays as the fallback and as the way a fixture is
 recorded.
 

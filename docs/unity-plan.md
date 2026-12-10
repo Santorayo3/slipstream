@@ -187,6 +187,20 @@ fixture's entry, so a config written after the fixture cannot change the car thr
    stays green, so the walked path is unchanged.
 2. **Plugin API.**  `slip_machine_open` with a fixture, `slip_race_config_set`, and the entry the
    plugin calls.  *Exit:* a host can boot straight into a race in under a second, no script.
+
+   **Done (2026-12-10).**  `slip_machine_open_state(exe, res, fixture)` (plugin32.c) does everything
+   `slip_machine_open` does, then applies the fixture over the booted machine and sets the guest's
+   entry to the recorded one; the guest thread starts lazily, so `slip_race_config_set(&cfg, ...)`
+   writes the words first.  Measured with `machinecheck --plugin build64plugin --fixture
+   build32\race.slips32 --frames 200 --polls 0x4400000 --sessions 2`: race at **37 223 520 polls,
+   2.0 s** per session (the walked path on the same build: 7.2 s) and `parity: identical` for both
+   sessions - the same 200 frames matched by poll.  The remaining 2 s are the original's own race
+   load from the setup entry to the first race frame, not a menu: the fixture starts at poll
+   34 718 480 and the loader spends 2.5 M polls reading the track and building the field.  The
+   config writes the track (row -> id through the guest's own `byte[0x54E0F+row]`): the same
+   fixture with `--row 2` loads **track 1** with ten records and no script.  A mode or vehicle that
+   differs from the fixture is **refused** with the reason (those words are consumed before the
+   recorded entry), and so is a row/id pair that disagrees with the guest's table.
 3. **`RaceConfig.cs`** as the typed mirror of the measured table, and `MachineHost` using it.
    *Exit:* the Unity scene reaches a race with no click script, on at least two tracks and both
    single-player modes.

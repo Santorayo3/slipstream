@@ -147,6 +147,26 @@ of the interrupt vectors**, and the **real-mode segment -> selector alias cache*
 whose poll is already past are dropped on a replay (`input_skip_before`), because the fixture's
 machine had already delivered them.
 
+## Phase 2: writing the words (implemented 2026-12-10)
+
+The plugin exposes the table as one struct (`tools/recomp32/plugin32.h`):
+
+```c
+slip_race_config cfg = { 0, 0, 2, 0 };        /* row 2, id derived, mode/vehicle = keep */
+slip_machine_open_state(exe, res, "build32/race.slips32", err, sizeof err);
+slip_race_config_set(&cfg, err, sizeof err);  /* the guest starts on the first slip_run_* */
+slip_run_to_race(20000);
+```
+
+* `track_row` writes `[0x5B358]`, `track_id` writes `[0x543FC]`; with the id left 0 it is read from
+  the guest's own `byte[0x54E0F + row]`, and a row/id pair that disagrees with that byte is refused;
+* `mode` and `vehicle` are **checked**, not written: they must equal the fixture's (`0x12`, `7`) or
+  the call fails with the reason (`FUN_00058448` has already built the records and the countdown is
+  already set), so a caller learns at once that the car cannot change from this fixture;
+* measured with the plugin: race at 37 223 520 polls in 2.0 s (walked path 7.2 s),
+  `parity: identical` over 200 frames for two sessions in one process, and `row 2` on the same
+  fixture loads **track 1** with ten driver records and no script.
+
 ## Open questions (what a later session owes)
 
 * **The vehicle/driver choice** - blocked above; needs the car screen's rect table or its key path.
