@@ -247,8 +247,7 @@ game and not a batch run:
   is D1: a render frame sees 0, 1 or N frames.  The player's keys enter the way IRQ1 does - `guest_key`
   calls the guest's INT 15h hook, then the BIOS buffer - and are applied at the frame boundary, so the
   frame about to run samples them.
-* **`machinecheck`** - the proof, and the only thing that may be called parity:
-  `dotnet run --project tools\machinecheck -- --mode single --frames 400`.  It rebuilds the image,
+* **`machinecheck`** - the proof, and the only thing that may be called parity:  `dotnet run --project tools\machinecheck -- --mode single --frames 400`.  It rebuilds the image,
   boots the plugin through the measured front end, then compares each frame's version-2 record with a
   harness run of the same script under `SLIP_SIM_FRAME=1` (one record per retrace edge instead of per
   N polls), matched by the machine's poll clock.  Measured: 400 Single-Race frames and 60 Practice
@@ -338,6 +337,28 @@ finished and had to be terminated), so those sites go through `END_RUN`, which h
 names the reason.  The guest's own messages (`fprintf(stderr)`) go to
 `%USERPROFILE%\AppData\LocalLow\<company>\<product>\slipstream-machine.log` (unbuffered, truncated per
 session) - without that file a fault inside a player is invisible.
+
+## Booting into a race without the front end (planned, docs/unity-plan.md §0c)
+
+The plugin's scripted front end walk (37 223 520 polls, ~10 s per race start) is a bridge, not the
+design.  §0c replaces it with a recorded machine fixture plus a measured configuration:
+
+* **The fixture already exists**: `state32.c` packs registers, x87, all 64 MiB of guest RAM, every
+  device model and the virtual clock, and `state_apply()` loads it into a live machine (the oracle's
+  replay uses it).  The fixture for a race boot is captured **at the entry of the race setup**, so one
+  file serves every race.
+* **The configuration is measured, not invented**: vary one menu choice, capture both, diff guest
+  memory.  The known words so far are `[0x543F0]` (mode), `[0x54440]` (player count), `[0x543F8]`
+  (vehicle), `[0x5B358]` (track row) and `[0x543FC]` (track id); `docs/formats/race-config.md` is
+  where the table lives and grows.
+* **Boot becomes**: `slip_machine_open(exe, res, fixture)` -> write the config words -> enter the race
+  setup routine.  No script, no click geometry, no poll-number schedule.
+* **Parity is unchanged**: whatever the config, the resumed run's frame records must equal a walked
+  run of the same race, matched by poll (`machinecheck`).  That comparison is the exit criterion of
+  §0c's Phase 1, before any plugin or UI work.
+
+Until then the walk stays, and afterwards it stays as the fallback and as the way a fixture is
+recorded.
 
 ## Memory: what went wrong, and what guards it now
 

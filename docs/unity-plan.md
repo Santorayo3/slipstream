@@ -99,7 +99,104 @@ are identical in the clock, the axes, the PRNG and all ten driver and twenty ent
 **Known gaps of the bridge**, all named: the machine needs the game's *installed folder*
 (`SLIPSTRM.EXE` + `SLIP*.RES`), not an ISO; there is no sound and no music from the machine yet
 (the models exist, the mixer does not); the weapons' projectiles execute but are not drawn; and the
-boot costs a few seconds (33-37 M polls of front end) before a race appears.
+boot costs a few seconds (33-37 M polls of front end) before a race appears.  §0c removes that last
+one.
+
+## 0c. Starting a race without walking the front end (decision, 2026-12-10)
+
+The bridge of §0b boots the user's `SLIPSTRM.EXE` at its entry and *drives the original's own front
+end* with a measured click script until the race loader has built the race: 37 223 520 polls, about
+ten seconds, and every race start pays it.  That is wrong for a game.  It is also the wrong thing to
+build on, because it makes a race *a recorded route through menus*: the route is a script of poll
+numbers and click coordinates, it is slow, and a menu whose timing shifts breaks it.
+
+**A race is not a recorded permutation - it is a few words of configuration plus the loader.**
+The front end does not build the race; it publishes a small set of globals, and the race setup reads
+them and derives everything else (which track to open, how many driver records, which `RACER<n>.ART`
+each one gets, the grid slots).  So the port boots into a *fixed* machine state and writes the
+configuration the chosen race needs, and the original builds the race from it - the same code path,
+the same bytes, for any track, vehicle, mode and field, with nothing enumerated in advance.
+
+### How it works
+
+1. **One fixture, independent of the race.**  `tools/recomp32/state32.c` already defines a complete
+   machine fixture (registers, x87, all 64 MiB of guest RAM RLE-packed, every device model, the
+   virtual clock) and `state_apply()` already loads one into a live machine - the oracle's replay uses
+   it.  The fixture the port boots from is captured **at the entry of the race setup**, so it is the
+   same file for every race; the differences between races are words written after it is applied.
+2. **`RaceConfig` is a measured surface, not an invented one.**  The words the setup reads are found
+   the project's way: vary *one* menu choice through the front end (track row 1 vs 2, vehicle 1 vs 5,
+   mode `0x12` vs `0x11`), capture at the setup entry both times, diff guest memory.  The differing
+   bytes are the config; each one is written down with the site that reads it
+   (`docs/formats/race-config.md`).  What the loader *derives* stays the loader's business.
+3. **Boot = fixture + config + one call.**  `slip_machine_open(exe, res, fixture)` applies the state,
+   `slip_race_config_set(...)` writes the words, and the plugin enters the race setup routine instead
+   of the program entry.  Milliseconds, not ten seconds.  No script, no click geometry, no poll
+   numbers.
+4. **Our UI is the only front end.**  The Unity menu writes the same words the original's menu would
+   have written (Step 5).  The original's menus are then not needed at all: they exist to produce
+   this configuration, and the configuration is ours to author.
+
+### The surface, as far as it is measured today
+
+| word | meaning | where it comes from |
+|---|---|---|
+| `[0x543F0]` | mode `0x11` Practice / `0x12` Single Race / `0x13` Championship | written from the menu item's own record by `0x59C76` (`formats/constants.md` §9a) |
+| `[0x54440]` | player count | same store |
+| `[0x543F8]` | vehicle `1..10` (the console index is `[0x543F8] - 1`) | `0x5588E` (`race-screen.md` §2) |
+| `[0x5B358]` | chosen track **row** `1..10`, mapped to a track id by `byte[0x54E0F + row]` | `0x5B1BB` (`formats/constants.md` §10) |
+| `[0x543FC]` | the track **id** the race setup reads | the write list of Step 5 (measured, this document) |
+| `[0x54008]` | the front end's "allowed track" gate (not part of the race) | same section |
+| `[0x54444]` | driver-record count - **written by the loader**, not by us | `formats/records.md` |
+
+Everything else in the table still has to be measured each way (opponents and their order, the
+garage's tuned record for the player, difficulty words if the setup reads any).  A field nobody has
+measured is **not** filled in with a plausible value: it stays out of `RaceConfig` and the gap is
+listed here.
+
+### Phases and their exit criteria
+
+1. **Find the entry and prove it (the risky one).**  Locate the race setup routine's entry, capture
+   the fixture there, then apply it, write the config and call it.  *Exit:* the resumed run's frame
+   records are `parity: identical` to a walked run of the same race, matched by poll
+   (`machinecheck --state ...`).  If they are not, the difference names what the fixture does not
+   carry, and that is the next thing to close - not something to work around.
+2. **Plugin API.**  `slip_machine_open` with a fixture, `slip_race_config_set`, and the entry the
+   plugin calls.  *Exit:* a host can boot straight into a race in under a second, no script.
+3. **`RaceConfig.cs`** as the typed mirror of the measured table, and `MachineHost` using it.
+   *Exit:* the Unity scene reaches a race with no click script, on at least two tracks and both
+   single-player modes.
+4. **Cover the surface.**  Measure the remaining choices (all ten track rows, the three modes,
+   vehicles, opponents), one differential at a time.  *Exit:* `docs/formats/race-config.md` complete,
+   and per-configuration parity for a representative set (not all permutations: it is the *mapping*
+   that must be proved).
+5. **Fallback stays, presentation does not grow.**  A fixture is produced from the user's own copy
+   (never shipped, like the rest of the derived content) and a machine without one falls back to the
+   §0b walk.  The fallback is a *diagnosis*, not a mode: no UI is built around it, no progress
+   indicator, no "booting" experience - the walk exists to record fixtures and to get a machine to a
+   race when a fixture is missing, and it is allowed to look like what it is.
+
+### Risks, named
+
+* The setup may read state that the fixture and the config do not cover (an open file whose handle
+  state matters, a table the front end pre-computed).  `dos32` saves its file table *with names* so a
+  replay can reopen them, and the loader's own state is in guest RAM, but this is the thing Phase 1
+  is for.
+* A choice the front end *derives in code* rather than reading as data (the roster is the candidate).
+  Then `RaceConfig` calls the original's own routine with the config as input - it does not
+  re-implement it.  If that routine cannot be called without its menu, the field moves out of
+  `RaceConfig` and the item is listed as not yet possible.
+* The fixture is a snapshot of a *machine*, not of the program's intent: it is only valid for this
+  executable (checked by the image hash) and becomes invalid if the analysis of the setup's inputs
+  changes.  It is therefore recorded, not computed - and re-recorded when the script that produces it
+  changes.
+
+### What this replaces, and what it does not
+
+It replaces the *route* to a race (menus, clicks, poll numbers), not the race itself: the loader,
+the AI, the lap and rank rules, the standings still run as the original's code, and parity is still
+measured frame by frame against the harness.  The §0b bridge - `plugin32.c`, the frame boundary, the
+input hook, the record export - is unchanged; only *how the machine is brought to a race* changes.
 
 ## 0a. How an item is implemented (decision, 2026-12-08)
 **Every item that goes into the final project is transcribed from the original's code.**  Before an
@@ -1104,6 +1201,11 @@ parity in `tools/machinecheck`.  What this step still owes is everything around 
 projectiles, the results screen in Unity, the other nine tracks actually presented (the machine loads
 them; the scene's track/sky/HUD content is Arizona-only), and the attract race as a visible mode.
 
+**And the way a race is started changes (§0c).**  Today the scene reaches a race by walking the
+original's front end for 37 M polls; §0c replaces that with a recorded machine fixture plus the
+measured `RaceConfig` words, so the loader builds the chosen race directly.  Until Phase 1 of §0c
+lands, the walk stays - and it stays afterwards as the fallback and as the way a fixture is recorded.
+
 **Where the gameplay implementation stands (written 2026-12-09, end of session; corrected 2026-12-10)**
 
 Everything below is *the original executing*, not a C# transcription of it: `20_Race` boots the
@@ -1278,6 +1380,11 @@ fixture and a written note, not a guess.
   garage (Weapons/Turbo/Systems/Start Race), Configuration, Best Drivers, Saved Game, standings.
 * The list widget and its hit test, the mode writes (`0x543F0` = 0x11/0x12/0x13), the track id
   write (`0x543FC`), the profile/vehicle writes; every one validated by the same state diff.
+* **The menu's job is to author a `RaceConfig`** (§0c): the screens collect vehicle, track, mode and
+  field, and what the race needs is the measured set of words the race setup reads - so the front end
+  is a *source of configuration*, not a route a recorded script has to reproduce.  The original's own
+  menu screens are needed only for fidelity of *what the choice means* (which row is which track, what
+  the garage changes), which is the measured table in `docs/formats/race-config.md`.
 * Driver profile and cash, best laps, saved game format; read/write the original's file format if
   it is gameplay-adjacent, otherwise a compatible new format with an importer.
 * Localization: the original string tables from the archive, with a fallback language.
