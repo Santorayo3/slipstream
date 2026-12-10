@@ -323,6 +323,8 @@ namespace Slipstream.Game
             _simBaseMs = -1;
             Status = "original machine: " + bootMode;
             CreateCrafts();
+            UnityEngine.Debug.Log("session: adopted " + State.Drivers.Count + " driver record(s) at poll " +
+                                  _machine.Polls + " (" + bootMode + ")");
             return true;
         }
 
@@ -431,22 +433,28 @@ namespace Slipstream.Game
         /// and nothing else in the entity list is a car (its other members are projectiles and the
         /// like, whose own model is a rule still to read).  A capture therefore presents its own
         /// records too; presenting extra entities as ships would be an invention, not a reading.
+        ///
+        /// Idempotent, because a record names its entity late: the handle at `+0x1A` is written by
+        /// the original's own spawn pass, so at the race's *first* frame - the moment the machine is
+        /// adopted - it is still 0.  Creating the crafts once there left the field empty; the loop
+        /// skips what exists and creates what has appeared, so the next placement fills the grid.
         /// </summary>
-        void CreateCrafts()
+        void EnsureCrafts()
         {
             if (State == null) return;
-            if (_track != null && State.Drivers.EntityHandle(RaceSimulation.PlayerRecord) != 0)
-                _forward = ForwardFromSlot(State.Drivers.Slot(RaceSimulation.PlayerRecord));
-
-            _crafts = new Transform[EntityRecordTable.Records];
-            _craftHeads = new Transform[EntityRecordTable.Records];
-            _craftRenderers = new Renderer[EntityRecordTable.Records][];
+            if (_crafts == null)
+            {
+                _crafts = new Transform[EntityRecordTable.Records];
+                _craftHeads = new Transform[EntityRecordTable.Records];
+                _craftRenderers = new Renderer[EntityRecordTable.Records][];
+            }
 
             int records = Mathf.Min(State.Drivers.Count, Slipstream.Sim.DriverRecordTable.MaxRecords);
             for (int r = 0; r < records; r++)
             {
                 int entity = RaceSimulation.EntityIndexOf(State.Drivers.EntityHandle(r));
                 if (entity < 0 || entity >= EntityRecordTable.Records) continue;
+                if (_crafts[entity] != null) continue;              // already there
                 bool player = r == RaceSimulation.PlayerRecord;
 
                 string model = "racer" + Mathf.Clamp(State.Drivers.VehicleType(r) - 1, 0, 9) + ".art";
@@ -459,8 +467,17 @@ namespace Slipstream.Game
                 _crafts[entity] = go.transform;
                 _craftHeads[entity] = FindAnchor(go.transform, "head");
                 _craftRenderers[entity] = go.GetComponentsInChildren<Renderer>(true);
-                if (player) _cockpit = _craftHeads[entity];
+                if (player)
+                {
+                    _cockpit = _craftHeads[entity];
+                    if (_track != null) _forward = ForwardFromSlot(State.Drivers.Slot(RaceSimulation.PlayerRecord));
+                }
             }
+        }
+
+        void CreateCrafts()
+        {
+            EnsureCrafts();
             PlaceCrafts();
         }
 
@@ -603,7 +620,9 @@ namespace Slipstream.Game
         /// <summary>Places the craft transforms from the last two states (presentation only).</summary>
         void PlaceCrafts()
         {
-            if (State == null || _crafts == null) return;
+            if (State == null) return;
+            EnsureCrafts();                 // a record whose entity handle was written after adoption
+            if (_crafts == null) return;
 
             float alpha = _runner != null ? _runner.Alpha : 1f;
             for (int entity = 0; entity < _crafts.Length; entity++)

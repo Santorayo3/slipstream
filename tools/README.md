@@ -427,6 +427,17 @@ a "200 frames per chunk" boot loop adopted the race at poll 42.7 M instead of 37
 correct 2 s boot look like 6-11 s.  `MachineHost` now runs `RunToRaceFrames(200)` rounds and adopts
 between them.
 
+**Adopting at the park means adopting before the spawn pass.**  The state read at that instant still
+carries zero entity handles: a driver record names its entity through `+0x1A`, which the original's
+own spawn pass writes, so all ten records are 0 there and the field is empty.  `machinecheck` never
+saw this because it compares *frames* - its first compared frame is one boundary later, and its own
+report names an entity for every record there (record 0 -> entity 10, record 9 -> entity 1).  A scene
+driven by the
+adopted state therefore has to be able to add a craft when its record starts naming one: `RaceSession`
+does it in an idempotent `EnsureCrafts()` that runs before every placement, and the diagnosis is the
+session's own boot line (`session: adopted 10 driver record(s) at poll 37223520 (SingleRace)`)
+followed by one craft root per record rather than none.
+
 One more trap for a fixture boot: the editor inherits its launcher's environment, so a
 `SLIP_PRESS`/`SLIP_MOUSE`/`SLIP_POKE` script left in the shell that ran `unity open` is delivered
 *into the resumed race* (the events after the fixture's poll are still ahead of it).  Start the

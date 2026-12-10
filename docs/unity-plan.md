@@ -226,7 +226,13 @@ fixture's entry, so a config written after the fixture cannot change the car thr
    them; the machine log names the fixture, its poll and the recorded entry (`000586f2`) for
    each.  The scene was restored to its committed values afterwards, and `machinecheck` against
    the installed plugin stays green on both paths (walk 7.4 s, fixture 1.9 s, `parity:
-   identical`, two sessions each).
+   identical`, two sessions each).  **The field is presented from the record set itself, and it
+   arrives late:** the machine is adopted at its park, where the driver records' entity handle
+   (`+0x1A`) is still 0, so the crafts are created as the records name their entities instead of
+   once at adoption (`RaceSession.EnsureCrafts`, `tools/README.md` has the measurement).  Verified
+   in play mode on the installed plugin: ten driver records, ten craft roots, every root on the
+   machine's own entity position (worst distance 0.0 over all twenty entity slots) and no record
+   without a handle.
 4. **Cover the surface.**  Measure the remaining choices (all ten track rows, the three modes,
    vehicles, opponents), one differential at a time.  *Exit:* `docs/formats/race-config.md` complete,
    and per-configuration parity for a representative set (not all permutations: it is the *mapping*
