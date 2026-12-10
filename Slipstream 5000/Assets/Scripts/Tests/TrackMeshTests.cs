@@ -298,6 +298,119 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// The strip fills cover the panel they replace, in the 4-corner mode: CAN's canyon floor panel
+        /// (slot 0x88, box 0xAC66, panel 2, `+0x09` = 0x86) is a quad whose strip is the two border bands
+        /// (`v &lt;= 1/8` and `v &gt;= 7/8`, SDYellow) and the body between them (TrackFloor1).  The middle
+        /// pass record is four slots - `0x40BAC` holds 8, 13, 2, **3**, the far-left corner - and read as
+        /// three it leaves a triangular hole along one long edge: 6% of the panel uncovered, widest at the
+        /// far edge, which renders as a crack that widens towards the camera.  So this samples the panel's
+        /// own quad and asks the emitted passes to cover it.
+        /// </summary>
+        [Test]
+        public void TheFourCornerStripTilesItsPanel()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("CAN");
+            try
+            {
+                var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+                var offsets = new List<int>();
+                foreach (var slot in graph.Slots)
+                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
+
+                TrackSlot floorSlot = default(TrackSlot);
+                bool found = false;
+                foreach (var slot in graph.Slots)
+                    if (slot.Offset == 0x88) { floorSlot = slot; found = true; }
+                Assert.IsTrue(found, "CAN has slot 0x88");
+                Assert.AreEqual(0xAC66, floorSlot.BoxOffset, "the box the panel picker named");
+                var box = geometry.Boxes[floorSlot.BoxOffset];
+                var panel = box.Panels[2];
+                Assert.AreEqual(0x86, panel.Unknown09, "the floor panel runs the 4-corner strip mode");
+                Assert.AreEqual(4, panel.Indices.Count, "a quad");
+
+                var corners = new Vector3[4];
+                for (int v = 0; v < 4; v++)
+                {
+                    var vertex = box.Pool.Vertices[panel.Indices[v]];
+                    corners[v] = new Vector3((float)(floorSlot.Origin.X + vertex.WorldX),
+                                             (float)(floorSlot.Origin.Y + vertex.WorldY),
+                                             (float)(floorSlot.Origin.Z + vertex.WorldZ));
+                }
+
+                // the panel's own plane, and its quad as c0..c1 along one edge and c0..c3 along the other
+                var normal = Vector3.Cross(corners[1] - corners[0], corners[3] - corners[0]).normalized;
+                var uAxis = (corners[1] - corners[0]).normalized;
+                var vAxis = Vector3.Cross(normal, uAxis).normalized;
+                Func<Vector3, Vector2> project = point =>
+                {
+                    var relative = point - corners[0];
+                    return new Vector2(Vector3.Dot(relative, uAxis), Vector3.Dot(relative, vAxis));
+                };
+                Func<float, float, Vector3> surface = (u, v) =>
+                    (1f - u) * (1f - v) * corners[0] + u * (1f - v) * corners[1] +
+                    u * v * corners[2] + (1f - u) * v * corners[3];
+
+                var passes = new List<Vector2[]>();
+                var vertices = built.Mesh.vertices;
+                for (int g = 0; g < built.Groups.Count; g++)
+                {
+                    if (built.Groups[g].PaletteOffset != 0) continue;      // the spans are lines, not coverage
+                    var triangles = built.Mesh.GetTriangles(g);
+                    for (int t = 0; t < triangles.Length; t += 3)
+                    {
+                        var source = built.CornerSources[triangles[t]];
+                        if (source.BoxOffset != floorSlot.BoxOffset || source.PanelIndex != 2) continue;
+                        if (source.SlotOffset != floorSlot.Offset) continue;
+                        passes.Add(new[]
+                        {
+                            project(vertices[triangles[t]]),
+                            project(vertices[triangles[t + 1]]),
+                            project(vertices[triangles[t + 2]]),
+                        });
+                    }
+                }
+                Assert.Greater(passes.Count, 3, "the three passes come out of the block as triangles");
+
+                const int steps = 40;
+                int uncovered = 0;
+                for (int row = 0; row < steps; row++)
+                {
+                    float v = (row + 0.5f) / steps;
+                    for (int col = 0; col < steps; col++)
+                    {
+                        float u = (col + 0.5f) / steps;
+                        var point = project(surface(u, v));
+                        bool inside = false;
+                        for (int i = 0; i < passes.Count && !inside; i++)
+                            inside = InTriangle(passes[i], point);
+                        if (!inside) uncovered++;
+                    }
+                }
+                // a sample landing exactly on the seam between two passes can fall through both
+                Assert.LessOrEqual(uncovered, 4, "of " + (steps * steps) + " samples of the panel, uncovered");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        static bool InTriangle(Vector2[] triangle, Vector2 point)
+        {
+            float a = Edge(triangle[0], triangle[1], point);
+            float b = Edge(triangle[1], triangle[2], point);
+            float c = Edge(triangle[2], triangle[0], point);
+            bool negative = a < 0f || b < 0f || c < 0f;
+            bool positive = a > 0f || b > 0f || c > 0f;
+            return !(negative && positive);
+        }
+
+        static float Edge(Vector2 from, Vector2 to, Vector2 point) =>
+            (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x);
+
+        /// <summary>
         /// The ceiling lights (mode 0x01): CAN's tunnel roof panel (slot 0x12BC, box 0xB1A8, panel 9,
         /// `+0x09` = 0x01) is not filled as a panel - it draws 24 quads out of a 146-slot block, every one in
         /// palette index 18 and the ones whose state is the animation phase in 47.  The block's slots are

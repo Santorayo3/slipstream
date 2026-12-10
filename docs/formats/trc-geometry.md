@@ -366,9 +366,18 @@ The mode routine then fills, in order, `FUN_0003F53B` per pass and `FUN_00019F48
 
 | mode | routine | block | passes | spans |
 |---|---|---|---|---|
-| `0x86` | `FUN_00040AB8` | `0x40C18`: 4 corners, 44 slots | `0x40BA4` (0,1,11,6), `0x40BAC` (8,13,2), `0x40BB4` (6,11,13,8) | `0x40BBC`, 15 records |
-| `0x89` | `FUN_00040FAA` | `0x410DE`: 3 corners, 29 slots | `0x410A0` (12,2,0,7), `0x410A8` (1,14,5), `0x410AE` (5,14,12,7) | `0x410B8`, 6 records |
+| `0x86` | `FUN_00040AB8` | `0x40C18`: 4 corners, 44 slots | `0x40BA4` (0,1,11,6), `0x40BAC` (8,13,2,3), `0x40BB4` (6,11,13,8) | `0x40BBC`, 15 records |
+| `0x89` | `FUN_00040FAA` | `0x410DE`: 3 corners, 29 slots | `0x410A0` (12,2,0,7), `0x410A8` (1,14,5,5), `0x410AE` (5,14,12,7) | `0x410B8`, 6 records |
 | `0x8A` | `FUN_00041156` | the same `0x410DE` | `0x4124C`, `0x41254`, `0x4125A` - a copy of `0x89`'s | `0x41264`, the same 6 records |
+
+Every pass record is **four words**: the listing at `0x40BA4`..`0x40BC0` holds `0,1,11,6`,
+`8,13,2,3`, `6,11,13,8`, and `0x410A0`..`0x410B6` holds `12,2,0,7`, `1,14,5,5`, `5,14,12,7`.  The
+3-corner mode writes its middle pass as a quad with its third slot repeated (`5, 5`), which is the
+triangle that panel needs; the 4-corner mode's middle pass is a genuine quad, and its fourth slot is
+the **far-left corner (slot 3)** - read as three slots it leaves a triangular hole along one long edge
+of the panel (measured: 190 of 3600 samples of box `0xac66` panel 2 uncovered, widest at the far edge,
+which in perspective is a crack that widens towards the camera), which the three passes then close
+exactly.
 
 The first two passes take the block's **second material** and the third the panel's.  The second
 material is looked up by name: `FUN_0001A05F` compares four dwords of each 0x54-byte runtime entry
@@ -380,7 +389,10 @@ For the 3-corner mode the six spans come out at constant barycentric `lambda0` =
 running from `lambda1` = 1/8 to the edge `lambda0 + lambda1 = 1`; the three passes are the bands
 `lambda1 <= 1/8` (border, 15/64 of the panel), `lambda1 >= 7/8` (border, 1/64) and the trapezoid
 between them (body, 48/64) - areas measured from the emitted mesh, so the transcription is checked
-against the panel it replaces, not against a picture.
+against the panel it replaces, not against a picture.  The 4-corner mode tiles the same way once the
+middle pass has its fourth slot: the bands `v <= 1/8` and `v >= 7/8` (12.5% each, borders) and the body
+between them (75%), so every point of the panel's quad is inside one of the three
+(`TrackMeshTests.TheFourCornerStripTilesItsPanel`).
 
 Beyond a projected depth of `0x29B300` (~41.7 units) the mode takes its far branch (`0x41080`) and
 fills the panel flat with the panel material's ramp instead; the port always draws the near form,

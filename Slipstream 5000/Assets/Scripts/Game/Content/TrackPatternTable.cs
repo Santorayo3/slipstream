@@ -171,8 +171,17 @@ namespace Slipstream.Content
 
         /// <summary>
         /// Mode 0x86 (`FUN_00040AB8`): the four-corner strip.  Block descriptor at `0x40C18` (4 corners,
-        /// 44 slots), passes at `0x40BA4` (4 slots), `0x40BAC` (3), `0x40BB4` (4), spans at `0x40BBC`
-        /// (count 15, six-byte records from `0x40BC0`).
+        /// 44 slots), passes at `0x40BA4` (0,1,11,6), `0x40BAC` (8,13,2,3), `0x40BB4` (6,11,13,8), spans at
+        /// `0x40BBC` (count 15, six-byte records from `0x40BC0`).
+        ///
+        /// Every pass record is four words (`0x40BA4`..`0x40BC0` holds 0,1,11,6 / 8,13,2,3 / 6,11,13,8,
+        /// read off the listing).  The second record's fourth word is the far-left **corner, slot 3**: a
+        /// three-slot pass there leaves a triangular hole along one long edge of the panel (measured: 190 of
+        /// 3600 samples of the panel uncovered, widest at the far edge, which is a crack that widens with
+        /// distance in perspective).  The three passes then tile the panel exactly: the bands v &lt;= 1/8
+        /// and v &gt;= 7/8 and the body between them.  Mode 0x89's middle record repeats its third slot
+        /// (`0x410AC`/`0x410AE` = 5, 5) - a quad with a doubled corner, i.e. the triangle a three-corner
+        /// panel needs - so three slots are that shape exactly.
         /// </summary>
         static readonly TrackPatternTable Mode86 = new TrackPatternTable(
             0x86, 4, 44,
@@ -185,7 +194,7 @@ namespace Slipstream.Content
             new[]
             {
                 new TrackPatternPass(true, 0, 1, 11, 6),
-                new TrackPatternPass(true, 8, 13, 2),
+                new TrackPatternPass(true, 8, 13, 2, 3),
                 new TrackPatternPass(false, 6, 11, 13, 8),
             },
             new[]
