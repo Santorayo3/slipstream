@@ -107,7 +107,10 @@ namespace Slipstream.Game
             // the cockpit is inside the hull, so the player's own craft is not drawn from it
             session.ShowOwnCraft = false;
 
-            Quaternion rotation = session.PlayerRotation;
+            // The pose is the *presented* one (RaceSession runs its LateUpdate first): the picture is
+            // blended across the two original frames that bracket the render moment, so the view
+            // glides instead of stepping at the machine's own 12 Hz frame rate.
+            Quaternion rotation = session.PresentedRotation;
             Vector3 position;
             switch (mode)
             {
@@ -116,9 +119,9 @@ namespace Slipstream.Game
                     break;
 
                 case RaceViewMode.ChaseSpring:
-                    Vector3 forward = session.PlayerForward;
+                    Vector3 forward = session.PresentedForward;
                     if (forward.sqrMagnitude < 1e-6f) forward = Vector3.forward;
-                    position = session.PlayerWorld(session.State) - forward.normalized * chaseSpringDistance;
+                    position = session.PresentedWorld - forward.normalized * chaseSpringDistance;
                     break;
 
                 default:
@@ -139,7 +142,7 @@ namespace Slipstream.Game
         {
             var anchor = session.CockpitAnchor;
             if (anchor != null) return anchor.position;
-            return session.PlayerWorld(session.State);
+            return session.PresentedWorld;
         }
     }
 }

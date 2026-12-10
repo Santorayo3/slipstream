@@ -1,4 +1,4 @@
-// The race scene's driver: it owns the race state for the scene and runs it from the fixed-step
+﻿// The race scene's driver: it owns the race state for the scene and runs it from the fixed-step
 // runner (docs/unity-plan.md, D1).
 //
 // Three sources of state, in the order the scene prefers them:
@@ -15,7 +15,9 @@
 //     far.  A last resort, and labelled as such in the status line.
 //
 // Nothing renders here: the session publishes the state and places the craft transforms, the camera
-// and the HUD read it.  The renderer never runs a step.
+// and the HUD read it.  The renderer never runs a step, and the poses it is given come from the frames
+// the machine produced, blended on the guest's clock by FrameTimeline (a race frame is 71-114 ms, not
+// one 70 Hz step, so the renderer fills five draws out of six).
 using System;
 using System.IO;
 using Slipstream.Content;
@@ -34,6 +36,7 @@ namespace Slipstream.Game
     }
 
     [AddComponentMenu("Slipstream/Race session")]
+    [DefaultExecutionOrder(-50)]                 // its LateUpdate places the pose the camera reads
     [DisallowMultipleComponent]
     public sealed class RaceSession : MonoBehaviour, ISimulationStep
     {
@@ -72,14 +75,30 @@ namespace Slipstream.Game
         [Tooltip("Draw the opponent cars the state carries.")]
         [SerializeField] bool showOpponents = true;
 
+        [Header("Presentation")]
+        [Tooltip("How far behind the newest original frame the picture is placed, in original frames.  " +
+                 "A race frame lasts 71-114 ms on the machine's clock: 0 is a 12 Hz staircase, and just " +
+                 "over 1 is the smallest delay that always has a newer frame to interpolate towards " +
+                 "(see FrameTimeline).")]
+        [SerializeField, Range(0f, 3f)] float presentationDelayFrames = 1.3f;
+
         SimulationRunner _runner;
         InputRouter _input;
         RaceSimulation _race;
         RaceTrace _trace;
         int _traceIndex = -1;
         readonly RaceState _current = new RaceState();
-        readonly RaceState _previous = new RaceState();
-        bool _hasPrevious;
+
+        // The original frames the machine has produced, as a ring in arrival order, with the guest
+        // clock each one was parked at - the presentation's own timeline (FrameTimeline).  The ring
+        // is not shifted: two RaceState fields cannot be swapped by copying the references, they
+        // would alias and every slot would hold the newest frame.
+        readonly RaceState[] _frames = new RaceState[FrameTimeline.Capacity];
+        readonly double[] _frameMs = new double[FrameTimeline.Capacity];
+        readonly double[] _frameTimes = new double[FrameTimeline.Capacity];   // ordered scratch
+        int _frameCount;
+        int _frameHead;                                                       // the oldest frame's slot
+
         TrackModel _track;
         TrackSky _sky;
         uint _skyNearAccumulator;
@@ -89,6 +108,7 @@ namespace Slipstream.Game
         bool _hostStarted;
         ulong _guestBaseMs;
         long _simBaseMs = -1;
+        double _simNowMs;
         RaceSource _source;
 
         /// <summary>
@@ -100,7 +120,7 @@ namespace Slipstream.Game
         ///     pool"), and a `.TRC` pool word is 1/1024 of a world unit (docs/formats/trc-geometry.md);
         ///     the original's own code says the same: the containment test compares a 16.16 position
         ///     with `bound &lt;&lt; 6`, and the mesh transform adds a **raw** vertex to a 16.16 origin
-        ///     (`FUN_000262d8`: `SAR 14` against a matrix of ±0x4000 = 1.0, written by `FUN_000228a0`;
+        ///     (`FUN_000262d8`: `SAR 14` against a matrix of Â±0x4000 = 1.0, written by `FUN_000228a0`;
         ///     the `.SHP` `+0x02` scale exponent is 0 on every racer mesh, read from the ten meshes in
         ///     `build32/ship_mesh_dump.bin`).
         ///   * `ShpMeshBuilder` divides the pool by 64 and `ShipAssemblyBuilder` puts a `.ART` position
@@ -188,6 +208,8 @@ namespace Slipstream.Game
 
         void Awake()
         {
+            for (int i = 0; i < _frames.Length; i++) _frames[i] = new RaceState();
+
             _runner = GetComponent<SimulationRunner>();
             if (_runner == null)
             {
@@ -332,6 +354,9 @@ namespace Slipstream.Game
             _source = RaceSource.Original;
             _guestBaseMs = _machine.GuestMilliseconds;
             _simBaseMs = -1;
+            _frameCount = 0;
+            _frameHead = 0;
+            RecordFrame(_machine.GuestMilliseconds);         // the presentation starts at the adopted frame
             Status = "original machine: " + bootMode;
             CreateCrafts();
             UnityEngine.Debug.Log("session: adopted " + State.Drivers.Count + " driver record(s) at poll " +
@@ -569,9 +594,6 @@ namespace Slipstream.Game
                 return;
             }
 
-            State.CopyTo(_previous);
-            _hasPrevious = true;
-
             if (_trace != null)
             {
                 // The harness captures one record per frame (SLIP_SIM_SNAPSHOT's default cadence is
@@ -582,12 +604,18 @@ namespace Slipstream.Game
                     _current.Restore(_trace.RecordAt(_traceIndex));
                 }
                 State = _current;
+                // A capture is one frame per step: the runner's own clock is its timeline.
+                _simNowMs = frame.Milliseconds;
+                RecordFrame(frame.Milliseconds);
                 return;
             }
 
             var sample = _input != null ? _input.Sample() : default;
             _race.Step(new RaceInput(sample.Yaw, sample.Pitch, sample.Roll, sample.Buttons), frame);
-            State = _race.State;
+            if (!ReferenceEquals(_race.State, _current)) _race.State.CopyTo(_current);
+            State = _current;
+            _simNowMs = frame.Milliseconds;
+            RecordFrame(frame.Milliseconds);
         }
 
         /// <summary>
@@ -595,6 +623,12 @@ namespace Slipstream.Game
         /// the frame boundary it is parked on), then the machine runs whole frames until its *own* clock
         /// has reached the moment this step represents - so the race keeps the original's speed and a
         /// render frame may see 0, 1 or N frames (D1).
+        ///
+        /// The frames are stepped one at a time rather than in one native call because a race frame
+        /// lasts 71-114 ms on the machine's clock: five of six steps run nothing, and after a hitch one
+        /// step can run several.  Each frame goes into the history with its own clock, which is what the
+        /// presentation interpolates between (FrameTimeline); a step that ran two frames and kept only
+        /// the second would present the pair as one 170 ms jump.
         /// </summary>
         void StepOriginal(in SimFrame frame)
         {
@@ -603,15 +637,77 @@ namespace Slipstream.Game
 
             if (_simBaseMs < 0) _simBaseMs = frame.Milliseconds;
             long target = (long)_guestBaseMs + (long)(frame.Milliseconds - (uint)_simBaseMs);
-            long ran = _machine.RunUntilMilliseconds((ulong)Math.Max(0, target), 8);
-            if (ran < 0) Status = _machine.Status.Length > 0 ? _machine.Status : "the machine stopped";
+            _simNowMs = target;
 
-            State.CopyTo(_previous);
-            _hasPrevious = true;
-            var state = _machine.ReadState();
-            if (state != null) _current.Restore(state);
+            for (int ran = 0; ran < 8 && _machine.GuestMilliseconds < (ulong)Math.Max(0, target); ran++)
+            {
+                if (!_machine.Step())
+                {
+                    Status = _machine.Status.Length > 0 ? _machine.Status : "the machine stopped";
+                    break;
+                }
+                PushFrame(_machine.GuestMilliseconds);
+            }
             State = _current;
         }
+
+        /// <summary>
+        /// Appends the machine's parked state to the presentation's history.  The state is read once
+        /// and copied twice, so <see cref="State"/> keeps being the newest frame (the HUD's numbers)
+        /// while the history keeps the sequence the poses are blended across.
+        /// </summary>
+        void PushFrame(double guestMs)
+        {
+            var state = _machine.ReadState();
+            if (state == null) return;
+            _current.Restore(state);
+            RecordFrame(guestMs);
+        }
+
+        /// <summary>Appends the current state to the history (FrameTimeline's timeline).</summary>
+        void RecordFrame(double ms)
+        {
+            int slot;
+            if (_frameCount < _frames.Length)
+            {
+                slot = (_frameHead + _frameCount) % _frames.Length;
+                _frameCount++;
+            }
+            else
+            {
+                slot = _frameHead;                        // the oldest slot becomes the newest frame
+                _frameHead = (_frameHead + 1) % _frames.Length;
+            }
+            _current.CopyTo(_frames[slot]);
+            _frameMs[slot] = ms;
+
+            // The presentation's delay is one original frame plus a margin, so the render moment
+            // always has a frame after it to interpolate towards.  It follows slowly: a delay that
+            // jumped with each frame's own length would move the picture backwards whenever the
+            // machine took longer, which is exactly the snap a player notices on a turn.
+            if (_frameCount < 2 || presentationDelayFrames <= 0f) { _presentDelayMs = 0; return; }
+            double span = FrameTimeline.Span(OrderedTimes(), _frameCount);
+            double want = span * presentationDelayFrames;
+            _presentDelayMs = _presentDelayMs <= 0 ? want
+                            : _presentDelayMs + (want - _presentDelayMs) * DelayFollow;
+        }
+
+        /// <summary>How fast the presentation's delay follows the frame length (per original frame).</summary>
+        const double DelayFollow = 0.08;
+
+        /// <summary>
+        /// The frames' guest clocks, oldest first.  Fills the scratch array the ring is copied into,
+        /// because FrameTimeline's search takes contiguous times.
+        /// </summary>
+        double[] OrderedTimes()
+        {
+            for (int i = 0; i < _frameCount; i++)
+                _frameTimes[i] = _frameMs[(_frameHead + i) % _frames.Length];
+            return _frameTimes;
+        }
+
+        /// <summary>The history's <paramref name="index"/>-th frame, oldest first.</summary>
+        RaceState FrameAt(int index) => _frames[(_frameHead + index) % _frames.Length];
 
         /// <summary>The player's controls as the keys the original reads (GameplayConstants bits).</summary>
         static MachineControls ControlsOf(in InputSample sample)
@@ -628,29 +724,121 @@ namespace Slipstream.Game
             return c;
         }
 
-        /// <summary>Places the craft transforms from the last two states (presentation only).</summary>
+        // ---------------------------------------------------------------- presentation
+
+        /// <summary>
+        /// The frame the picture is blended from and how far the render moment sits towards the one
+        /// after it, recomputed once per rendered frame (FrameTimeline).  The moment is the runner's
+        /// own clock - which the machine's target follows, so it is the render clock in the guest's
+        /// units - placed a little over one original frame behind the newest frame, because a race
+        /// frame lasts 71-114 ms on the machine's clock and only then is there a frame on both sides
+        /// of it to interpolate between.
+        /// </summary>
+        void UpdatePresentation()
+        {
+            _presentOlder = -1;
+            _presentAlpha = 1f;
+            if (_frameCount < 2 || _presentDelayMs <= 0) return;
+
+            double now = _simNowMs + (_runner != null ? _runner.Alpha * _runner.StepMilliseconds : 0.0);
+            if (!FrameTimeline.Bracket(OrderedTimes(), _frameCount, now, _presentDelayMs,
+                                       out int older, out float alpha))
+                return;
+            _presentOlder = older;
+            _presentAlpha = alpha;
+        }
+
+        int _presentOlder = -1;
+        float _presentAlpha = 1f;
+        double _presentDelayMs;
+
+        /// <summary>
+        /// Where an entity is drawn: between the two original frames the render moment brackets, by
+        /// the presentation's alpha.  Presentation only - the state is untouched.
+        /// </summary>
+        Vector3 PresentedPositionOf(int entity)
+        {
+            Vector3 now = WorldOf(NewerFrameState, entity);
+            if (_presentOlder < 0 || _presentAlpha >= 1f) return now;
+            return Vector3.Lerp(WorldOf(FrameAt(_presentOlder), entity), now, _presentAlpha);
+        }
+
+        /// <summary>The heading an entity is drawn with - the blend the position gets, for the view.</summary>
+        Quaternion PresentedRotationOf(int entity)
+        {
+            Quaternion to = HeadingOrNearest(HeadingOf(NewerFrameState, entity));
+            if (_presentOlder < 0 || _presentAlpha >= 1f) return to;
+            return Quaternion.Slerp(HeadingOrNearest(HeadingOf(FrameAt(_presentOlder), entity)), to, _presentAlpha);
+        }
+
+        /// <summary>
+        /// The newer of the two frames the picture is blended from - the newest frame until two exist
+        /// (the adopted frame, a race before its first step).
+        /// </summary>
+        RaceState NewerFrameState => _presentOlder >= 0 ? FrameAt(_presentOlder + 1)
+                                  : _frameCount > 0 ? FrameAt(_frameCount - 1)
+                                  : State;
+
+        /// <summary>A degenerate heading (no direction words yet) falls back to the last good one.</summary>
+        Quaternion HeadingOrNearest(Quaternion heading) =>
+            heading == Quaternion.identity && _forward.sqrMagnitude > 1e-6f
+                ? Quaternion.LookRotation(_forward, Vector3.up)
+                : heading;
+
+        /// <summary>The player's drawn position (the camera reads this).</summary>
+        public Vector3 PresentedWorld
+        {
+            get
+            {
+                int entity = PlayerEntity;
+                return entity >= 0 ? PresentedPositionOf(entity) : Vector3.zero;
+            }
+        }
+
+        /// <summary>The player's drawn heading (the camera reads this).</summary>
+        public Quaternion PresentedRotation
+        {
+            get
+            {
+                int entity = PlayerEntity;
+                if (State == null || entity < 0) return transform.rotation;
+                return PresentedRotationOf(entity);
+            }
+        }
+
+        /// <summary>Where the player's craft is drawn facing (the chase camera reads this).</summary>
+        public Vector3 PresentedForward
+        {
+            get
+            {
+                int entity = PlayerEntity;
+                if (State == null || entity < 0) return _forward;
+                Vector3 to = DirectionOf(NewerFrameState, entity);
+                if (_presentOlder >= 0 && _presentAlpha < 1f)
+                {
+                    Vector3 from = DirectionOf(FrameAt(_presentOlder), entity);
+                    if (from.sqrMagnitude > 1e-6f && to.sqrMagnitude > 1e-6f)
+                        to = Vector3.Slerp(from, to, _presentAlpha);
+                }
+                return to.sqrMagnitude > 1e-6f ? to : _forward;
+            }
+        }
+
+        /// <summary>Places the craft transforms for this render frame (presentation only).</summary>
         void PlaceCrafts()
         {
             if (State == null) return;
             EnsureCrafts();                 // a record whose entity handle was written after adoption
             if (_crafts == null) return;
 
-            float alpha = _runner != null ? _runner.Alpha : 1f;
+            UpdatePresentation();
             for (int entity = 0; entity < _crafts.Length; entity++)
             {
                 var craft = _crafts[entity];
                 if (craft == null) continue;
 
-                Vector3 now = WorldOf(State, entity);
-                if (_hasPrevious)
-                    now = Vector3.Lerp(WorldOf(_previous, entity), now, alpha);
-
-                Quaternion rotation = RotationOf(State, entity);
-                if (_hasPrevious)
-                    rotation = Quaternion.Slerp(RotationOf(_previous, entity), rotation, alpha);
-
-                craft.position = now;
-                craft.rotation = rotation;
+                craft.position = PresentedPositionOf(entity);
+                craft.rotation = PresentedRotationOf(entity);
 
                 bool player = entity == PlayerEntity;
                 if (player && _craftRenderers[entity] != null)
@@ -662,7 +850,7 @@ namespace Slipstream.Game
 
             if (PlayerEntity >= 0)
             {
-                Vector3 direction = DirectionOf(State, PlayerEntity);
+                Vector3 direction = PresentedForward;
                 if (direction.sqrMagnitude > 1e-6f) _forward = direction;
             }
         }
@@ -679,21 +867,19 @@ namespace Slipstream.Game
             }
         }
 
-        /// <summary>The player's world position (the game's axes, 1 world unit = 1 Unity unit).</summary>
-        public Vector3 PlayerWorld(RaceState state)
-        {
-            int entity = RaceSimulation.EntityIndexOf(state.Drivers.EntityHandle(RaceSimulation.PlayerRecord));
-            return entity >= 0 ? WorldOf(state, entity) : Vector3.zero;
-        }
-
-        static Vector3 WorldOf(RaceState state, int entity) =>
+        /// <summary>
+        /// The stateâ†’world mapping for one entity: the game's axes, 1 world unit = 1 Unity unit
+        /// (the position words are 16.16).
+        /// </summary>
+        public static Vector3 WorldOf(RaceState state, int entity) =>
             new Vector3(state.Entities.X(entity) / 65536f, state.Entities.Y(entity) / 65536f,
                         state.Entities.Z(entity) / 65536f);
 
         /// <summary>
         /// The craft's own direction: the three signed 16-bit components at entity +0x5A/+0x5C/+0x5E,
-        /// 0x4000 = 1.0.  Measured against the movement of every AI car in a Single Race (dot product
-        /// 0.99..1.00 over ten frames), so it is the heading the vehicle update left behind.
+        /// 0x4000 = 1.0 - the attitude matrix's **forward row**.  Measured against the movement of
+        /// every AI car in a Single Race (dot product 0.99..1.00 over ten frames), so it is the
+        /// heading the vehicle update left behind.
         /// </summary>
         public static Vector3 DirectionOf(RaceState state, int entity)
         {
@@ -702,38 +888,26 @@ namespace Slipstream.Game
             return d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.zero;
         }
 
-        /// <summary>The craft's heading: its direction vector, with no presentation correction.</summary>
+        /// <summary>
+        /// The craft's heading: its **attitude matrix**, which is what the camera copies
+        /// (`FUN_0002723a` -> `0x27254` -> `FUN_00027152` -> the view entity, docs/race-screen.md
+        /// section 3).  The matrix's forward row is the craft's direction and its up row carries the
+        /// bank the vehicle update gives it, so the view leans into a turn exactly as the original
+        /// does; `LookRotation` takes that up instead of the world's, which is why nothing has to be
+        /// invented.  A record whose attitude was never written (a spawn fixture, a frame before the
+        /// first update) falls back to the direction vector against the world up.
+        /// </summary>
         public static Quaternion HeadingOf(RaceState state, int entity)
         {
+            var forward = new Vector3(state.Entities.Attitude(entity, 6), state.Entities.Attitude(entity, 7),
+                                      state.Entities.Attitude(entity, 8));
+            var up = new Vector3(state.Entities.Attitude(entity, 3), state.Entities.Attitude(entity, 4),
+                                 state.Entities.Attitude(entity, 5));
+            if (forward.sqrMagnitude > 1e-6f && up.sqrMagnitude > 1e-6f)
+                return Quaternion.LookRotation(forward, up);
+
             Vector3 direction = DirectionOf(state, entity);
             return direction.sqrMagnitude < 1e-6f ? Quaternion.identity : Quaternion.LookRotation(direction, Vector3.up);
-        }
-
-        /// <summary>
-        /// The craft's rotation: its heading.  The assembly's own +Z is its nose - the axis the entity
-        /// matrix's third column maps the direction onto - so nothing else turns it.
-        /// </summary>
-        public static Quaternion RotationOf(RaceState state, int entity) => HeadingOf(state, entity);
-
-        /// <summary>Where the player's craft faces: the craft's own direction, else the slot's.</summary>
-        public Vector3 PlayerForward => _forward;
-
-        /// <summary>
-        /// The craft's own rotation - the matrix the cockpit view copies into the camera
-        /// (FUN_00027152, docs/race-screen.md section 3).  The heading comes from the entity's own
-        /// direction vector; pitch and roll are carried by the same vector.
-        /// </summary>
-        public Quaternion PlayerRotation
-        {
-            get
-            {
-                int entity = PlayerEntity;
-                if (State == null || entity < 0) return transform.rotation;
-                Quaternion heading = HeadingOf(State, entity);
-                if (heading == Quaternion.identity)
-                    return _forward.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(_forward, Vector3.up) : transform.rotation;
-                return heading;
-            }
         }
 
         /// <summary>The player entity's speed word, as the state carries it (the HUD divides it: 715 metric, 444 imperial).</summary>

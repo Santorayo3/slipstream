@@ -92,7 +92,8 @@ are identical in the clock, the axes, the PRNG and all ten driver and twenty ent
   It is no longer the road to parity;
 * presentation stays the port's work (Tier B): the ships, the camera, the HUD, the sky.  What is
   *drawn* is still only what the code and data say - the opponents' ships are `RACER<type-1>.ART`,
-  their heading is the entity's own direction vector at `+0x5A`;
+  their heading is the entity's own attitude matrix at `+0x48` (its forward row, `+0x5A`, measured
+  against movement; its up row is the bank);
 * the front end, once Step 5 exists, drives the same machine through the original's own hit tests;
   until then a measured script stands in, and that is written down here rather than hidden.
 
@@ -510,6 +511,10 @@ active input handler; uGUI and TextMesh Pro are installed.
 ## 5. Display: native by default, 60 fps, any aspect
 
 **Decision D2: render at display refresh (60 Hz baseline), simulate at 70 Hz, interpolate.**
+**The interpolation runs on the guest's clock, not on the 70 Hz step** (`FrameTimeline`,
+`RaceSession`): a race frame lasts 71-114 ms on the machine's clock, so the renderer blends the two
+original frames that bracket a moment a little over one frame behind the newest.  Blending the two
+most recent *steps* is not the same thing and leaves a 12 Hz staircase (measured: §0b).
 **Default render resolution is native; 320Ã—200 is an option, not the default.**
 
 * **Native resolution** is the default.  **Dynamic resolution** is the performance fallback:
@@ -1158,8 +1163,9 @@ Single Race on Arizona, and then presents the frame the machine parks on.  The p
 the machine, the opponents are driven by the original's AI, and laps, ranks, damage and the finish
 are the original's own writes.  Every driver record becomes one ship, assembled from the model its
 vehicle type names (`RACER<type-1>.ART`, the loader's own table at `0x54D78`), placed at the entity's
-16.16 position and turned to the entity's own direction vector (`+0x5A`, measured against movement
-at a dot product of 0.99-1.00).  The trace and the C# race remain as fallbacks for a machine that
+16.16 position and turned to the entity's own attitude matrix (`+0x48`, whose forward row is the
+direction at `+0x5A` - measured against movement at a dot product of 0.99-1.00 - and whose up row is
+the bank the vehicle update rolls).  The trace and the C# race remain as fallbacks for a machine that
 cannot start, and the status line says which source is live.
 
 **Prototype presentation (marked as such, to be replaced).**  A scene of its own - `20_Race.unity`,
@@ -1246,8 +1252,9 @@ skybox shines through the tunnel roof.
 3. The lap-time arithmetic of `FUN_0005A4EC` (`+0x0E`/`+0x12`/`+0x16`), and `FUN_0003BD0D`'s progress.
    (Executed by the machine; the C# rules remain the partial version.)
 4. ~~The entity's own orientation and vehicle type~~ - **done (2026-12-09)**: the vehicle type is
-   record `+0x00` (the loader's model index, `RACER<type-1>.ART`), the heading is the entity direction
-   vector at `+0x5A` (measured against movement, dot 0.99-1.00), and the opponents get their own ships.
+   record `+0x00` (the loader's model index, `RACER<type-1>.ART`), the heading is the entity's
+   attitude matrix at `+0x48` (its forward row is the direction at `+0x5A`, measured against movement,
+   dot 0.99-1.00; its up row is the bank), and the opponents get their own ships.
 5. The per-panel texture selector, once `+0x09` is proved.
 6. Then the exit criterion: a tape of the whole Practice run whose every v2 snapshot step is identical.
    **Met for the machine** by `tools/machinecheck` (400 Single-Race frames and 60 Practice frames,
@@ -1284,8 +1291,9 @@ walks the measured front end into a Single Race with the script `tools/README.md
 i.e. 400 frames of clock, axes, PRNG, ten driver records and every entity record **identical** to the
 harness run of the same script; the image is byte-identical to `re/import/slipstrm.img`; nine AI
 opponents move, each `heading 1.00 along travel` (the new column in `machinecheck`'s report: the
-entity's `+0x5A/+0x5C/+0x5E` vector against its own movement, which is the fact the craft models and
-the cockpit camera are turned by).
+entity's `+0x5A/+0x5C/+0x5E` vector - the attitude matrix's forward row - against its own movement,
+which is the fact the craft models and the cockpit camera are turned by; the same matrix's up row is
+the bank they lean with).
 
 * **The plugin** (`tools/recomp32/plugin32.c`, built by `build-plugin.ps1` into
   `Assets/Plugins/x86_64/slipstream_native.dll`): one guest thread that parks itself at the rising edge
@@ -1304,11 +1312,34 @@ the cockpit camera are turned by).
   presents it: one craft per driver record, the assembly named by the record's vehicle type
   (`RACER<type-1>.ART`), turned by the entity's direction vector.  Player keys go in as the scan codes
   the original binds (Space/Alt/Ctrl/arrows) through the guest's INT 15h hook.
-* **The camera**: `PlayerRotation` is the craft's own heading (the matrix `FUN_00027152` copies into
-  the camera), and the craft models are turned by the same heading - their local `+Z` is the nose (the
-  entity matrix's third column), so no per-assembly correction exists any more.  The rest camera uses
-  the raw heading too.  Nothing else was added to the view: the pose is the heading and the eye is the
-  `head` node, both the original's.
+* **The camera**: `PresentedRotation` is the craft's own **attitude matrix** - `FUN_00027152` copies the
+  nine words at entity `+0x48` into the view entity, so the right/up/forward basis, and with it the
+  bank the vehicle update rolls into it, is the original's own (`FUN_0002708f` + `FUN_00023003`); the
+  port turns the craft models and the camera with `LookRotation(forward row, up row)`, their local `+Z`
+  being the nose (the entity matrix's third column), so no per-assembly correction exists any more.
+  Measured with the stick held left: the craft's roll runs 0 -> 44.1 degrees over twelve frames and
+  settles near 45, and the Play Mode view banked 42.9 degrees in a corner.  Nothing else was added to
+  the view: the pose is that matrix and the eye is the `head` node, both the original's.
+* **The presentation is on the guest's clock** (2026-12-10, `FrameTimeline`; D2 said "interpolate" and
+  this is what it has to interpolate between).  A race frame does not cost one 70 Hz step: measured on
+  a fixture race, `[0x12E54]` advances 71-114 ms per frame (five to eight retraces), so the machine
+  produces ~12 frames a second and a 60 fps renderer sees a new state only every sixth draw.  The
+  scene used to blend the two most recent *steps* by `SimulationRunner.Alpha`, which cannot help: on
+  five of those six steps the machine produced nothing, so both steps hold the same frame and the lerp
+  is a no-op - the picture held the newest frame and jumped, and turning (a 2-3 degree step at 12 Hz)
+  is where a player feels it.  `RaceSession` now keeps the frames the machine actually produced with
+  the guest clock of each, and places the render moment a little over one frame behind the newest
+  (`presentationDelayFrames`), blending position, heading and the camera across the two frames that
+  bracket it.  Measured on the same race (60 fps draws over a turn and its release): the old path held
+  the picture still on 58 of 100 draws and moved it up to 2.20 degrees when it did move; the new one
+  holds on 4 and never moves more than 0.50.  The delay follows the frame length slowly (8% per frame)
+  because a delay that jumped with each frame's own length would move the picture *backwards* whenever
+  the machine took longer - a snap, and the reason the bracket is `at = now - delay` with a smoothed
+  delay rather than `at = now - span`.  The price is one frame of presentation latency (~110 ms at
+  this frame rate), which `presentationDelayFrames` exposes; 0 restores the staircase and 2 trades
+  more delay for more margin.  What it does *not* do is guess past the newest frame - an extrapolated
+  view overshoots on a turn and snaps back when the real state arrives, which is the complaint that
+  started this.
 * **Diagnostics**: the guest's own messages go to
   `%USERPROFILE%\AppData\LocalLow\DefaultCompany\Slipstream 5000\slipstream-machine.log` (unbuffered,
   truncated per session, first line names the build), and `runtime32.c`'s `END_RUN` means a guest fault

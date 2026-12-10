@@ -197,9 +197,27 @@ namespace Slipstream.Sim
         public int Speed(int record) => I32(record, 0x2C);
 
         /// <summary>
+        /// +0x48: the craft's **attitude**, nine signed 16-bit words with 0x4000 = 1.0, laid out as
+        /// three basis rows - words 0..2 the right axis, 3..5 up, 6..8 forward.  Forward is the
+        /// direction the vehicle update also writes at +0x5A..+0x5E (measured equal to within one
+        /// unit a frame); <b>up</b> is what carries the bank, which is why the cockpit view copies
+        /// these very bytes into its view entity (`FUN_0002723a` -> `0x27254` -> `FUN_00027152`)
+        /// instead of rebuilding a level matrix from the direction.
+        ///
+        /// The vehicle update maintains it: `FUN_0002708f` rotates it about its own axes by up to
+        /// four angles the physics computes (`FUN_00022b40`, `FUN_00022d61` - the roll, about the
+        /// forward axis - `FUN_00022c11`, `FUN_00022eb1`) and `FUN_00023003` re-orthonormalises it.
+        /// Measured with the stick held left: the player's craft read 0, 5.1, 11.7, 22.3, 29.9, 35.0,
+        /// 38.3, 40.6, 41.9, 42.9, 43.6, 44.1 degrees of roll over twelve frames and settled near 45.
+        /// </summary>
+        /// <param name="index">0..8, row-major: 0..2 right, 3..5 up, 6..8 forward.</param>
+        public int Attitude(int record, int index) => I16(record, 0x48 + index * 2);
+
+        /// <summary>
         /// +0x5A/+0x5C/+0x5E: the craft's direction, three signed 16-bit components with
         /// 0x4000 = 1.0 (measured: over ten frames of a Single Race the normalised
-        /// displacement agrees with this vector to a dot product of 0.99-1.00).
+        /// displacement agrees with this vector to a dot product of 0.99-1.00).  It is the
+        /// attitude's forward row, kept beside the matrix.
         /// </summary>
         public int DirectionX(int record) => I16(record, 0x5A);
         public int DirectionY(int record) => I16(record, 0x5C);

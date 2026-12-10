@@ -50,6 +50,9 @@ namespace Slipstream.Game
         /// <summary>How far the last rendered moment sits between the last two steps, 0..1.</summary>
         public float Alpha { get; private set; }
 
+        /// <summary>One step in milliseconds - the length of the original frame this runner asks for.</summary>
+        public double StepMilliseconds => StepSeconds * 1000.0;
+
         public void Attach(ISimulationStep simulation) => _simulation = simulation;
 
         void Awake() => EnsureRing();

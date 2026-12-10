@@ -200,14 +200,28 @@ not identified).  The port draws the turbo lamp and both bars, and leaves the we
 
 | item | state |
 |---|---|
-| cockpit camera on the model's `head` node, craft rotation | implemented (`RaceCamera`, mode 3) |
+| cockpit camera on the model's `head` node, craft rotation **and bank** | implemented (`RaceCamera`, mode 3) |
 
-The camera takes the craft's **own** matrix (`FUN_00027152`), which is the entity's direction vector and
-nothing else - no model-space yaw.  The port's assemblies need none: their local `+Z` is the nose (the
-axis the entity matrix's third column maps the direction onto, [formats/shp.md](./formats/shp.md) "The
-Unity side"), so a craft root's heading is its whole rotation.  The earlier `ModelYawOffset` stand-in
-(direction to the `head` mount) is gone; with it the cockpit camera pointed 180 degrees away from the
-direction the craft was flying in, which is how the correction was caught.
+The camera takes the craft's **own attitude matrix**, verbatim: `FUN_0002723a` copies the nine words at
+entity `+0x48` into the static buffer `0x27254` (leaving `EDI` pointing at it) and `FUN_00027152` copies
+those 18 bytes into the view entity's own `+0x48`, which is what the 3D renderer reads.  The matrix is
+three basis rows - right, up, forward - and its **up row is the bank**: the vehicle update rolls it
+(`FUN_0002708f` rotates the matrix about its own axes by up to four physics angles - `FUN_00022d61` is
+the one about the forward axis, i.e. the roll - and `FUN_00023003` re-orthonormalises the basis).  That
+is why the original's horizon tilts into a corner, and why a port that rebuilds the rotation from the
+direction vector with the world's up looks level.
+
+Measured on the player's craft with the stick held left: roll `0, 5.1, 11.7, 22.3, 29.9, 35.0, 38.3,
+40.6, 41.9, 42.9, 43.6, 44.1` degrees over twelve frames, settling near 45; the matrix's forward row
+and the direction at `+0x5A..+0x5E` stay equal to within one unit throughout.  The port reads the matrix
+([formats/records.md](./formats/records.md) `+0x48`) and turns the craft and the camera with
+`Quaternion.LookRotation(forward row, up row)`, so the lean is the physics' own; in Play Mode the
+presented view reached a 43° bank in a corner.  No model-space yaw is involved: the
+assemblies' local `+Z` is the nose (the axis the entity matrix's third column maps the direction onto,
+[formats/shp.md](./formats/shp.md) "The Unity side"), so a craft root's rotation is its whole attitude.
+The earlier `ModelYawOffset` stand-in (direction to the `head` mount) is gone; with it the cockpit
+camera pointed 180 degrees away from the direction the craft was flying in, which is how that
+correction was caught.
 | chase camera, `d = 0x5000 + speed>>4`, `offset = d/2 >> 14` | implemented (mode 4) |
 | view keys `;` `<` and the chase ⇄ dropped cycle | implemented |
 | rear / TV / external cameras | **not implemented** — the routines are read but their parameters are not (`0x44F64`, `0x45196`, `0x44FB4`, `0x45356`) |
