@@ -200,7 +200,11 @@ fixture's entry, so a config written after the fixture cannot change the car thr
    guest's own work at ~1.3 M polls/s; the open itself is 40-60 ms).  In the editor the same boot
    reaches the race at the same poll in **2.1 s**; the host must adopt it *at* the machine's own
    park - one extra frame costs 5.4 M polls (5 s) here, which is what made a correct boot look like
-   a 6-11 s one.  The config writes the track (row -> id through the guest's own
+   a 6-11 s one.  **The ~2 s is accepted (decision, 2026-12-10):** it is the original's loader doing
+   its job, and the front end will present it with a loading animation - presentation is Tier B, so
+   *how* it looks is free, but the wait itself is not a defect to engineer away (a fixture captured
+   after the loader would be instant and would freeze the track, which is the wrong trade).  The
+   config writes the track (row -> id through the guest's own
    `byte[0x54E0F+row]`): the same fixture with `--row 2` loads **track 1** with ten records and no
    script.  A mode or vehicle that differs from the fixture is **refused** with the reason (those
    words are consumed before the recorded entry), and so is a row/id pair that disagrees with the
