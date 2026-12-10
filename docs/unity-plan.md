@@ -1142,17 +1142,21 @@ the cockpit camera are turned by).
 **What is still owed, in the order to do it tomorrow**
 
 1. A *whole* race from the machine: a driven Single Race needs the game's own AI switch `[0x50254]`
-   set **before** the race loop builds its per-record AI state.  Measured today: poked mid-race
-   (`slip_script_poke(0, 0x50254, 2, 1)` at 114 M polls) the player's craft does not move - its entity
-   position is the same at 696.6 M and 795.9 M polls - while `FUN_000512d9` only *reads* the switch to
-   choose `FUN_0005135e` over the keyboard; the capture scripts set it at poll `0x3200000`.  So the boot
-   needs a poke option (`MachineHost.Start(..., aiPlayer)` -> `OriginalRaceScript`), then the same race
-   under `tools/machinecheck` against a harness run of the same script - that is Step 3's last exit
-   criterion and the first honest check of the finish/rank/standings path.
-   *What the finish path already writes, measured in the plugin*: a CAN Single Race left running for
-   ~2 min of guest time had most of the field's driver records at `+0x0C = finished`, `+0x20 = 2`
-   (crossed the line on lap 1) with ranks 1..9 and their total/best times, while the standing player's
-   record stayed at lap 1 - the original's own finish/rank writes, live, not a tape.
+   set **before** the race loop builds its per-record AI state, so `RaceSession` now has a test-only
+   `aiPlayer` flag that makes `MachineHost` enqueue the capture's own poke
+   (`SLIP_POKE=3200000:50254:2:1,3200000:5440e:2:1`) at boot.  Measured today with it on
+   (`polls`, `State`): the player's craft is driven (`FUN_000512d9` -> `FUN_0005135e`), the field's
+   driver records end with `+0x0C = finished`, `+0x20 = 2`, ranks 1..9 and their total/best times -
+   the original's own finish/rank writes, live in the plugin, not a tape.  **But the host then
+   stalls**: at poll 253 338 507 the plugin reported `no frame boundary within 5 s` and
+   `MachineHost` stopped the machine.  `slip_step` parks only on the rising edge of the retrace bit
+   the race loop waits on; whatever the program runs after that (a screen that no longer waits for
+   retrace) never reaches the park, so the step times out.  Cause not established - it is a
+   *machine* question, so reproduce it in the harness first (`SLIP_POKE=3200000:50254:2:1,...` with
+   a Single Race script and `--polls` past 300 M) and compare its instruction trace with the plugin
+   run at the same polls, before touching the park mechanism.  Then the same race under
+   `tools/machinecheck` against a harness run of the same script - Step 3's last exit criterion and
+   the first honest check of the finish/rank/standings path.
 2. Presentation the machine's state already carries but the scene does not draw: projectiles and
    weapon sight, the standings screen, the attract race.  The cockpit overlay sprites (`CON<n>_TN1` /
    `_BN1`, chosen by `PlayerConsoleIndex` = `[0x543F8] - 1`) are already drawn; the weapon/sight layer

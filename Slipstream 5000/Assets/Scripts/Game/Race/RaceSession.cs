@@ -54,6 +54,11 @@ namespace Slipstream.Game
                  "When it cannot start, the scene falls back to the trace.")]
         [SerializeField] bool useOriginalMachine = true;
 
+        [Tooltip("Test aid, never part of the game: set the program's own AI switch [0x50254] at the poll " +
+                 "build32/capture-practice-drive.ps1 uses, so the original drives the player's craft and a " +
+                 "race can finish with nobody at the keyboard.")]
+        [SerializeField] bool aiPlayer;
+
         [Tooltip("A .simrec captured from the translation, used when the machine is unavailable.")]
         [SerializeField] string tracePath = "build32/practice-arizona.simrec";
 
@@ -254,7 +259,7 @@ namespace Slipstream.Game
         {
             string source = ContentPreview.ResolveSourcePath();
             string exe = string.IsNullOrEmpty(source) ? "" : Path.Combine(source, "SLIPSTRM.EXE");
-            if (!MachineHost.Start(exe, source, bootMode))
+            if (!MachineHost.Start(exe, source, bootMode, aiPlayer))
             {
                 Status = "no SLIPSTRM.EXE in the content source - using the capture";
                 return false;

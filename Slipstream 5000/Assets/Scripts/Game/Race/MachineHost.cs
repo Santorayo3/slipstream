@@ -29,6 +29,14 @@ namespace Slipstream.Game
         static string _exe = "";
         static string _res = "";
         static RaceBootMode _mode;
+        static bool _aiPlayer;
+
+        /// <summary>The poll build32/capture-practice-drive.ps1 sets [0x50254] at (SLIP_POKE's hex).</summary>
+        public const ulong AiPlayerPokeAt = 0x3200000;
+
+        /// <summary>The program's own AI switch: with it set, FUN_000512d9 hands FUN_0005135e's control
+        /// triple to the vehicle update instead of reading the keyboard (0x512E2).</summary>
+        public const uint AiPlayerAddress = 0x50254;
 
         /// <summary>The machine once a race is loaded, or null.</summary>
         public static OriginalMachine Current
@@ -61,7 +69,12 @@ namespace Slipstream.Game
         /// Boots a machine on the user's copy and walks the measured front end into a race.
         /// Any previous machine is stopped first.  False when the files are missing.
         /// </summary>
-        public static bool Start(string exePath, string resRoot, RaceBootMode mode)
+        /// <param name="aiPlayer">
+        /// Test aid: set <see cref="AiPlayerAddress"/> at <see cref="AiPlayerPokeAt"/>, the poke the
+        /// capture scripts use so the program's own AI drives the player's craft and a race can reach
+        /// its standings.  Off for anything a person plays.
+        /// </param>
+        public static bool Start(string exePath, string resRoot, RaceBootMode mode, bool aiPlayer = false)
         {
             Stop();
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
@@ -74,6 +87,7 @@ namespace Slipstream.Game
                 _exe = exePath;
                 _res = resRoot;
                 _mode = mode;
+                _aiPlayer = aiPlayer;
                 _log = LogPath();
                 _plugin = PluginPath();
                 var thread = new Thread(Boot) { IsBackground = true, Name = "slipstream machine" };
@@ -138,6 +152,7 @@ namespace Slipstream.Game
                     return;
                 }
                 OriginalRaceScript.Enqueue(machine, _mode);
+                if (_aiPlayer) machine.Poke(AiPlayerPokeAt, AiPlayerAddress, 2, 1);
                 for (int chunk = 0; chunk < 200 && !_abort; chunk++)
                 {
                     if (machine.RunFrames(200) <= 0)
