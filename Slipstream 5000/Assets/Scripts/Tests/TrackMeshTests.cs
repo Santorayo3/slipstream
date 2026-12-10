@@ -86,7 +86,9 @@ namespace Slipstream.Tests
                     var pattern = TrackMeshBuilder.PatternFor(panel, materials.Value,
                                                               TrackMeshBuilder.FindBorderMaterial(materials.Value));
                     var lights = TrackMeshBuilder.LightFor(panel);
-                    keptCorners += pattern != null ? pattern.VertexCount
+                    // a low fill mode draws its pattern over the panel's own polygon, a high one replaces it
+                    keptCorners += pattern != null
+                                 ? pattern.VertexCount + (panel.Unknown09 < 0x80 ? panel.Indices.Count : 0)
                                  : lights != null ? panel.Indices.Count + lights.VertexCount
                                  : panel.Indices.Count;
                 }
@@ -637,18 +639,23 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
-        /// CAN's bridge (`TrackOuter1`) and its dam (`DamSide`) run fill mode 0x07, the one fill that draws
-        /// **nothing but spans**: 16 records at `0x40580` that close four elongated quadrilaterals of four
-        /// segments each, built from the 44-slot block at `0x405E2`, two edges in one ramp step and two in
-        /// the other (that is the relief of the pattern).  The panel's own polygon is never filled - in the
-        /// original the cleared screen, i.e. the sky, shows between the lines - so the mesh must hold no
-        /// plain `TrackOuter1` triangles for those panels.
+        /// CAN's bridge (`TrackOuter1`) and its dam (`DamSide`) run fill mode 0x07: 16 records at `0x40580`
+        /// that close four elongated quadrilaterals of four segments each, built from the 44-slot block at
+        /// `0x405E2`, two edges in one ramp step and two in the other (that is the relief of the pattern).
+        ///
+        /// The lines are drawn **on top of the panel's own flat fill**, because 0x07 is a *low* mode: the
+        /// walker (`0x39514`) sends every low mode through `FUN_00019DD8` -> `FUN_0001BA7D`, which fills the
+        /// polygon with the record's ramp shade and leaves that colour in `[0x18217]` - the value the mode
+        /// then steps +-1 from.  A high mode (0x86..0x8B) has no such base.  So the bridge is a solid
+        /// surface with the girder lines painted on it, and the mesh must hold both: 32 span triangles *and*
+        /// the panel's own triangles in its plain group.
         ///
         /// One of them (`0x2E40` panel 11) is a *five*-corner panel: `FUN_0003F32A` projects exactly the
-        /// descriptor's corner count, so it draws the same 4-corner pattern and its fifth corner is ignored.
+        /// descriptor's corner count, so it draws the same 4-corner pattern and its fifth corner is ignored -
+        /// while its *body* is filled with all five, as `FUN_0001BA7D` uses the panel's own corner count.
         /// </summary>
         [Test]
-        public void TheBridgeIsSixteenLinesAndNoFill()
+        public void TheBridgeIsSixteenLinesOverASolidPanel()
         {
             var table = TrackPatternTable.For(0x07);
             Assert.IsNotNull(table, "mode 0x07 is transcribed");
@@ -686,10 +693,14 @@ namespace Slipstream.Tests
             var built = BuildTrack("CAN");
             try
             {
-                var panels = new HashSet<string> { "2e40/8", "2e40/9", "2e40/10", "2e40/11",
-                                                   "2b7a/9", "2b7a/10", "2b7a/11", "2b7a/12" };
+                // the eight bridge panels, with the corner count each one's *body* is filled with
+                var panels = new Dictionary<string, int>
+                {
+                    { "2e40/8", 4 }, { "2e40/9", 4 }, { "2e40/10", 4 }, { "2e40/11", 5 },
+                    { "2b7a/9", 4 }, { "2b7a/10", 4 }, { "2b7a/11", 4 }, { "2b7a/12", 4 },
+                };
                 var lines = new Dictionary<string, int>();
-                var filled = new Dictionary<string, int>();
+                var body = new Dictionary<string, int>();
                 for (int s = 0; s < built.Mesh.subMeshCount; s++)
                 {
                     var group = built.Groups[s];
@@ -698,12 +709,13 @@ namespace Slipstream.Tests
                     {
                         var source = built.CornerSources[triangles[t]];
                         string key = source.BoxOffset.ToString("x") + "/" + source.PanelIndex;
-                        if (!panels.Contains(key)) continue;
+                        int corners;
+                        if (!panels.TryGetValue(key, out corners)) continue;
                         int n;
                         if (group.PaletteOffset == 0)
                         {
-                            filled.TryGetValue(key, out n);
-                            filled[key] = n + 1;
+                            body.TryGetValue(key, out n);
+                            body[key] = n + 1;
                         }
                         else
                         {
@@ -712,12 +724,14 @@ namespace Slipstream.Tests
                         }
                     }
                 }
-                foreach (string key in panels)
+                foreach (var panel in panels)
                 {
-                    Assert.IsFalse(filled.ContainsKey(key), "panel " + key + " is not filled at all");
                     int count;
-                    Assert.IsTrue(lines.TryGetValue(key, out count), "panel " + key + " draws its lines");
-                    Assert.AreEqual(32, count, "panel " + key + " draws sixteen spans of two triangles");
+                    Assert.IsTrue(lines.TryGetValue(panel.Key, out count), "panel " + panel.Key + " draws its lines");
+                    Assert.AreEqual(32, count, "panel " + panel.Key + " draws sixteen spans of two triangles");
+                    Assert.IsTrue(body.TryGetValue(panel.Key, out count), "panel " + panel.Key + " is a solid surface");
+                    Assert.AreEqual(panel.Value - 2, count,
+                                    "panel " + panel.Key + " is filled with its own " + panel.Value + "-corner polygon");
                 }
             }
             finally
@@ -1209,6 +1223,17 @@ namespace Slipstream.Tests
                         }
                         if (pattern != null)
                         {
+                            // a low mode's pattern sits on the panel's own fill, whose corners are the file's
+                            if (panel.Unknown09 < 0x80)
+                            {
+                                foreach (int index in panel.Indices)
+                                {
+                                    var corner = box.Pool.Vertices[index];
+                                    expected.Add(new Vector3((float)(slot.Origin.X + corner.WorldX),
+                                                             (float)(slot.Origin.Y + corner.WorldY),
+                                                             (float)(slot.Origin.Z + corner.WorldZ)));
+                                }
+                            }
                             for (int k = 0; k < pattern.VertexCount; k++) expected.Add(new Vector3(float.NaN, 0f, 0f));
                             continue;
                         }
@@ -1327,8 +1352,10 @@ namespace Slipstream.Tests
                         }
                         if (pattern != null)
                         {
-                            // a strip panel: its passes carry the panel's own index and its spans the next
-                            // paint step, which is the order the mode fills them in
+                            // a low mode's pattern sits on the panel's own fill (its index), then the
+                            // pattern's own corners carry the mode's paint values
+                            for (int k = 0; k < (panel.Unknown09 < 0x80 ? panel.Indices.Count : 0); k++)
+                                expected.Add(new Vector2(i, 0f));
                             for (int k = 0; k < pattern.VertexCount; k++) expected.Add(new Vector2(float.NaN, 0f));
                             continue;
                         }

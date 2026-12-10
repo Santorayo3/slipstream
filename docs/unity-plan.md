@@ -1220,14 +1220,19 @@ pixel wide on a 320x200 screen; a baked quad is `TrackPatternTable.SpanThickness
 the far branch (the original fills flat beyond a projected depth of `0x29B300`; the port always draws the
 near form).
 
-**The bridge (2026-12-10).**  Fill mode `0x07` (`FUN_00040523`, the low table at `0x3F080`) is the opposite
-extreme: 16 span records at `0x40580` out of the 44-slot block at `0x405E2` that close four outlined struts,
-and **no pass polygons at all** - the panel's own surface is never filled, so the sky shows between the lines
-as it does in the original.  CAN is the only track that uses it (the eight `TrackOuter1` panels of the bridge
-and four `DamSide` of the dam).  `TrackMeshBuilder.PatternFor` now accepts a panel with *more* corners than the
-block expects, because `FUN_0003F32A` projects exactly the descriptor's corner count - one bridge panel has
-five corners and draws the same four-corner pattern.  `TrackMeshTests.TheBridgeIsSixteenLinesAndNoFill` holds
-the loops, the two shades and the empty body.
+**The bridge (2026-12-10).**  Fill mode `0x07` (`FUN_00040523`, the low table at `0x3F080`) draws 16 span
+records at `0x40580` out of the 44-slot block at `0x405E2` that close four outlined struts - the bridge's
+girder lines - and no pass polygons.  The surface under them is the walker's: every mode below `0x80` goes
+through `FUN_00019DD8` -> `FUN_0001BA7D` before the fill (`0x39514`, `0x395B2`), which fills the panel's own
+polygon with the record's ramp shade and leaves that colour in `[0x18217]` for the mode to step `±1` from; a
+high mode (`0x86`..`0x8B`) skips it (`FUN_0001995B` only projects).  So a low mode is *solid with a pattern
+on top* and a high mode *is* its pattern - `TrackMeshBuilder` emits the panel's polygon for the former and
+only the passes/spans for the latter.  CAN is the only track that uses mode `0x07` (the eight `TrackOuter1`
+panels of the bridge and four `DamSide` of the dam).  `PatternFor` now accepts a panel with *more* corners
+than the block expects, because `FUN_0003F32A` projects exactly the descriptor's corner count - one bridge
+panel has five corners and draws the same four-corner pattern on a five-corner body.
+`TrackMeshTests.TheBridgeIsSixteenLinesOverASolidPanel` holds the loops, the two shades, the body and that
+five-corner case.
 
 **The ceiling lights (2026-12-09).**  `+0x09` mode `0x01` is the other procedural fill: the roof panel is
 not filled at all, it draws **24 quads** out of a 146-slot block (four states of two, then - when

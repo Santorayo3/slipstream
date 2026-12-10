@@ -548,7 +548,8 @@ namespace Slipstream.Game
                     // A ceiling-light panel is the same idea: 24 quads out of a 146-slot block.
                     var pattern = PatternFor(panel, materials, borderMaterial);
                     var lights = LightFor(panel);
-                    corners += pattern != null ? pattern.VertexCount
+                    // a low fill mode draws its pattern *over* the panel's own polygon (see below)
+                    corners += pattern != null ? pattern.VertexCount + (panel.Unknown09 < 0x80 ? panel.Indices.Count : 0)
                              : lights != null ? panel.Indices.Count + lights.VertexCount : panel.Indices.Count;
 
                     // A *record* is one layer: the data tags a whole surface as the one laid on another (CAN's
@@ -741,12 +742,21 @@ namespace Slipstream.Game
                     }
                     if (pattern != null)
                     {
-                        // The strip fill: the block's pass polygons, then its spans.  A pass vertex is the
+                        // The mode's fill: the block's pass polygons and its spans.  A pass vertex is the
                         // weighted sum of the panel's own corners (TrackPatternTable.Lambda: every slot
-                        // after the corners is the midpoint of two earlier slots), so the strip is part of
+                        // after the corners is the midpoint of two earlier slots), so the pattern is part of
                         // the mesh and moves with the model exactly like the panel it replaces.  The block
                         // takes the *descriptor's* corner count (`FUN_0003F32A` projects exactly that many),
                         // so a panel with more corners than the block expects simply has the rest ignored.
+                        //
+                        // A *low* mode (< 0x80) is drawn **on top of the panel's own flat fill**: the walker
+                        // (`0x39514`) sends every low mode through `FUN_00019DD8` -> `FUN_0001BA7D` first,
+                        // which fills the polygon with the record's ramp shade and leaves that colour in
+                        // `[0x18217]` - the very value the mode steps +-1 from for its lines (`FUN_0001A98C`).
+                        // A high mode (0x86..0x8B) has no such base: there the walker calls `FUN_0001995B`,
+                        // which only projects and clips, and the mode's passes are the whole fill.  That is
+                        // why CAN's bridge is a solid surface with the girder lines painted on it, and why
+                        // the ceiling lights (mode 0x01, also low) show the roof behind them.
                         int patternCorners = pattern.CornerCount;
                         var cornerPos = new Vector3[patternCorners];
                         for (int v = 0; v < patternCorners; v++)
@@ -754,6 +764,20 @@ namespace Slipstream.Game
                             var vertex = box.Pool.Vertices[panel.Indices[v]];
                             cornerPos[v] = new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
                                                        originZ + vertex.WorldZ);
+                        }
+                        if (panel.Unknown09 < 0x80)
+                        {
+                            int bodyFirst = at;
+                            for (int v = 0; v < n; v++)
+                            {
+                                var vertex = box.Pool.Vertices[panel.Indices[v]];
+                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources,
+                                    new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
+                                                originZ + vertex.WorldZ),
+                                    normal, Vector2.zero, tintByGroup[group], new Vector2(panelIndex, 0f),
+                                    slotIndex, slot, panelIndex, panel, v, material);
+                            }
+                            Triangulate(triangles[group], positions, bodyFirst, n, normal);
                         }
                         for (int passIndex = 0; passIndex < pattern.Passes.Count; passIndex++)
                         {
