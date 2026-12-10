@@ -92,16 +92,27 @@ namespace Slipstream.Game
         RaceSource _source;
 
         /// <summary>
-        /// The ship model's own unit against the race's world unit.  An .ART/.SHP model is authored in
-        /// units 64x the ones the track and the entity positions use (the baked assembly of RACER0 is
-        /// 120 x 63 x 175 model units against a slot box of one to two world units), so a craft root
-        /// carries this scale.
+        /// The craft root's scale: the ship model's own unit against the race's world unit - the same
+        /// 1/1024 the track's mesh builder applies to its pool words (<see cref="TrackMeshBuilder.VertexScale"/>).
         ///
-        /// PROTOTYPE: this is measured from the model and the track boxes, not read from the game.  The
-        /// vehicle update places and orients the craft and knows the real factor (docs/unity-plan.md
-        /// Step 3, item 1).
+        /// The chain is the data's, stage by stage:
+        ///   * a `.SHP` pool vertex is **1/64 of a `.TRC` pool word** (docs/formats/shp.md, "the vertex
+        ///     pool"), and a `.TRC` pool word is 1/1024 of a world unit (docs/formats/trc-geometry.md);
+        ///     the original's own code says the same: the containment test compares a 16.16 position
+        ///     with `bound &lt;&lt; 6`, and the mesh transform adds a **raw** vertex to a 16.16 origin
+        ///     (`FUN_000262d8`: `SAR 14` against a matrix of ±0x4000 = 1.0, written by `FUN_000228a0`;
+        ///     the `.SHP` `+0x02` scale exponent is 0 on every racer mesh, read from the ten meshes in
+        ///     `build32/ship_mesh_dump.bin`).
+        ///   * `ShpMeshBuilder` divides the pool by 64 and `ShipAssemblyBuilder` puts a `.ART` position
+        ///     at `1/1.199/64`, so a baked prefab is authored in **`.TRC` pool words**, exactly like the
+        ///     track's own pool.  The root is therefore pool -> world: 1/1024, nothing else.
+        ///
+        /// Measured, so the ratio can be checked without a picture: `CAN`'s slot box at the player's
+        /// first race frame is 5.86 x 1.37 x 12.87 world units (6001 x 1400 x 13183 pool words), and
+        /// the craft's whole assembly measures 0.21 x 0.14 x 0.22 - 3.6% of the tunnel's width, a tenth
+        /// of its length.  The earlier 1/64 put the same model at 30%, i.e. sixteen times too big.
         /// </summary>
-        public const float CraftScale = 1f / 64f;
+        public const float CraftScale = 1f / 1024f;
 
         /// <summary>One craft root per live entity record (records 0..19), null when there is none.</summary>
         Transform[] _crafts;

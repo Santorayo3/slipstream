@@ -95,6 +95,13 @@ prefab when it exists and a bare hydrator otherwise, so the scene opens either w
 
 ## What is still open
 
+* **The unit a prefab is authored in.**  A baked assembly is in `.TRC` pool words, not world units: a
+  `.SHP` vertex is 1/64 of a pool word ([formats/shp.md](./formats/shp.md)) and a pool word is 1/1024
+  world units ([formats/trc-geometry.md](./formats/trc-geometry.md)), so the craft root supplies that
+  last factor (`RaceSession.CraftScale`).  Measured 2026-12-10 - a craft assembly is 0.21 x 0.14 x
+  0.22 world units against `CAN`'s 5.86 x 1.37 x 12.87 slot box at the player's first race frame,
+  i.e. 3.6% of the tunnel's width; the earlier 1/64 root made every craft sixteen times too big.
+
 * **Which bank is the visible hull.**  The four banks are all in the assembly, named, but
   [art.md](./formats/art.md) lists "which bank the renderer picks for which situation" as not decoded.
   The assembly therefore presents every bank rather than pretending `bank1` is the body.

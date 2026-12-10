@@ -63,7 +63,12 @@ namespace Slipstream.Game
 
     public static class ShpMeshBuilder
     {
-        /// <summary>Pool vertices are in 1/64 of the world unit the track boxes use.</summary>
+        /// <summary>
+        /// Pool vertices are in 1/64 of the `.TRC` pool word (docs/formats/shp.md), so dividing by 64
+        /// gives pool words - the unit a baked ship prefab is authored in, not world units.  The craft
+        /// root converts the last step (`RaceSession.CraftScale` = 1/1024, the same factor
+        /// <see cref="TrackMeshBuilder.VertexScale"/> applies to the track's own pool).
+        /// </summary>
         public const float VertexScale = 1f / 64f;
         /// <summary>Normals and texture coordinates are in 1/16384.</summary>
         public const float DirectionScale = 1f / 16384f;

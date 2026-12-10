@@ -28,7 +28,12 @@ namespace Slipstream.Game
         /// </summary>
         public const float ArtUnitsPerMeshUnit = 1.199f;
 
-        /// <summary>One `.ART` unit in world units: the mesh's 1/64, reduced by the measured ratio.</summary>
+        /// <summary>
+        /// One `.ART` unit in `.TRC` pool words: the mesh's 1/64, reduced by the measured ratio.  A
+        /// prefab is therefore authored in the same unit the track's pool words carry (a pool word is
+        /// 1/1024 world units), and the craft root supplies that last factor
+        /// (`RaceSession.CraftScale`, docs/assemblies.md).
+        /// </summary>
         public const float WorldUnitsPerArtUnit = 1f / ArtUnitsPerMeshUnit / 64f;
 
         public delegate Mesh MeshSource(string meshName);

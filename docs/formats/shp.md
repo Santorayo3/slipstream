@@ -153,7 +153,9 @@ that is neither 0 nor the pool's end, a section that does not fit).
 ## The Unity side
 
 `ShpMeshBuilder` (`Slipstream.Game`) turns a `ShpFile` into a `Mesh`: one fan per face, positions
-`(x, y, z) / 64` in the game's own axes, the per-vertex normals when present (the face normal
+`(x, y, z) / 64` - i.e. in `.TRC` pool words, since a pooled vertex is 1/64 of a pool word and a pool
+word is 1/1024 of a world unit ([trc-geometry.md](./trc-geometry.md); the craft root applies that last
+factor, `RaceSession.CraftScale`) - the per-vertex normals when present (the face normal
 otherwise), the texture coordinates when present, and **one submesh per .SHP material name**.
 `ShipMeshHydrator` adds the `MeshRenderer`, resolves each name against `CARS.MAT` and gives the
 material the track palette LUT (`PaletteFile.ToEightBitImage()` through `Slipstream/PaletteLit`) at the
