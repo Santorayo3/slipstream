@@ -157,8 +157,11 @@ listed here.
 ### Phases and their exit criteria
 
 1. **Find the entry and prove it (the risky one).**  Locate the race setup routine's entry, capture
-   the fixture there, then apply it, write the config and call it.  *Exit:* the resumed run's frame
-   records are `parity: identical` to a walked run of the same race, matched by poll
+   the fixture there, then apply it, write the config and call it.  The capture mechanism is decided:
+   a narrow `--state-entry <addr>:<file>` option on the harness (`oracle32.c`, a dozen lines on top of
+   `oracle_state_at` / `state_save_file`), which records the machine at the *first entry* of a named
+   body - not `--state-dir`, which writes a fixture for every body in the run.  *Exit:* the resumed
+   run's frame records are `parity: identical` to a walked run of the same race, matched by poll
    (`machinecheck --state ...`).  If they are not, the difference names what the fixture does not
    carry, and that is the next thing to close - not something to work around.
 2. **Plugin API.**  `slip_machine_open` with a fixture, `slip_race_config_set`, and the entry the
