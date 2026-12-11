@@ -2080,6 +2080,8 @@ void simstate_build(uint8_t *rec)
     memcpy(rec + SIM_OFF_AXIS_ROLL, g_mem + 0x54424, 4);
     memcpy(rec + SIM_OFF_DRIVERS_RAW, g_mem + 0x54446, SIM_DRIVER_BYTES);
     ents = gm32(0x26628);
+    /* the pool is a fixed array of word[0x26630] slots (100) and every freed slot's live word is
+     * zeroed, so the copy is simply the first SIM_ENTITY_COUNT of them */
     if (ents >= 0x10000 && (uint64_t)ents + SIM_ENTITY_BYTES <= GUEST_RAM_SIZE)
         memcpy(rec + SIM_OFF_ENTITIES_RAW, g_mem + ents, SIM_ENTITY_BYTES);
     sim_w32(rec + SIM_OFF_FRAME_DELTA, gm32(0x12d6c));

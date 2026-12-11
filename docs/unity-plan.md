@@ -570,17 +570,40 @@ The original samples the keyboard/mouse once per game frame and latches a button
 
 The Unity side:
 
-* one `InputActionAsset` with actions for throttle, fire, select, yaw/pitch, menu point/click,
-  pause, and rebinding;
+* **one `InputActionAsset`** — `Assets/Resources/InputSystem_Actions.inputactions`, action map
+  **`Race`** — holds the whole mapping, so a control is changed in the asset's window (or by an
+  override at run time) and never in code.  The defaults are the original's own keys:
+
+  | action | default | the original |
+  |---|---|---|
+  | `Throttle` | Space (+ gamepad south) | button bit 0 |
+  | `Fire` | Left Alt (+ west) | bit 1 |
+  | `SelectWeapon` | Left Ctrl (+ north) | bit 2 |
+  | `Yaw` | Right/Left arrows (+ left stick X) | the sticky stick at `0x54420` |
+  | `Pitch` | Up/Down arrows (+ left stick Y) | `0x54422` |
+  | `Roll` | E/Q (+ right stick X) | **not the original's**: the craft banks with the turn, so this axis belongs to the port's own vehicle model and is free to be rebound |
+  | `Pause` | Escape (+ start) | - |
+  | `Point` / `Click` / `MouseDelta` | the mouse | the menus' cursor and buttons |
+  | `CockpitView` / `CycleView` | `;` and `,`/`.` (+ select) | the view keys `0x43EA3` feeds to `FUN_00044054` |
+
+  The template's `UI` map stays in the same asset for menu widgets.
+* `InputRouter` loads the asset (`Resources.Load`, so it needs no scene wiring and ships in the
+  build) and looks every action up **by name**; `InputRouter.ActionNames` lists them and
+  `InputTests` fails if the asset loses one, so a rename cannot silently unbind a control;
 * `InputRouter` latches the action state **once per simulation tick** (not per render frame) and
   writes the same bit values and axis targets the original reads; a render frame that runs two
-  ticks applies the same latch to both;
+  ticks applies the same latch to both.  `RaceSession.ControlsOf` turns the sample into the seven
+  `MachineControls` bits the original's key table is sampled into;
 * gamepad sticks are mapped to the same discrete/analogue rule (the game already has a joystick
   path; map the modern stick into its 0..65535 range rather than inventing a new one);
+* **rebinding is wired, not designed**: `InputRouter.Rebind(action, bindingIndex)` runs the Input
+  System's interactive rebind and saves the asset's binding overrides; `SaveOverrides` /
+  `ResetOverrides` / `Describe` are what a settings screen needs, and the overrides survive a
+  restart through `PlayerPrefs`.  The eventual home for a saved profile is the original's own
+  config table (keycodes, not Unity paths) once its controls screen is transcribed, so a profile
+  written there remains meaningful to both programs;
 * menus use the Input System UI module + EventSystem; the cursor is the original sprite if
-  available, with a fallback;
-* rebinding writes the same profile key table the original uses (keycodes, not Unity paths), so a
-  saved profile remains meaningful.
+  available, with a fallback.
 
 ---
 
@@ -1457,10 +1480,9 @@ the bank they lean with).
    projected pixel, `docs/race-screen.md` section 7.3).  The lock reads the machine's own target word
    (entity `+0x7C`, written by the aim scan `FUN_000140BF`; its cone half-angle is the weapon record's
    `+0x2C` = 1.79 degrees, doubled by `word[vehicle + 0x46]` bit 1, measured 3.57 degrees in a race),
-   so the presentation never re-decides the gameplay question.  The projectile bodies
-   (`0x5C12D` / `0x5BE65`) still need their records read - the
-   decompiler's register-passed arguments have to be followed through each body before any of it is
-   implemented.  **The pickups are drawn (2026-12-11):** `RacePickups` presents every record whose
+   so the presentation never re-decides the gameplay question.  The projectiles are drawn (**`RaceProjectiles`, 2026-12-12**): a shot is a record whose body is
+   `0x5C481` and the original draws it as a tracer line (ink `0xFD00FE`) - and the sim contract now
+   carries 64 entity records, so the shots (and all fourteen pickups) are in the state.  **The pickups are drawn (2026-12-11):** `RacePickups` presents every record whose
    draw body is `0x42B99` as the original's camera-facing square, at the track table's own position
    and `2 * (+0x34) / 65536` across (`docs/race-screen.md` section 12).
 3. Tracks 2..10: the machine loads them; the scene's track, sky and HUD content is Arizona-only, and
@@ -1768,3 +1790,4 @@ For the port this means:
 * the CD music is not a separate set of files in these archives â€” the `.HMP`/`.SMP` entry names
   and sizes are identical on both sides (the `.HMP` sequences now export to General MIDI; playback
   is still deferred).
+

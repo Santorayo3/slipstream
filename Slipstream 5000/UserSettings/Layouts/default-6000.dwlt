@@ -19,7 +19,7 @@ MonoBehaviour:
     width: 2048
     height: 1108.8
   m_ShowMode: 4
-  m_Title: Hierarchy
+  m_Title: Scene
   m_RootView: {fileID: 6}
   m_MinSize: {x: 875, y: 300}
   m_MaxSize: {x: 10000, y: 10000}
@@ -958,7 +958,7 @@ MonoBehaviour:
     m_SkipHidden: 0
     m_SearchArea: 1
     m_Folders:
-    - Assets/Scenes
+    - Assets/Resources
     m_Globs: []
     m_ProductIds: 
     m_AnyWithAssetOrigin: 0
@@ -968,25 +968,25 @@ MonoBehaviour:
   m_ViewMode: 1
   m_StartGridSize: 54
   m_LastFolders:
-  - Assets/Scenes
+  - Assets/Resources
   m_LastFoldersGridSize: 54
   m_LastProjectPath: E:\Meine Programme\Unity\Projects\slipstream\Slipstream 5000
   m_LockTracker:
     m_IsLocked: 0
   m_LastLocalAssetsSearchArea: 1
   m_FolderTreeState:
-    scrollPos: {x: 0, y: 136.39996}
+    scrollPos: {x: 0, y: 264.39996}
     m_SelectedIDs:
-    - m_Data: 28582
+    - m_Data: 33926
     m_LastClickedID:
-      m_Data: 28582
+      m_Data: 33926
     m_ExpandedIDs:
     - m_Data: 0
-    - m_Data: 28444
-    - m_Data: 28446
-    - m_Data: 28448
-    - m_Data: 28450
-    - m_Data: 28452
+    - m_Data: 33800
+    - m_Data: 33802
+    - m_Data: 33804
+    - m_Data: 33806
+    - m_Data: 33808
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -1019,11 +1019,11 @@ MonoBehaviour:
       m_Data: 0
     m_ExpandedIDs:
     - m_Data: 0
-    - m_Data: 28444
-    - m_Data: 28446
-    - m_Data: 28448
-    - m_Data: 28450
-    - m_Data: 28452
+    - m_Data: 33800
+    - m_Data: 33802
+    - m_Data: 33804
+    - m_Data: 33806
+    - m_Data: 33808
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -1256,6 +1256,9 @@ MonoBehaviour:
       m_LastClickedID:
         m_Data: 0
       m_ExpandedIDs:
+      - m_Data: -3588
+      - m_Data: -3168
+      - m_Data: -1836
       - m_Data: -1330
       m_RenameOverlay:
         m_UserAcceptedRename: 0
@@ -1947,9 +1950,9 @@ MonoBehaviour:
   m_AudioPlay: 0
   m_DebugDrawModesUseInteractiveLightBakingData: 0
   m_Position:
-    m_Target: {x: 614.7652, y: 307.57214, z: 2.575138}
+    m_Target: {x: 746.3509, y: 161.61433, z: -1.0051678}
     speed: 2
-    m_Value: {x: 614.7652, y: 307.57214, z: 2.575138}
+    m_Value: {x: 746.3509, y: 161.61433, z: -1.0051678}
   m_RenderMode: 0
   m_CameraMode:
     drawMode: 0
@@ -1999,9 +2002,9 @@ MonoBehaviour:
     speed: 2
     m_Value: {x: 0, y: 0, z: 0, w: 1}
   m_Size:
-    m_Target: 440.36658
+    m_Target: 167.14626
     speed: 2
-    m_Value: 440.36658
+    m_Value: 167.14626
   m_Ortho:
     m_Target: 1
     speed: 2

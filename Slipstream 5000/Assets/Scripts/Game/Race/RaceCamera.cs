@@ -15,7 +15,6 @@
 // External (7), Dropped (8) and the two internal cameras (1, 2).  Selecting one keeps the current
 // position and says so in the status line; the plan tracks them (docs/unity-plan.md, Step 3).
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace Slipstream.Game
 {
@@ -89,13 +88,13 @@ namespace Slipstream.Game
             // '<' (comma on a US layout) is the chase camera - the same key is on the Camera Dropped row,
             // and because the loop skips the row that is already current the key cycles the two.  The
             // port toggles the cockpit against the screen's own start camera, because mode 4's routine
-            // is not read yet.  Reading the keyboard directly (not UnityEngine.Input) because the
-            // project's player settings use the Input System package.
-            var keyboard = Keyboard.current;
-            if (keyboard == null) return;
+            // is not read yet.  Both keys are actions of the input asset (CockpitView / CycleView), so
+            // the whole control set lives in one place and stays rebindable.
+            InputRouter input = GameBootstrap.Instance != null ? GameBootstrap.Instance.Input : null;
+            if (input == null) return;
 
-            if (keyboard[Key.Semicolon].wasPressedThisFrame) Select(RaceViewMode.Cockpit);
-            else if (keyboard[Key.Comma].wasPressedThisFrame || keyboard[Key.Period].wasPressedThisFrame)
+            if (input.Pressed(InputRouter.ActionCockpitView)) Select(RaceViewMode.Cockpit);
+            else if (input.Pressed(InputRouter.ActionCycleView))
                 Select(mode == RaceViewMode.Cockpit ? RaceViewMode.ChaseSpring : RaceViewMode.Cockpit);
         }
 

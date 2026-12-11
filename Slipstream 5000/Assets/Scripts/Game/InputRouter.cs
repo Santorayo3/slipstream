@@ -31,85 +31,201 @@ namespace Slipstream.Game
     }
 
     /// <summary>
-    /// Input mapping - Tier B (docs/unity-plan.md, D4).  The *sampling rule* is Tier A: the
+    /// Input mapping - Tier B (docs/unity-plan.md, D3).  The *sampling rule* is Tier A: the
     /// simulation reads one sample per step, taken before the step runs, and never reads the
-    /// device more often than that.  Which key maps to which axis is free to be whatever the
-    /// player likes; this default follows the original's keyboard layout.
+    /// device more often than that.  **Which control maps to which action lives in the asset**
+    /// (<c>Assets/Resources/InputSystem_Actions.inputactions</c>, action map "Race"), so a binding
+    /// can be changed in the Inspector or overridden at run time without touching code:
     ///
-    /// The action map is built in code rather than in an .inputactions asset: it has no GUIDs
-    /// to churn and the mapping is reviewable as C#.  Rebinding can still be layered on top.
+    /// <code>
+    /// Throttle     Space (+ gamepad south)          - the original's button bit 0
+    /// Fire         Left Alt (+ west)                - bit 1
+    /// SelectWeapon Left Ctrl (+ north)              - bit 2
+    /// Yaw          Right/Left arrows (+ left stick) - the sticky stick at 0x54420
+    /// Pitch        Up/Down arrows (+ left stick)    - the sticky stick at 0x54422
+    /// Roll         E/Q (+ right stick)              - the port's own vehicle model; the original
+    ///                                                 has no roll key, the craft banks with the turn
+    /// Pause        Escape (+ start)
+    /// Point, Click, MouseDelta                      - the mouse, for the menus
+    /// CockpitView, CycleView                        - ';' and ','/'.', the race screen's view keys
+    ///                                                 (0x43EA3)
+    /// </code>
+    ///
+    /// <see cref="Rebind"/> starts an interactive rebind and saves the overrides, so a future options
+    /// screen only has to call it; the overrides persist as the asset's own json until the original's
+    /// profile key table is transcribed (docs/unity-plan.md section 6).
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class InputRouter : MonoBehaviour
     {
+        /// <summary>The asset under <c>Assets/Resources</c>, by name.</summary>
+        public const string AssetResourcePath = "InputSystem_Actions";
+
+        /// <summary>The action map the race screen reads.</summary>
+        public const string MapName = "Race";
+
+        public const string ActionThrottle = "Throttle";
+        public const string ActionFire = "Fire";
+        public const string ActionSelectWeapon = "SelectWeapon";
+        public const string ActionYaw = "Yaw";
+        public const string ActionPitch = "Pitch";
+        public const string ActionRoll = "Roll";
+        public const string ActionPause = "Pause";
+        public const string ActionPoint = "Point";
+        public const string ActionClick = "Click";
+        public const string ActionMouseDelta = "MouseDelta";
+        public const string ActionCockpitView = "CockpitView";
+        public const string ActionCycleView = "CycleView";
+
+        /// <summary>Every action this component reads; the asset has to carry all of them.</summary>
+        public static readonly string[] ActionNames =
+        {
+            ActionThrottle, ActionFire, ActionSelectWeapon, ActionYaw, ActionPitch, ActionRoll,
+            ActionPause, ActionPoint, ActionClick, ActionMouseDelta, ActionCockpitView, ActionCycleView,
+        };
+
+        const string OverridesKey = "slipstream.input.overrides";
+
+        InputActionAsset _asset;
         InputActionMap _map;
-        InputAction _yaw;
-        InputAction _pitch;
-        InputAction _roll;
-        InputAction _throttle;
-        InputAction _fire;
-        InputAction _cycleWeapon;
-        InputAction _pause;
-        InputAction _point;
-        InputAction _mouseDelta;
+        InputActionRebindingExtensions.RebindingOperation _rebind;
+        bool _warned;
 
         public InputSample Current { get; private set; }
+
+        /// <summary>The loaded asset (null only while the resource is missing), for a rebinding UI.</summary>
+        public InputActionAsset Asset => _asset;
+
+        /// <summary>The map the race reads, or null.</summary>
+        public InputActionMap Map => _map;
 
         void OnEnable()
         {
             EnsureActions();
-            _map.Enable();
+            _map?.Enable();
         }
 
-        void OnDisable() => _map?.Disable();
+        void OnDisable()
+        {
+            _rebind?.Dispose();
+            _rebind = null;
+            _map?.Disable();
+        }
 
         void EnsureActions()
         {
             if (_map != null) return;
+            _asset = Resources.Load<InputActionAsset>(AssetResourcePath);
+            if (_asset == null)
+            {
+                Warn("missing Assets/Resources/" + AssetResourcePath + ".inputactions - no input sampled");
+                return;
+            }
 
-            _map = new InputActionMap("Slipstream");
-            _yaw = AddAxis(_map, "Yaw", "<Keyboard>/d", "<Keyboard>/a", "<Gamepad>/leftStick/x");
-            _pitch = AddAxis(_map, "Pitch", "<Keyboard>/w", "<Keyboard>/s", "<Gamepad>/leftStick/y");
-            _roll = AddAxis(_map, "Roll", "<Keyboard>/e", "<Keyboard>/q", "<Gamepad>/rightStick/x");
-            _throttle = AddButton(_map, "Throttle", "<Keyboard>/space", "<Gamepad>/rightTrigger");
-            _fire = AddButton(_map, "Fire", "<Keyboard>/leftAlt", "<Gamepad>/buttonSouth");
-            _cycleWeapon = AddButton(_map, "CycleWeapon", "<Keyboard>/leftCtrl", "<Gamepad>/buttonWest");
-            _pause = AddButton(_map, "Pause", "<Keyboard>/escape", "<Gamepad>/start");
-            _point = AddButton(_map, "Point", "<Mouse>/leftButton");
-            _mouseDelta = _map.AddAction("MouseDelta", InputActionType.Value, "<Mouse>/delta");
+            LoadOverrides();
+            _map = _asset.FindActionMap(MapName, false);
+            if (_map == null) Warn("the input asset has no \"" + MapName + "\" action map");
         }
 
-        static InputAction AddAxis(InputActionMap map, string name, string positive, string negative, string stick)
+        void Warn(string message)
         {
-            InputAction action = map.AddAction(name, InputActionType.Value);
-            action.AddCompositeBinding("1DAxis")
-                  .With("Positive", positive)
-                  .With("Negative", negative);
-            if (!string.IsNullOrEmpty(stick)) action.AddBinding(stick);
-            return action;
+            if (_warned) return;
+            _warned = true;
+            Debug.LogError("Slipstream: " + message);
         }
 
-        static InputAction AddButton(InputActionMap map, string name, string key, string pad = "")
+        /// <summary>One action of the race map, or null when the asset does not carry it.</summary>
+        public InputAction Find(string actionName) => _map != null ? _map.FindAction(actionName, false) : null;
+
+        /// <summary>True on the frame the action went down (a view key, a menu key).</summary>
+        public bool Pressed(string actionName)
         {
-            InputAction action = map.AddAction(name, InputActionType.Button, key);
-            if (!string.IsNullOrEmpty(pad)) action.AddBinding(pad);
-            return action;
+            InputAction action = Find(actionName);
+            return action != null && action.WasPressedThisFrame();
+        }
+
+        /// <summary>True while the action is held.</summary>
+        public bool Held(string actionName)
+        {
+            InputAction action = Find(actionName);
+            return action != null && action.IsPressed();
+        }
+
+        /// <summary>
+        /// Start an interactive rebind of one binding and keep the result.  The asset's json overrides
+        /// are saved on completion, so the choice survives a restart - the hook a future options
+        /// screen calls (<c>Rebind(ActionYaw, 1)</c> rebinds the positive part of the axis).
+        /// </summary>
+        public InputActionRebindingExtensions.RebindingOperation Rebind(string actionName, int bindingIndex)
+        {
+            InputAction action = Find(actionName);
+            if (action == null || bindingIndex < 0 || bindingIndex >= action.bindings.Count) return null;
+
+            _rebind?.Dispose();
+            action.Disable();
+            _rebind = action.PerformInteractiveRebinding(bindingIndex)
+                            .WithControlsExcluding("<Mouse>/position")
+                            .WithControlsExcluding("<Mouse>/delta")
+                            .OnComplete(operation =>
+                            {
+                                operation.Dispose();
+                                _rebind = null;
+                                action.Enable();
+                                SaveOverrides();
+                            })
+                            .OnCancel(operation =>
+                            {
+                                operation.Dispose();
+                                _rebind = null;
+                                action.Enable();
+                            })
+                            .Start();
+            return _rebind;
+        }
+
+        /// <summary>The asset's binding overrides as json (empty when nothing was rebound).</summary>
+        public string BindingOverrides => _asset != null ? _asset.SaveBindingOverridesAsJson() : "";
+
+        /// <summary>Store the current overrides, so a rebind survives a restart.</summary>
+        public void SaveOverrides()
+        {
+            if (_asset == null) return;
+            PlayerPrefs.SetString(OverridesKey, _asset.SaveBindingOverridesAsJson());
+            PlayerPrefs.Save();
+        }
+
+        /// <summary>Drop every override and forget the saved copy (a "reset controls" button).</summary>
+        public void ResetOverrides()
+        {
+            _asset?.RemoveAllBindingOverrides();
+            PlayerPrefs.DeleteKey(OverridesKey);
+            PlayerPrefs.Save();
+        }
+
+        void LoadOverrides()
+        {
+            string json = PlayerPrefs.GetString(OverridesKey, "");
+            if (!string.IsNullOrEmpty(json)) _asset.LoadBindingOverridesFromJson(json);
         }
 
         /// <summary>Take the one sample a step is allowed to see.</summary>
         public InputSample Sample()
         {
             EnsureActions();
+            if (_map == null) return Current = default;
 
-            Vector2 mouse = _mouseDelta.ReadValue<Vector2>();
+            Vector2 mouse = Vector2.zero;
+            InputAction delta = Find(ActionMouseDelta);
+            if (delta != null) mouse = delta.ReadValue<Vector2>();
+
             Current = new InputSample(
-                Axis(_yaw),
-                Axis(_pitch),
-                Axis(_roll),
-                (_throttle.ReadValue<float>() > 0.5f ? GameplayConstants.ButtonThrottle : 0) |
-                (_fire.ReadValue<float>() > 0.5f ? GameplayConstants.ButtonFire : 0) |
-                (_cycleWeapon.ReadValue<float>() > 0.5f ? GameplayConstants.ButtonSelectWeapon : 0) |
-                (_pause.ReadValue<float>() > 0.5f ? GameplayConstants.ButtonPause : 0),
+                Axis(Find(ActionYaw)),
+                Axis(Find(ActionPitch)),
+                Axis(Find(ActionRoll)),
+                (Held(ActionThrottle) ? GameplayConstants.ButtonThrottle : 0) |
+                (Held(ActionFire) ? GameplayConstants.ButtonFire : 0) |
+                (Held(ActionSelectWeapon) ? GameplayConstants.ButtonSelectWeapon : 0) |
+                (Held(ActionPause) ? GameplayConstants.ButtonPause : 0),
                 Mathf.RoundToInt(mouse.x),
                 Mathf.RoundToInt(mouse.y));
             return Current;
@@ -117,10 +233,19 @@ namespace Slipstream.Game
 
         static int Axis(InputAction action)
         {
+            if (action == null) return 0;
             float v = action.ReadValue<float>();
             if (v > 1f) v = 1f;
             if (v < -1f) v = -1f;
             return Mathf.RoundToInt(v * GameplayConstants.AxisFullScale);
+        }
+
+        /// <summary>What the player has bound to an action, for a settings list ("Space", "Left Alt").</summary>
+        public string Describe(string actionName, int bindingIndex = 0)
+        {
+            InputAction action = Find(actionName);
+            if (action == null || bindingIndex < 0 || bindingIndex >= action.bindings.Count) return "";
+            return action.GetBindingDisplayString(bindingIndex);
         }
     }
 }

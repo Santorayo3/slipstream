@@ -1,4 +1,4 @@
-// The race's two record arrays as *live* state (docs/formats/records.md), kept in the game's own
+﻿// The race's two record arrays as *live* state (docs/formats/records.md), kept in the game's own
 // byte layout rather than in a parallel C# struct.
 //
 // That is not a style choice: the simulation-state contract (docs/sim-contract.md) carries the
@@ -165,9 +165,9 @@ namespace Slipstream.Sim
     /// <summary>The twenty entity records the contract carries, in the game's 0xAE-byte layout.</summary>
     public sealed class EntityRecordTable
     {
-        public const int Records = 20;
+        public const int Records = 64;
         public const int Stride = 0xAE;
-        public const int Bytes = Records * Stride;        // 3480, exactly the contract's array
+        public const int Bytes = Records * Stride;        // 11136, the contract's whole pool
 
         readonly byte[] _records = new byte[Bytes];
 
@@ -211,7 +211,7 @@ namespace Slipstream.Sim
 
         /// <summary>
         /// +0x34: the sprite billboard's half-size in 16.16 - `0x1C98` (7320 = 0.1117 world units)
-        /// on every bonus.  `FUN_00019ACC` draws a camera-space square at ±this value around the
+        /// on every bonus.  `FUN_00019ACC` draws a camera-space square at Â±this value around the
         /// position, so the billboard is `2 * this` across (docs/race-screen.md section 12).
         /// </summary>
         public int SpriteHalfSize(int record) => I32(record, 0x34);
@@ -320,6 +320,15 @@ namespace Slipstream.Sim
         public uint Fire1(int record) => U32(record, 0x90);
         public uint Fire2(int record) => U32(record, 0x9C);
 
+        /// <summary>
+        /// +0x6C/+0x70/+0x74: the vehicle block's +0xC/+0x10/+0x14, where a *shot* stores the
+        /// world position it was drawn at (the 0x105 branch of its body, 0x5C4F0), so the next
+        /// frame's tracer starts there.  In 16.16 like the live position at +0x14/+0x18/+0x1C.
+        /// </summary>
+        public int ShotFromX(int record) => I32(record, 0x6C);
+        public int ShotFromY(int record) => I32(record, 0x70);
+        public int ShotFromZ(int record) => I32(record, 0x74);
+
         public void SetX(int record, int value) => W32(record, 0x14, (uint)value);
         public void SetY(int record, int value) => W32(record, 0x18, (uint)value);
         public void SetZ(int record, int value) => W32(record, 0x1C, (uint)value);
@@ -352,3 +361,4 @@ namespace Slipstream.Sim
         }
     }
 }
+

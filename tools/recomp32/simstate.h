@@ -62,21 +62,22 @@ enum {
 #define SIM_DRIVER_BYTES    (SIM_DRIVER_COUNT * SIM_DRIVER_STRIDE)   /* 780 */
 #define SIM_OFF_DRIVERS_RAW 0x040
 
-#define SIM_ENTITY_COUNT    20
+#define SIM_ENTITY_COUNT    64
 #define SIM_ENTITY_STRIDE   0xae
-#define SIM_ENTITY_BYTES    (SIM_ENTITY_COUNT * SIM_ENTITY_STRIDE)   /* 3480 */
+#define SIM_ENTITY_BYTES    (SIM_ENTITY_COUNT * SIM_ENTITY_STRIDE)   /* 11136 at 64 */
 #define SIM_OFF_ENTITIES_RAW 0x34c
 
 /* v2: the time base and the random source.  These live after the raw record arrays so the
  * v1 offsets (and the raw arrays) do not move. */
-#define SIM_OFF_FRAME_DELTA   0x10e4   /* u32  [0x12D6C]  delta ms of this frame */
-#define SIM_OFF_DELTA_SCALE   0x10e8   /* u32  [0x12D70]  ((delta >> 2) << 16) / 1000 */
-#define SIM_OFF_INVERSE_DELTA 0x10ec   /* u32  [0x12D68]  1000 / delta */
-#define SIM_OFF_RNG_A         0x10f0   /* u16  [0x24254] */
-#define SIM_OFF_RNG_B         0x10f2   /* u16  [0x24256] */
-#define SIM_OFF_RNG_C         0x10f4   /* u16  [0x24258] */
+#define SIM_OFF_FRAME_DELTA   (SIM_OFF_ENTITIES_RAW + SIM_ENTITY_BYTES)  /* u32  [0x12D6C]  delta ms of this frame */
+#define SIM_OFF_DELTA_SCALE   (SIM_OFF_FRAME_DELTA + 4)   /* u32  [0x12D70]  ((delta >> 2) << 16) / 1000 */
+#define SIM_OFF_INVERSE_DELTA (SIM_OFF_FRAME_DELTA + 8)   /* u32  [0x12D68]  1000 / delta */
+#define SIM_OFF_RNG_A         (SIM_OFF_FRAME_DELTA + 0xc) /* u16  [0x24254] */
+#define SIM_OFF_RNG_B         (SIM_OFF_FRAME_DELTA + 0xe) /* u16  [0x24256] */
+#define SIM_OFF_RNG_C         (SIM_OFF_FRAME_DELTA + 0x10)/* u16  [0x24258] */
 
-#define SIM_RECORD_SIZE     0x1100u
+/* 16-byte aligned so the record stays a whole number of cache lines */
+#define SIM_RECORD_SIZE      ((SIM_OFF_RNG_C + 2u + 15u) & ~15u)
 
 typedef struct {
     uint16_t    kind;

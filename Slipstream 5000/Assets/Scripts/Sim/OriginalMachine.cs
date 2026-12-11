@@ -1,4 +1,4 @@
-// The original program as a live machine inside the game (docs/unity-plan.md, Tier A):
+﻿// The original program as a live machine inside the game (docs/unity-plan.md, Tier A):
 // the gameplay rules are executed, not re-implemented, so a race the player drives here is
 // the same code path the reference build runs.
 //
@@ -325,7 +325,7 @@ namespace Slipstream.Sim
             return raw == null ? null : Parse(raw);
         }
 
-        /// <summary>The raw contract record at the parked frame boundary (0x1100 bytes), or null.</summary>
+        /// <summary>The raw contract record at the parked frame boundary (SimulationState.RecordSize bytes), or null.</summary>
         public byte[] ReadRecordBytes()
         {
             var bytes = new byte[_record.Length];
@@ -369,15 +369,15 @@ namespace Slipstream.Sim
                 AxisYaw = I32(b, 0x030),
                 AxisPitch = I32(b, 0x034),
                 AxisRoll = I32(b, 0x038),
-                FrameDelta = U32(b, 0x10e4),
-                DeltaScale = U32(b, 0x10e8),
-                InverseDelta = U32(b, 0x10ec),
-                RngA = U16(b, 0x10f0),
-                RngB = U16(b, 0x10f2),
-                RngC = U16(b, 0x10f4),
+                FrameDelta = U32(b, SimulationState.FrameDeltaOffset),
+                DeltaScale = U32(b, SimulationState.FrameDeltaOffset + 4),
+                InverseDelta = U32(b, SimulationState.FrameDeltaOffset + 8),
+                RngA = U16(b, SimulationState.FrameDeltaOffset + 0xc),
+                RngB = U16(b, SimulationState.FrameDeltaOffset + 0xe),
+                RngC = U16(b, SimulationState.FrameDeltaOffset + 0x10),
             };
             Buffer.BlockCopy(b, 0x040, st.DriverRecords, 0, SimulationState.DriverBytes);
-            Buffer.BlockCopy(b, 0x34c, st.EntityRecords, 0, SimulationState.EntityBytes);
+            Buffer.BlockCopy(b, SimulationState.EntitiesRaw, st.EntityRecords, 0, SimulationState.EntityBytes);
             return st;
         }
 
@@ -403,3 +403,5 @@ namespace Slipstream.Sim
         static ulong U64(byte[] b, int o) => U32(b, o) | ((ulong)U32(b, o + 4) << 32);
     }
 }
+
+

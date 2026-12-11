@@ -1,4 +1,4 @@
-# The race screen, read out of the original
+﻿# The race screen, read out of the original
 
 Everything here is transcribed from the shipped program (`res/game/SLIPSTRM.EXE`), at the site named
 in each row.  The listing is `re/disasm/slipstrm.asm`, the data dump `re/disasm/slipstrm.data.txt`, and
@@ -34,7 +34,7 @@ what it needs out of the entity and driver records each frame.
 | `0x492DE` | word | 1 = imperial units (miles) | configuration |
 | `0x53FF0` | dword | debug FPS line | configuration |
 
-The two per-player structures the camera and the consoles use are `0x42DB4`+ … (see above) and the
+The two per-player structures the camera and the consoles use are `0x42DB4`+ â€¦ (see above) and the
 camera state blocks `0x42DD8` (P1) / `0x42DEA` (P2), 18 bytes: `+0..+8` position, `+0xC..+0x10`
 forward vector.
 
@@ -42,11 +42,11 @@ forward vector.
 
 `FUN_000586F2` (race loop) calls, every frame:
 
-1. `FUN_00044654(player)` — the **view dispatcher** (§3) — which itself calls
-   `FUN_00044812` (viewport, §4), then the mode's routine from the table in §3, then draws the
+1. `FUN_00044654(player)` â€” the **view dispatcher** (Â§3) â€” which itself calls
+   `FUN_00044812` (viewport, Â§4), then the mode's routine from the table in Â§3, then draws the
    view-mode name for two frames, then counts the view-name timers down.
-2. `FUN_0004429D(ESI)` — the **console compositor** (§5).
-3. `FUN_000453B8(player)` — the **HUD text and bars** (§6); called from the end of each view routine.
+2. `FUN_0004429D(ESI)` â€” the **console compositor** (Â§5).
+3. `FUN_000453B8(player)` â€” the **HUD text and bars** (Â§6); called from the end of each view routine.
 
 ## 3. Views (the 9-entry table at `0x42CAB`)
 
@@ -56,15 +56,15 @@ forward vector.
 
 | # | name | key P1 / P2 | routine | what it is |
 |---|---|---|---|---|
-| 0 | *(empty)* | – | `0x44B85` | chase camera, distance `0x42DB4/8` shrinking with speed from `0xE000` to `0x1CCC`; when it clamps the view **auto-switches** to cockpit (`;`) or TV (`>`) |
-| 1 | *(empty)* | – | `0x44DCC` → `0x44FB4` | external camera |
-| 2 | *(empty)* | – | `0x44CCC` | second chase variant (uses `FUN_00051F85`) |
+| 0 | *(empty)* | â€“ | `0x44B85` | chase camera, distance `0x42DB4/8` shrinking with speed from `0xE000` to `0x1CCC`; when it clamps the view **auto-switches** to cockpit (`;`) or TV (`>`) |
+| 1 | *(empty)* | â€“ | `0x44DCC` â†’ `0x44FB4` | external camera |
+| 2 | *(empty)* | â€“ | `0x44CCC` | second chase variant (uses `FUN_00051F85`) |
 | 3 | `Cockpit View` | `;` / `@` | `0x44AF6` | first person, camera on the model node `head` of model `main`, then the cockpit overlay sprite |
-| 4 | `Chase Camera` | `<` / `A` | `0x44DFE` (activate `0x44DD2`) | chase: `d = 0x5000 + speed/16`, offset `d/2 >> 14` along −forward, plus a random shake |
+| 4 | `Chase Camera` | `<` / `A` | `0x44DFE` (activate `0x44DD2`) | chase: `d = 0x5000 + speed/16`, offset `d/2 >> 14` along âˆ’forward, plus a random shake |
 | 5 | `Rear View` | `=` / `B` | `0x44F64` | the scene rendered mirrored in the mirror box, labelled `Rear` (`0x44AF1`, drawn by `0x44A25`) |
 | 6 | `TV Camera` | `>` / `C` | `0x45196` (activate `0x45181`) | track camera stations (`0x42E1C`, 0x2D0 bytes loaded from `<track>.CAM`) |
 | 7 | `External Camera` | `?` / `D` | `0x44FB4` | outside the craft |
-| 8 | `Camera Dropped` | `<` / `A` | `0x45356` | `<` toggles 4 ⇄ 8 |
+| 8 | `Camera Dropped` | `<` / `A` | `0x45356` | `<` toggles 4 â‡„ 8 |
 
 Key handling: `FUN_00043EA3` (poll) and `FUN_00044054(mode)` (select).  Selecting a mode writes
 `[0x42DAE]`/`[0x42DB0]` = the table index, resets the `0x1770` message timer, and calls the entry's
@@ -82,20 +82,20 @@ FUN_00044906                     render (3D scene + the track's own callback)
 SI = [0x43205 + (FUN_0003526C() < 0x2000 ? 2 : 0)]   CON<n>_TN1 or TN2
 EBP = sprite height - 1
 CALL 0x18BFA                          viewport: EAX,EBX = x0,y0, ECX,EDX = x1,y1
-CX = EAX (left edge); DX = EDX - EBP  → the overlay's **bottom** sits on the viewport's bottom
+CX = EAX (left edge); DX = EDX - EBP  â†’ the overlay's **bottom** sits on the viewport's bottom
 CALL 0x32748                          blit the overlay
 FUN_000522C0                          weapon sight
 ```
 
 `FUN_00011D36` (`0x11D36`) walks the model's node table at `[model+0x110]` (0x10 bytes per node:
 4-character name at `+0`, 16.16 offset at `+4/+8/+0xC`), rotates the node's offset by the model matrix
-and adds it to the model's centre — so the eye is the *node*, not a hand-tuned constant.
+and adds it to the model's centre â€” so the eye is the *node*, not a hand-tuned constant.
 
 The player's own craft is not drawn from inside the cockpit: the view routine renders the *scene*
-(`FUN_00044906` → the per-track callback in `0x42C40`), never the player's model.
+(`FUN_00044906` â†’ the per-track callback in `0x42C40`), never the player's model.
 
-**Chase (mode 4), from `0x44DFE`:** `d = 0x5000 + (speed >> 16 … >> 4)`, clamped by `FUN_00034CED`,
-`offset = d/2` scaled by `>>14` along the craft's −forward (the matrix's third column at `+0xC`, which
+**Chase (mode 4), from `0x44DFE`:** `d = 0x5000 + (speed >> 16 â€¦ >> 4)`, clamped by `FUN_00034CED`,
+`offset = d/2` scaled by `>>14` along the craft's âˆ’forward (the matrix's third column at `+0xC`, which
 is the image of the model's local `+Z` - [formats/shp.md](./formats/shp.md) "The Unity side"), and a
 random `0x2000` shake added afterwards.
 
@@ -113,12 +113,12 @@ the first four.  The blitter `FUN_00032748(SI sprite, CX x, DX y)` clips to the 
 | 2 players, P1 | 4 | 0x13B | 0 | 0x57 | 0xA0, 0x2B |
 | 2 players, P2 | 4 | 0x13B | 0x65 | 0xBB | 0xA0, 0x90 |
 
-`0x42DBC`/`0x42DBE` jitter the centre by ±3 pixels (damage / speed shake) when non-zero.
+`0x42DBC`/`0x42DBE` jitter the centre by Â±3 pixels (damage / speed shake) when non-zero.
 
 The `0x20` row is the branch of the **cockpit-overlay flag**, not the state a race is drawn in:
-`FUN_00044812` tests `FUN_00049E67`, which returns the word at `0x492FC` — zero in the image, and
+`FUN_00044812` tests `FUN_00049E67`, which returns the word at `0x492FC` â€” zero in the image, and
 written only by the pointer-table callback `0x49E6F` (a toggle).  Measured on the original's own
-320×200 framebuffer (`build32/frame-race-grey.png`, a race frame with the dashboard up): the clock's
+320Ã—200 framebuffer (`build32/frame-race-grey.png`, a race frame with the dashboard up): the clock's
 ink starts on row 14 = y0 + 6 and the rank sprite's on row 12 = y0 + 4, so **y0 = 8**, and the port
 uses 8 for the race screen.
 
@@ -128,9 +128,9 @@ Assets, loaded by `FUN_00043B4A` (templates patched at run time, `0x43CF8`):
 
 | slot | template | file |
 |---|---|---|
-| `0x43189` (+2 each) | `POS*.SPR` | `POS0` … `POS9`, ten entries |
-| `0x43205`, `0x43207` | `CON?_T?*.SPR` | `CON<n>_TN1`, `CON<n>_TN2` — top of the cockpit dashboard |
-| `0x43209`, `0x4320B` | `CON?_B?*.SPR` | `CON<n>_BN1`, `CON<n>_BN2` — bottom of the dashboard |
+| `0x43189` (+2 each) | `POS*.SPR` | `POS0` â€¦ `POS9`, ten entries |
+| `0x43205`, `0x43207` | `CON?_T?*.SPR` | `CON<n>_TN1`, `CON<n>_TN2` â€” top of the cockpit dashboard |
+| `0x43209`, `0x4320B` | `CON?_B?*.SPR` | `CON<n>_BN1`, `CON<n>_BN2` â€” bottom of the dashboard |
 | `0x4320D` | `CONS_EXT.SPR` | status strip used when there is no console |
 | `0x4320F` | `TURBO_?.SPR` | `TURBO_N` (1 player) / `TURBO_H` (2 players) |
 | `0x43211`, `0x43213` | `TSIGHT*.SPR` | two gun sights |
@@ -138,33 +138,33 @@ Assets, loaded by `FUN_00043B4A` (templates patched at run time, `0x43CF8`):
 | `0x4319D` | `TIME.FNT` | clock / lap font |
 | `0x4319F` | `SPD.FNT` | speed font |
 
-The `?` in `CON?_` is `'0' + [0x543F8]` — wait, `[0x543F8]` is 1..10 and the code does
-`AL = [0x543F8] + 0x2F`, so `1 → '0'`, `10 → '9'`: **console = `CON([0x543F8] - 1)`**.  For two players
+The `?` in `CON?_` is `'0' + [0x543F8]` â€” wait, `[0x543F8]` is 1..10 and the code does
+`AL = [0x543F8] + 0x2F`, so `1 â†’ '0'`, `10 â†’ '9'`: **console = `CON([0x543F8] - 1)`**.  For two players
 both `?` become `'S'`, the `N` becomes `H`, and `CONS_EXT` becomes `CONS_EX1` (`0x43D16`).
 
-Then, per player with `idx = [0x43217]` (the player index, so 1 → frame 1):
+Then, per player with `idx = [0x43217]` (the player index, so 1 â†’ frame 1):
 
-* `idx ≥ 1`: blit `CON<n>_BN<idx>` at `(4, [0x4321F])` = `(4, y1+1)`; the shutter/frame bits
+* `idx â‰¥ 1`: blit `CON<n>_BN<idx>` at `(4, [0x4321F])` = `(4, y1+1)`; the shutter/frame bits
   (`0x42DFC`) and the split-screen divider (`0x4322F`) are drawn after it.
 * `idx = 0`: a black bar plus `CONS_EXT.SPR` at `(4, y1+2)` (the view without a dashboard).
 
-The `0x42DFC == 0` guard then draws the gauges (§7) and, when `0x43233` bit 0 is clear, the HUD text of
-§6 for player 1; player 2's half is the same block at `0x43223`/`0x4322B`.
+The `0x42DFC == 0` guard then draws the gauges (Â§7) and, when `0x43233` bit 0 is clear, the HUD text of
+Â§6 for player 1; player 2's half is the same block at `0x43223`/`0x4322B`.
 
 ## 6. HUD text and bars (`FUN_000453B8`)
 
-Returns immediately when `0x43233` bit 0 is set (attract mode).  All coordinates are 320×200 pixels,
-y down; `x0,y0,x1,y1` are the viewport of §4 and the rows below use `x0 + dx`, `x1 + dx`, `y0 + dy`.
+Returns immediately when `0x43233` bit 0 is set (attract mode).  All coordinates are 320Ã—200 pixels,
+y down; `x0,y0,x1,y1` are the viewport of Â§4 and the rows below use `x0 + dx`, `x1 + dx`, `y0 + dy`.
 
 | element | asset | colour | position | value |
 |---|---|---|---|---|
-| rank | `POS<rank-1>.SPR` | – | `(x1 - 0x1A, y0 + 4)` | `FUN_00051F85` AX & 0x7FFF = driver record `+0x24`; 0 = not drawn |
-| lap clock | `TIME.FNT` | `0xFE` | `(x1 - 0x3C, y0 + 6)` | driver record `+0x0E`, ms (§6.1) |
+| rank | `POS<rank-1>.SPR` | â€“ | `(x1 - 0x1A, y0 + 4)` | `FUN_00051F85` AX & 0x7FFF = driver record `+0x24`; 0 = not drawn |
+| lap clock | `TIME.FNT` | `0xFE` | `(x1 - 0x3C, y0 + 6)` | driver record `+0x0E`, ms (Â§6.1) |
 | best lap | `TIME.FNT` | `0xFE` | `(x1 - 0x3C, y0 + 0x18)` | `0x456BC`, drawn only when not `-1` |
 | lap number | `TIME.FNT` | `0xFE` | centred in clip `x 0xFD..0x123`, `y0 + 0xF` | driver record `+0x20`, format `=%2ld`; **not drawn while the lap is 0** (`CMP [0x456B4],0` at `0x4550E`) |
 | speed | `SPD.FNT` | `0xFC` | `(x0 + 0xA, y0 + 6)` | `FUN_00052014` = the object's `+0x2C`, divided by 715 (metric) or 444 (imperial, `0x49EF3`), printed as `%d` followed by the glyph `:` or `;` |
-| FPS | `0x54382` font | – | | only when `0x53FF0` is set |
-| countdown | `TIME.FNT` | `0xFE` | centred, `y0 + 5` | `"Prepare to Race " + ('0'+[0x54408])` → `0x4569B` is the `?` of the template at `0x4568B` |
+| FPS | `0x54382` font | â€“ | | only when `0x53FF0` is set |
+| countdown | `TIME.FNT` | `0xFE` | centred, `y0 + 5` | `"Prepare to Race " + ('0'+[0x54408])` â†’ `0x4569B` is the `?` of the template at `0x4568B` |
 
 **Text alignment** (`FUN_0002A631` sets the mode, `FUN_0002A439` applies it to the accumulated line):
 mode 0 and 1 keep the caller's `CX`, mode 2 **centres** the line in the clip rectangle
@@ -186,7 +186,7 @@ palette: the `.PAL` covers entries 0..247 and the game appends the eight system 
 (`v << 2 | v >> 4`); using them raw turns the yellow clock into dark olive and the red rank black,
 which is exactly how the dim HUD was noticed.
 
-### 6.1 The clock format (`FUN_00017DB4` → `FUN_00017D4D`)
+### 6.1 The clock format (`FUN_00017DB4` â†’ `FUN_00017D4D`)
 
 The template at `0x17E26` is `"HH:MM:SS:hh"`.  `FUN_00017D4D(ms)` splits by 3 600 000, 60 000, 1000
 and 10 into hours, minutes, seconds and hundredths; each is written as two digits over the group's
@@ -195,7 +195,7 @@ placeholder, so the buffer becomes e.g. `01:17:57:30`.  The string is then print
 minutes' second digit, the glyph `:`, the two second digits, the glyph `;` and the two hundredths:
 `0'17"57` on screen, because TIME.FNT's `:` and `;` are the minute/second marks.
 
-### 6.2 The bars (`FUN_00044557` → `FUN_000572F2`)
+### 6.2 The bars (`FUN_00044557` â†’ `FUN_000572F2`)
 
 Two horizontal bars, `FUN_000572F2(x0, y0, x1, y1, percent)` fills `(x1-x0+1)*percent/100` pixels from
 x0 to the right and outlines the row pair:
@@ -209,7 +209,7 @@ The `y` pair is `0xB9/0xBB` when the console index `0x43217` is 0.
 
 ## 7. The gauges (`FUN_000521E4`, `0x5C12D`, `0x5BE65`, `FUN_000522C0`)
 
-`FUN_00044557` (the damage bars, §6.2) ends with `FUN_000521E4(EAX = [0x43217], EDX = 0)` for player 1
+`FUN_00044557` (the damage bars, Â§6.2) ends with `FUN_000521E4(EAX = [0x43217], EDX = 0)` for player 1
 and the same call with `EDX = 1` from the two-player branch (`0x445EC`/`0x44639`).  `FUN_00026F95`
 turns the player's *entity handle* into the **vehicle block** at `entity + 0x60` (the driver record's
 entity word `+0x1A`; `0x6CC` is the player's car, entity 10), and everything below is read from it.
@@ -273,7 +273,7 @@ charge word:
 
 The cockpit view calls **`FUN_000522C0`** once per frame (`0x44AF6` at `0x44B22`).  It reads the
 vehicle block's weapon type (`word[vehicle + 0x14]`, entity `+0x74`), picks the weapon id the same way
-the weapon text does (type 0 → record 0, type 1 → `[+0x32]`, type 2 → `[+0x36]`), and **returns
+the weapon text does (type 0 â†’ record 0, type 1 â†’ `[+0x32]`, type 2 â†’ `[+0x36]`), and **returns
 without drawing anything for type 3** - the turbo carries no sight.  Then `DI = word[vehicle + 0x1C]`
 - the aim scan's target handle - and it calls **`FUN_0005C234`**, which
 
@@ -281,10 +281,10 @@ without drawing anything for type 3** - the turbo carries no sight.  Then `DI = 
   that carry 0 (Smoker, Mini Mines) have no sight at all - otherwise
 * draws **`FUN_0005C28B`**, the neutral sight `NSIGHT.SPR`: `FUN_00018BAD` hands it the projection
   centre `[0x1814C]/[0x18150]`, and the blit is at `(centre - 0xE, centre - 0xB)` (`0x5C294`/
-  `0x5C297`), so the 29×23 bitmap (`0x2AB` bytes = 16 + 29×23) is centred on the point the view looks
+  `0x5C297`), so the 29Ã—23 bitmap (`0x2AB` bytes = 16 + 29Ã—23) is centred on the point the view looks
   down: its ink straddles `(centre + 0.5, centre + 0.5)`, and
 * when the target handle is not 0, draws **`FUN_0005C25B`**, the lock `TSIGHT0.SPR`/`TSIGHT1.SPR`
-  (`0x43211`/`0x43213`, 13×13 = `0xB9` bytes): `FUN_0002701E(target)` puts the target in the view's
+  (`0x43211`/`0x43213`, 13Ã—13 = `0xB9` bytes): `FUN_0002701E(target)` puts the target in the view's
   own frame (the shooter's position subtracted, the attitude matrix at `+0x48` applied), `FUN_0001A6BF`
   projects it and returns the pixel in `EAX`/`EBX` with **its carry set when the point is off screen**
   (`0x5C26C` returns on it), and the blit is at `(x - 6, y - 6)` - the sprite is centred on the
@@ -309,13 +309,13 @@ The lock **blinks between the two sprites**: the race loop runs `XOR dword[0x5BF
 
 **The record layout, measured in a CAN race** (a watch on `0x14340`..`0x14372`, and the table dumped
 from the running image): the name occupies `+0x00`..`+0x0B`, `+0x28` is the **projectile handler's
-address** (`0x5C3BF` Blaster, `0x5C66C` Disrupter, `0x5CE0A` Frag, …), `+0x2C` is the **sight's
-half-angle** - `0x145` = 325 = **1.79°** on the ten sighted weapons and **0** on Smoker and Mini
+address** (`0x5C3BF` Blaster, `0x5C66C` Disrupter, `0x5CE0A` Frag, â€¦), `+0x2C` is the **sight's
+half-angle** - `0x145` = 325 = **1.79Â°** on the ten sighted weapons and **0** on Smoker and Mini
 Mines - and `+0x30`/`+0x34` are `0x10000`.  The scan stored `0x3FC` and `0x3FE0` at
-`0x1436E`/`0x14370`: sine and cosine in **14-bit** units (`0x4000` = 1.0, and `0x3FC² + 0x3FE0²` is
-exactly `0x4000²`), a half-angle of **3.57°** - `2 × 0x145`, because that race's vehicle had the
+`0x1436E`/`0x14370`: sine and cosine in **14-bit** units (`0x4000` = 1.0, and `0x3FCÂ² + 0x3FE0Â²` is
+exactly `0x4000Â²`), a half-angle of **3.57Â°** - `2 Ã— 0x145`, because that race's vehicle had the
 doubling flag set.  So the sight is a narrow "would the shot hit" cone, not a half-space: an opponent
-outside ~3.6° of the craft's forward axis is not a target.
+outside ~3.6Â° of the craft's forward axis is not a target.
 
 **Who owns the decision.**  The word `word[vehicle + 0x1C]` is **gameplay state**: the vehicle update
 writes it every frame, and the sim contract carries it verbatim at entity `+0x7C`.  The port therefore
@@ -325,13 +325,47 @@ record's byte offset, `FUN_00026F95`'s indexing) and draws the lock only while t
 An idle frame writes 0 and the red sprite disappears, exactly as in the original.
 
 **What the port implements.**  `RaceSight` draws the scene-authored `Sight` image (`nsight.spr`,
-29×23) on the view's projection centre - the camera's own viewport centre, since the port renders the
-view full screen - gated by `RaceSight.WeaponId` (the type→record mapping above; `-1` for the turbo)
+29Ã—23) on the view's projection centre - the camera's own viewport centre, since the port renders the
+view full screen - gated by `RaceSight.WeaponId` (the typeâ†’record mapping above; `-1` for the turbo)
 and by the record's `+0x2C` being non-zero (read from the user's image with `RaceWeapons.
 SightAngleAddress`, the same field the original tests).  The `Sight lock` image (`tsight0/1.spr`,
-13×13) is placed on the target's projected pixel, alternating the two sprites once per race frame
+13Ã—13) is placed on the target's projected pixel, alternating the two sprites once per race frame
 (`FrameDelta`) and hidden when the word is 0 or the target is behind the camera / outside the view.
 The blit offsets, the sprite ids, the sizes, the blink and the turbo gate are the original's numbers.
+
+**What the port implements.**  `RaceProjectiles` draws one tracer per shot record - from the
+position the shot body stored for it last frame (the vehicle block's `+0xC/+0x10/+0x14`, entity
+`+0x6C/+0x70/+0x74`) to where the record is now - as a one-pixel line in the record's own ink
+(0xFE), into a 320x200 surface on the HUD canvas (transparent until a shot exists, so a scene
+rebuild never shows a white rectangle).  The record set is the pool itself: the sim contract now
+carries **64** entity records, because a ten-car race uses about forty (head, ten cars, fourteen
+pickups, shots, exhaust puffs) and the earlier 20-record window hid every shot - and five of the
+pickups.  Measured after the change: `stateShots=8 guestShots=8`.
+
+**Still owed.**  The tracer is drawn from what the record carries (position now, and the position it
+stored last frame); the original's queue entry also carries the size the renderer scales the streak
+with, which `FUN_000383F8`/`FUN_0003A99B` apply at flush time, so the port's line is a one-pixel
+tracer rather than a distance-scaled streak.  The hit ink (0xFD) is not selected yet either: the flag
+that switches it (`0x5C656`/`0x5C65C`) is a per-shot temporary in the shot body, not a record field.
+
+### 7.4 The projectiles
+
+A shot is an ordinary **entity record** whose per-frame body (`+0x38`) is **`0x5C481`**; its draw
+body and picture are **0**, which is why the sprite pass `FUN_00026BA1` (it needs both) never draws
+one.  Measured in the live pool right after a trigger pull:
+
+```
+r25 body=0x5c481 draw=0x0 pic=0x0 pos=(68.7,16.6,58.4)   (the player at 69.5,16.7,52.5)
+```
+
+The shot's body serves the race loop's **second pass**: `FUN_00026967` walks the entity list and
+sends message **`0x105`** to every record that has a body, and the shot's `0x105` branch (`0x5C4BB`)
+projects the record and queues a `0x1C`-byte entry in `FUN_0003D4B7`'s draw queue (`0x30` slots,
+six dwords plus one word).  That word is **`0xFD00FE`**: palette index **0xFE** (yellow), or
+**0xFD** (red) when the shot's hit/moved flag (`0x5C656`/`0x5C65C`) is set.  The two position
+triples are where the shot was and where it is - the branch writes the record's world position back
+into the vehicle block's `+0xC/+0x10/+0x14` (entity `+0x6C/+0x70/+0x74`) as it goes, so the next
+frame's line starts there.  A shot is therefore a **tracer**, a one-pixel line in the view's own
 
 ## 8. What the Unity port implements
 
@@ -355,7 +389,7 @@ loads it into `SI` before `CALL [view + 0x8]`, `0x57CA8`/`0x58B3F`), so `FUN_000
 that frame.  The bank therefore advances at the vehicle update's own rate and not one frame otherwise:
 
 * the roll's **target** is `[0x51EC0] >> 1` (`0x51B0A`), `[0x51EC0]` being the sticky stick's first axis
-  (the steering axis, `FUN_00059904`/`FUN_00059A05`), so full deflection asks for `0x2000` = 45°;
+  (the steering axis, `FUN_00059904`/`FUN_00059A05`), so full deflection asks for `0x2000` = 45Â°;
 * the **step** is `[0x51EBC] * (target - roll)`, and `[0x51EBC]` is `[0x12D70]`, the frame's delta scale
   (`FUN_000134bc`/`0x12F15`: `((delta>>2) << 16) / 1000`), with the emitter's `SAR 12` packing giving
   `4 * delta_ms / 1000` per frame - a first-order lag with **tau ~ 250 ms whatever the frame rate**;
@@ -363,11 +397,11 @@ that frame.  The bank therefore advances at the vehicle update's own rate and no
 
 Measured on the machine with `SLIP_SIM_FRAME=1` and the left key held (one record per race frame,
 `d` = 71-114 ms): roll `0, 5.1, 18.6, 29.2, 35.5, 39.3, 41.2, 42.9, 43.6, 44.1, 44.4 ... 45` degrees
-over ~1.8 s, the steepest part ~100 °/s; the matrix's forward row and the direction at `+0x5A..+0x5E`
+over ~1.8 s, the steepest part ~100 Â°/s; the matrix's forward row and the direction at `+0x5A..+0x5E`
 stay equal to within one unit throughout.  The port reads the matrix
 ([formats/records.md](./formats/records.md) `+0x48`) and turns the craft and the camera with
 `Quaternion.LookRotation(forward row, up row)`, so the lean is the physics' own; measured in Play Mode
-on the same race the presented view follows that curve and reaches 45° in ~1.5 s, about 1.3 original
+on the same race the presented view follows that curve and reaches 45Â° in ~1.5 s, about 1.3 original
 frames behind the machine (the presentation's delay, Step 4).  A higher render rate only makes that
 curve *smoother* - the original holds one frame for 71-114 ms - it cannot make the bank start or finish
 earlier, because the value shown at any moment is the matrix the original's own camera would have read.
@@ -378,16 +412,17 @@ The earlier `ModelYawOffset` stand-in (direction to the `head` mount) is gone; w
 camera pointed 180 degrees away from the direction the craft was flying in, which is how that
 correction was caught.
 | chase camera, `d = 0x5000 + speed>>4`, `offset = d/2 >> 14` | implemented (mode 4) |
-| view keys `;` `<` and the chase ⇄ dropped cycle | implemented |
-| rear / TV / external cameras | **not implemented** — the routines are read but their parameters are not (`0x44F64`, `0x45196`, `0x44FB4`, `0x45356`) |
-| viewport rectangle, HUD anchors | implemented (§4) — the elements are **scene content**: `SceneBuilder` authors them on the `HUD` canvas in `20_Race.unity`, anchored to the screen's top-left (speed), top-right (rank, clock, lap, best lap) and bottom centre (console + bars), each text's `localScale.x` set to the original column aspect (5/6) so the glyphs keep the shape they had on the 4:3 screen; `RaceHud` only feeds them values and never builds one |
-| clock, speed, lap number, rank, countdown, damage bars | implemented (§6) — the ink comes from the palette's system tail and is scaled six-bit → eight-bit |
-| turbo lamp, weapon name, READY/LOADING, weapon charge bar | implemented (§7) — the lamp's flags come from the entity's vehicle block, the names/READY/LOADING strings are read from the user's image (`0x5D612`, `0x5BF29`, `0x5C221`/`0x5C229`), and the bar is `FUN_0005733B`'s two three-row pieces |
-| console sprites `CON<n>_TN1` / `CON<n>_BN1` / `CONS_EXT` | implemented (§5) |
-| minimap | implemented (§13) — `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (§13.4) |
-| weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something |
-| the pickups: `BONUS*.SPR` billboards on the track table | implemented (§12) |
-| rear-view mirror box | **not implemented** (§3, mode 5) |
+| view keys `;` `<` and the chase â‡„ dropped cycle | implemented |
+| rear / TV / external cameras | **not implemented** â€” the routines are read but their parameters are not (`0x44F64`, `0x45196`, `0x44FB4`, `0x45356`) |
+| viewport rectangle, HUD anchors | implemented (Â§4) â€” the elements are **scene content**: `SceneBuilder` authors them on the `HUD` canvas in `20_Race.unity`, anchored to the screen's top-left (speed), top-right (rank, clock, lap, best lap) and bottom centre (console + bars), each text's `localScale.x` set to the original column aspect (5/6) so the glyphs keep the shape they had on the 4:3 screen; `RaceHud` only feeds them values and never builds one |
+| clock, speed, lap number, rank, countdown, damage bars | implemented (Â§6) â€” the ink comes from the palette's system tail and is scaled six-bit â†’ eight-bit |
+| turbo lamp, weapon name, READY/LOADING, weapon charge bar | implemented (Â§7) â€” the lamp's flags come from the entity's vehicle block, the names/READY/LOADING strings are read from the user's image (`0x5D612`, `0x5BF29`, `0x5C221`/`0x5C229`), and the bar is `FUN_0005733B`'s two three-row pieces |
+| console sprites `CON<n>_TN1` / `CON<n>_BN1` / `CONS_EXT` | implemented (Â§5) |
+| minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4) |
+| weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (Â§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something |
+| the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) | implemented (§7.4) - `RaceProjectiles` draws a one-pixel line per shot from the position its body stored last frame to its live position, in the shot's own ink `0xFE`; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  Still owed: the distance-scaled streak and the `0xFD` hit ink |
+| the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
+| rear-view mirror box | **not implemented** (Â§3, mode 5) |
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
 
@@ -682,9 +717,9 @@ frees the record when it goes negative (`-1` = never); message `0x106` frees it 
 calls every live record's `+0x3C`.  `0x42B99` projects the position with `FUN_0002701E` (the
 camera-space transform, cached at `+0x20..+0x28`), reads the half-size with `FUN_00027273` (`+0x34`)
 and the picture with `FUN_00027266` (`+0x30`), then calls `FUN_00019ACC(x, y, z, r, picture)`.  That
-routine culls by `z ± r` against the near/far bounds, builds a **camera-space square at ±r** around the
+routine culls by `z Â± r` against the near/far bounds, builds a **camera-space square at Â±r** around the
 point and stretches the whole picture into it - the four-corner path's uv table is
-`(0,0x4000) (0,0) (0x4000,0) (0x4000,0x4000)` over `(x±r, y±r)`, i.e. the whole image upright, and the
+`(0,0x4000) (0,0) (0x4000,0) (0x4000,0x4000)` over `(xÂ±r, yÂ±r)`, i.e. the whole image upright, and the
 two-point path builds the same rectangle from `(x-r, y+r)` to `(x+r, y-r)`.  So a pick-up is
 
 * **centred** on the record's position,
@@ -788,7 +823,7 @@ screenY = centreY - (Y * zoom) / depth          ; the only negation in the chain
 
 `zoom = [0x18108] = clamp([0x18100] * [0x18104] >> 16, 0x40, 0x4000)`, which is **256** in a race
 (`[0x18100] = 0x10000`, `[0x18104] = 0x100`, measured).  So one world unit is
-`256 / depth ≈ 256/352 = 0.727` pixels for CAN.
+`256 / depth â‰ˆ 256/352 = 0.727` pixels for CAN.
 
 **Verified against the original's own framebuffer**: the .TRD centreline projected with the above
 lands on the outline's ink for **1310 of 1413 samples (93 %)** on the frame at poll 37 661 579 - the

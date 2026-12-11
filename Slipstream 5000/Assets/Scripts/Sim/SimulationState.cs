@@ -1,4 +1,4 @@
-// The simulation-state contract, version 2 - the C# end of the wire format that
+﻿// The simulation-state contract, version 2 - the C# end of the wire format that
 // tools/recomp32/simstate.h defines and the harness writes with SLIP_SIM_SNAPSHOT.
 // The byte map and the semantics are in docs/sim-contract.md.
 //
@@ -35,10 +35,12 @@ namespace Slipstream.Sim
         public const int DriverCount = 10;
         public const int DriverStride = 0x4e;
         public const int DriverBytes = DriverCount * DriverStride;    // 780
-        public const int EntityCount = 20;
+        public const int EntityCount = 64;
         public const int EntityStride = 0xae;
-        public const int EntityBytes = EntityCount * EntityStride;    // 3480
-        public const int RecordSize = 0x1100;                         // 4352
+        public const int EntityBytes = EntityCount * EntityStride;    // 11136
+        public const int EntitiesRaw = 0x34c;
+        public const int FrameDeltaOffset = EntitiesRaw + EntityBytes;      // the v2 block follows the arrays
+        public const int RecordSize = (FrameDeltaOffset + 0x12 + 15) & ~15; // 0x2ee0 at 64 records
 
         public uint Step;
         public ulong Polls;          // context: the harness clock
@@ -80,13 +82,13 @@ namespace Slipstream.Sim
             new SimField(SimKind.I32,   1,          0x034, SimFlags.None,    "axis_pitch"),
             new SimField(SimKind.I32,   1,          0x038, SimFlags.None,    "axis_roll"),
             new SimField(SimKind.Bytes, DriverBytes, 0x040, SimFlags.None,   "driver_records"),
-            new SimField(SimKind.Bytes, EntityBytes, 0x34c, SimFlags.None,   "entity_records"),
-            new SimField(SimKind.U32,   1,          0x10e4, SimFlags.None,   "frame_delta"),
-            new SimField(SimKind.U32,   1,          0x10e8, SimFlags.None,   "delta_scale"),
-            new SimField(SimKind.U32,   1,          0x10ec, SimFlags.None,   "inverse_delta"),
-            new SimField(SimKind.U16,   1,          0x10f0, SimFlags.None,   "rng_a"),
-            new SimField(SimKind.U16,   1,          0x10f2, SimFlags.None,   "rng_b"),
-            new SimField(SimKind.U16,   1,          0x10f4, SimFlags.None,   "rng_c"),
+            new SimField(SimKind.Bytes, EntityBytes, EntitiesRaw, SimFlags.None, "entity_records"),
+            new SimField(SimKind.U32,   1,          FrameDeltaOffset, SimFlags.None, "frame_delta"),
+            new SimField(SimKind.U32,   1,          FrameDeltaOffset + 4, SimFlags.None,  "delta_scale"),
+            new SimField(SimKind.U32,   1,          FrameDeltaOffset + 8, SimFlags.None,  "inverse_delta"),
+            new SimField(SimKind.U16,   1,          FrameDeltaOffset + 0xc, SimFlags.None, "rng_a"),
+            new SimField(SimKind.U16,   1,          FrameDeltaOffset + 0xe, SimFlags.None, "rng_b"),
+            new SimField(SimKind.U16,   1,          FrameDeltaOffset + 0x10, SimFlags.None, "rng_c"),
         };
     }
 
@@ -138,13 +140,13 @@ namespace Slipstream.Sim
             Put(rec, 0x034, st.AxisPitch);
             Put(rec, 0x038, st.AxisRoll);
             Buffer.BlockCopy(st.DriverRecords, 0, rec, 0x040, SimulationState.DriverBytes);
-            Buffer.BlockCopy(st.EntityRecords, 0, rec, 0x34c, SimulationState.EntityBytes);
-            Put(rec, 0x10e4, st.FrameDelta);
-            Put(rec, 0x10e8, st.DeltaScale);
-            Put(rec, 0x10ec, st.InverseDelta);
-            Put(rec, 0x10f0, st.RngA);
-            Put(rec, 0x10f2, st.RngB);
-            Put(rec, 0x10f4, st.RngC);
+            Buffer.BlockCopy(st.EntityRecords, 0, rec, SimulationState.EntitiesRaw, SimulationState.EntityBytes);
+            Put(rec, SimulationState.FrameDeltaOffset, st.FrameDelta);
+            Put(rec, SimulationState.FrameDeltaOffset + 4, st.DeltaScale);
+            Put(rec, SimulationState.FrameDeltaOffset + 8, st.InverseDelta);
+            Put(rec, SimulationState.FrameDeltaOffset + 0xc, st.RngA);
+            Put(rec, SimulationState.FrameDeltaOffset + 0xe, st.RngB);
+            Put(rec, SimulationState.FrameDeltaOffset + 0x10, st.RngC);
             s.Write(rec, 0, rec.Length);
         }
 
@@ -154,3 +156,8 @@ namespace Slipstream.Sim
         static void Put(byte[] b, int off, ulong v) => BitConverter.GetBytes(v).CopyTo(b, off);
     }
 }
+
+
+
+
+

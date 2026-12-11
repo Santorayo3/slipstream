@@ -1,4 +1,4 @@
-# The simulation-state contract, version 2
+﻿# The simulation-state contract, version 2
 
 The reimplementation is correct when its **simulation state** matches the translation's, step for
 step.  This document is that contract: what a state is, how it is written, how two streams are
@@ -12,7 +12,7 @@ the three-word PRNG state (`0x24254`, `0x24256`, `0x24258`).
 
 * writer: the harness, `SLIP_SIM_SNAPSHOT=<path>[:<every N polls>]` (default cadence one frame,
   `0x10000` polls)
-* reader / differ: `tools/simdiff/simdiff.c` → `build32\simdiff.exe`
+* reader / differ: `tools/simdiff/simdiff.c` â†’ `build32\simdiff.exe`
 * C# end: [SimulationState.cs](../../Slipstream%205000/Assets/Scripts/Sim/SimulationState.cs)
   (the struct, the field table and the writer - Unity-free, so `tools/simstub` links that exact
   file to prove the format from outside Unity)
@@ -36,7 +36,7 @@ streams that start at different points first aligns them by `polls`
 header                                    24 bytes
   +0x00  8   "SLIPSIM\0"
   +0x08  u32 version                 (2)
-  +0x0C  u32 record size             (0x1100 = 4 352)
+  +0x0C  u32 record size             (0x2EE0 = 12 000)
   +0x10  u32 field count             (22)
   +0x14  u32 reserved (0)
   then, per field:
@@ -65,16 +65,16 @@ record, record size bytes each, back to back
   +0x034 i32 axis_pitch         [0x54422]
   +0x038 i32 axis_roll          [0x54424]
   +0x03c u32 0
-  +0x040 780 driver records     10 × 0x4E, raw, from 0x54446 (["driver record"](./records.md))
-  +0x34c 3480 entity records    20 × 0xAE, raw, from [0x26628] (the list head then 19 records)
-  +0x10e4 u32 frame_delta       [0x12D6C]  this frame's delta in ms
-  +0x10e8 u32 delta_scale       [0x12D70]  ((delta >> 2) << 16) / 1000
-  +0x10ec u32 inverse_delta     [0x12D68]  1000 / delta
-  +0x10f0 u16 rng_a             [0x24254]
-  +0x10f2 u16 rng_b             [0x24256]
-  +0x10f4 u16 rng_c             [0x24258]
-  +0x10f6 .. pad to 0x1100
-```
+  +0x34c 11136 entity records  64 x 0xAE, raw, from [0x26628] (the list head, then 63) - the
+                                whole pool: the ten cars, the track's pickups, the shots and the
+                                exhaust puffs (docs/formats/records.md)
+  +0x2ecc u32 frame_delta       [0x12D6C]  this frame's delta in ms
+  +0x2ed0 u32 delta_scale       [0x12D70]  ((delta >> 2) << 16) / 1000
+  +0x2ed4 u32 inverse_delta     [0x12D68]  1000 / delta
+  +0x2ed8 u16 rng_a             [0x24254]
+  +0x2eda u16 rng_b             [0x24256]
+  +0x2edc u16 rng_c             [0x24258]
+  +0x2ede .. pad to 0x2EE0
 
 The two raw arrays are the records **byte for byte** rather than a re-encoded subset: they are the
 game's own layout, so the C# side has exactly one place to get them right, and a new field
@@ -188,3 +188,4 @@ delta, and a second run with a mouse move, down and up wrote `kind 3` events at 
   by the tape above, not by the snapshot; the same tape produces the same steps;
 * the x87 register file and the x87 stack - the simulation is integer, and the emitter's parity
   runs already compare them through `--mem-hash`.
+

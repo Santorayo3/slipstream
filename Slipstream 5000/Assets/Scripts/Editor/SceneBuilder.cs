@@ -653,7 +653,7 @@ namespace Slipstream.Editor
             // are the values the original shows in its first frame (a Blaster at full charge).
             var turboLamp = NewHudImage("Turbo lamp", consoleRect, "turbo_n.spr", trackPalette,
                                         new Vector2(0f, 0f), new Vector2(0f, 0f),
-                                        new Vector2(RaceHud.TurboLampOffset * k, RaceHud.TurboLampBottom),
+                                        new Vector2(RaceHud.TurboLampLeft, RaceHud.TurboLampBottom),
                                         new Vector2(RaceHud.TurboLampWidth * k, RaceHud.TurboLampHeight));
             var weaponName = NewHudText("Weapon", consoleRect, SmallestFontAsset, "smallest.fnt", "Blaster",
                                         6, Color.white, TextAlignmentOptions.Bottom,
@@ -769,6 +769,22 @@ namespace Slipstream.Editor
             sightComponent.Sight = sightImage;
             sightComponent.Target = lockImage;
             sightComponent.PaletteId = trackPalette;
+
+            // ---- the weapons' projectiles (section 7.4).  A shot is a tracer line in the view's own
+            // ink, so the layer is the original's own 320x200 drawing surface, transparent until a
+            // shot record exists.
+            var shotRect = NewHudRect("Projectiles", canvas, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                                      Vector2.zero,
+                                      new Vector2(RaceHud.ScreenWidth * k, RaceHud.ScreenHeight));
+            var shotImage = shotRect.gameObject.AddComponent<RawImage>();
+            shotImage.raycastTarget = false;
+            shotImage.texture = null;
+            shotImage.color = new Color(1f, 1f, 1f, 0f);   // a RawImage with no texture draws white
+            var projectiles = shotRect.gameObject.AddComponent<RaceProjectiles>();
+            projectiles.Session = session;
+            projectiles.View = camera != null ? camera.GetComponent<Camera>() : null;
+            projectiles.Target = shotImage;
+            projectiles.PaletteId = trackPalette;
         }
 
         static RectTransform NewHudRect(string elementName, Transform parent, Vector2 anchor, Vector2 pivot,

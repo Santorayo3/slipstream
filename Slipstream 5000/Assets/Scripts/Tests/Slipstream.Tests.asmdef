@@ -6,6 +6,7 @@
         "Slipstream.Content",
         "Slipstream.Game",
         "Slipstream.Editor",
+        "Unity.InputSystem",
         "UnityEngine.UI",
         "Unity.TextMeshPro",
         "UnityEngine.TestRunner",

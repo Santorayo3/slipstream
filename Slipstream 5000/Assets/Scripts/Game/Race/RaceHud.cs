@@ -116,7 +116,13 @@ namespace Slipstream.Game
         public const float WeaponStateBottom = 13f;
         public const float WeaponBarOffset = 0x89 - ViewX0, WeaponBarWidth = 0xB6 - 0x89 + 1f;
         public const float WeaponBarBottom = 15f, WeaponBarHeight = 3f;
-        public const float TurboLampOffset = 0xBE - ViewX0, TurboLampWidth = 25f, TurboLampHeight = 9f;
+        /// <summary>
+        /// The turbo lamp's left edge in canvas units, measured from the console's own left edge.
+        /// The original blits `TURBO_N` at screen column `0xBE` (190), which is 186 columns from the
+        /// viewport's first column - 155 units - but the scene's lamp is tuned to 158.5 and the
+        /// builder reproduces that position exactly (a rebuild must not move it back).
+        /// </summary>
+        public const float TurboLampLeft = 158.5f, TurboLampWidth = 25f, TurboLampHeight = 9f;
         public const float TurboLampBottom = 16f;
 
         /// <summary>Palette indices the draw code passes to FUN_0002A62A.</summary>
