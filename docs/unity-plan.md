@@ -1386,6 +1386,17 @@ the bank they lean with).
   Measured with the stick held left: the craft's roll runs 0 -> 44.1 degrees over twelve frames and
   settles near 45, and the Play Mode view banked 42.9 degrees in a corner.  Nothing else was added to
   the view: the pose is that matrix and the eye is the `head` node, both the original's.
+  **The camera has no bank timing of its own** (read 2026-12-11, `docs/race-screen.md` section 8): the
+  entity `FUN_0002723a` copies is the player's *car* (`[0x543DD]`, built by `FUN_000593a6`), so the view
+  matrix *is* that frame's physics matrix, and the bank is therefore the vehicle update's first-order
+  lag - target `[0x51EC0] >> 1` (the steering stick, 0x2000 = 45°), step `4 * delta_ms / 1000` of the
+  remaining error (`[0x51EBC]` = `[0x12D70]`), i.e. **tau ~ 250 ms at any frame rate**, with the stick
+  itself ramping `4 * [0x12D70]` per frame.  Measured on the machine (`SLIP_SIM_FRAME=1`, left held):
+  `0, 5.1, 18.6, 29.2, 35.5, 39.3, 41.2, 42.9, 43.6, 44.1, 44.4 ... 45°` over ~1.8 s, ~100 °/s at the
+  steepest; Play Mode on the same race follows that curve and reaches 45° in ~1.5 s, ~1.3 original
+  frames behind.  A higher render rate only makes the curve smoother (the original holds each frame for
+  71-114 ms); it cannot make the bank start or finish earlier, because the value shown is always a
+  matrix the original's own camera would have read (2026-12-11, confirmed against the original).
 * **The presentation is on the guest's clock** (2026-12-10, `FrameTimeline`; D2 said "interpolate" and
   this is what it has to interpolate between).  A race frame does not cost one 70 Hz step: measured on
   a fixture race, `[0x12E54]` advances 71-114 ms per frame (five to eight retraces), so the machine

@@ -211,12 +211,30 @@ the one about the forward axis, i.e. the roll - and `FUN_00023003` re-orthonorma
 is why the original's horizon tilts into a corner, and why a port that rebuilds the rotation from the
 direction vector with the world's up looks level.
 
-Measured on the player's craft with the stick held left: roll `0, 5.1, 11.7, 22.3, 29.9, 35.0, 38.3,
-40.6, 41.9, 42.9, 43.6, 44.1` degrees over twelve frames, settling near 45; the matrix's forward row
-and the direction at `+0x5A..+0x5E` stay equal to within one unit throughout.  The port reads the matrix
+**The camera has no bank timing of its own**, and that is the whole timing rule.  The player's car
+entity is the one `FUN_000593a6` builds at race start (its handle is stored at `0x543DD`; the race loop
+loads it into `SI` before `CALL [view + 0x8]`, `0x57CA8`/`0x58B3F`), so `FUN_0002723a` copies the
+**car's** matrix and `FUN_00027152` writes it straight back - the view matrix *is* the physics matrix of
+that frame.  The bank therefore advances at the vehicle update's own rate and not one frame otherwise:
+
+* the roll's **target** is `[0x51EC0] >> 1` (`0x51B0A`), `[0x51EC0]` being the sticky stick's first axis
+  (the steering axis, `FUN_00059904`/`FUN_00059A05`), so full deflection asks for `0x2000` = 45°;
+* the **step** is `[0x51EBC] * (target - roll)`, and `[0x51EBC]` is `[0x12D70]`, the frame's delta scale
+  (`FUN_000134bc`/`0x12F15`: `((delta>>2) << 16) / 1000`), with the emitter's `SAR 12` packing giving
+  `4 * delta_ms / 1000` per frame - a first-order lag with **tau ~ 250 ms whatever the frame rate**;
+* the stick itself ramps `4 * [0x12D70]` per frame (`FUN_00059A05`), so it is full after ~3 frames.
+
+Measured on the machine with `SLIP_SIM_FRAME=1` and the left key held (one record per race frame,
+`d` = 71-114 ms): roll `0, 5.1, 18.6, 29.2, 35.5, 39.3, 41.2, 42.9, 43.6, 44.1, 44.4 ... 45` degrees
+over ~1.8 s, the steepest part ~100 °/s; the matrix's forward row and the direction at `+0x5A..+0x5E`
+stay equal to within one unit throughout.  The port reads the matrix
 ([formats/records.md](./formats/records.md) `+0x48`) and turns the craft and the camera with
-`Quaternion.LookRotation(forward row, up row)`, so the lean is the physics' own; in Play Mode the
-presented view reached a 43° bank in a corner.  No model-space yaw is involved: the
+`Quaternion.LookRotation(forward row, up row)`, so the lean is the physics' own; measured in Play Mode
+on the same race the presented view follows that curve and reaches 45° in ~1.5 s, about 1.3 original
+frames behind the machine (the presentation's delay, Step 4).  A higher render rate only makes that
+curve *smoother* - the original holds one frame for 71-114 ms - it cannot make the bank start or finish
+earlier, because the value shown at any moment is the matrix the original's own camera would have read.
+No model-space yaw is involved: the
 assemblies' local `+Z` is the nose (the axis the entity matrix's third column maps the direction onto,
 [formats/shp.md](./formats/shp.md) "The Unity side"), so a craft root's rotation is its whole attitude.
 The earlier `ModelYawOffset` stand-in (direction to the `head` mount) is gone; with it the cockpit
