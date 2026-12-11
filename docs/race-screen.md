@@ -376,6 +376,7 @@ body are non-zero:
 | draw body | what it draws | read from |
 |---|---|---|
 | `0x1FB0C` | a **debris fragment**: the `.SHP` model at `+0x30`, in the record's own `+0x48` attitude, composed with the camera (`FUN_0002723A` -> `FUN_00026FDC` -> `FUN_0002298F`) and drawn by the model path (`FUN_00025D3F` -> `FUN_00025D80`, whose drawer `FUN_0001A732` takes the mesh header's `+0x20..+0x34` bounds) | `FUN_00027266` (+0x30), `FUN_0001FB0C` |
+| `0x5C316` | **the same model draw**, reached from the weapon's own body `FUN_0005C2C6` (`FUN_000271B0` -> `0x2701E` -> `0x25D5C` -> `0x2723A` -> `0x26FDC` -> `0x27266` -> `0x25D3F` -> `0x25D80`): this is what carries the **impact model** - measured in the live pool, `pic=0x12e` = **`FRAG.SHP`** with half-size 0, side by side with a `SMKGRY1.SPR`/`FIRE2.SPR` pair, and `SEEKER.SHP` for the guided shot.  A record of this family is a fragment as far as drawing goes (this is the record that was missing before 2026-12-12) | measured, `0x5C316` |
 | `0x27DB6` / `0x27DA2` | a **sprite square**: `FUN_00019ACC(x, y, z, r, picture)` - the same camera-space square at +/-r the pickups use, picture stretched into it.  `0x27DA2` is the queued form (`FUN_0002A85E`) | `FUN_00027266` (+0x30), `FUN_00027273` (+0x34), `FUN_00027DB6` |
 | `0x28253` / `0x2823E` | a **filled quad**: the four corners come from the sine and cosine of `+0x30`'s **low** word (`FUN_00023270` / `0x2329D`, 0x4000 = a right angle) and are filled by `FUN_0002CDA9` - the rectangle filler `FUN_00057394` paints the weapon charge bar with - in the colour of `BP`, here `+0x30`'s **high** word (a palette index).  Gated to a projected size of 2..`0x64` (`FUN_0001A9A4`); `FUN_000281B0` rewrites the turn every frame | `FUN_00028253` |
 
@@ -395,15 +396,20 @@ order, so `0x4F` read `SPARK` in one session and `CAR4_FR1.SPR` in another (docs
 **Who spawns what** (read; the machine runs it, the port only presents it):
 
 * **impact (a shot hits something)** - measured over fourteen blaster hits in a ten-car race: the
-  only records created are **debris fragments** (`0x4F3A0` 14 entries, `0x4F7DE` 11, `0x4F81F` 23,
-  `0x1F72A` 23), while every spark/particle/crash spawner stayed at **0 entries**
-  (`0x27F72`, `0x27C38`, `0x278ED`, `0x4FD93`, `0x4FF2E`).  The path is the shot body's `0x202`
-  message (`0x5C599`) to the struck entity: the car handler (`0x50651`, inside the body `0x5047C`)
-  asks `FUN_0004F3A0(3)` and the destructible handler (`0x4A3FD`, body `0x4A3B2`) `FUN_0004F3A0(5)`,
-  and `FUN_0004F3A0` first clamps the request against the owed count `[0x4F39C]` - refilled to **4
-  every 1000 ms** by `FUN_0004F36C` - so at most four debris plates appear per second.  Each record's
-  picture comes from the *struck* model's plate table, which is why a hit shows that car's own
-  `R*FRG5x.SHP` pieces (measured `R3FRG50.SHP`, `R3FRG53.SHP` at the hit point).
+  hit's `0x202` message runs `FUN_0004F3A0` -> `FUN_0004F7DE` -> `FUN_0004F81F` -> `FUN_0001F72A`
+  (`0x4F3A0` 14 entries, `0x4F7DE` 11, `0x4F81F` 23, `0x1F72A` 23 records), while every *sprite*
+  spawner stayed at **0 entries** (`0x27F72`, `0x27C38`, `0x278ED`, `0x4FD93`, `0x4FF2E`) - the burst a
+  player sees at the impact is a **model**, not a sprite: the weapon's own body `FUN_0005C2C6` draws
+  the record `draw=0x5C316` (`FUN_00025D3F`/`FUN_00025D80`) whose `+0x30` resolves to **`FRAG.SHP`**.
+  Measured live in the port's machine: `r29 'FRAG.SHP' draw=0x5c316 body=0x5d24b half=0x0` next to a
+  `SMKGRY1.SPR`/`FIRE2.SPR` pair, and the same body carries `SEEKER.SHP` for the guided shot.  The
+  debris path is the shot body's `0x202` (`0x5C599`) to the struck entity: the car handler (`0x50651`,
+  inside the body `0x5047C`) asks `FUN_0004F3A0(3)` and the destructible handler (`0x4A3FD`, body
+  `0x4A3B2`) `FUN_0004F3A0(5)`; `FUN_0004F3A0` first clamps the request against the owed count
+  `[0x4F39C]` - refilled to **4 every 1000 ms** by `FUN_0004F36C` - so at most four debris plates
+  appear per second.  Each debris record's picture comes from the *struck* model's plate table, which
+  is why a hit shows that car's own `R*FRG5x.SHP` pieces (measured `R3FRG50.SHP`, `R3FRG53.SHP` at the
+  hit point).
 * **impact (the craft itself hits the track)** - `FUN_0004FD93` bursts `0x20` = **32 particles**
   through `FUN_00027F72`, and the surface under the hit decides the picture: the material name
   `"WATE"` (`CMP EAX,0x45544157` at `0x4FE97`) takes `SPLASH` (`0x4F098`) with size 1, everything else
@@ -426,7 +432,9 @@ order, so `0x4F` read `SPARK` in one session and `CAR4_FR1.SPR` in another (docs
 
 **What the port implements.**  `RaceEffects` presents all three families from the pool's own records:
 the fragment as a mesh (`ShpFile` -> `ShpMeshBuilder`, the race's `CARS.MAT` and track palette, the
-record's position and `+0x48` basis), the sprite square as a camera-facing `SpriteRenderer` of side
+record's position and `+0x48` basis) - **both** model draw bodies belong to this family, `0x1FB0C`
+(debris) and `0x5C316` (the weapon's own model, i.e. the `FRAG.SHP` impact), because they run the same
+draw path -, the sprite square as a camera-facing `SpriteRenderer` of side
 `2 * (+0x34) / 65536` (the same geometry `RacePickups` uses - it is the same `FUN_00019ACC`), and the
 filled quad as a camera-facing unit quad rolled by the turn word and tinted with the palette entry.
 Every picture goes through `GameResourceTable.NameOf`, so a handle whose resource has been released
@@ -520,7 +528,7 @@ correction was caught.
 | minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4) |
 | weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (Â§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something |
 | the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) | implemented (§7.4) - `RaceProjectiles` draws a one-pixel line per shot from the position its body stored last frame to its live position, in the shot's own ink `0xFE`; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  Still owed: the distance-scaled streak and the `0xFD` hit ink |
-| the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude, the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`, `FIRE*`), and the filled turned quad the bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  Measured: a shot hit creates debris only (14 hits -> 23 fragment records, every spark/particle spawner at 0 entries), and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, and 6 smoke sprites each exactly one row across |
+| the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, which is the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`, `FIRE*`), and the filled turned quad the bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the weapon's `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
 | rear-view mirror box | **not implemented** (Â§3, mode 5) |
 

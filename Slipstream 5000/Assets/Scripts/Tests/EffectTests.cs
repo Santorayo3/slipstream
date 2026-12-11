@@ -87,6 +87,8 @@ namespace Slipstream.Tests
         public void TheDrawBodyNamesThePrimitive()
         {
             Assert.IsTrue(RaceEffects.IsFragmentDraw(0x1FB0C), "the SHP model draw is a fragment");
+            Assert.IsTrue(RaceEffects.IsFragmentDraw(0x5C316),
+                "the weapon's own model draw (FRAG.SHP) is the same primitive");
             Assert.IsTrue(RaceEffects.IsParticleDraw(0x27DB6), "FUN_00027db6 is the sprite square");
             Assert.IsTrue(RaceEffects.IsParticleDraw(0x27DA2), "and its queued form");
             Assert.IsTrue(RaceEffects.IsRotatedParticleDraw(0x28253), "FUN_00028253 turns the square");
@@ -103,8 +105,7 @@ namespace Slipstream.Tests
             RaceEffects effects = Presenter();
 
             Assert.IsTrue(effects.IsFragment(1), "0x1FB0C draws a mesh");
-            Assert.IsFalse(effects.IsParticle(1), "and not a sprite");
-            Assert.IsTrue(effects.IsParticle(2), "0x27DB6 draws the sprite square");
+            Assert.IsFalse(effects.IsParticle(1), "and not a sprite");            Assert.IsTrue(effects.IsParticle(2), "0x27DB6 draws the sprite square");
             Assert.IsTrue(effects.IsParticle(3), "0x28253 draws it turned");
             Assert.IsTrue(effects.IsParticle(4), "0x2823E draws it turned, queued");
             Assert.IsFalse(effects.IsEffect(0), "the car is not one of them");
@@ -116,6 +117,27 @@ namespace Slipstream.Tests
             Assert.AreEqual(0, effects.SpriteHandle(3), "the filled quad has no picture at all");
             Assert.AreEqual(0x2000, effects.TurnOf(3), "it turns by the low word of +0x30");
             Assert.AreEqual(0x22F, effects.FillColour(3), "and fills with the high word's palette index");
+        }
+
+        [Test]
+        public void TheWeaponModelRecordIsAFragmentToo()
+        {
+            // measured in the live pool while the craft fired: draw=0x5c316 body=0x5d24b pic=0x12e
+            // 'FRAG.SHP' half=0 - FUN_0005C2C6 runs the same model path the debris does
+            var records = new byte[2 * EntityRecordTable.Stride];
+            Write(records, 1, 0x00, 1);
+            Write(records, 1, 0x30, 0x12E);
+            Write(records, 1, 0x38, 0x5D24B);
+            Write(records, 1, 0x3C, (int)RaceEffects.ImpactDrawBody);
+
+            _go = new GameObject("effect test");
+            var effects = _go.AddComponent<RaceEffects>();
+            effects.LoadRecords(records, 2);
+
+            Assert.IsTrue(effects.IsFragment(1), "the impact model is drawn as a mesh, like debris");
+            Assert.IsTrue(effects.IsEffect(1), "so the presenter draws it");
+            Assert.IsFalse(effects.IsParticle(1), "and not as a sprite");
+            Assert.AreEqual(0x12E, effects.PictureWord(1), "its picture is the .SHP handle");
         }
 
         [Test]

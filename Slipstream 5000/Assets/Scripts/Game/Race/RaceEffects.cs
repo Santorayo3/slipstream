@@ -37,10 +37,12 @@
 // therefore resolved to a name through the machine's tables and that name's asset is drawn.
 //
 // Who spawns what (read, and measured; the machine runs it, this component only presents it):
-//   * a shot's impact: the message 0x202 the shot body sends the struck entity (0x5C599) runs
-//     FUN_0004F3A0 -> FUN_0004F7DE -> FUN_0004F81F -> FUN_0001F72A, i.e. **debris only** - measured over
-//     fourteen blaster hits: 0x4F3A0 14 entries, 0x1F72A 23 records, and every spark/particle spawner
-//     (0x27F72, 0x27C38, 0x278ED, 0x4FD93, 0x4FF2E) at 0 entries;
+//   * a shot's impact: the `0x202` message the shot body sends the struck entity (`0x5C599`) runs
+//     `FUN_0004F3A0` -> `FUN_0004F7DE` -> `FUN_0004F81F` -> `FUN_0001F72A`, i.e. debris, which measured
+//     over fourteen blaster hits gave `0x4F3A0` 14 entries and 23 records while every *sprite* spawner
+//     (`0x27F72`, `0x27C38`, `0x278ED`, `0x4FD93`, `0x4FF2E`) stayed at 0 entries.  What the player sees
+//     at the impact is a **model**: the weapon body `FUN_0005C2C6` draws records whose draw body is
+//     `0x5C316` and whose picture is `FRAG.SHP` (measured live), so that body is a fragment here too;
 //   * the craft's own track impact (the vehicle body at 0x50A64): FUN_0004FD93 bursts 0x20 SPARK
 //     particles - or SPLASH when the surface under it is the material "WATE" (0x4FE97) - FUN_0004FF2E
 //     adds 0x20 smoke puffs and FUN_0004F3A0(6) six plates;
@@ -203,8 +205,18 @@ namespace Slipstream.Game
 
         // --- the draw bodies (the whole classification) ---------------------------------------------
 
+        /// <summary>
+        /// The draw body of a weapon's own model, `FUN_0005C2C6`'s entry at `0x5C316`: it runs the *same*
+        /// model path as the debris (`FUN_000271B0`, `FUN_0002701E`, `FUN_00025D5C`, `FUN_0002723A`,
+        /// `FUN_00026FDC`, `FUN_00027266`, `FUN_00025D3F`, `FUN_00025D80`) and it is what carries the
+        /// impact model - measured in the live pool: `pic=0x12e` = **`FRAG.SHP`**, half-size 0, i.e. the
+        /// `+.SHP`'s own header bounds.  A record of this family is a fragment as far as drawing goes.
+        /// </summary>
+        public const uint ImpactDrawBody = 0x5C316;
+
         /// <summary>`0x1FB0C`: the record is drawn as a mesh in its own attitude.</summary>
-        public static bool IsFragmentDraw(uint draw) => draw == FragmentDrawBody;
+        public static bool IsFragmentDraw(uint draw) =>
+            draw == FragmentDrawBody || draw == ImpactDrawBody;
 
         /// <summary>`0x27DA2` / `0x27DB6`: the camera-facing sprite square.</summary>
         public static bool IsParticleDraw(uint draw) =>
