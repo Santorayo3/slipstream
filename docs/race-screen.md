@@ -394,38 +394,74 @@ order, so `0x4F` read `SPARK` in one session and `CAR4_FR1.SPR` in another (docs
 
 **Who spawns what** (read; the machine runs it, the port only presents it):
 
-* **impact** - `FUN_0004FD93` / `FUN_0004FF2E` burst `0x20` particles through `FUN_00027F72`; the
-  surface under the hit decides the picture: the material name `"WATE"` (`CMP EAX,0x45544157` at
-  `0x4FE97`) takes `SPLASH` (`0x4F098`), everything else `SPARK` (`0x4F094`);
+* **impact (a shot hits something)** - measured over fourteen blaster hits in a ten-car race: the
+  only records created are **debris fragments** (`0x4F3A0` 14 entries, `0x4F7DE` 11, `0x4F81F` 23,
+  `0x1F72A` 23), while every spark/particle/crash spawner stayed at **0 entries**
+  (`0x27F72`, `0x27C38`, `0x278ED`, `0x4FD93`, `0x4FF2E`).  The path is the shot body's `0x202`
+  message (`0x5C599`) to the struck entity: the car handler (`0x50651`, inside the body `0x5047C`)
+  asks `FUN_0004F3A0(3)` and the destructible handler (`0x4A3FD`, body `0x4A3B2`) `FUN_0004F3A0(5)`,
+  and `FUN_0004F3A0` first clamps the request against the owed count `[0x4F39C]` - refilled to **4
+  every 1000 ms** by `FUN_0004F36C` - so at most four debris plates appear per second.  Each record's
+  picture comes from the *struck* model's plate table, which is why a hit shows that car's own
+  `R*FRG5x.SHP` pieces (measured `R3FRG50.SHP`, `R3FRG53.SHP` at the hit point).
+* **impact (the craft itself hits the track)** - `FUN_0004FD93` bursts `0x20` = **32 particles**
+  through `FUN_00027F72`, and the surface under the hit decides the picture: the material name
+  `"WATE"` (`CMP EAX,0x45544157` at `0x4FE97`) takes `SPLASH` (`0x4F098`) with size 1, everything else
+  `SPARK` (`0x4F094`) with size `0x3D0` (`0x4FEC8`, `0x4FF00`); `FUN_0004FF2E` adds `0x20` smoke
+  puffs and `FUN_0004F3A0(6)` six debris plates.  All three are called together from the vehicle body
+  at `0x50A64`, right after the position integration (`0x50A10`) and the collision test
+  (`FUN_00051EC4`), and the crash sound is picked there too (`0x4B92A`, 8 for water).
 * **the vanish burst / explosion** - the same `FUN_00027F72`, which creates its records with
   `EDX = 0x28253` (or `0x2823E` when `[0x27F08]` is set), sizes them 0x200..0x3b0 and fills them with
   one ink per burst;
-* **debris** - a destroyed craft breaks into four fragments: `FUN_0004F7DE` -> `FUN_0004F81F` ->
+* **debris** - a hit or a crash breaks pieces off: `FUN_0004F7DE` -> `FUN_0004F81F` ->
   `FUN_0001F72A` creates a record with draw body `0x1FB0C` and a picture picked by `FUN_00012183` from
   the emitter model's own table (`+0x5C`/`+0x5E`, or `+0x9E`/`+0xA0`; each entry is a word picture
-  plus an x/y/z offset).  The body `0x4F9EC` then spins the fragment (`+0x2..+0x6` of its block), pulls
-  it down at `0x3D50` per frame (clamped at `-0x6FB8`), frees it after `0x2710` ms or when
-  `FUN_00034B97` says it has left the track;
+  plus an x/y/z offset).  `FUN_0004F7DE` clamps its own count to 4 (`CMP` against 4 at `0x4F7F5`).  The
+  body `0x4F9EC` then spins the fragment (`+0x2..+0x6` of its block), pulls it down at `0x3D50` per
+  frame (clamped at `-0x6FB8`), frees it after `0x2711` ms or when `FUN_00034B97` says it has left the
+  track (`0x4F9EC`, message `0x104`);
 * **damage smoke** - an emitter entity whose body is `0x4A3B2`: `FUN_0004F36C` adds the frame delta to
   `[0x4F398]` and, every 1000 ms, sets the owed count `[0x4F39C]` to 4; `FUN_0004F3A0` spawns them.
 
 **What the port implements.**  `RaceEffects` presents all three families from the pool's own records:
 the fragment as a mesh (`ShpFile` -> `ShpMeshBuilder`, the race's `CARS.MAT` and track palette, the
-record's position and `+0x48` basis at `RaceSession.CraftScale`), the sprite square as a camera-facing
-`SpriteRenderer` of side `2 * (+0x34) / 65536` (the same geometry `RacePickups` uses - it is the same
-`FUN_00019ACC`), and the filled quad as a camera-facing unit quad rolled by the turn word and tinted
-with the palette entry.  Every picture goes through `GameResourceTable.NameOf`, so a handle whose
-resource has been released draws nothing - as the original's own blit does, since its data block is 0.
-Measured in Play Mode on the scene's Single Race: 5..12 fragments at a time (all `R2FRG5x.SHP` /
-`R9FRG5x.SHP`), a burst of 11 quads at 0x00b5.., and smoke sprites (`SMKBLK*`, `SMKGRY*`, `FIRE*`)
-between them.
+record's position and `+0x48` basis), the sprite square as a camera-facing `SpriteRenderer` of side
+`2 * (+0x34) / 65536` (the same geometry `RacePickups` uses - it is the same `FUN_00019ACC`), and the
+filled quad as a camera-facing unit quad rolled by the turn word and tinted with the palette entry.
+Every picture goes through `GameResourceTable.NameOf`, so a handle whose resource has been released
+draws nothing - as the original's own blit does, since its data block is 0.  Measured in Play Mode on
+the scene's Single Race: 5..15 fragments at a time (all `R*FRG5x.SHP`), a burst of 21 quads, and smoke
+sprites (`SMKBLK*`, `SMKGRY*`, `FIRE*`) between them.
+
+**Every primitive keeps one row of the original's view.**  These effects are *small*: a debris plate
+is `0x9A`..`0x13D` pool words across (`0x281 / 64 / 1024` = 0.0098 world units for `R3FRG50.SHP`, a
+44th of the craft), a spark `0x3D0` half-size (0.0298 across) and the effect squares `0x200`..`0x3b0`.
+The original draws them into a **320x200** surface, where its span filler lights the pixel a polygon
+touches, so an impact reads as one to three pixels; Unity's rasteriser instead *drops* anything smaller
+than a pixel, so at 1080p the same world size would make the whole impact disappear.  `RaceEffects`
+therefore lifts every effect primitive to at least **one original row** (1/200 of the view height,
+`RowSize`) and leaves it at its measured size whenever that is already bigger - so a plate at two
+units is drawn 0.0135 world units across instead of 0.0098, and a smoke puff 38 units away grows from
+0.13 to the 0.26 that one row measures there.  Only the effects are lifted; the craft and the track are
+drawn at their measured scale.
+
+**Measured after the fix** (Play Mode, one race): 6 smoke sprites of `SMKBLK1/2/3/5.SPR` at 38..41
+units, each exactly one row across (0.26), then 21 quads, 3..15 debris plates - all four primitives of
+the effect set, each at the share of the view the original gives it.
 
 **Still owed.**
 
 * the **sense** of the quad's turn is not measured (the original's rows run downward, so the port
   negates it about Unity's +Z); the magnitude is the original's word;
-* the **smoke emitter** (`0x4A3B2`) and the **impact burst's** trigger are the machine's own code, so
-  the port draws whatever the records say and never spawns one itself;
+* the **smoke emitter** (`0x4A3B2`) and the **impact bursts** are the machine's own code, so the port
+  draws whatever the records say and never spawns one itself.  In a ten-car race the shot-hit path
+  produces debris only (measured above); the 32-`SPARK` burst needs a craft to touch the track, which
+  the replay used for the measurements never does - the sprite square and quad families were verified
+  in Play Mode instead (`SMKBLK*` sprites, 21 quads);
+* the **one-row floor** is a presentation rule, not a measurement: the original's own minimum is "one
+  pixel of a 320x200 screen", and the port reproduces that share of the view.  What is measured is the
+  primitive's world size, the 200-row surface, and the fact that the effect set then reads;
 * a fragment's `+0x34` is zero and the mesh path ignores it; the model's own `+0x02` scale exponent is
   0 on every fragment, so the port draws them at the craft's scale.  The three `.SPR` families the
   bursts use are drawn from the track palette without the race-start DAC fade the original runs.
@@ -484,7 +520,7 @@ correction was caught.
 | minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4) |
 | weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (Â§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something |
 | the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) | implemented (§7.4) - `RaceProjectiles` draws a one-pixel line per shot from the position its body stored last frame to its live position, in the shot's own ink `0xFE`; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  Still owed: the distance-scaled streak and the `0xFD` hit ink |
-| the weapons' effects: the vanish burst, debris, smoke and impact | implemented (§7.5) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude, the camera-facing sprite square (smoke, `EXPL*`, `FIRE*`), and the filled turned quad the bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  Measured live: 5..12 fragments, a burst of 11 quads, smoke sprites between them |
+| the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude, the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`, `FIRE*`), and the filled turned quad the bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  Measured: a shot hit creates debris only (14 hits -> 23 fragment records, every spark/particle spawner at 0 entries), and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, and 6 smoke sprites each exactly one row across |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
 | rear-view mirror box | **not implemented** (Â§3, mode 5) |
 

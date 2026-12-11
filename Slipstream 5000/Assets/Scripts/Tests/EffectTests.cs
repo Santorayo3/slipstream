@@ -167,6 +167,71 @@ namespace Slipstream.Tests
             Assert.AreEqual(3440640f / 65536f, position.z, 1e-4f);
         }
 
+        /// <summary>
+        /// A row of the original's view, and the impact plate measured against it.  `R3FRG50.SHP`'s
+        /// header bounds are 0x13D x 0x281 pool words (`docs/formats/shp.md` +0x20..+0x34, exponent 0),
+        /// so its mesh is 0x281 / 64 = 10.0 local units across - a fragment of a craft, not a craft.
+        /// </summary>
+        [Test]
+        public void TheImpactPlateKeepsOneRowOfTheOriginalView()
+        {
+            const float plate = 0x281 / 64f;                 // 10.0 local units, R3FRG50.SHP
+            const float fov = 68f;                           // the race camera (SceneBuilder)
+            float craftScale = RaceSession.CraftScale;       // 1/1024: the plate's measured world size
+
+            // one row at two world units: 2 * 2 * tan(34 deg) / 200
+            float row = RaceEffects.RowSize(2f, fov);
+            Assert.AreEqual(0.0135f, row, 1e-4f);
+
+            // 10 * 1/1024 = 0.00977 world units, which is less than a row: the presenter lifts it to
+            // exactly one row so the burst survives a high-resolution rasteriser
+            Assert.Less(plate * craftScale, row, "the plate is smaller than one original row at 2 units");
+            float scale = RaceEffects.FragmentScale(craftScale, plate, 2f, fov);
+            Assert.AreEqual(row / plate, scale, 1e-6f, "the plate is drawn one row across");
+            Assert.AreEqual(row, plate * scale, 1e-6f);
+
+            // held right in front of the camera it is already bigger than a row - untouched
+            Assert.AreEqual(craftScale, RaceEffects.FragmentScale(craftScale, plate, 0.5f, fov), 0f);
+            Assert.Greater(plate * craftScale, RaceEffects.RowSize(0.5f, fov));
+
+            // and nothing degenerate moves it
+            Assert.AreEqual(craftScale, RaceEffects.FragmentScale(craftScale, 0f, 2f, fov), 0f);
+            Assert.AreEqual(craftScale, RaceEffects.FragmentScale(craftScale, plate, 0f, fov), 0f);
+            Assert.AreEqual(craftScale, RaceEffects.FragmentScale(craftScale, plate, 2f, 0f), 0f);
+            Assert.AreEqual(0f, RaceEffects.Extent(null), 0f);
+        }
+
+        /// <summary>
+        /// The same floor for the sprite primitives.  `FUN_0004FD93` bursts 32 `SPARK` particles with
+        /// half-size `0x3D0` (0.0298 world units across = 2 * 0x3D0 / 65536), and the sprite squares an
+        /// effect record carries measure `0x200`..`0x3b0`; the impact fires them at `0x50A64` together
+        /// with `FUN_0004FF2E`'s smoke and a `FUN_0004F3A0(6)` debris batch.
+        /// </summary>
+        [Test]
+        public void TheImpactSparkKeepsOneRowOfTheOriginalView()
+        {
+            const float fov = 68f;
+            float spark = RaceEffects.SideOf(0x3D0);          // 0.0298 world units across
+            float small = RaceEffects.SideOf(0x200);          // 0.0156, the smallest measured square
+            float row2 = RaceEffects.RowSize(2f, fov);
+
+            Assert.AreEqual(0.0298f, spark, 1e-4f);
+            Assert.AreEqual(spark, RaceEffects.SizeFloor(spark, 2f, fov), 1e-5f, "bigger than a row: kept");
+            Assert.Greater(small, row2, "0x200 is still bigger than a row at two units");
+            // at five units a row is 0.0337 world units, so the smallest square is lifted to it
+            float row5 = RaceEffects.RowSize(5f, fov);
+            Assert.Less(small, row5);
+            Assert.AreEqual(row5, RaceEffects.SizeFloor(small, 5f, fov), 1e-6f, "smaller: lifted to a row");
+
+            // close up everything is already bigger than a row, so nothing grows
+            Assert.AreEqual(small, RaceEffects.SizeFloor(small, 0.5f, fov), 0f);
+
+            // and the degenerate inputs leave the size alone
+            Assert.AreEqual(small, RaceEffects.SizeFloor(small, 0f, fov), 0f);
+            Assert.AreEqual(0f, RaceEffects.SizeFloor(0f, 2f, fov), 0f);
+            Assert.AreEqual(small, RaceEffects.SizeFloor(small, 2f, 0f), 0f);
+        }
+
         [Test]
         public void TheNamesInTheDirectoryAreReadBackAsText()
         {

@@ -36,17 +36,24 @@
 // resource manager's slot (GameResourceTable), assigned in load order.  The record's own +0x30 is
 // therefore resolved to a name through the machine's tables and that name's asset is drawn.
 //
-// Who spawns what (read, not yet implemented here - the machine already runs it):
-//   * the shot's impact: `FUN_0004FD93` / `FUN_0004FF2E` burst 0x20 SPARK particles, or SPLASH when
-//     the surface under the hit is the material "WATE" (`CMP EAX,0x45544157`), through
-//     `FUN_00027F72`;
-//   * the damage smoke: an emitter entity whose body is `0x4A3B2` (`FUN_0004F36C` adds the frame
-//     delta to [0x4F398] and, every 1000 ms, sets the owed count [0x4F39C] to 4, which
-//     `FUN_0004F3A0` spawns through `FUN_0004F7DE` -> `FUN_0004F81F`);
-//   * the debris: the same `FUN_0004F81F`, whose `FUN_0001F72A` creates the fragment record with
-//     draw body 0x1FB0C and a picture picked from the model's own table by `FUN_00012183`
-//     (`+0x5C`/`+0x5E` or `+0x9E`/`+0xA0` of the emitter's model block: a word picture plus an
-//     x/y/z offset per entry).
+// Who spawns what (read, and measured; the machine runs it, this component only presents it):
+//   * a shot's impact: the message 0x202 the shot body sends the struck entity (0x5C599) runs
+//     FUN_0004F3A0 -> FUN_0004F7DE -> FUN_0004F81F -> FUN_0001F72A, i.e. **debris only** - measured over
+//     fourteen blaster hits: 0x4F3A0 14 entries, 0x1F72A 23 records, and every spark/particle spawner
+//     (0x27F72, 0x27C38, 0x278ED, 0x4FD93, 0x4FF2E) at 0 entries;
+//   * the craft's own track impact (the vehicle body at 0x50A64): FUN_0004FD93 bursts 0x20 SPARK
+//     particles - or SPLASH when the surface under it is the material "WATE" (0x4FE97) - FUN_0004FF2E
+//     adds 0x20 smoke puffs and FUN_0004F3A0(6) six plates;
+//   * the damage smoke: an emitter entity whose body is 0x4A3B2 (FUN_0004F36C adds the frame delta to
+//     [0x4F398] and, every 1000 ms, sets the owed count [0x4F39C] to 4, which FUN_0004F3A0 spawns);
+//   * the debris: FUN_0004F81F's FUN_0001F72A creates the fragment record with draw body 0x1FB0C and a
+//     picture picked from the model's own table by FUN_00012183 (+0x5C/+0x5E or +0x9E/+0xA0 of the
+//     emitter's model block: a word picture plus an x/y/z offset per entry).
+//
+// Every primitive is *small* - a plate is 0x9A..0x13D pool words, a spark half-size 0x3D0 - and the
+// original draws them into a 320x200 surface where its span filler lights the pixel a polygon touches.
+// Unity drops anything smaller than a pixel, so each primitive is lifted to at least one row of that
+// view (RowSize / FragmentScale / SizeFloor) and left at its measured size beyond that.
 using System;
 using System.Collections.Generic;
 using Slipstream.Content;
@@ -93,6 +100,13 @@ namespace Slipstream.Game
 
         /// <summary>A cap on `[0x26632]`, so a wild count word cannot ask for an unbounded read.</summary>
         public const int MaxRecords = 256;
+
+        /// <summary>
+        /// The original rasterises its 3-D view into a 320x200 surface (`FUN_00044AF6`, docs/race-screen.md
+        /// section 3), so one of its rows is 1/200 of the view's height.  An effect primitive must keep the
+        /// share of the view it has there; see <see cref="FragmentScale"/>.
+        /// </summary>
+        public const float OriginalViewRows = 200f;
 
         /// <summary>The .MAT library the fragment meshes' material names resolve against.</summary>
         public const string MaterialId = "cars.mat";
@@ -177,6 +191,12 @@ namespace Slipstream.Game
             record >= 0 && record < _fragments.Count && _fragments[record] != null
                 ? _fragments[record].Filter.sharedMesh : null;
 
+        /// <summary>The scale the fragment of a record was last drawn at.</summary>
+        public float FragmentScaleOf(int record) =>
+            record >= 0 && record < _fragments.Count && _fragments[record] != null
+                   && _fragments[record].Object != null
+                ? _fragments[record].Object.transform.localScale.x : 0f;
+
         /// <summary>The billboard drawn for a record, or null when it has none.</summary>
         public SpriteRenderer Particle(int record) =>
             record >= 0 && record < _particles.Count ? _particles[record] : null;
@@ -197,6 +217,54 @@ namespace Slipstream.Game
         /// <summary>Whether a draw body is one of the effects this component presents.</summary>
         public static bool IsEffectDraw(uint draw) =>
             IsFragmentDraw(draw) || IsParticleDraw(draw) || IsRotatedParticleDraw(draw);
+
+        /// <summary>
+        /// The scale a debris fragment is drawn at.  `RaceSession.CraftScale` is the true one (one `.TRC`
+        /// pool word to one world unit, so a `.SHP` vertex `/64` then `/1024`), and it is right: a plate of
+        /// a craft is a *small* thing - `R2FRG50.SHP` is 0x9A pool words across, `R3FRG50.SHP` 0x13D, and
+        /// the craft itself 0x36F8 - so on the original's 200-row view a plate at close range covers one or
+        /// two rows and further away less than one.  The original's span filler still lights the pixels a
+        /// polygon covers, but Unity's rasteriser *drops* a mesh smaller than a pixel, so at a higher
+        /// resolution the whole impact would disappear.  The floor keeps every fragment at least one
+        /// original row across - the share of the view it has on the original's screen - and leaves it at
+        /// its measured size whenever that is already bigger.
+        /// </summary>
+        /// <param name="craftScale">`RaceSession.CraftScale`: mesh units to world units.</param>
+        /// <param name="meshExtent">The mesh's largest local bound.</param>
+        /// <param name="distance">From the camera to the record's position, world units.</param>
+        /// <param name="fieldOfView">The view camera's vertical field of view, degrees.</param>
+        public static float FragmentScale(float craftScale, float meshExtent, float distance, float fieldOfView)
+        {
+            if (meshExtent <= 0f || distance <= 0f || fieldOfView <= 0f || fieldOfView >= 180f) return craftScale;
+            float rowsPerWorld = OriginalViewRows / (2f * distance * Mathf.Tan(fieldOfView * 0.5f * Mathf.Deg2Rad));
+            float floorScale = 1f / (rowsPerWorld * meshExtent);
+            return floorScale > craftScale ? floorScale : craftScale;
+        }
+
+        /// <summary>One original row, in world units, at a distance under a field of view.</summary>
+        public static float RowSize(float distance, float fieldOfView) =>
+            2f * distance * Mathf.Tan(fieldOfView * 0.5f * Mathf.Deg2Rad) / OriginalViewRows;
+
+        /// <summary>
+        /// Lifts a primitive's world size to at least one row of the original's view: a spark is
+        /// `0x3D0` half-size (0.03 world units, `FUN_0004FD93` passes it) and the sprite squares an
+        /// effect record carries measure `0x200`..`0x3b0`, so at a few units the original draws them as
+        /// a couple of pixels - and a rasteriser drops anything smaller than a pixel entire.
+        /// </summary>
+        public static float SizeFloor(float worldSize, float distance, float fieldOfView)
+        {
+            if (worldSize <= 0f || distance <= 0f || fieldOfView <= 0f || fieldOfView >= 180f) return worldSize;
+            float row = RowSize(distance, fieldOfView);
+            return worldSize < row ? row : worldSize;
+        }
+
+        /// <summary>The largest dimension of a mesh's local bounds.</summary>
+        public static float Extent(Mesh mesh)
+        {
+            if (mesh == null) return 0f;
+            Vector3 size = mesh.bounds.size;
+            return Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+        }
 
         /// <summary>
         /// The square's side in world units: `FUN_00019ACC` draws at +/-the half-size, so twice it.
@@ -366,7 +434,13 @@ namespace Slipstream.Game
             Transform t = fragment.Object.transform;
             t.position = PositionOf(record);
             t.rotation = RotationOf(record);
-            t.localScale = Vector3.one * RaceSession.CraftScale;
+            // the plate keeps its measured size until that would fall below one row of the original's
+            // 200-row view, which is where Unity's rasteriser would drop it entirely (FragmentScale)
+            float fieldOfView = viewCamera != null ? viewCamera.fieldOfView : 0f;
+            float distance = viewCamera != null
+                ? Vector3.Distance(t.position, viewCamera.transform.position) : 0f;
+            t.localScale = Vector3.one * FragmentScale(RaceSession.CraftScale, Extent(asset.Mesh),
+                                                      distance, fieldOfView);
             fragment.Filter.sharedMesh = asset.Mesh;
             fragment.Renderer.sharedMaterials = asset.Materials;
             fragment.Object.SetActive(true);
@@ -389,7 +463,9 @@ namespace Slipstream.Game
             Transform t = renderer.transform;
             t.position = PositionOf(record);
             t.rotation = facing;   // FUN_00019ACC builds the square in the camera's own axes
-            t.localScale = RacePickups.ScaleFor(SideOf(half), sprite.texture.width, sprite.texture.height);
+            float side = SideOf(half);
+            float grow = Growth(side, t.position);
+            t.localScale = RacePickups.ScaleFor(side, sprite.texture.width, sprite.texture.height) * grow;
             renderer.sprite = sprite;
             renderer.color = Color.white;
             renderer.enabled = true;
@@ -413,12 +489,23 @@ namespace Slipstream.Game
             // Unity's own +Z; the magnitude is the record's word, the sense follows the screen
             t.rotation = facing * Quaternion.Euler(0f, 0f, -SpriteAngleOf(TurnOf(record)));
             float side = SideOf(half);
-            t.localScale = new Vector3(side, side, 1f);   // the unit sprite is one world unit across
+            t.localScale = new Vector3(side, side, 1f) * Growth(side, t.position);   // the unit sprite is one world unit across
             renderer.sprite = UnitSprite();
             renderer.color = HudContent.Colour(HudContent.Palette(PaletteIdForTrack()), FillColour(record),
                                                new Color32(255, 255, 255, 255));
             renderer.enabled = true;
             HideFragment(record);
+        }
+
+        /// <summary>
+        /// How much a primitive of this world size has to grow to keep one row of the original's view
+        /// (<see cref="SizeFloor"/>); 1 when the camera is missing or the primitive is already bigger.
+        /// </summary>
+        float Growth(float worldSize, Vector3 position)
+        {
+            if (worldSize <= 0f || viewCamera == null) return 1f;
+            float distance = Vector3.Distance(position, viewCamera.transform.position);
+            return SizeFloor(worldSize, distance, viewCamera.fieldOfView) / worldSize;
         }
 
         /// <summary>A 1x1 white sprite one world unit across, for the filled quads.</summary>
