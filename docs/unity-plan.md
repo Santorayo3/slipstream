@@ -1250,6 +1250,16 @@ and the bridge now paints `TrackOuter1`'s 9..22 ramp at 21/22 (8-bit 109/117) in
 Measured on the original: 105, 109 and 117 with 117 the majority = `9 + 13 * 0.98 = 21.7`.
 `TrackMeshTests.TheBridgeTakesTheShadedFillAndItsLinesDoNot` holds the group split and the index.
 
+The light itself was then read out of the running machine rather than inferred: the view record `[0x181f8]`
+(`FUN_0001DBBE`: `[0x181FC] + 0x38 * view`) holds `+0x18/+0x1C/+0x20` = `(0, 0xC000, 0)` at every frame -
+the world light `(0, 0.75, 0)` straight up, which `FUN_0001CCE9` reads as a *signed* 16-bit word, so its
+term is exactly `-n.y`.  A **vertical** surface therefore gets nothing from it, and that is where the
+girder plane of the bridge is: its own fill (`FUN_0001BA7D` at `0x395B2`) is entered with AX/BX already
+clobbered by the projection at `0x394E6`, so its colour is not the record's shade at all - measured, it is
+the same light grey as the deck (20..22), not the ramp's base 9.  `TrackMeshBuilder.LowModeBodyShade`
+paints a low mode's body at 0.95 (just under the ramp's top, so the stipple carries the neighbour) and
+`_FillShade` carries it to the material; the same test asserts the plane is inside 20..22.
+
 **The ceiling lights (2026-12-09).**  `+0x09` mode `0x01` is the other procedural fill: the roof panel is
 not filled at all, it draws **24 quads** out of a 146-slot block (four states of two, then - when
 `FUN_0001ABCB` returns 3, measured - eight states of two), every quad in palette index 18 and the ones

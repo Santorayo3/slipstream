@@ -41,6 +41,9 @@ Shader "Slipstream/PaletteLit"
         // A *shaded* fill (TrackMeshGroup.IsShadedFill): the walker's own fill takes its shade from the
         // panel normal against the track light and then dithers the index across the ramp's neighbours.
         _ShadedFill ("Shade from the panel normal and dither the index", Range(0,1)) = 0
+        // A low mode's body takes its shade from the projection, not from the panel normal, so the group
+        // carries the measured value instead (TrackMeshGroup.FillShade; 0 = take it from the normal).
+        _FillShade ("The shade a low mode's body is painted at (0 = from the normal)", Range(0,1)) = 0
         _Tint ("Tint", Color) = (1,1,1,1)
         _Ambient ("Ambient", Range(0,1)) = 0.62
         // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
@@ -75,6 +78,7 @@ Shader "Slipstream/PaletteLit"
             float _LightLit;
             float _Shade;
             float _ShadedFill;
+            float _FillShade;
             float _LayerDepthBias;
             float _ViewDepthBias;
             fixed4 _Tint;
@@ -161,7 +165,9 @@ Shader "Slipstream/PaletteLit"
                         // light is straight up (`FUN_00034CAA` sets (0, 0xC000, 0), so `[0x181F7]+0x18..20`
                         // is +-y).  A `.TRC` panel's normal points *into* the surface - CAN's bridge deck
                         // carries n = (0, -1, 0) - so the visible face of a floor is the lit one.
-                        float shade = saturate(-normalize(i.worldNormal).y);
+                        float shade = _FillShade > 0.0
+                            ? _FillShade
+                            : saturate(-normalize(i.worldNormal).y);
                         float ramp = _PaletteIndex + (_PaletteTop - _PaletteIndex) * shade;
                         // The fill is not one colour: its scanline writer (`FUN_0002D614`) walks the index
                         // ramp with error-diffused runs, so a panel is a *stipple* of neighbouring ramp

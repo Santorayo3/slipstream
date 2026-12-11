@@ -31,7 +31,7 @@ namespace Slipstream.Game
         public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null,
                               int overlayOrder = 0, bool isCovered = false, bool isOverlayLayer = false,
                               int paletteTop = -1, int paletteOffset = 0, bool isCeilingLight = false,
-                              bool isShadedFill = false)
+                              bool isShadedFill = false, float fillShade = 0f)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
@@ -40,6 +40,7 @@ namespace Slipstream.Game
             PaletteOffset = paletteOffset;
             IsCeilingLight = isCeilingLight;
             IsShadedFill = isShadedFill;
+            FillShade = fillShade;
             TextureId = textureId;
             OverlayOrder = overlayOrder;
             IsCovered = isCovered;
@@ -88,6 +89,20 @@ namespace Slipstream.Game
         /// shade 1.0 - `saturate(-n.y)`.  The constant 0.25 that the strip modes use would give 12 (60).
         /// </summary>
         public bool IsShadedFill { get; }
+
+        /// <summary>
+        /// The shade a <see cref="IsShadedFill"/> group is painted at, or 0 when the shader takes it from
+        /// the panel normal (`saturate(-normal.y)`, the track's light being straight up).
+        ///
+        /// A **low mode's body** (`+0x09` 1..0x7F) cannot take it from the normal: the walker loads the
+        /// panel normal at `0x394d3`..`0x394db` and then clobbers AX/BX with `CALL 0x193FF` at `0x394e6`
+        /// before the fill at `0x395b2`, so the colour those fills take comes from the projection, not from
+        /// the panel.  Its measured result on CAN's bridge (`TrackOuter1`, ramp 9..22, mode 0x07, normal
+        /// `(0, 0, 1)`) is the same light grey as the deck beside it - the original shows 20, 21 and 22
+        /// (8-bit 105, 109, 117) there, not the ramp's base - so the port paints those bodies just under
+        /// the ramp's top and lets the stipple carry the neighbour.
+        /// </summary>
+        public float FillShade { get; }
         /// <summary>
         /// The record's texture family resolved to one archive entry ("candk11.spr"), or null when the
         /// record names no texture and the panel is a flat palette surface.
@@ -198,6 +213,13 @@ namespace Slipstream.Game
         public const float VertexScale = 1f / 1024f;
         /// <summary>Normals and texture coordinates are in 1/16384.</summary>
         public const float DirectionScale = 1f / 16384f;
+
+        /// <summary>
+        /// The shade a **low mode's body** is painted at (`+0x09` 1..0x7F, see
+        /// <see cref="TrackMeshGroup.FillShade"/>): just under the ramp's top, which is where the original's
+        /// bridge sits - its stipple is 21 and 22 of TrackOuter1's 9..22 ramp (8-bit 109 and 117).
+        /// </summary>
+        public const float LowModeBodyShade = 0.95f;
 
         /// <summary>
         /// How far one step of the paint order leans towards the camera *in the depth buffer*, in NDC units.
@@ -488,12 +510,13 @@ namespace Slipstream.Game
             // A strip panel (TrackPatternTable) needs two more colour slots of its material: its spans are
             // drawn in the panel's colour stepped by +1 or -1 inside the same shade ramp, so the group key
             // carries that offset (`_PaletteOffset` in PaletteLit.shader).  An ordinary panel is offset 0.
-            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light, bool Shaded), int>();
-            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset, bool Light, bool Shaded), int>();
+            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light, bool Shaded, bool Filled), int>();
+            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset, bool Light, bool Shaded, bool Filled), int>();
             var groupMaterials = new List<int>();
             var groupOffsets = new List<int>();
             var groupLights = new List<bool>();
             var groupShaded = new List<bool>();
+            var groupFills = new List<float>();
             var groupTextures = new List<string>();
             var groupCovered = new List<bool>();
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
@@ -507,10 +530,12 @@ namespace Slipstream.Game
             var coveredOfGroup = new List<int>();
             int borderMaterial = FindBorderMaterial(materials);
 
-            int Group(int material, bool covered, int offset, bool light = false, bool shaded = false)
+            int Group(int material, bool covered, int offset, bool light = false, bool shaded = false,
+                      float fillShade = 0f)
             {
                 // Only the panel's own fill is shaded, and only when no picture is blitted over it.
-                var variant = (material, covered, offset, light, shaded && offset == 0 && !light);
+                bool filled = shaded && fillShade > 0f && offset == 0 && !light;
+                var variant = (material, covered, offset, light, shaded && offset == 0 && !light, filled);
                 if (groupOfVariant.TryGetValue(variant, out int existing)) return existing;
                 string textureName = material >= 0 && materials != null
                     ? materials.Materials[material].TextureName : null;
@@ -522,7 +547,7 @@ namespace Slipstream.Game
                 // in the unshaded group, or one record would end up with two identical materials
                 if (textureId != null && variant.Item5)
                 {
-                    var unshaded = (material, covered, offset, light, false);
+                    var unshaded = (material, covered, offset, light, false, false);
                     if (groupOfVariant.TryGetValue(unshaded, out existing))
                     {
                         groupOfVariant.Add(variant, existing);
@@ -530,7 +555,7 @@ namespace Slipstream.Game
                     }
                     variant = unshaded;
                 }
-                var byTexture = (material, textureId, offset, light, variant.Item5);
+                var byTexture = (material, textureId, offset, light, variant.Item5, variant.Item6);
                 if (!groupOfTexture.TryGetValue(byTexture, out int group))
                 {
                     group = groupMaterials.Count;
@@ -541,6 +566,7 @@ namespace Slipstream.Game
                     groupOffsets.Add(offset);
                     groupLights.Add(light);
                     groupShaded.Add(variant.Item5);
+                    groupFills.Add(variant.Item6 ? fillShade : 0f);
                     drawnOfGroup.Add(0);
                     overlayOfGroup.Add(0);
                     coveredOfGroup.Add(0);
@@ -599,7 +625,10 @@ namespace Slipstream.Game
                     // walker first, at the shaded colour; a high mode paints its passes at the mode's
                     // constant shade and never fills the panel, so the two fills are two materials.
                     bool shadedFill = panel.Unknown09 < 0x80;
-                    int group = Group(material, coveredPanel, 0, false, shadedFill);
+                    // a low mode's body cannot take its shade from the panel normal (see
+                    // TrackMeshBuilder.LowModeBodyShade); an ordinary panel's can
+                    float fillShade = panel.Unknown09 > 0 && shadedFill ? LowModeBodyShade : 0f;
+                    int group = Group(material, coveredPanel, 0, false, shadedFill, fillShade);
                     if (pattern != null)
                     {
                         // the border passes take the block's second material, the spans the panel's +-1
@@ -699,7 +728,8 @@ namespace Slipstream.Game
                     var pattern = PatternFor(panel, materials, borderMaterial);
                     var lights = LightFor(panel);
                     bool shadedFill = panel.Unknown09 < 0x80;
-                    int group = Group(material, coveredPanel, 0, false, shadedFill);
+                    float fillShade = panel.Unknown09 > 0 && shadedFill ? LowModeBodyShade : 0f;
+                    int group = Group(material, coveredPanel, 0, false, shadedFill, fillShade);
                     var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
                     // A textured panel shows its picture, not the record's colour, so its vertex colour is
                     // white (the textured shader multiplies by it).  A flat panel takes its palette index
@@ -923,7 +953,7 @@ namespace Slipstream.Game
                 int order = rankOfGroup[g];
                 groups.Add(new TrackMeshGroup(material, name, paletteIndex, groupTextures[g], order, coveredOfGroup[g] > 0,
                                             overlayOfGroup[g] * 2 > drawnOfGroup[g], paletteTop, groupOffsets[g],
-                                            isLight, groupShaded[g])
+                                            isLight, groupShaded[g], groupFills[g])
                            { TriangleCount = triangles[g].Count / 3 });
                 submeshes.Add(triangles[g]);
             }

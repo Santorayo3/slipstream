@@ -336,6 +336,15 @@ drawn at all.
   `[0x1825C]` = 0x1000 (0.25) - so the two fills are two materials
   (`TrackMeshGroup.IsShadedFill`, `_ShadedFill` in `PaletteLit.shader`) and
   `TheBridgeTakesTheShadedFillAndItsLinesDoNot` holds the split.
+* **A low mode's body takes its colour from the projection, not from the panel normal.**  The walker loads
+  the panel's normal into AX/BX/CX (`0x394d3`..`0x394db`) but then calls the projection at `0x394e6`, which
+  clobbers those registers, and the fill at `0x395b2` is entered with whatever is left.  So the shade of a
+  `+0x09` mode 1..0x7F panel's own polygon cannot be recomputed from the record.  What it *shows* is
+  measured on CAN's bridge: the mode `0x07` panels (box `0x2E40`, normal `(0, 0, 1)`, which no flat shade
+  could light) are the same light grey as the deck beside them - 20, 21 and 22 of `TrackOuter1`'s 9..22
+  ramp, like the deck, not the base 9.  `TrackMeshBuilder.LowModeBodyShade` (0.95, just under the top, so
+  the fill's stipple carries the neighbour) is that value, and it goes to the material as
+  `_FillShade` through `TrackMeshGroup.FillShade`.
 * **A flat panel is drawn as three polygons plus a six-row stipple.**  `FUN_0001a1c8` returns the shade and
   its two neighbours (`0x1a27b`/`0x1a27c`), and the mode's routine fills the panel body, then a loop over
   the mode's own table (`0x410b8` for mode 9, `0x40bbc` for 6, `0x4124c` for 0x0A, `0x40dd8` for 0x87/0x88)

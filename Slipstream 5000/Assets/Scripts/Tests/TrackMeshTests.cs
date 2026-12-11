@@ -763,6 +763,8 @@ namespace Slipstream.Tests
                 int floorIndex = 0;
                 float deckRamp = 0f;
                 int deck = 0;
+                float planeRamp = 0f;
+                int plane = 0;
                 var normals = built.Mesh.normals;
                 for (int s = 0; s < built.Mesh.subMeshCount; s++)
                 {
@@ -775,9 +777,16 @@ namespace Slipstream.Tests
                     }
                     body |= group.IsShadedFill;
                     if (!group.IsShadedFill) continue;
+                    if (group.FillShade > 0f)
+                    {
+                        // the mode 0x07 panels: the fill's shade is not the panel's (see
+                        // TrackMeshBuilder.LowModeBodyShade), so it is the same light grey as the deck
+                        planeRamp = group.PaletteIndex + (group.PaletteTop - group.PaletteIndex) * group.FillShade;
+                        plane++;
+                        continue;
+                    }
                     // the deck panels are pitched down in the data (n.y = -0.98), so the shaded fill takes
-                    // them to the top of the ramp; the mode 0x07 panels are vertical (n.y = 0) and stay at
-                    // its base, which is the dark plane the girder lines are painted on
+                    // them to the top of the ramp
                     var indices = built.Mesh.GetIndices(s);
                     for (int t = 0; t < indices.Length; t++)
                     {
@@ -797,6 +806,11 @@ namespace Slipstream.Tests
                 // measured 109/117 (and 105 where the normal is a little steeper)
                 Assert.AreEqual(21, floorIndex, "the deck's own entry is 21");
                 Assert.AreEqual(22, Mathf.RoundToInt(deckRamp), "and most of its stipple is 22");
+                // the girder plane is vertical, so its normal gives no light at all: without the measured
+                // body shade it would be the ramp's base (9, 8-bit 4), not the 20..22 the original shows
+                Assert.That(plane, Is.GreaterThan(0), "the girder plane's body is a fill of its own");
+                Assert.That(planeRamp, Is.GreaterThan(20f), "the girder plane is light grey, not the base");
+                Assert.That(planeRamp, Is.LessThanOrEqualTo(22f), "and inside the ramp");
             }
             finally
             {
