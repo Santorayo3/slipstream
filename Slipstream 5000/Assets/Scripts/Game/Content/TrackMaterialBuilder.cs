@@ -90,6 +90,13 @@ namespace Slipstream.Game
                     // the tie against the roof and still lose it against a wall in front of them
                     flat.SetFloat("_ViewDepthBias", TrackMeshBuilder.LightQuadsLean);
                 }
+                if (group.IsSpan)
+                {
+                    // a span is painted over the panel it belongs to (the original has no depth buffer and
+                    // simply overwrites) - lean it by a world distance, because half a paint step is far
+                    // below one quantum of the depth buffer at track distances
+                    flat.SetFloat("_ViewDepthBias", TrackMeshBuilder.SpanQuadsLean);
+                }
                 flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                 built[i] = flat;
             }

@@ -1048,6 +1048,13 @@ namespace Slipstream.Editor
                 // corners, so they are leaned by that gap in world units (TrackMeshBuilder.LightQuadsLean)
                 material.SetFloat("_ViewDepthBias", TrackMeshBuilder.LightQuadsLean);
             }
+            else if (paletteOffset != 0)
+            {
+                // a strip fill's span is painted over the panel it belongs to, so it is leaned by a world
+                // distance too (TrackMeshBuilder.SpanQuadsLean) - half a paint step is inside one quantum
+                // of the depth buffer at track distances
+                material.SetFloat("_ViewDepthBias", TrackMeshBuilder.SpanQuadsLean);
+            }
             material.SetFloat("_LayerDepthBias", layerDepthBias);
 
             string folder = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value);

@@ -414,6 +414,16 @@ against a constant, and on every strip panel of a CAN race the index it stores i
 **15 = "SDYellow"** (ramp 80..92, so index 83 at the measured shade).  The spans alternate the panel
 colour `+1` and `-1` (`[0x3F06C]`/`[0x3F068]`, measured 8 and 6 around TrackFloor1's 7).
 
+A span is painted **over** the surface it belongs to - the walker fills the panel or its passes first
+and the mode's `FUN_00019F48` loop draws the lines afterwards - and the original has no depth buffer, so
+a span always overwrites.  In the port the two are coincident geometry, and half a paint step (a span's
+`TEXCOORD1.x` is `panelIndex + 0.5`) is 5e-7 of NDC, which is inside one quantum of a 24-bit depth
+buffer at any track distance: that is why the bridge's struts fought their own background.  The span
+groups therefore lean towards the camera by `TrackMeshBuilder.SpanQuadsLean` (0.05 **world** units, the
+same unit and value the ceiling lights use) - the measured warp being 0.00118 units at worst over 3 816
+span quads of the seven shipped tracks that have them - and the body underneath is not leaned
+(`TrackMeshTests.TheStrutsLeanOverThePanelTheySitOn`).
+
 For the 3-corner mode the six spans come out at constant barycentric `lambda0` = 1/8 .. 6/8, each
 running from `lambda1` = 1/8 to the edge `lambda0 + lambda1 = 1`; the three passes are the bands
 `lambda1 <= 1/8` (border, 15/64 of the panel), `lambda1 >= 7/8` (border, 1/64) and the trapezoid

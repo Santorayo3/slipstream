@@ -528,6 +528,105 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// A strip fill's spans are painted *over* the surface they belong to.  The original has no depth
+        /// buffer - the walker fills the panel's polygon and then the mode draws its spans on top of it, so
+        /// a span always wins.  In this renderer the two are coincident and the span's `paint.x` is only
+        /// `panelIndex + 0.5`, i.e. 5e-7 of NDC per step, which is inside a single quantum of a 24-bit
+        /// depth buffer at any track distance: that is the fighting on the bridge's struts.
+        ///
+        /// So the span's material leans it towards the camera by a **world** distance, exactly like the
+        /// ceiling lights.  The measured warp (every shipped track with spans, 3 816 span quads, worst
+        /// 0.00118 units on HAWAII's box 0xB5F0 panel 3) is what the lean has to clear, and it does so with
+        /// room for the quantisation underneath.
+        /// </summary>
+        [Test]
+        public void TheStrutsLeanOverThePanelTheySitOn()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            float worst = 0f;
+            int quads = 0;
+            foreach (string track in new[] { "CAN", "NORWAY", "CAVE", "AMAZON", "LONDON", "HAWAII", "TOKYO" })
+            {
+                var graph = TrackSlotGraph.Parse(Entry(track, ".TRD"), track + ".TRD");
+                if (!graph.Ok) continue;
+                var offsets = new List<int>();
+                foreach (var slot in graph.Value.Slots)
+                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+                var geometry = TrackGeometry.Parse(Entry(track, ".TRC"), offsets, track + ".TRC");
+                if (!geometry.Ok) continue;
+                var materials = MaterialFile.Parse(Entry(track, ".MAT"), track + ".MAT");
+                Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+                int border = TrackMeshBuilder.FindBorderMaterial(materials.Value);
+
+                var boxes = new HashSet<int>();
+                foreach (var slot in graph.Value.Slots)
+                {
+                    TrackBoxGeometry box;
+                    if (slot.BoxOffset == 0 || !geometry.Value.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
+                    if (!boxes.Add(slot.BoxOffset)) continue;
+                    foreach (var panel in box.Panels)
+                    {
+                        if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials.Value)) continue;
+                        var pattern = TrackMeshBuilder.PatternFor(panel, materials.Value, border);
+                        if (pattern == null) continue;
+                        int n = pattern.CornerCount;
+                        var corner = new Vector3[n];
+                        for (int v = 0; v < n; v++)
+                        {
+                            var vertex = box.Pool.Vertices[panel.Indices[v]];
+                            corner[v] = new Vector3((float)vertex.WorldX, (float)vertex.WorldY, (float)vertex.WorldZ);
+                        }
+                        // the panel as Triangulate draws it: a fan of its corners
+                        var fans = new List<Vector3[]>();
+                        for (int t = 1; t + 1 < n; t++) fans.Add(new[] { corner[0], corner[t], corner[t + 1] });
+                        foreach (var span in pattern.Spans)
+                        {
+                            quads++;
+                            foreach (int slotNumber in new[] { span.From, span.To })
+                            {
+                                var lambda = pattern.Lambda(slotNumber);
+                                var point = Vector3.zero;
+                                for (int j = 0; j < n; j++) point += corner[j] * lambda[j];
+                                foreach (var fan in fans)
+                                {
+                                    var normal = Vector3.Cross(fan[1] - fan[0], fan[2] - fan[0]);
+                                    if (normal.sqrMagnitude < 1e-12f) continue;
+                                    float gap = Mathf.Abs(Vector3.Dot(point - fan[0], normal.normalized));
+                                    if (gap > worst) worst = gap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Assert.Greater(quads, 1000, "the tracks draw their spans");
+            Assert.Less(worst, TrackMeshBuilder.SpanQuadsLean * 0.5f,
+                        "a " + TrackMeshBuilder.SpanQuadsLean.ToString("0.###") + "-unit lean clears the " +
+                        worst.ToString("0.00000") + "-unit warp a span can have to the panel under it");
+
+            var built = BuildTrack("CAN");
+            try
+            {
+                var palette = PaletteFile.ParseTrackPalette(Entry("CAN", ".PAL"), "CAN.PAL");
+                Assert.IsTrue(palette.Ok, palette.Problem?.ToString());
+                var span = built.Groups.FirstOrDefault(g => g.IsSpan);
+                Assert.IsNotNull(span, "CAN's strip fills draw spans");
+                var body = built.Groups.First(g => !g.IsSpan && !g.IsCeilingLight && !g.IsShadedFill &&
+                                                   g.MaterialName == span.MaterialName);
+                var materials = TrackMaterialBuilder.Build(new[] { body, span }, palette.Value, "CAN", null);
+                Assert.That(materials[0].GetFloat("_ViewDepthBias"), Is.EqualTo(0f),
+                            "the surface a span sits on is not leaned");
+                Assert.That(materials[1].GetFloat("_ViewDepthBias"), Is.EqualTo(TrackMeshBuilder.SpanQuadsLean),
+                            "and the span leans by a world distance, so it wins the tie");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
         /// The ceiling lights are leaned towards the camera by the *gap* they have to clear, measured in
         /// world units - not by a paint step.  A paint step is an NDC offset, and an NDC offset is a world
         /// distance that grows with the square of the depth: the 1 000 steps this lean used to be are 9 cm

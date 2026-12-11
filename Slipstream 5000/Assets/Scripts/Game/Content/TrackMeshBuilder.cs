@@ -70,6 +70,13 @@ namespace Slipstream.Game
         public int PaletteOffset { get; }
 
         /// <summary>
+        /// True when this group is a strip fill's **span** geometry (`PaletteOffset` +1/-1): a line painted
+        /// over the panel it belongs to, so the material leans it towards the camera by
+        /// <see cref="TrackMeshBuilder.SpanQuadsLean"/> to settle the coincidence.
+        /// </summary>
+        public bool IsSpan => PaletteOffset != 0;
+
+        /// <summary>
         /// True when this group is a ceiling-light fill: its quads are drawn in a fixed palette index and
         /// the one the animation phase names in another (TrackLightTable.BaseIndex / LitIndex), with the
         /// quad's state carried per vertex in TEXCOORD1.y.
@@ -246,6 +253,22 @@ namespace Slipstream.Game
         /// clears it six times over while staying far below the clearance to a wall in front.
         /// </summary>
         public const float LightQuadsLean = 0.05f;
+        /// <summary>
+        /// How far a strip fill's **span quads** lean towards the camera, in **world units**.
+        ///
+        /// A span is painted *over* the surface it belongs to: the walker fills the panel's own polygon
+        /// first (or, in a high mode, the pass polygons that tile it) and then draws the spans on top of it
+        /// (`FUN_0003F2C8` -> the mode's `FUN_00019F48`), and the original has no depth buffer, so the span
+        /// simply overwrites.  In this renderer the two are coincident, and half a paint step (the span's
+        /// `paint.x` is `panelIndex + 0.5`) is only 5e-7 in NDC - far inside one quantum of a 24-bit depth
+        /// buffer at any track distance, which is the fighting seen on the bridge's struts.
+        ///
+        /// The gap is not what needs clearing here (measured on every shipped track with spans, 3 816 span
+        /// quads: the worst warp is 0.00118 world units, HAWAII's box 0xB5F0 panel 3), so this constant is
+        /// above all of them with room for the depth quantisation underneath - the same value and the same
+        /// unit as <see cref="LightQuadsLean"/>, whose problem was the identical one.
+        /// </summary>
+        public const float SpanQuadsLean = 0.05f;
         /// <summary>
         /// The mesh UV channel that carries a panel's paint order - its position in its box's panel list,
         /// 0 for the first panel the box draws.  The track shaders read it as `TEXCOORD1.x` and lean the

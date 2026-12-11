@@ -1260,6 +1260,18 @@ the same light grey as the deck (20..22), not the ramp's base 9.  `TrackMeshBuil
 paints a low mode's body at 0.95 (just under the ramp's top, so the stipple carries the neighbour) and
 `_FillShade` carries it to the material; the same test asserts the plane is inside 20..22.
 
+**The struts lean over their background (2026-12-11).**  With the plane light again the bridge's struts
+fought it: the original paints a span *after* the surface it belongs to and has no depth buffer, so the
+line always overwrites, while the port has two coincident triangles and a span's
+`paint.x = panelIndex + 0.5` is only 5e-7 of NDC - inside one quantum of a 24-bit depth buffer at any
+track distance.  Measured on all seven shipped tracks that draw spans (3 816 span quads): a span corner
+is at most 0.00118 world units off the panel's own fan (HAWAII, box `0xB5F0` panel 3), so the geometry is
+not what needs clearing - the quantisation is.  `TrackMeshBuilder.SpanQuadsLean` (0.05 world units, the
+same value and unit as the ceiling lights' `LightQuadsLean`, for the identical reason) is set as
+`_ViewDepthBias` on the span groups only, so the body underneath stays where it is and a wall in front
+still occludes both.  `TrackMeshTests.TheStrutsLeanOverThePanelTheySitOn` holds the measured warp and the
+two materials' lean.
+
 **The ceiling lights (2026-12-09).**  `+0x09` mode `0x01` is the other procedural fill: the roof panel is
 not filled at all, it draws **24 quads** out of a 146-slot block (four states of two, then - when
 `FUN_0001ABCB` returns 3, measured - eight states of two), every quad in palette index 18 and the ones
