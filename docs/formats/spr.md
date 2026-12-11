@@ -89,6 +89,51 @@ $env:GUEST_WATCH_READ = "835b40:8"
 framebuffer comparison when `build32/gremlogo_frame.bin` (or `SLIP_SPR_FRAME`) exists, and the
 rejection cases.
 
+## The race's effect families, and what a picture handle actually is
+
+The race's own loaders name their families in code, and the built-in wildcard loader
+(`FUN_00024B98`) turns `Name*.SPR` into `Name1..NameN` **numerically** (its name builder is
+`FUN_00025AC8`: it copies the pattern up to the `*` into `0x25BFC`, counts the `*`s, then writes the
+index's decimal digits from the table `0x25BF2` = 0, 1, 10, 100, 1000, i.e. `EXPL1`, `EXPL2`, … in
+that order, not in the archive's order).  Two routines load the race's effect pictures once per race:
+
+| routine | pattern | count | handle array | first index |
+|---|---|---|---|---|
+| `FUN_0004FB76` | `Expl*.SPR` | 6 | `0x4F280` | 1 |
+| | `ExplF*.SPR` | 6 | `0x4F290` | 1 |
+| | `SmkBlk*.SPR` | 6 | `0x4F1E4` | 1 |
+| | `SmkBlkF*.SPR` | 9 | `0x4F1F4` | 1 |
+| | `SmkGry*.SPR` | 6 | `0x4F238` | 1 |
+| | `SmkGryF*.SPR` | 9 | `0x4F248` | 1 |
+| | `Fire*.SPR` | 4 | `0x4F25E` | 1 |
+| `FUN_0004FD0D` | `SPARK` | 1 | `0x4F094` (word) | – |
+| | `SPLASH` | 1 | `0x4F098` | – |
+| | `FRAGBACK` | 1 | `0x4F09C` | – |
+
+`FUN_0004FC66` releases the same eight arrays (the counts 6/6/4/6/9/6/9) when the race unloads.
+Element `k` of an array is `Name<first + k>`, so `word[0x4F1E4 + 2*n]` is `SMKBLK<n+1>`.
+
+**A handle is a resource slot, not an archive index.**  `FUN_000248A5` scales it by `0x10`, adds the
+slot table at `[0x2433C]`, and reads the slot's `+0xC`: the byte offset of the resource's entry in the
+decrypted directory at `[0x244CC]`.  The in-memory directory is packed, one entry per resource:
+`u16 handle`, `u16 entry size` (the ASCIIZ name included), then the name.  Measured on the running
+translation at poll 67 108 864 of a ten-car Arizona race:
+
+```
+0x13F -> BONUS0.SPR   0x22F -> EXPL1.SPR    0x23B -> SMKBLK1.SPR   0x259 -> FIRE1.SPR
+0x169 -> R1FRG50.SHP  0x187 -> R2FRG50.SHP   0x4F -> CAR4_FR1.SPR
+```
+
+The **same** handle read `0x4F = SPARK` at poll 35 651 584 (before `FUN_0004FB76` had run) and
+`0x4F = CAR4_FR1.SPR` later: the numbers are the load order, so an effect record's picture must be
+resolved through these tables and never by a constant.  `GameResourceTable.NameOf(machine, handle)`
+does exactly that lookup, and `RaceEffects` uses it for every effect record.
+
+Measured per family, on the live pool: an unrotated sprite square (`0x27DB6`) carries its handle in the
+**low** word of `+0x30` (`0x00040240` drew `SMKBLK6.SPR`, `0x03f8025b` drew `FIRE3.SPR`), and a turned
+one (`0x28253`) carries the handle in the **high** word with the turn in the low one
+(`0x005e1bb3` drew `CAR7_FR4.SPR` at 0x1bb3).
+
 ## What is *not* decoded
 
 The placement of `+0x04`/`+0x06` is only partly proved.  In `FUN_000328e8` the values are used as the

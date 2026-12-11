@@ -1,0 +1,639 @@
+// The weapons' effects, transcribed from the record's draw body (docs/race-screen.md section 7.5).
+//
+// An effect is an ordinary entity record, and **the draw body at +0x3C says what it is**:
+//
+//   * 0x1FB0C  a debris fragment: `FUN_0001FB0C` reads the picture (`FUN_00027266`, +0x30), composes
+//              the *record's* attitude matrix with the camera's (`FUN_0002723a` -> `FUN_00026fdc` ->
+//              `FUN_0002298f`), loads the resource (`FUN_00025d3f`) and draws it (`FUN_00025d80`) -
+//              the SHP model path, whose drawer reads the mesh's own header words +0x20..+0x34
+//              (`FUN_0001a732`).  Measured in a ten-car Arizona race: picture handles that resolve
+//              to "R0FRG50.SHP" .. "R0FRG53.SHP" and "R3FRG5x.SHP", body (+0x38) `0x4F9EC` (the
+//              fragment physics: Raman-velocity spin at +0x2..+0x6 of the block, gravity 0x3d50
+//              per frame, freed after 0x2710 ms or when it leaves the track).
+//   * 0x27DB6  a particle: `FUN_00027DB6` reads the picture and the half-size (`FUN_00027273`,
+//              +0x34), projects the position (`FUN_0002701e`) and calls `FUN_00019ACC(x, y, z, r,
+//              picture)` - the *same* primitive the pickups' 0x42B99 draws: a camera-space square at
+//              +/-r with the whole picture stretched into it.  `0x27DA2` is the same draw queued
+//              through `FUN_0002A85E`.
+//   * 0x28253  the turned variant: NOT a picture - a filled quad.  `FUN_00028253` reads the half-size
+//              (+0x34), projects the position, computes the four corners from the sine and cosine of
+//              `+0x30`'s **low** word (0x4000 = a right angle) and fills them with `FUN_0002CDA9` -
+//              the rectangle filler `FUN_00057394` paints the weapon charge bar with, whose colour is
+//              its `BP`: here the **high** word of `+0x30`, a palette index.  It is gated to a
+//              projected size of 2..0x64 (`FUN_0001A9A4`) and rolls every frame (`FUN_000281B0`
+//              rewrites the turn).  `0x2823E` is its queued form, and `FUN_00027F72` creates these
+//              records with `EDX = 0x28253` (or `0x2823E` when [0x27F08] is set), so a burst effect -
+//              the impact spark, the explosion - is this body.  Measured in a Play Mode Single Race:
+//              twenty-two live records at poll 398 505 840 all read `0x00b5????` - the one ink the
+//              burst fills with, and a turn between 0x0193 and 0x1ee5 per particle - at the same spot,
+//              size `+0x34` 0x200..0x3b0.  The unrotated family measured beside it read `0x00040240`
+//              = SMKBLK6.SPR and `0x03f8025b` = FIRE3.SPR: a sprite handle in the low word, no turn.
+//
+// The particle pictures are the families `FUN_0004FB76` loads once per race - "Expl*.SPR" (6),
+// "ExplF*.SPR" (6), "SmkBlk*.SPR" (6), "SmkBlkF*.SPR" (9), "SmkGry*.SPR" (6), "SmkGryF*.SPR" (9),
+// "Fire*.SPR" (4) - plus the single "SPARK" (0x4F094), "SPLASH" (0x4F098) and "FRAGBACK" (0x4F09C)
+// that `FUN_0004FD0D` loads.  Which of them a record holds is not a constant: the handle is the
+// resource manager's slot (GameResourceTable), assigned in load order.  The record's own +0x30 is
+// therefore resolved to a name through the machine's tables and that name's asset is drawn.
+//
+// Who spawns what (read, not yet implemented here - the machine already runs it):
+//   * the shot's impact: `FUN_0004FD93` / `FUN_0004FF2E` burst 0x20 SPARK particles, or SPLASH when
+//     the surface under the hit is the material "WATE" (`CMP EAX,0x45544157`), through
+//     `FUN_00027F72`;
+//   * the damage smoke: an emitter entity whose body is `0x4A3B2` (`FUN_0004F36C` adds the frame
+//     delta to [0x4F398] and, every 1000 ms, sets the owed count [0x4F39C] to 4, which
+//     `FUN_0004F3A0` spawns through `FUN_0004F7DE` -> `FUN_0004F81F`);
+//   * the debris: the same `FUN_0004F81F`, whose `FUN_0001F72A` creates the fragment record with
+//     draw body 0x1FB0C and a picture picked from the model's own table by `FUN_00012183`
+//     (`+0x5C`/`+0x5E` or `+0x9E`/`+0xA0` of the emitter's model block: a word picture plus an
+//     x/y/z offset per entry).
+using System;
+using System.Collections.Generic;
+using Slipstream.Content;
+using Slipstream.Sim;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Slipstream.Game
+{
+    [AddComponentMenu("Slipstream/Race effects")]
+    [DefaultExecutionOrder(100)] // after RaceCamera, which writes the camera pose in LateUpdate
+    public sealed class RaceEffects : MonoBehaviour
+    {
+        /// <summary>The per-frame body of a debris fragment: `FUN_0004F9EC`.</summary>
+        public const uint FragmentBody = 0x4F9EC;
+
+        /// <summary>The draw body of a debris fragment: `FUN_0001FB0C`, the SHP model draw.</summary>
+        public const uint FragmentDrawBody = 0x1FB0C;
+
+        /// <summary>`FUN_00027DB6`: the camera-space sprite square, the primitive 0x42B99 also uses.</summary>
+        public const uint ParticleDrawBody = 0x27DB6;
+
+        /// <summary>`FUN_00027DA2`: the same draw queued through `FUN_0002A85E`.</summary>
+        public const uint ParticleQueuedDrawBody = 0x27DA2;
+
+        /// <summary>`FUN_00028253`: the filled quad, turned by the low word of `+0x30`.</summary>
+        public const uint RotatedParticleDrawBody = 0x28253;
+
+        /// <summary>`FUN_0002823E`: the same draw queued (the body `FUN_00027F72` installs).</summary>
+        public const uint RotatedQueuedDrawBody = 0x2823E;
+
+        /// <summary>Entity positions are 16.16 guest units; 65536 of them are one world unit.</summary>
+        public const float PositionScale = 1f / 65536f;
+
+        /// <summary>
+        /// The turn word is read by the 14-bit sine/cosine (`FUN_00023270` / `0x2329D`), where 0x4000
+        /// is a right angle, so one unit is 360 / 65536 degrees.
+        /// </summary>
+        public const float AngleDegrees = 360f / 65536f;
+
+        /// <summary>`[0x26628]`: the entity pool's base address; `[0x26632]`: its slot count.</summary>
+        public const int PoolPointerAddress = 0x26628;
+        public const int PoolCountAddress = 0x26632;
+
+        /// <summary>A cap on `[0x26632]`, so a wild count word cannot ask for an unbounded read.</summary>
+        public const int MaxRecords = 256;
+
+        /// <summary>The .MAT library the fragment meshes' material names resolve against.</summary>
+        public const string MaterialId = "cars.mat";
+
+        [SerializeField] RaceSession session;
+        [SerializeField] Camera viewCamera;
+
+        [Tooltip("The palette the particles' pixel indices resolve through; empty = the track's own.")]
+        [SerializeField] string paletteId = "";
+
+        sealed class MeshAsset
+        {
+            public Mesh Mesh;
+            public Material[] Materials;
+        }
+
+        sealed class Fragment
+        {
+            public GameObject Object;
+            public MeshFilter Filter;
+            public MeshRenderer Renderer;
+        }
+
+        readonly Dictionary<string, MeshAsset> _meshes = new Dictionary<string, MeshAsset>(StringComparer.OrdinalIgnoreCase);
+        readonly List<Fragment> _fragments = new List<Fragment>();
+        readonly List<SpriteRenderer> _particles = new List<SpriteRenderer>();
+
+        Sprite _unit;
+        Texture2D _unitTexture;
+
+        byte[] _records;
+        int _recordCount;
+        bool _ready;
+
+        public RaceSession Session
+        {
+            get => session;
+            set => session = value;
+        }
+
+        public Camera ViewCamera
+        {
+            get => viewCamera;
+            set => viewCamera = value;
+        }
+
+        public string PaletteId
+        {
+            get => paletteId;
+            set => paletteId = value;
+        }
+
+        /// <summary>How many pool records the presenter looked at on the last draw.</summary>
+        public int RecordCount => _recordCount;
+
+        /// <summary>How many fragment meshes the last draw enabled.</summary>
+        public int FragmentCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (Fragment fragment in _fragments)
+                    if (fragment != null && fragment.Object != null && fragment.Object.activeSelf) n++;
+                return n;
+            }
+        }
+
+        /// <summary>How many particle billboards the last draw enabled.</summary>
+        public int ParticleCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (SpriteRenderer particle in _particles)
+                    if (particle != null && particle.enabled) n++;
+                return n;
+            }
+        }
+
+        /// <summary>The mesh drawn for a record, or null when it has none.</summary>
+        public Mesh FragmentMesh(int record) =>
+            record >= 0 && record < _fragments.Count && _fragments[record] != null
+                ? _fragments[record].Filter.sharedMesh : null;
+
+        /// <summary>The billboard drawn for a record, or null when it has none.</summary>
+        public SpriteRenderer Particle(int record) =>
+            record >= 0 && record < _particles.Count ? _particles[record] : null;
+
+        // --- the draw bodies (the whole classification) ---------------------------------------------
+
+        /// <summary>`0x1FB0C`: the record is drawn as a mesh in its own attitude.</summary>
+        public static bool IsFragmentDraw(uint draw) => draw == FragmentDrawBody;
+
+        /// <summary>`0x27DA2` / `0x27DB6`: the camera-facing sprite square.</summary>
+        public static bool IsParticleDraw(uint draw) =>
+            draw == ParticleDrawBody || draw == ParticleQueuedDrawBody;
+
+        /// <summary>`0x2823E` / `0x28253`: the filled quad, turned by the low word of `+0x30`.</summary>
+        public static bool IsRotatedParticleDraw(uint draw) =>
+            draw == RotatedParticleDrawBody || draw == RotatedQueuedDrawBody;
+
+        /// <summary>Whether a draw body is one of the effects this component presents.</summary>
+        public static bool IsEffectDraw(uint draw) =>
+            IsFragmentDraw(draw) || IsParticleDraw(draw) || IsRotatedParticleDraw(draw);
+
+        /// <summary>
+        /// The square's side in world units: `FUN_00019ACC` draws at +/-the half-size, so twice it.
+        /// (The pickups' `FUN_00042B99` passes the same +/-r to the same routine.)
+        /// </summary>
+        public static float SideOf(int halfSize) => RacePickups.SideOf(halfSize);
+
+        /// <summary>The sprite square's turn about the view axis, in degrees (0x4000 = 90).</summary>
+        public static float SpriteAngleOf(int angleWord) => angleWord * AngleDegrees;
+
+        /// <summary>
+        /// Points the presenter at a block of 0xAE-byte records.  <see cref="TryReadRecords"/> calls it
+        /// with the machine's pool every draw; the edit-mode test uses it to feed records without a
+        /// machine or a content store.
+        /// </summary>
+        public void LoadRecords(byte[] records, int count)
+        {
+            _records = records;
+            _recordCount = records == null || records.Length < count * EntityRecordTable.Stride ? 0 : count;
+        }
+
+        /// <summary>Whether a record is drawn as a debris fragment mesh.</summary>
+        public bool IsFragment(int record) =>
+            record >= 0 && record < _recordCount && Live(record) && IsFragmentDraw(DrawBody(record));
+
+        /// <summary>Whether a record is drawn as a sprite square or a filled quad.</summary>
+        public bool IsParticle(int record) =>
+            record >= 0 && record < _recordCount && Live(record) &&
+            (IsParticleDraw(DrawBody(record)) || IsRotatedParticleDraw(DrawBody(record)));
+
+        /// <summary>Whether a record is one of the effects at all.</summary>
+        public bool IsEffect(int record) =>
+            record >= 0 && record < _recordCount && Live(record) && IsEffectDraw(DrawBody(record));
+
+        /// <summary>
+        /// The word at `+0x30` - the picture of a fragment (an `.SHP`) and of a sprite square (a
+        /// `.SPR`), the turn of a filled quad.  The field is a dword and only the word is written: the
+        /// create call stores `BP` into it (`MOV BP,word[0x1f79e]` then `MOV [ESI+0x30],EBP`), so the
+        /// high half is whatever the caller carried - two live fragments read `0x110187` and `0x11018a`
+        /// for the words 0x187/0x18a.
+        /// </summary>
+        public int PictureWord(int record) => U16(record, 0x30);
+
+        /// <summary>
+        /// `+0x30` of a **sprite** square (`0x27DB6`/`0x27DA2`): the sprite handle.  `FUN_00019ACC` is
+        /// handed the whole dword and reads the handle from it (measured: `0x00040240` is SMKBLK6.SPR,
+        /// `0x03f8025b` is FIRE3.SPR; the high half is the caller's `BP`).  The turned family has no
+        /// picture at all - it fills a quad - so this is 0 there.
+        /// </summary>
+        public int SpriteHandle(int record) =>
+            IsRotatedParticleDraw(DrawBody(record)) ? 0 : PictureWord(record);
+
+        /// <summary>
+        /// `+0x30` of a **turned** square (`0x28253`/`0x2823E`): the turn, in the low word.  The shape
+        /// is not a picture: `FUN_00028253` computes the four corners from the sine and cosine of this
+        /// word (`FUN_00023270` / `0x2329D`, 0x4000 = a right angle) and fills them with `FUN_0002CDA9`,
+        /// the rectangle filler `FUN_00057394` draws the weapon charge bar with - whose colour argument
+        /// is `BP`, here the **high** word of the same dword.  Measured: twenty-two records of one burst
+        /// all read `0x00b5????`, the high word the burst's ink and the low word a turn in
+        /// 0x0193..0x1ee5.  `FUN_000281B0` rewrites only the turn every frame.
+        /// </summary>
+        public int TurnOf(int record) =>
+            IsRotatedParticleDraw(DrawBody(record)) ? PictureWord(record) : 0;
+
+        /// <summary>`+0x32`: the turned square's fill colour, a palette index (see <see cref="TurnOf"/>).</summary>
+        public int FillColour(int record) =>
+            IsRotatedParticleDraw(DrawBody(record)) ? U16(record, 0x32) : 0;
+
+        /// <summary>`+0x34`: the square's half-size (16.16) - the mesh path ignores it.</summary>
+        public int HalfSizeOf(int record) => I32(record, 0x34);
+
+        /// <summary>The record's position in world units (the presentation's own mapping).</summary>
+        public Vector3 PositionOf(int record) =>
+            new Vector3(I32(record, 0x14) * PositionScale, I32(record, 0x18) * PositionScale,
+                        I32(record, 0x1C) * PositionScale);
+
+        /// <summary>
+        /// The record's attitude - the +0x48 basis, three rows of three 16-bit words with 0x4000 = 1
+        /// (right, up, forward), the same matrix the vehicle update maintains and the camera copies.
+        /// </summary>
+        public Quaternion RotationOf(int record)
+        {
+            var forward = new Vector3(I16(record, 0x48 + 6), I16(record, 0x48 + 7), I16(record, 0x48 + 8));
+            var up = new Vector3(I16(record, 0x48 + 3), I16(record, 0x48 + 4), I16(record, 0x48 + 5));
+            if (forward.sqrMagnitude < 1e-6f || up.sqrMagnitude < 1e-6f) return Quaternion.identity;
+            return Quaternion.LookRotation(forward, up);
+        }
+
+        void OnDestroy()
+        {
+            foreach (Fragment fragment in _fragments)
+                if (fragment != null && fragment.Object != null) Destroy(fragment.Object);
+            _fragments.Clear();
+            foreach (SpriteRenderer particle in _particles)
+                if (particle != null) Destroy(particle.gameObject);
+            _particles.Clear();
+            foreach (MeshAsset asset in _meshes.Values)
+            {
+                if (asset == null) continue;
+                if (asset.Mesh != null) Destroy(asset.Mesh);
+                foreach (Material material in asset.Materials)
+                    if (material != null) Destroy(material);
+            }
+            _meshes.Clear();
+            if (_unit != null) Destroy(_unit);
+            if (_unitTexture != null) Destroy(_unitTexture);
+        }
+
+        void LateUpdate()
+        {
+            if (session == null) session = FindFirstObjectByType<RaceSession>();
+            if (viewCamera == null) viewCamera = Camera.main != null ? Camera.main : FindFirstObjectByType<Camera>();
+            if (session == null || !TryReadRecords())
+            {
+                HideAll();
+                return;
+            }
+
+            _ready = ContentRuntime.Ready && ContentRuntime.Store != null;
+            Quaternion facing = viewCamera != null ? viewCamera.transform.rotation : Quaternion.identity;
+
+            for (int record = 0; record < _recordCount; record++)
+            {
+                if (!IsEffect(record))
+                {
+                    Hide(record);
+                    continue;
+                }
+
+                if (IsFragment(record))
+                {
+                    string name = _ready ? GameResourceTable.NameOf(session.Machine, FragmentPicture(record)) : null;
+                    if (name == null) Hide(record);
+                    else PlaceFragment(record, name);
+                }
+                else if (IsRotatedParticleDraw(DrawBody(record)))
+                {
+                    PlaceQuad(record, facing);
+                }
+                else
+                {
+                    string name = _ready ? GameResourceTable.NameOf(session.Machine, SpriteHandle(record)) : null;
+                    if (name == null) Hide(record);
+                    else PlaceParticle(record, name, facing);
+                }
+            }
+        }
+
+        /// <summary>
+        /// `+0x30` of a fragment: the word of the dword (the create call stores `BP` into it, so a live
+        /// fragment reads `0x110187` for the word `0x187`), which is an `.SHP` handle.
+        /// </summary>
+        int FragmentPicture(int record) => PictureWord(record);
+
+        void PlaceFragment(int record, string name)
+        {
+            MeshAsset asset = MeshFor(name);
+            // a fragment is a SHP in the mesh path, so a name that is not a mesh (or cannot be read)
+            // leaves the record undrawn rather than drawing it with the wrong primitive
+            if (asset == null)
+            {
+                HideParticle(record);
+                return;
+            }
+
+            Fragment fragment = FragmentFor(record);
+            Transform t = fragment.Object.transform;
+            t.position = PositionOf(record);
+            t.rotation = RotationOf(record);
+            t.localScale = Vector3.one * RaceSession.CraftScale;
+            fragment.Filter.sharedMesh = asset.Mesh;
+            fragment.Renderer.sharedMaterials = asset.Materials;
+            fragment.Object.SetActive(true);
+            HideParticle(record);
+        }
+
+        void PlaceParticle(int record, string name, Quaternion facing)
+        {
+            Sprite sprite = _ready ? HudContent.Sprite(name, PaletteIdForTrack()) : null;
+            if (sprite == null)
+            {
+                HideFragment(record);
+                return;
+            }
+
+            int half = HalfSizeOf(record);
+            if (half <= 0) half = RacePickups.DefaultHalfSize;
+
+            SpriteRenderer renderer = ParticleFor(record);
+            Transform t = renderer.transform;
+            t.position = PositionOf(record);
+            t.rotation = facing;   // FUN_00019ACC builds the square in the camera's own axes
+            t.localScale = RacePickups.ScaleFor(SideOf(half), sprite.texture.width, sprite.texture.height);
+            renderer.sprite = sprite;
+            renderer.color = Color.white;
+            renderer.enabled = true;
+            HideFragment(record);
+        }
+
+        /// <summary>
+        /// The turned square (`0x28253`): not a picture but a filled quad - `FUN_0002CDA9` is the
+        /// rectangle filler the weapon charge bar uses, and its colour argument is the high word of
+        /// `+0x30`.  The turn is the low word, and the barrel rolls the quad about the view axis.
+        /// </summary>
+        void PlaceQuad(int record, Quaternion facing)
+        {
+            int half = HalfSizeOf(record);
+            if (half <= 0) half = RacePickups.DefaultHalfSize;
+
+            SpriteRenderer renderer = ParticleFor(record);
+            Transform t = renderer.transform;
+            t.position = PositionOf(record);
+            // the original's rows run downward, so a positive turn there is a negative one about
+            // Unity's own +Z; the magnitude is the record's word, the sense follows the screen
+            t.rotation = facing * Quaternion.Euler(0f, 0f, -SpriteAngleOf(TurnOf(record)));
+            float side = SideOf(half);
+            t.localScale = new Vector3(side, side, 1f);   // the unit sprite is one world unit across
+            renderer.sprite = UnitSprite();
+            renderer.color = HudContent.Colour(HudContent.Palette(PaletteIdForTrack()), FillColour(record),
+                                               new Color32(255, 255, 255, 255));
+            renderer.enabled = true;
+            HideFragment(record);
+        }
+
+        /// <summary>A 1x1 white sprite one world unit across, for the filled quads.</summary>
+        Sprite UnitSprite()
+        {
+            if (_unit != null) return _unit;
+            var texture = new Texture2D(1, 1, TextureFormat.RGBA32, false)
+            {
+                name = "Slipstream effect",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixel(0, 0, Color.white);
+            texture.Apply(false);
+            _unitTexture = texture;
+            _unit = Sprite.Create(texture, new Rect(0f, 0f, 1f, 1f), new Vector2(0.5f, 0.5f), 1f, 0,
+                                  SpriteMeshType.FullRect);
+            _unit.name = "effect quad";
+            return _unit;
+        }
+
+        void Hide(int record)
+        {
+            HideFragment(record);
+            HideParticle(record);
+        }
+
+        void HideFragment(int record)
+        {
+            if (record >= 0 && record < _fragments.Count && _fragments[record] != null &&
+                _fragments[record].Object != null)
+                _fragments[record].Object.SetActive(false);
+        }
+
+        void HideParticle(int record)
+        {
+            if (record >= 0 && record < _particles.Count && _particles[record] != null)
+                _particles[record].enabled = false;
+        }
+
+        void HideAll()
+        {
+            foreach (Fragment fragment in _fragments)
+                if (fragment != null && fragment.Object != null) fragment.Object.SetActive(false);
+            foreach (SpriteRenderer particle in _particles)
+                if (particle != null) particle.enabled = false;
+        }
+
+        Fragment FragmentFor(int record)
+        {
+            while (_fragments.Count <= record) _fragments.Add(null);
+            Fragment fragment = _fragments[record];
+            if (fragment != null) return fragment;
+
+            var go = new GameObject("Fragment " + record);
+            go.transform.SetParent(transform, false);
+            fragment = new Fragment
+            {
+                Object = go,
+                Filter = go.AddComponent<MeshFilter>(),
+                Renderer = go.AddComponent<MeshRenderer>(),
+            };
+            fragment.Renderer.shadowCastingMode = ShadowCastingMode.Off;
+            fragment.Renderer.receiveShadows = false;
+            go.SetActive(false);
+            _fragments[record] = fragment;
+            return fragment;
+        }
+
+        SpriteRenderer ParticleFor(int record)
+        {
+            while (_particles.Count <= record) _particles.Add(null);
+            SpriteRenderer renderer = _particles[record];
+            if (renderer != null) return renderer;
+
+            var go = new GameObject("Effect " + record);
+            go.transform.SetParent(transform, false);
+            renderer = go.AddComponent<SpriteRenderer>();
+            renderer.enabled = false;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            _particles[record] = renderer;
+            return renderer;
+        }
+
+        string PaletteIdForTrack()
+        {
+            if (!string.IsNullOrEmpty(paletteId)) return paletteId;
+            int track = session != null ? session.TrackId : RaceSession.DefaultTrackId;
+            return ContentRequirements.TrackName(track).ToLowerInvariant() + ".pal";
+        }
+
+        /// <summary>
+        /// The mesh for a fragment name, built from the user's archive through the same pipeline a
+        /// ship part takes (ShpFile -> ShpMeshBuilder -> the race's CARS.MAT and track palette).
+        /// </summary>
+        MeshAsset MeshFor(string name)
+        {
+            MeshAsset cached;
+            if (_meshes.TryGetValue(name, out cached)) return cached;
+
+            ContentId id;
+            if (!ContentId.TryParse(name, out id)) return null;
+
+            byte[] bytes;
+            ContentProblem problem;
+            if (!ContentRuntime.Store.TryRead(id, out bytes, out problem))
+            {
+                Debug.LogWarning("RaceEffects: cannot read " + id + " (" + problem + ")", this);
+                _meshes[name] = null;
+                return null;
+            }
+
+            var parsed = ShpFile.Parse(bytes, id.FileName);
+            if (!parsed.Ok)
+            {
+                Debug.LogWarning("RaceEffects: " + parsed.Problem, this);
+                _meshes[name] = null;
+                return null;
+            }
+
+            MaterialFile materials = null;
+            ContentId materialId;
+            if (ContentId.TryParse(MaterialId, out materialId) &&
+                ContentRuntime.Store.TryRead(materialId, out bytes, out problem))
+            {
+                var parsedMaterials = MaterialFile.Parse(bytes, materialId.FileName);
+                if (parsedMaterials.Ok) materials = parsedMaterials.Value;
+            }
+
+            PaletteFile palette = HudContent.Palette(PaletteIdForTrack());
+            if (palette == null) return null;   // no LUT, no mesh - the palette indexes are meaningless
+            var built = ShpMeshBuilder.Build(parsed.Value, materials, palette, id.FileName);
+
+            var shader = Shader.Find("Slipstream/PaletteLit");
+            if (shader == null) shader = Shader.Find("Unlit/Color");
+            var lut = ShpMeshBuilder.PaletteTexture(palette, id.FileName + " palette");
+            var slots = new Material[built.Groups.Count];
+            for (int i = 0; i < built.Groups.Count; i++)
+            {
+                var material = new Material(shader) { name = id.FileName + " " + built.Groups[i].Name };
+                material.SetTexture("_MainTex", lut);
+                material.SetFloat("_PaletteIndex", built.Groups[i].PaletteIndex);
+                slots[i] = material;
+            }
+
+            var asset = new MeshAsset { Mesh = built.Mesh, Materials = slots };
+            _meshes[name] = asset;
+            return asset;
+        }
+
+        /// <summary>
+        /// The records to present: the pool's own slots.  A ten-car race builds ten cars and then the
+        /// track's pickups, so the effect records are past the simulation contract's window on a wider
+        /// pool; the machine's own list is the authority.  A trace has no machine and falls back to the
+        /// contract's records.
+        /// </summary>
+        bool TryReadRecords()
+        {
+            OriginalMachine machine = session.Machine;
+            if (machine != null)
+            {
+                byte[] pointer = machine.Read(PoolPointerAddress, 4);
+                byte[] countBytes = machine.Read(PoolCountAddress, 2);
+                if (pointer != null && countBytes != null)
+                {
+                    int basis = I32(pointer, 0);
+                    int count = Mathf.Clamp(countBytes[0] | (countBytes[1] << 8), 1, MaxRecords);
+                    int bytes = count * EntityRecordTable.Stride;
+                    if (basis > 0)
+                    {
+                        if (_records == null || _records.Length < bytes) _records = new byte[bytes];
+                        if (machine.Read((uint)basis, _records, bytes))
+                        {
+                            _recordCount = count;
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            RaceState state = session.State;
+            if (state == null) return false;
+            if (_records == null || _records.Length < EntityRecordTable.Bytes)
+                _records = new byte[EntityRecordTable.Bytes];
+            Buffer.BlockCopy(state.Entities.Raw, 0, _records, 0, EntityRecordTable.Bytes);
+            _recordCount = EntityRecordTable.Records;
+            return true;
+        }
+
+        // --- the record's own words (0xAE-byte records, offsets from docs/formats/records.md) ------
+
+        bool Live(int record) => U16(record, 0x00) != 0;
+        uint DrawBody(int record) => U32(record, 0x3C);
+
+        int At(int record, int offset) => record * EntityRecordTable.Stride + offset;
+
+        ushort U16(int record, int offset)
+        {
+            int at = At(record, offset);
+            return (ushort)(_records[at] | (_records[at + 1] << 8));
+        }
+
+        short I16(int record, int offset) => (short)U16(record, offset);
+
+        uint U32(int record, int offset)
+        {
+            int at = At(record, offset);
+            return (uint)(_records[at] | (_records[at + 1] << 8) | (_records[at + 2] << 16) |
+                          (_records[at + 3] << 24));
+        }
+
+        int I32(int record, int offset) => (int)U32(record, offset);
+
+        static int I32(byte[] bytes, int offset) =>
+            bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24);
+    }
+}

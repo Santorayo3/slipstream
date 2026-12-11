@@ -367,6 +367,69 @@ triples are where the shot was and where it is - the branch writes the record's 
 into the vehicle block's `+0xC/+0x10/+0x14` (entity `+0x6C/+0x70/+0x74`) as it goes, so the next
 frame's line starts there.  A shot is therefore a **tracer**, a one-pixel line in the view's own
 
+### 7.5 The effects (impact, the vanish burst, debris, smoke)
+
+An effect is an ordinary **entity record**, and its **draw body at `+0x3C` says which primitive draws
+it**.  Three families exist, all reached by `FUN_00026BA1`'s sprite pass when the picture and the draw
+body are non-zero:
+
+| draw body | what it draws | read from |
+|---|---|---|
+| `0x1FB0C` | a **debris fragment**: the `.SHP` model at `+0x30`, in the record's own `+0x48` attitude, composed with the camera (`FUN_0002723A` -> `FUN_00026FDC` -> `FUN_0002298F`) and drawn by the model path (`FUN_00025D3F` -> `FUN_00025D80`, whose drawer `FUN_0001A732` takes the mesh header's `+0x20..+0x34` bounds) | `FUN_00027266` (+0x30), `FUN_0001FB0C` |
+| `0x27DB6` / `0x27DA2` | a **sprite square**: `FUN_00019ACC(x, y, z, r, picture)` - the same camera-space square at +/-r the pickups use, picture stretched into it.  `0x27DA2` is the queued form (`FUN_0002A85E`) | `FUN_00027266` (+0x30), `FUN_00027273` (+0x34), `FUN_00027DB6` |
+| `0x28253` / `0x2823E` | a **filled quad**: the four corners come from the sine and cosine of `+0x30`'s **low** word (`FUN_00023270` / `0x2329D`, 0x4000 = a right angle) and are filled by `FUN_0002CDA9` - the rectangle filler `FUN_00057394` paints the weapon charge bar with - in the colour of `BP`, here `+0x30`'s **high** word (a palette index).  Gated to a projected size of 2..`0x64` (`FUN_0001A9A4`); `FUN_000281B0` rewrites the turn every frame | `FUN_00028253` |
+
+**Measured in a Play Mode Single Race** (the machine's own pool, `[0x26628]`, 100 slots):
+
+```
+draw=0x1fb0c  body=0x4f9ec  pic=0x187  half=0     -> R2FRG50.SHP   (debris of car R2)
+draw=0x27db6  body=(none)   pic=0x240  half=0xfa1 -> SMKBLK6.SPR, 0x03f8025b -> FIRE3.SPR
+draw=0x28253  pic=0x00b50347 half=0x25e          -> ink 0xB5, turn 0x0347 (one burst, 22 records)
+```
+
+The **picture handle is not a constant**: it is a slot in the resource manager's table `[0x2433C]`
+whose entry offset (`+0xC`) points into the decrypted directory at `[0x244CC]`
+(`FUN_000248A5`; the entry is `u16 handle`, `u16 size`, ASCIIZ name).  The numbers are the load
+order, so `0x4F` read `SPARK` in one session and `CAR4_FR1.SPR` in another (docs/formats/spr.md).
+
+**Who spawns what** (read; the machine runs it, the port only presents it):
+
+* **impact** - `FUN_0004FD93` / `FUN_0004FF2E` burst `0x20` particles through `FUN_00027F72`; the
+  surface under the hit decides the picture: the material name `"WATE"` (`CMP EAX,0x45544157` at
+  `0x4FE97`) takes `SPLASH` (`0x4F098`), everything else `SPARK` (`0x4F094`);
+* **the vanish burst / explosion** - the same `FUN_00027F72`, which creates its records with
+  `EDX = 0x28253` (or `0x2823E` when `[0x27F08]` is set), sizes them 0x200..0x3b0 and fills them with
+  one ink per burst;
+* **debris** - a destroyed craft breaks into four fragments: `FUN_0004F7DE` -> `FUN_0004F81F` ->
+  `FUN_0001F72A` creates a record with draw body `0x1FB0C` and a picture picked by `FUN_00012183` from
+  the emitter model's own table (`+0x5C`/`+0x5E`, or `+0x9E`/`+0xA0`; each entry is a word picture
+  plus an x/y/z offset).  The body `0x4F9EC` then spins the fragment (`+0x2..+0x6` of its block), pulls
+  it down at `0x3D50` per frame (clamped at `-0x6FB8`), frees it after `0x2710` ms or when
+  `FUN_00034B97` says it has left the track;
+* **damage smoke** - an emitter entity whose body is `0x4A3B2`: `FUN_0004F36C` adds the frame delta to
+  `[0x4F398]` and, every 1000 ms, sets the owed count `[0x4F39C]` to 4; `FUN_0004F3A0` spawns them.
+
+**What the port implements.**  `RaceEffects` presents all three families from the pool's own records:
+the fragment as a mesh (`ShpFile` -> `ShpMeshBuilder`, the race's `CARS.MAT` and track palette, the
+record's position and `+0x48` basis at `RaceSession.CraftScale`), the sprite square as a camera-facing
+`SpriteRenderer` of side `2 * (+0x34) / 65536` (the same geometry `RacePickups` uses - it is the same
+`FUN_00019ACC`), and the filled quad as a camera-facing unit quad rolled by the turn word and tinted
+with the palette entry.  Every picture goes through `GameResourceTable.NameOf`, so a handle whose
+resource has been released draws nothing - as the original's own blit does, since its data block is 0.
+Measured in Play Mode on the scene's Single Race: 5..12 fragments at a time (all `R2FRG5x.SHP` /
+`R9FRG5x.SHP`), a burst of 11 quads at 0x00b5.., and smoke sprites (`SMKBLK*`, `SMKGRY*`, `FIRE*`)
+between them.
+
+**Still owed.**
+
+* the **sense** of the quad's turn is not measured (the original's rows run downward, so the port
+  negates it about Unity's +Z); the magnitude is the original's word;
+* the **smoke emitter** (`0x4A3B2`) and the **impact burst's** trigger are the machine's own code, so
+  the port draws whatever the records say and never spawns one itself;
+* a fragment's `+0x34` is zero and the mesh path ignores it; the model's own `+0x02` scale exponent is
+  0 on every fragment, so the port draws them at the craft's scale.  The three `.SPR` families the
+  bursts use are drawn from the track palette without the race-start DAC fade the original runs.
+
 ## 8. What the Unity port implements
 
 | item | state |
@@ -421,6 +484,7 @@ correction was caught.
 | minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4) |
 | weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (Â§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something |
 | the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) | implemented (§7.4) - `RaceProjectiles` draws a one-pixel line per shot from the position its body stored last frame to its live position, in the shot's own ink `0xFE`; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  Still owed: the distance-scaled streak and the `0xFD` hit ink |
+| the weapons' effects: the vanish burst, debris, smoke and impact | implemented (§7.5) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude, the camera-facing sprite square (smoke, `EXPL*`, `FIRE*`), and the filled turned quad the bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  Measured live: 5..12 fragments, a burst of 11 quads, smoke sprites between them |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
 | rear-view mirror box | **not implemented** (Â§3, mode 5) |
 

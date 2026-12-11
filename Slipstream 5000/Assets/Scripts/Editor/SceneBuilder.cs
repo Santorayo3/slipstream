@@ -587,6 +587,14 @@ namespace Slipstream.Editor
             pickups.Session = session;
             pickups.ViewCamera = cam;
 
+            // The weapons' effects (docs/race-screen.md section 7.5).  A debris fragment is an entity
+            // record whose draw body is the original's SHP model draw and a particle is one whose draw
+            // body is its camera-space sprite square; which asset each carries is the record's picture
+            // handle, resolved through the machine's own resource table.  Nothing here is a scene asset.
+            var effects = root.AddComponent<RaceEffects>();
+            effects.Session = session;
+            effects.ViewCamera = cam;
+
             // The HUD is scene content: a screen-space canvas whose elements are anchored to the
             // screen's top-left, top-right and bottom-centre (RaceHud's design constants), so the
             // layout holds at any aspect ratio and every element can be edited in the Inspector.
