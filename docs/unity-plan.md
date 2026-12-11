@@ -1436,7 +1436,9 @@ the bank they lean with).
    `_BN1`, chosen by `PlayerConsoleIndex` = `[0x543F8] - 1`) are already drawn; the weapon/sight layer
    (`FUN_000521E4` / `FUN_000522C0` / `0x5C12D` / `0x5BE65`) still needs its records read - the
    decompiler's register-passed arguments have to be followed through each body before any of it is
-   implemented.
+   implemented.  **The pickups are drawn (2026-12-11):** `RacePickups` presents every record whose
+   draw body is `0x42B99` as the original's camera-facing square, at the track table's own position
+   and `2 * (+0x34) / 65536` across (`docs/race-screen.md` section 12).
 3. Tracks 2..10: the machine loads them; the scene's track, sky and HUD content is Arizona-only, and
    the boot script only clicks the first Choose Track row ("Arizona (233,33)"), so the row geometry of
    the other nine is a measurement still to make.

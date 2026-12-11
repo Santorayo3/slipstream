@@ -573,6 +573,14 @@ namespace Slipstream.Editor
             var sky = cameraObject.AddComponent<RaceSky>();
             sky.Session = session;
 
+            // The race's pickups (docs/race-screen.md section 12).  Their placement is the original's
+            // per-track table and their picture the archive's BONUS*.SPR, so they are not a scene
+            // asset either: RacePickups draws the entity records whose draw body is the original's
+            // sprite billboard.
+            var pickups = root.AddComponent<RacePickups>();
+            pickups.Session = session;
+            pickups.ViewCamera = cam;
+
             var canvasObject = new GameObject("HUD", typeof(Canvas), typeof(CanvasScaler));
             canvasObject.transform.SetParent(root.transform, false);
             var canvas = canvasObject.GetComponent<Canvas>();

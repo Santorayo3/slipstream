@@ -339,6 +339,14 @@ namespace Slipstream.Sim
             return ReadNative(addr, bytes, length) == length ? bytes : null;
         }
 
+        /// <summary>
+        /// The same read into a caller's buffer, so a presentation that refreshes a block every frame
+        /// does not allocate one.  The machine is parked between steps, which is when this is called.
+        /// </summary>
+        public bool Read(uint addr, byte[] destination, int length) =>
+            destination != null && length > 0 && length <= destination.Length &&
+            ReadNative(addr, destination, length) == length;
+
         /// <summary>The contract record as a state (the same offsets <see cref="RaceTrace"/> reads).</summary>
         public static SimulationState Parse(byte[] b)
         {

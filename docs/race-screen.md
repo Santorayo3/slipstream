@@ -229,6 +229,7 @@ correction was caught.
 | clock, speed, lap number, rank, countdown, damage bars, turbo lamp | implemented (§6) |
 | console sprites `CON<n>_TN1` / `CON<n>_BN1` / `CONS_EXT` | implemented (§5) |
 | weapon sight, weapon value | **not implemented** (§7) |
+| the pickups: `BONUS*.SPR` billboards on the track table | implemented (§12) |
 | rear-view mirror box | **not implemented** (§3, mode 5) |
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
@@ -463,3 +464,93 @@ principal point, which is where a pinhole camera's horizon is, so the port uses 
 what the original shows *below* the horizon (it paints no sky there - the track covers it; the port's
 fill continues the horizon band, `0x9F`).
 
+
+## 12. The pickups (the flying bonus icons)
+
+Six `.SPR` pictures float over the track and the player collects them by flying through them.  The
+whole rule is in the program, not in the archive's naming.
+
+**The pictures.**  `FUN_00042A67` (called once from the race body `FUN_000586F2`, at `0x587E9`) loads
+`BONUS*.SPR` with the wildcard loader `FUN_00024B98`: `ESI` = the pattern string at `0x42A50`, `EDI` =
+the handle array at `0x42A5B`, `ECX` = 6, `EAX` = the first index 0.  The six archive entries are all
+65x63 with transparent index 0.  The wildcard matches **numerically**, not in archive order (the
+archive holds `BONUS4` before `BONUS3`): a dump of the six loaded entries proved the handle at
+`0x42A5B + 2 * type` is `BONUS<type>` - `0x13F` is BONUS0, `0x144` is BONUS5.
+
+| type | picture | what the collect handler does (`RaceSlotControl`, `0x506FF`+) |
+|---|---|---|
+| 0 | `BONUS0` "REPAIR" (engine) | clears the driver record's engine damage (`+0x2A`) |
+| 1 | `BONUS1` "REPAIR" (controls) | clears its control damage (`+0x2E`) |
+| 2 | `BONUS2` "TURBO" | sets `+0x32` (the turbo word) to `0x4000` |
+| 3 | `BONUS3` (weapon) | the weapon pick-up branch |
+| 4 | `BONUS4` "$" | cash - **Championship only**, see the type substitution below |
+| 5 | `BONUS5` "BOOST" | the boost branch |
+
+**The placement.**  The race body walks the track's own table at `[0x5502C + 4 * track]`, a count word
+followed by 16-byte records `{i32 x, i32 y, i32 z, i32 type}`, and calls `FUN_00042A9A` for each
+(`0x58A9C`..`0x58AC8`).  The pointer table is 1-based on the track id: track 6 (CAN, the screen's
+*Arizona*) is `0x55058` with 14 records; the other nine are `0x5513C` (1), `0x555A8` (2), `0x55244`
+(3), `0x553BC` (4), `0x55504` (5), `0x551B0` (7), `0x552F8` (8), `0x55440` (9) and `0x5562C` (10), and
+entry 0 of the table (`0x2BFFB4`) is never used.  Arizona's first record is
+`(4364242, 1086182, 6066072, 2)`; measured at poll 60 M of a Single Race, entity records 11..24 hold
+exactly those fourteen positions.  The coordinates are raw 16.16 in the entity records' own units.
+
+**The type the constructor stores.**  `FUN_00042A9A` writes the type into the object and substitutes
+two cases:
+
+* a type of `-1` (Arizona uses it on nine of its fourteen) is replaced by a **random** entry from the
+  tables at `0x42A1C` (`[5, 0,1,3,2,5]`) or `0x42A34` (`[6, 0,1,3,2,4,5]`, used when `[0x543F0]` is
+  `0x13`, the Championship), indexed by `FUN_000242C0(count - 1)`;
+* **type 4 becomes 2** when `[0x543F0] != 0x13` (outside a Championship the cash pick-up is a turbo),
+  and in a two-player race (`[0x543F4] != 0`) **types 0 and 1 become 2** as well.
+
+**The object.**  Each pick-up is an entity record (see [formats/records.md](./formats/records.md)):
+
+| field | value on a pick-up |
+|---|---|
+| `+0x00` | the live word, 1 |
+| `+0x14`/`+0x18`/`+0x1C` | the table's x, y, z |
+| `+0x30` | the picture handle, `word[0x42A5B + 2 * type]` |
+| `+0x34` | **0x1C98** (7320) - the square's half-size |
+| `+0x38` | `0x42BD5`, the per-frame body (the lifetime countdown) |
+| `+0x3C` | **`0x42B99`**, the draw body |
+| `+0x48`..`+0x59` | the identity basis (`0x4000, 0, 0, 0, 0x4000, 0, 0, 0, 0x4000`) |
+| `+0x60` | the type after the substitutions above |
+| `+0x64` | the lifetime: `-1` from the loader, `0x3A98` for the one the weapon-hit message `0x4A3B2` spawns |
+
+The per-frame body `0x42BD5` takes message `0x104` (tick), subtracts `FUN_00012F03` from `+0x64` and
+frees the record when it goes negative (`-1` = never); message `0x106` frees it outright.
+
+**The picture.**  The scene's draw pass (`0x46CE7`, inside the track render callback, `FUN_00026BA1`)
+calls every live record's `+0x3C`.  `0x42B99` projects the position with `FUN_0002701E` (the
+camera-space transform, cached at `+0x20..+0x28`), reads the half-size with `FUN_00027273` (`+0x34`)
+and the picture with `FUN_00027266` (`+0x30`), then calls `FUN_00019ACC(x, y, z, r, picture)`.  That
+routine culls by `z ± r` against the near/far bounds, builds a **camera-space square at ±r** around the
+point and stretches the whole picture into it - the four-corner path's uv table is
+`(0,0x4000) (0,0) (0x4000,0) (0x4000,0x4000)` over `(x±r, y±r)`, i.e. the whole image upright, and the
+two-point path builds the same rectangle from `(x-r, y+r)` to `(x+r, y-r)`.  So a pick-up is
+
+* **centred** on the record's position,
+* a square of side **2r = 14640 / 65536 = 0.2234 world units** (a touch larger than a craft, which
+  measures 0.21 x 0.14 x 0.22 in the same units),
+* **facing the camera** - its axes are the camera's, not the world's, so it does not stand up from the
+  ground, and
+* the 65x63 picture **stretched** to fill the square, so its two axes differ by 3%.
+
+The pixels are 8-bit indices into the race's DAC, which holds the **track's `.PAL`**, so the icons are
+drawn through the same palette as the track's own surfaces.
+
+**What the Unity port implements.**  `RacePickups` presents every live record whose `+0x3C` is
+`0x42B99`: the six `BONUS*.SPR` from the content store through the track palette, a camera-facing
+`SpriteRenderer` centred on `+0x14..+0x1C / 65536`, scaled so the picture fills `2 * (+0x34) / 65536`
+world units.  The records come from the parked machine's whole entity pool (`[0x26628]`, `[0x26632]`
+slots), because the simulation contract's twenty records stop at a ten-car Single Race's record 19 and
+the fourteen Arizona pick-ups live in records 11..24; a trace without a machine falls back to the
+contract's twenty.  Verified in Play Mode: 14 billboards on Arizona, each at the table's position
+(`66.59, 16.57, 92.56` for the first), the type's picture (`BONUS2` for type 2) and a world side of
+0.2234.  The port's camera has a real depth buffer, so a pick-up behind a wall is hidden here where the
+original paints the sprite over the track (the same Tier B difference as the clouds).
+
+Still open: the pick-up **effect** is the original's own code and runs inside the machine, so the port
+draws nothing for it, and the icons are drawn from the track palette without the race-start DAC fade
+the original runs.

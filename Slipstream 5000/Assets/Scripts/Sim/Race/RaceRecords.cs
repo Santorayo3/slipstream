@@ -188,6 +188,37 @@ namespace Slipstream.Sim
         /// <summary>+0x08: the previous record's guest address.</summary>
         public int Previous(int record) => I32(record, 0x08);
 
+        /// <summary>+0x00: the record's live word (1 while allocated, 0 once it is freed).</summary>
+        public bool Live(int record) => U16(record, 0x00) != 0;
+
+        /// <summary>
+        /// +0x30: the picture handle a sprite record draws.  `FUN_00042A9A` stores
+        /// `word[0x42A5B + 2 * type]` here, and the six `BONUS*.SPR` entries that array holds were
+        /// proved to load in numeric order (`0x13F` = BONUS0 ... `0x144` = BONUS5).
+        /// </summary>
+        public int SpriteHandle(int record) => I32(record, 0x30);
+
+        /// <summary>
+        /// +0x34: the sprite billboard's half-size in 16.16 - `0x1C98` (7320 = 0.1117 world units)
+        /// on every bonus.  `FUN_00019ACC` draws a camera-space square at ±this value around the
+        /// position, so the billboard is `2 * this` across (docs/race-screen.md section 12).
+        /// </summary>
+        public int SpriteHalfSize(int record) => I32(record, 0x34);
+
+        /// <summary>
+        /// +0x60: the bonus type, 0..5, written by `FUN_00042A9A` after the `-1` random pick and the
+        /// mode's two substitutions (type 4 -> 2 outside a Championship, 0 and 1 -> 2 in a two-player
+        /// race).  It is also the index of the picture (`BONUS&lt;type&gt;.SPR`).
+        /// </summary>
+        public int BonusType(int record) => I32(record, 0x60);
+
+        /// <summary>
+        /// +0x64: the bonus lifetime in ms, `-1` = forever.  `FUN_00042BD5` (the record's `+0x38`
+        /// body) subtracts the frame delta and frees the record when it goes negative; the race
+        /// loader's own pickups pass `-1`, the ones the weapon-hit message spawns pass `0x3A98`.
+        /// </summary>
+        public int BonusLifetime(int record) => I32(record, 0x64);
+
         /// <summary>+0x14/+0x18/+0x1C: the world position, raw 16.16.</summary>
         public int X(int record) => I32(record, 0x14);
         public int Y(int record) => I32(record, 0x18);

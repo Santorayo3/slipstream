@@ -91,5 +91,75 @@ namespace Slipstream.PlayMode.Tests
 
             Object.Destroy(go);
         }
+
+        /// <summary>
+        /// The pickups are entity records the *machine* builds from CAN's own 14-record table, and
+        /// their billboards are the original's camera-facing squares (docs/race-screen.md section 12).
+        /// The edit-mode test pins the record fields and the sizing; this one proves the wiring - the
+        /// pool read, the six pictures from the archive and the fourteen billboards - on a running race.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator TheTrackTableBecomesFourteenBillboards()
+        {
+            var go = new GameObject("pickup presentation test");
+            go.SetActive(false);
+            var session = go.AddComponent<RaceSession>();
+            session.Configure(RaceSession.DefaultTrackId, "", "racer0.art", "cars.mat", true);
+            session.ConfigureSource(RaceBootMode.SingleRace, true);
+            var cameraObject = new GameObject("pickup test camera");
+            var camera = cameraObject.AddComponent<Camera>();
+            var pickups = go.AddComponent<RacePickups>();
+            pickups.Session = session;
+            pickups.ViewCamera = camera;
+            go.SetActive(true);
+
+            var runner = session.Runner;
+            Assert.IsNotNull(runner, "the session found a runner");
+
+            // The pickups are built by the race body's setup, which runs after the adoption of the
+            // fixture; 180 s is a boot plus the setup's own fades, not a frame rate assumption.
+            float until = Time.realtimeSinceStartup + 180f;
+            while (pickups.VisibleCount < 14 && Time.realtimeSinceStartup < until)
+            {
+                runner.StepOnce();
+                yield return null;
+            }
+            if (session.Source != RaceSource.Original)
+            {
+                Object.Destroy(go);
+                Object.Destroy(cameraObject);
+                Assert.Ignore("no original machine here: " + session.Status);
+            }
+
+            Debug.Log("pickups: " + pickups.VisibleCount + " billboards, " + pickups.PictureLoadedCount +
+                      " picture(s), " + pickups.RecordCount + " pool record(s)");
+            Assert.AreEqual(6, pickups.PictureLoadedCount, "the six BONUS*.SPR pictures loaded");
+            Assert.AreEqual(14, pickups.VisibleCount, "CAN's table has fourteen records");
+
+            int billboards = 0;
+            for (int record = 0; record < pickups.RecordCount; record++)
+            {
+                SpriteRenderer billboard = pickups.Billboard(record);
+                if (billboard == null || !billboard.enabled) continue;
+                billboards++;
+
+                int type = pickups.TypeOf(record);
+                Assert.AreEqual("BONUS" + type + ".SPR", billboard.sprite.name, "record " + record);
+                Assert.AreEqual(pickups.PositionOf(record), billboard.transform.position,
+                                "record " + record + " is drawn at its own position");
+                // the world side is 2 * (+0x34) / 65536, whatever the picture's pixel size
+                Vector3 scale = billboard.transform.localScale;
+                Assert.AreEqual(RacePickups.SideOf(pickups.HalfSizeOf(record)),
+                                scale.x * billboard.sprite.rect.width / RacePickups.PixelsPerUnit, 1e-4f,
+                                "record " + record + " is 2r wide");
+                Assert.AreEqual(scale.x * billboard.sprite.rect.width,
+                                scale.y * billboard.sprite.rect.height, 1e-3f,
+                                "record " + record + " fills the square in both axes");
+            }
+            Assert.AreEqual(14, billboards, "every visible record was checked");
+
+            Object.Destroy(cameraObject);
+            Object.Destroy(go);
+        }
     }
 }

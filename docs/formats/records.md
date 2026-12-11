@@ -44,16 +44,19 @@ A doubly-linked list of `0xAE`-byte records: the head is the list itself (`+0` l
 
 | offset | type | meaning |
 |---|---|---|
-| `+0x00` | u16 | live count / flags |
+| `+0x00` | u16 | live word: 1 while the record is allocated, 0 once it is freed (`FUN_00026c25` / `FUN_00026d98`) |
 | `+0x04`, `+0x08` | u32 | next / previous record |
 | `+0x14`, `+0x18`, `+0x1C` | i32 | position x, y, z, 16.16 |
-| `+0x20` | u32 | the driver record this entity belongs to |
+| `+0x20` | u32 | the camera-space position `FUN_0002701E` caches (`+0x2` carries "valid") |
 | `+0x2C` | i32 | speed, as the vehicle update leaves it |
-| `+0x30` | u32 | state: four values `0x156`..`0x159` on the AI opponents, a pointer on entity 16 |
-| `+0x38` | u32 | **not a handler**: 0x42BD5 on the Practice field's AI entities and 0x5047C on the player, but in a Single Race every entity of the built field reads 0x5047C, and 0x42BD5 is *data* in the listing, not a body - so the earlier "per-entity update body" reading is withdrawn; the field is unidentified |
-| `+0x3C` | u32 | the value `0x42B99` in the same Practice records; unidentified |
+| `+0x30` | dword | **the picture handle** on a sprite record: `FUN_00042A9A` stores `word[0x42A5B + 2 * type]`, i.e. the loaded `BONUS<type>.SPR`; the cars carry their assembly state here |
+| `+0x34` | i32 | **the sprite billboard's half-size**, 16.16: `0x1C98` (7320) on every bonus, which `FUN_00019ACC` draws as a camera-space square at ±this value |
+| `+0x38` | u32 | **the per-frame body**, called by `FUN_00026BA1` with a message in `AX`: `0x42BD5` on a bonus (the lifetime countdown, `0x5047C` is a car's vehicle update).  The earlier "not a handler" reading was wrong - see below |
+| `+0x3C` | u32 | **the draw body**, called by the scene's draw pass `FUN_00026BA1`: `0x42B99` on a bonus (a `BONUS*.SPR` billboard), `0x5949A` on a car (the assembly) |
 | `+0x48`..`+0x59` | 9 × i16 | **the craft's attitude**: a 3x3 basis in row-major order with `0x4000` = 1.0 - words `0..2` the right axis, `3..5` **up**, `6..8` forward.  The cockpit view copies these 18 bytes into its view entity (`FUN_0002723a` -> `0x27254` -> `FUN_00027152`), so the up row is the **bank** the player sees; the vehicle update maintains it (`FUN_0002708f` rotates it about its own axes with `FUN_00022d61` as the roll, `FUN_00023003` re-orthonormalises).  Measured: held left, the player's craft read 0 -> 44.1 degrees of roll over twelve frames.  The forward row is the same vector the vehicle update writes at `+0x5A..+0x5E` (measured equal to within one unit a frame) |
 | `+0x5A`, `+0x5C`, `+0x5E` | i16 | **the craft's direction**, three components with `0x4000` = 1.0 - the attitude matrix's **forward row**, written beside it.  Measured against the movement of all nine AI cars in a Single Race over ten frames: dot product 0.99..1.00 (`single-arizona.simrec`, records 880/890) |
+| `+0x60` | i32 | **the bonus type** on a sprite record, 0..5 (the picture index after the constructor's random pick and mode substitutions - docs/race-screen.md section 12) |
+| `+0x64` | i32 | **the bonus lifetime** in ms, `-1` = forever; `FUN_00042BD5` counts it down and frees the record |
 | `+0x6C` | i32 | power (the vehicle update writes it from the thrust table at `0x51D6B`) |
 | `+0x90`, `+0x9C` | u32 | fire state (the trigger changes `+0x90` 0 -> `0x1F4` and `+0x9C` 0 -> 1) |
 | `+0xD0` | u32 | **past the stride** (see below): the reference script read it anyway |
@@ -65,21 +68,24 @@ every field up to `+0x9C` and not this one; it needs a re-measurement (a watchpo
 supposed to mirror) before anything may use it.
 
 The entity list in a Practice race, measured with `SLIP_TRACE_ENTER` and a memory dump (the third
-column is the `+0x38` word; it is **not** a handler - see the table above - so it is reported as the
-value it holds):
+column is the `+0x38` word):
 
 | slot | `+0x38` | what it is |
 |---|---|---|
-| 0 | - | the list head at `0x8C32F0` |
+| 0 | - | the list head at `0x8C32F0` (its position is the camera's) |
 | 1 | `0x5047C` | the player's car |
-| 2-15 | `0x42BD5` | the fourteen AI opponents (inert in Practice: their positions never change) |
+| 2-15 | `0x42BD5` | **the fourteen pickups of CAN's own list** (`0x55058`), not opponents: their `+0x3C` is `0x42B99`, their `+0x30` is one of `0x13F`..`0x144`, their `+0x60` is the type and their `+0x64` is `-1`.  That is why their positions never change |
 | 16 | `0x4A3B2` | one more entity (`+0x30` is a pointer) |
 | 17, 18 | `0x5C481` | a shot, two projectiles (one per barrel) once the trigger is held |
 
 A real Single Race builds a *different* field: entities 1..9 are the nine opponents and entity 10 is
 the player (`handle 0x6CC`), all ten records carry a vehicle type and a player index (`+0x02`), and
-every entity's `+0x38` reads `0x5047C` once the field is built.  The word is therefore a phase or
-class attribute of whatever built the record, not an update pointer.
+every car's `+0x38` reads `0x5047C`.  The race body then appends the track's pickups, so a ten-car
+race on track 6 holds them in entity records **11..24** (measured with `--dump-mem 8c32f0:1116` at
+poll 60 M of the Single Race fixture: all fourteen at exactly the values of `0x55058`, `+0x3C` =
+`0x42B99`, `+0x34` = `0x1C98`).  `+0x38`/`+0x3C` are the record's bodies, and which pair they hold is
+what the record *is*: a car's update and its assembly draw, or a pick-up's lifetime tick and its
+`sprite` draw.
 
 ## Proof
 
