@@ -87,12 +87,14 @@ namespace Slipstream.Content
             for (int i = 0; i < Indices.Length; i++)
             {
                 int index = Indices[i];
-                if (index < palette.FirstIndex || index >= palette.FirstIndex + palette.Count) continue;
-                int at = (index - palette.FirstIndex) * 3;
-                // the .PAL stores 6-bit VGA components; 0..63 -> 0..255 as the DAC does
-                rgb[i * 3 + 0] = (byte)(palette.Rgb[at + 0] * 255 / 63);
-                rgb[i * 3 + 1] = (byte)(palette.Rgb[at + 1] * 255 / 63);
-                rgb[i * 3 + 2] = (byte)(palette.Rgb[at + 2] * 255 / 63);
+                byte r, g, b;
+                // the .PAL stores 6-bit VGA components and stops at entry 247; the system colour tail
+                // (248..255) is where a HUD sprite's red and white live, so both resolve here
+                if (!palette.TryComponent(index, out r, out g, out b)) continue;
+                // 0..63 -> 0..255 as the DAC does
+                rgb[i * 3 + 0] = (byte)(r * 255 / 63);
+                rgb[i * 3 + 1] = (byte)(g * 255 / 63);
+                rgb[i * 3 + 2] = (byte)(b * 255 / 63);
             }
             return rgb;
         }

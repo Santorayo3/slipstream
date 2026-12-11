@@ -18,12 +18,27 @@ namespace Slipstream.Game
     public static class SpritePaletteTable
     {
         /// <summary>The palette generic effects and unnamed screen groups use when nothing else applies.</summary>
-        public const string DefaultPalette = "norway.pal";
+        public const string DefaultPalette = TrackPalette;
+
+        /// <summary>
+        /// Any track palette: entries 6..37 are the console's grey ramp in all ten (measured), so a
+        /// track palette is the right answer for the race HUD's own pictures even though one baked
+        /// preview cannot follow the track the player chooses.
+        /// </summary>
+        public const string TrackPalette = "norway.pal";
 
         /// <summary>The palette source (a .SPR with an embedded palette, or a .PAL) for this sprite, or null.</summary>
         public static string SourceFor(ContentId id)
         {
             string name = id.Name;
+
+            // the race HUD's own groups (docs/race-screen.md section 5): drawn through the active
+            // track palette, so they bake through a track palette too
+            if (Starts(name, "POS") && name.Length > 3 && char.IsDigit(name[3])) return TrackPalette;
+            if (Starts(name, "CONS_")) return TrackPalette;
+            if (Starts(name, "CON") && name.Length > 3 && char.IsDigit(name[3])) return TrackPalette;
+            if (Starts(name, "TURBO_")) return TrackPalette;
+            if (Starts(name, "TSIGHT") || Starts(name, "NSIGHT")) return TrackPalette;
 
             // front-end groups
             if (Starts(name, "BEST")) return "bestback.spr";

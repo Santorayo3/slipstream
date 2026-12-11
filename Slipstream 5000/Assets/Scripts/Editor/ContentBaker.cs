@@ -870,9 +870,9 @@ namespace Slipstream.Editor
         }
 
         /// <summary>
-        /// The palette this font's glyph indices resolve through: the palette of the screen it is drawn on
-        /// (<see cref="FontPaletteTable"/>).  Null - ink only - when no screen is named or it carries no
-        /// palette.
+        /// The palette this font's glyph indices resolve through: <see cref="FontPaletteTable"/>'s source,
+        /// which is a .SPR carrying an embedded palette or a .PAL (the race HUD's SMALLEST text resolves
+        /// through the track palette).  Null - ink only - when no source is named or it has no palette.
         /// </summary>
         static PaletteFile ReadFontPalette(ContentStore store, ContentId fontId, BakeReport report)
         {
@@ -894,18 +894,27 @@ namespace Slipstream.Editor
                 return null;
             }
 
-            var parsed = SpriteFile.Parse(bytes, screenId.FileName);
-            if (!parsed.Ok)
+            if (HasExtension(screenId, ".SPR"))
             {
-                report.Problems.Add(fontId.Value + ": " + parsed.Problem);
-                return null;
+                var sprite = SpriteFile.Parse(bytes, screenId.FileName);
+                if (!sprite.Ok)
+                {
+                    report.Problems.Add(fontId.Value + ": " + sprite.Problem);
+                    return null;
+                }
+                if (sprite.Value.Palette == null)
+                {
+                    report.Problems.Add(fontId.Value + ": " + screen + " carries no palette");
+                    return null;
+                }
+                return sprite.Value.Palette;
             }
-            if (parsed.Value.Palette == null)
-            {
-                report.Problems.Add(fontId.Value + ": " + screen + " carries no palette");
-                return null;
-            }
-            return parsed.Value.Palette;
+
+            var palette = PaletteFile.ParseTrackPalette(bytes, screenId.FileName);
+            if (!palette.Ok) palette = PaletteFile.Parse(bytes, screenId.FileName);
+            if (palette.Ok) return palette.Value;
+            report.Problems.Add(fontId.Value + ": " + palette.Problem);
+            return null;
         }
 
         /// <summary>

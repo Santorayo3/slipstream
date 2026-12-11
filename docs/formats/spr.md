@@ -13,8 +13,16 @@ complete 2026-12-08.**  Header `+0x08` is either `0xFFFF` (opaque) or the palett
 skips, so transparency is in the file and no mask plane is needed.  All 886 entries bake as a real
 `Sprite` plus its RGBA texture (alpha from `+0x08`); the 58 with an embedded palette use it, and the
 828 without resolve through `SpritePaletteTable` (screen groups, track prefixes) and the nearest
-preceding screen palette, with `norway.pal` as the generic-effect default.  `SpriteHydrator.paletteId`
-overrides it per scene at runtime.
+preceding screen palette, with `norway.pal` as the generic-effect default.  The race HUD's own groups
+(`POS0..9`, `CON<n>_T*`, `CON<n>_B*`, `CONS_*`, `TURBO_*`, `TSIGHT*`, `NSIGHT`) are named to a track
+palette instead: entries 6..37 are the console's grey ramp in all ten track `.PAL`s, and the ink
+indices 0xFC/0xFE/0xFD/0xFF are the DAC's system tail, which `PaletteFile.TryComponent` appends after
+entry 247.  `SpriteHydrator.paletteId` overrides it per scene at runtime.
+
+The same tail rule reaches the **fonts**: a `.FNT` byte is a palette index (docs/formats/fnt.md), so a
+glyph whose ink is 0xFD/0xFF (the rank sprites, the weapon text) resolves through the DAC image too.
+`FontPaletteTable` names `smallest.fnt` -> a track palette (its two inks, 0x88 and 0x8D, are the same
+orange ramp in every track), and `TmpFontHydrator.paletteId` overrides a font's palette per scene.
 
 ## Layout
 

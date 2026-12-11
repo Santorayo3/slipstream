@@ -73,24 +73,16 @@ namespace Slipstream.Game
         /// lap number, 0xFC for the speed, 0x39 for a bar), because the original picks the ink that way
         /// (FUN_0002A62A, FUN_00032B94); the fallback is what the port shows when the palette is missing.
         /// Indices 248..255 are the system tail the game sets after loading a track palette
-        /// (PaletteFile.SystemTail), which is where 0xFC and 0xFE live.
+        /// (PaletteFile.SystemTail), which is where 0xFC and 0xFE live, and the six-bit DAC values are
+        /// scaled to eight-bit channels the way a texture's are.
         /// </summary>
         public static Color32 Colour(PaletteFile palette, int index, Color32 fallback)
         {
             if (palette == null || index < 0) return fallback;
-
-            if (index >= palette.FirstIndex && index < palette.FirstIndex + palette.Count)
-            {
-                int at = (index - palette.FirstIndex) * 3;
-                byte[] rgb = palette.Rgb;
-                if (at + 2 >= rgb.Length) return fallback;
-                return new Color32(rgb[at], rgb[at + 1], rgb[at + 2], 255);
-            }
-
-            byte[] tail = PaletteFile.SystemTail;
-            int tailIndex = index - (palette.FirstIndex + palette.Count);
-            if (tailIndex < 0 || (tailIndex * 3) + 2 >= tail.Length) return fallback;
-            return new Color32(tail[tailIndex * 3], tail[tailIndex * 3 + 1], tail[tailIndex * 3 + 2], 255);
+            byte r, g, b;
+            if (!palette.TryComponent(index, out r, out g, out b)) return fallback;
+            return new Color32(PaletteFile.ToEightBit(r), PaletteFile.ToEightBit(g),
+                               PaletteFile.ToEightBit(b), 255);
         }
 
         public static void Clear()

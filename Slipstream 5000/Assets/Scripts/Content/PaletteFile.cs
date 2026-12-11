@@ -71,15 +71,52 @@ namespace Slipstream.Content
             return dac;
         }
 
+        /// <summary>
+        /// One six-bit DAC component as an eight-bit channel: the top six bits repeated in the low two
+        /// (v &lt;&lt; 2 | v &gt;&gt; 4).  Every palette value the port turns into a colour - a texture, a
+        /// TMP tint, a UI fill - goes through this, so the HUD's ink and the sprites beside it agree.
+        /// </summary>
+        public static byte ToEightBit(byte sixBit) => (byte)((sixBit << 2) | (sixBit >> 4));
+
+        /// <summary>
+        /// One entry's raw six-bit DAC components, as the game's DAC holds it at race time: the
+        /// file's entries at their own index and the eight <see cref="SystemTail"/> colours from
+        /// entry 248 up.  This is why the HUD's ink indices (0xFC speed, 0xFE clock) and the rank
+        /// sprites' indices (0xFD red, 0xFF white) resolve even though a track palette ends at 247
+        /// (docs/race-screen.md section 6).  False for an entry neither the file nor the tail
+        /// defines; the caller keeps its fallback.
+        /// </summary>
+        public bool TryComponent(int index, out byte r, out byte g, out byte b)
+        {
+            r = g = b = 0;
+            if (index >= FirstIndex && index < FirstIndex + Count)
+            {
+                int at = (index - FirstIndex) * 3;
+                r = _rgb[at];
+                g = _rgb[at + 1];
+                b = _rgb[at + 2];
+                return true;
+            }
+
+            int tail = index - TrackPaletteEntries;
+            if (tail < 0 || (tail * 3) + 2 >= SystemTail.Length) return false;
+            r = SystemTail[tail * 3];
+            g = SystemTail[tail * 3 + 1];
+            b = SystemTail[tail * 3 + 2];
+            return true;
+        }
+
         /// <summary>The 256-entry image scaled to 8-bit channels (v &lt;&lt; 2 | v &gt;&gt; 4), for a texture.</summary>
         public byte[] ToEightBitImage()
         {
-            byte[] dac = ToDacImage();
-            var rgb = new byte[dac.Length];
-            for (int i = 0; i < dac.Length; i++)
+            var rgb = new byte[MaximumEntries * 3];
+            for (int i = 0; i < MaximumEntries; i++)
             {
-                byte v = dac[i];
-                rgb[i] = (byte)((v << 2) | (v >> 4));
+                byte r, g, b;
+                if (!TryComponent(i, out r, out g, out b)) continue;
+                rgb[i * 3] = ToEightBit(r);
+                rgb[i * 3 + 1] = ToEightBit(g);
+                rgb[i * 3 + 2] = ToEightBit(b);
             }
             return rgb;
         }

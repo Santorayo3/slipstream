@@ -85,12 +85,17 @@ namespace Slipstream.Sim
         /// <summary>+0x2E: control damage, 16.16.</summary>
         public int ControlDamage(int r) => I32(r, 0x2E);
 
-        /// <summary>+0x32..+0x39: the four "no best lap" words, 0xFFFF until a lap is set.</summary>
-        public ushort BestLapWord(int r, int index)
-        {
-            if (index < 0 || index > 3) throw new ArgumentOutOfRangeException(nameof(index));
-            return U16(r, 0x32 + 2 * index);
-        }
+        /// <summary>
+        /// +0x32 / +0x36: the two weapon slots' **ids** as dwords (-1 = none) - the index into the
+        /// 0x38-byte weapon table at 0x5D612 whose name FUN_0005C00F copies for the cockpit display
+        /// (FUN_000521E4 reads them as dwords, `MOV EAX,dword [EBX+0x32]` / `[+0x36]`).  The four
+        /// 0xFFFF words an earlier dump took for best-lap placeholders are the two ids followed by
+        /// the two levels.
+        /// </summary>
+        public int WeaponId(int r, int slot) => I32(r, slot == 1 ? 0x32 : 0x36);
+
+        /// <summary>+0x3A / +0x3E: the two weapon slots' levels, -1 when the slot is empty.</summary>
+        public int WeaponLevel(int r, int slot) => I32(r, slot == 1 ? 0x3A : 0x3E);
 
         // --- the writes the rules make -------------------------------------------------------------
 
@@ -115,7 +120,13 @@ namespace Slipstream.Sim
         public void SetVehicleType(int r, int type) => W32(r, 0x00, (uint)type);
         public void SetCash(int r, uint cash) => W32(r, 0x04, cash);
         public void SetFieldIndex(int r, ushort index) => W16(r, 0x0A, index);
-        public void SetBestLapWordsAbsent(int r)
+
+        /// <summary>
+        /// The measured spawn dump's four 0xFFFF words at +0x32..+0x39: both weapon slots empty
+        /// (id -1) and no upgrade level.  The cockpit then shows the slot's charge bar instead of a
+        /// READY/LOADING line (docs/race-screen.md section 7).
+        /// </summary>
+        public void SetWeaponsAbsent(int r)
         {
             for (int i = 0; i < 4; i++) W16(r, 0x32 + 2 * i, 0xFFFF);
         }
@@ -257,11 +268,53 @@ namespace Slipstream.Sim
         /// <summary>+0x38: the per-frame handler (0x5047C the player's car, 0x42BD5 an AI opponent).</summary>
         public uint Handler(int record) => U32(record, 0x38);
 
+        /// <summary>
+        /// +0xA0: the record's flag dword.  Bit 2 marks a craft the minimap draws a marker for - the
+        /// original walks the entity list and tests `TEST dword[EDI+0xA0],4` at 0x3B1DC
+        /// (docs/race-screen.md 13.4).
+        /// </summary>
+        public uint Flags(int record) => U32(record, 0xA0);
+
         /// <summary>+0x3C: the handler's EDX argument.</summary>
         public uint HandlerArgument(int record) => U32(record, 0x3C);
 
         /// <summary>+0x6C: the engine power the vehicle update writes.</summary>
         public int Power(int record) => I32(record, 0x6C);
+
+        // --- the vehicle block at +0x60 (FUN_00026F95 returns record + 0x60) ------------------------
+        //
+        // FUN_000521E4 reads the cockpit's weapon display from there: the type at +0x14, the charge
+        // of the type's own slot at +0x16/+0x18/+0x1A (and +0x32 for type 3), and the turbo lamp's
+        // two flags at +0x2E/+0x34 - which is this record's +0x74, +0x76..+0x7A, +0x92, +0x8E and
+        // +0x94 (docs/race-screen.md section 7).
+
+        /// <summary>+0x74: the weapon type 0..3 the cockpit displays (0 = blaster, 3 = turbo).</summary>
+        public int WeaponType(int record) => U16(record, 0x74);
+
+        /// <summary>
+        /// +0x7C: the vehicle block's <c>+0x1C</c> - the entity handle the aim scan picked, or 0.
+        /// This is the original's own verdict (fn_00050dd5 writes it, FUN_000140BF computes it): the
+        /// cockpit's lock (<c>FUN_000522C0</c> reads the same word, docs/race-screen.md section 7.3)
+        /// shows the blinking TSIGHT sprite on that entity.  The sim contract carries it verbatim, so
+        /// a presentation layer reads it instead of repeating the scan.
+        /// </summary>
+        public int TargetHandle(int record) => U16(record, 0x7C);
+
+        /// <summary>+0x76: the type-0 charge, 1/0x4000 of the bar.</summary>
+        public int BlasterCharge(int record) => U16(record, 0x76);
+
+        /// <summary>+0x78: the type-1 (slot 1) charge.</summary>
+        public int Slot1Charge(int record) => U16(record, 0x78);
+
+        /// <summary>+0x7A: the type-2 (slot 2) charge.</summary>
+        public int Slot2Charge(int record) => U16(record, 0x7A);
+
+        /// <summary>+0x92: the type-3 ("Turbo") charge.</summary>
+        public int TurboCharge(int record) => U16(record, 0x92);
+
+        /// <summary>+0x8E and +0x94: the turbo lamp's two flags; either non-zero lights it.</summary>
+        public int TurboLampA(int record) => U16(record, 0x8E);
+        public int TurboLampB(int record) => U16(record, 0x94);
 
         /// <summary>+0x90 and +0x9C: the fire state.</summary>
         public uint Fire1(int record) => U32(record, 0x90);

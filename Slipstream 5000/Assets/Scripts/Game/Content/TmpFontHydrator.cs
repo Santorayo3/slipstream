@@ -8,6 +8,7 @@
 // In a player there is no baked asset at all: the strip removes it with the same folder rule it applies
 // to meshes and sprites, so `TMP_Text.font` arrives null and this component rebuilds the font from the
 // user's `.FNT` through `TmpFontBuilder` - the same call the bake makes, so the two cannot drift.
+using System;
 using System.Threading.Tasks;
 using Slipstream.Content;
 using TMPro;
@@ -21,6 +22,10 @@ namespace Slipstream.Game
     {
         [Tooltip("The .FNT entry to rebuild the font from when the scene has none, e.g. \"menufont.fnt\".")]
         [SerializeField] string fontId = "";
+
+        [Tooltip("Palette for a font whose glyphs are palette indices: a .PAL, or a .SPR carrying one. " +
+                 "Empty falls back to FontPaletteTable, then to white ink.")]
+        [SerializeField] string paletteId = "";
 
         [Tooltip("The text to draw; ignored when a string table id and key are set.")]
         [TextArea] [SerializeField] string text = "";
@@ -57,6 +62,12 @@ namespace Slipstream.Game
         {
             fontId = font ?? "";
             text = body ?? "";
+        }
+
+        /// <summary>For a font whose glyphs are palette indices: the .PAL (.SPR) they resolve through.</summary>
+        public void ConfigurePalette(string palette)
+        {
+            paletteId = palette ?? "";
         }
 
         public void ConfigureStringTable(string tableId, string key)
@@ -192,12 +203,13 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The palette the bake resolved this font through, so the rebuilt atlas has the same colours:
-        /// the screen named in <see cref="FontPaletteTable"/>, read from the user's archive.  Null - ink
-        /// only - when no screen is named or it cannot be read.
+        /// <see cref="paletteId"/> when the scene sets one (the race HUD's SMALLEST text resolves
+        /// through the track palette), else the screen named in <see cref="FontPaletteTable"/> - a
+        /// .SPR with an embedded palette or a .PAL.  Null - ink only - when neither applies.
         /// </summary>
         async Task<PaletteFile> ReadFontPaletteAsync(ContentId fontId)
         {
-            string screen = FontPaletteTable.ScreenFor(fontId.Value);
+            string screen = string.IsNullOrEmpty(paletteId) ? FontPaletteTable.ScreenFor(fontId.Value) : paletteId;
             if (string.IsNullOrEmpty(screen)) return null;
 
             ContentId screenId;
@@ -206,19 +218,29 @@ namespace Slipstream.Game
             var bytes = await ContentRuntime.Store.ReadAsync(screenId);
             if (!bytes.Ok)
             {
-                Debug.LogWarning("TmpFontHydrator: no palette screen " + screen + " (" + bytes.Problem +
+                Debug.LogWarning("TmpFontHydrator: no palette " + screen + " (" + bytes.Problem +
                                  ") - " + fontId.FileName + " draws as white ink", this);
                 return null;
             }
 
-            var parsed = SpriteFile.Parse(bytes.Value, screenId.FileName);
-            if (!parsed.Ok || parsed.Value.Palette == null)
+            if (string.Equals(screenId.Extension, ".SPR", StringComparison.OrdinalIgnoreCase))
             {
-                Debug.LogWarning("TmpFontHydrator: " + screen + " carries no palette - " +
-                                 fontId.FileName + " draws as white ink", this);
-                return null;
+                var parsed = SpriteFile.Parse(bytes.Value, screenId.FileName);
+                if (!parsed.Ok || parsed.Value.Palette == null)
+                {
+                    Debug.LogWarning("TmpFontHydrator: " + screen + " carries no palette - " +
+                                     fontId.FileName + " draws as white ink", this);
+                    return null;
+                }
+                return parsed.Value.Palette;
             }
-            return parsed.Value.Palette;
+
+            var palette = PaletteFile.ParseTrackPalette(bytes.Value, screenId.FileName);
+            if (!palette.Ok) palette = PaletteFile.Parse(bytes.Value, screenId.FileName);
+            if (palette.Ok) return palette.Value;
+            Debug.LogWarning("TmpFontHydrator: " + palette.Problem + " - " + fontId.FileName +
+                             " draws as white ink", this);
+            return null;
         }
 
         async Task<string> ReadStringAsync()

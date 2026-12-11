@@ -42,6 +42,10 @@ namespace Slipstream.Editor
         /// <summary>The baked TMP fonts the race HUD draws with (docs/race-screen.md section 5).</summary>
         public const string TimeFontAsset = "Assets/Generated/Fonts/time.fnt.asset";
         public const string SpeedFontAsset = "Assets/Generated/Fonts/spd.fnt.asset";
+        public const string SmallestFontAsset = "Assets/Generated/Fonts/smallest.fnt.asset";
+
+        /// <summary>Where the bake writes a sprite: "&lt;id&gt;.asset" under this folder (docs/asset-pipeline.md).</summary>
+        public const string SpriteFolder = "Assets/Generated/Sprites/";
 
         [MenuItem("Slipstream/Rebuild scenes")]
         public static void BuildAll()
@@ -265,6 +269,8 @@ namespace Slipstream.Editor
             }
 
             var host = new GameObject("Track " + track.ToUpperInvariant());
+            Debug.LogWarning("SceneBuilder: the baked track prefab " + prefabPath +
+                             " is missing or still importing, so the scene falls back to TrackMeshHydrator");
             var hydrator = host.AddComponent<TrackMeshHydrator>();
             var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(ContentSetup.SettingsPath);
             hydrator.Configure(track + ".trd", track + ".mat", track + ".pal", settings);
@@ -581,6 +587,12 @@ namespace Slipstream.Editor
             pickups.Session = session;
             pickups.ViewCamera = cam;
 
+            // The HUD is scene content: a screen-space canvas whose elements are anchored to the
+            // screen's top-left, top-right and bottom-centre (RaceHud's design constants), so the
+            // layout holds at any aspect ratio and every element can be edited in the Inspector.
+            // The canvas holds the original's 200 rows whatever the width is (ScreenMatchMode
+            // MatchWidthOrHeight, match = 1), and each text's localScale.x is the original column
+            // aspect, so the pixel art keeps the shape it had on the 4:3 screen.
             var canvasObject = new GameObject("HUD", typeof(Canvas), typeof(CanvasScaler));
             canvasObject.transform.SetParent(root.transform, false);
             var canvas = canvasObject.GetComponent<Canvas>();
@@ -588,18 +600,262 @@ namespace Slipstream.Editor
             var scaler = canvasObject.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(RaceHud.ScreenWidth, RaceHud.ScreenHeight);
-            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
-            var hud = canvasObject.AddComponent<RaceHud>();
-            hud.Session = session;
-            hud.View = raceCamera;
-            hud.PaletteId = ContentRequirements.TrackName(session.TrackId) + ".pal";
-            hud.TimeFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(TimeFontAsset);
-            hud.SpeedFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(SpeedFontAsset);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 1f;
+
+            BuildHudElements(canvasObject.transform, session, raceCamera);
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, RaceScene);
             Debug.Log("Slipstream: race scene written to " + RaceScene + " (track " + RaceTrackContent +
                       ", trace " + RaceTracePath + ")");
+        }
+
+        /// <summary>
+        /// The race HUD's elements, authored into the scene once so the layout is editable there
+        /// (docs/race-screen.md section 6).  Every coordinate is the original's: speed at
+        /// (x0+0xA, y0+6) against the screen's top-left, the clock and the lap line 65 / 67 columns in
+        /// from the right edge, the rank sprite 9 columns in, and the console sprites centred on the
+        /// bottom edge with the damage bars inside them.  The lap line and the console's weapon name
+        /// are centred in their clip rectangles (text mode 2), so those rects are as wide as the
+        /// rectangle and the alignment does the placing.  The placeholders (a zero clock, 0 km/h,
+        /// "LAP 1", the last-place rank, console 0) are what the Editor shows; RaceHud replaces them
+        /// with the simulation's values and keeps them until a race exists.
+        /// </summary>
+        static void BuildHudElements(Transform canvas, RaceSession session, RaceCamera camera)
+        {
+            float k = RaceHud.PixelAspect;
+            string trackPalette = ContentRequirements.TrackName(session.TrackId) + ".pal";
+            var clockInk = new Color32(255, 255, 0, 255);
+            var speedInk = new Color32(0, 255, 0, 255);
+            var barInk = new Color32(146, 28, 28, 255);
+
+            // ---- the cockpit, bottom centre: both console halves and the two bars on top of them
+            var consoleRect = NewHudRect("Console", canvas, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                                         Vector2.zero,
+                                         new Vector2(RaceHud.ConsoleWidth * k,
+                                                     RaceHud.ConsoleTopHeight + RaceHud.ConsoleBottomHeight));
+            var consoleTop = NewHudImage("Console top", consoleRect, "con0_tn1.spr", trackPalette,
+                                         new Vector2(0f, 0f), new Vector2(0f, 0f),
+                                         new Vector2(0f, RaceHud.ConsoleBottomHeight),
+                                         new Vector2(RaceHud.ConsoleWidth * k, RaceHud.ConsoleTopHeight));
+            var consoleBottom = NewHudImage("Console bottom", consoleRect, "con0_bn1.spr", trackPalette,
+                                            new Vector2(0f, 0f), new Vector2(0f, 0f), Vector2.zero,
+                                            new Vector2(RaceHud.ConsoleWidth * k, RaceHud.ConsoleBottomHeight));
+            var barEngine = NewHudBar("Engine damage", consoleRect, barInk, RaceHud.BarLeftOffset * k);
+            var barControl = NewHudBar("Control damage", consoleRect, barInk, RaceHud.BarRightOffset * k);
+            barEngine.color = barInk;
+            barControl.color = barInk;
+
+            // ---- the console's weapon display (FUN_000521E4, docs/race-screen.md section 7):
+            // the turbo lamp, the selected weapon's name, its READY line and the charge bar.  The
+            // name and the READY line are the user's own image data at run time, so the placeholders
+            // are the values the original shows in its first frame (a Blaster at full charge).
+            var turboLamp = NewHudImage("Turbo lamp", consoleRect, "turbo_n.spr", trackPalette,
+                                        new Vector2(0f, 0f), new Vector2(0f, 0f),
+                                        new Vector2(RaceHud.TurboLampOffset * k, RaceHud.TurboLampBottom),
+                                        new Vector2(RaceHud.TurboLampWidth * k, RaceHud.TurboLampHeight));
+            var weaponName = NewHudText("Weapon", consoleRect, SmallestFontAsset, "smallest.fnt", "Blaster",
+                                        6, Color.white, TextAlignmentOptions.Bottom,
+                                        new Vector2(0f, 0f), new Vector2(0f, 0f),
+                                        new Vector2(RaceHud.WeaponNameOffset * k, RaceHud.WeaponNameBottom),
+                                        new Vector2(RaceHud.WeaponTextWidth, 6f), trackPalette);
+            var weaponState = NewHudText("Weapon state", consoleRect, SmallestFontAsset, "smallest.fnt", "READY",
+                                         6, Color.white, TextAlignmentOptions.Bottom,
+                                         new Vector2(0f, 0f), new Vector2(0f, 0f),
+                                         new Vector2(RaceHud.WeaponNameOffset * k, RaceHud.WeaponStateBottom),
+                                         new Vector2(RaceHud.WeaponTextWidth, 6f), trackPalette);
+            var weaponBar = NewHudWeaponBar("Weapon charge", consoleRect,
+                                            RaceHud.WeaponBarOffset * k, RaceHud.WeaponBarBottom,
+                                            RaceHud.WeaponBarWidth * k, RaceHud.WeaponBarHeight);
+            weaponState.gameObject.SetActive(false);
+
+            // ---- top-left: the speed readout (SPD.FNT, its ':' glyph is "mph" and ';' "km/h")
+            var speed = NewHudText("Speed", canvas, SpeedFontAsset, "spd.fnt", "0:", 15, speedInk,
+                                   TextAlignmentOptions.TopLeft, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                                   new Vector2(RaceHud.SpeedLeft * k, -RaceHud.SpeedTop), new Vector2(120f, 16f));
+
+            // ---- top-right: rank sprite, clock, the lap line under it, the best lap under that
+            var rank = NewHudImage("Rank", canvas, "pos9.spr", trackPalette,
+                                   new Vector2(1f, 1f), new Vector2(1f, 1f),
+                                   new Vector2(-RaceHud.RankRight * k, -RaceHud.RankTop),
+                                   new Vector2(RaceHud.RankWidth * k, RaceHud.RankHeight));
+            var clock = NewHudText("Clock", canvas, TimeFontAsset, "time.fnt", "0:00;00", 7, clockInk,
+                                   TextAlignmentOptions.TopLeft, new Vector2(1f, 1f), new Vector2(0f, 1f),
+                                   new Vector2(-RaceHud.ClockRight * k, -RaceHud.ClockTop),
+                                   new Vector2(100f, 8f));
+            var lap = NewHudText("Lap", canvas, TimeFontAsset, "time.fnt", "= 1", 7, clockInk,
+                                 TextAlignmentOptions.Top, new Vector2(1f, 1f), new Vector2(0f, 1f),
+                                 new Vector2(-RaceHud.LapRight * k, -RaceHud.LapTop),
+                                 new Vector2(RaceHud.LapWidth, 8f));
+            var bestLap = NewHudText("Best lap", canvas, TimeFontAsset, "time.fnt", "0:00;00", 7, clockInk,
+                                     TextAlignmentOptions.TopLeft, new Vector2(1f, 1f), new Vector2(0f, 1f),
+                                     new Vector2(-RaceHud.BestLapRight * k, -RaceHud.BestLapTop),
+                                     new Vector2(100f, 8f));
+
+            // ---- top centre: the countdown
+            var countdown = NewHudText("Countdown", canvas, TimeFontAsset, "time.fnt", "Prepare to Race 3", 7,
+                                       clockInk, TextAlignmentOptions.Top, new Vector2(0.5f, 1f),
+                                       new Vector2(0.5f, 1f), new Vector2(0f, -RaceHud.CountdownTop),
+                                       new Vector2(200f, 8f));
+
+            // ---- the port's own diagnostic line, just above the console
+            var status = NewHudText("Status", canvas, TimeFontAsset, "time.fnt", "", 6,
+                                    new Color32(200, 210, 230, 255), TextAlignmentOptions.BottomLeft,
+                                    Vector2.zero, Vector2.zero,
+                                    new Vector2(RaceHud.ViewX0 * k, RaceHud.ConsoleTopHeight +
+                                                RaceHud.ConsoleBottomHeight + 3f), new Vector2(240f, 8f));
+            status.gameObject.SetActive(false);
+
+            // ---- top left: the minimap (FUN_0003AF50, docs/race-screen.md section 13).  It is the
+            // original's own 320x200 drawing surface - the router renders into a texture whose texel
+            // grid is the game's pixel grid - so the element is the design screen anchored at the
+            // top-left corner, with the column aspect on its width only.
+            var minimapRect = NewHudRect("Minimap", canvas, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                                         Vector2.zero,
+                                         new Vector2(RaceMinimap.ScreenWidth * k, RaceMinimap.ScreenHeight));
+            var minimapImage = minimapRect.gameObject.AddComponent<RawImage>();
+            minimapImage.raycastTarget = false;
+            minimapImage.texture = null;
+            // nothing to show before a race: a RawImage without a texture draws a white quad, so the
+            // authored element is transparent and RaceMinimap fades it in with its first frame
+            minimapImage.color = new Color(1f, 1f, 1f, 0f);
+            var minimap = minimapRect.gameObject.AddComponent<RaceMinimap>();
+            minimap.Session = session;
+            minimap.Target = minimapImage;
+
+            // ---- the weapon sight (FUN_000522C0 -> FUN_0005C28B / FUN_0005C25B, section 7.3).  The
+            // neutral sight is centred on the view's projection centre and the lock sits on the
+            // target's own pixel; RaceSight places both every frame, and the authored position - the
+            // middle of the 320x200 design screen - is where they land for a full-screen view, so the
+            // sprites can be checked and edited in the Editor.
+            float centreX = RaceHud.ScreenWidth * 0.5f, centreY = RaceHud.ScreenHeight * 0.5f;
+            var sightImage = NewHudImage("Sight", canvas, RaceSight.SightSprite, trackPalette,
+                                         new Vector2(0f, 0f), new Vector2(0f, 0f),
+                                         new Vector2((centreX - RaceSight.SightLeft) * k,
+                                                     RaceHud.ScreenHeight - (centreY - RaceSight.SightAbove) -
+                                                     RaceSight.SightHeight),
+                                         new Vector2(RaceSight.SightWidth * k, RaceSight.SightHeight));
+            var lockImage = NewHudImage("Sight lock", canvas, RaceSight.LockSprites[0], trackPalette,
+                                        new Vector2(0f, 0f), new Vector2(0f, 0f),
+                                        new Vector2((centreX - RaceSight.LockOffset) * k,
+                                                    RaceHud.ScreenHeight - (centreY - RaceSight.LockOffset) -
+                                                    RaceSight.LockHeight),
+                                        new Vector2(RaceSight.LockWidth * k, RaceSight.LockHeight));
+
+            var hud = canvas.gameObject.AddComponent<RaceHud>();
+            hud.Session = session;
+            hud.View = camera;
+            hud.PaletteId = ContentRequirements.TrackName(session.TrackId) + ".pal";
+            hud.Speed = speed;
+            hud.Clock = clock;
+            hud.Lap = lap;
+            hud.BestLap = bestLap;
+            hud.Countdown = countdown;
+            hud.Status = status;
+            hud.Rank = rank;
+            hud.ConsoleTop = consoleTop;
+            hud.ConsoleBottom = consoleBottom;
+            hud.BarEngine = barEngine;
+            hud.BarControl = barControl;
+            hud.WeaponName = weaponName;
+            hud.WeaponState = weaponState;
+            hud.WeaponBar = weaponBar;
+            hud.TurboLamp = turboLamp;
+
+            var sightComponent = canvas.gameObject.AddComponent<RaceSight>();
+            sightComponent.Session = session;
+            sightComponent.View = camera != null ? camera.GetComponent<Camera>() : null;
+            sightComponent.Sight = sightImage;
+            sightComponent.Target = lockImage;
+            sightComponent.PaletteId = trackPalette;
+        }
+
+        static RectTransform NewHudRect(string elementName, Transform parent, Vector2 anchor, Vector2 pivot,
+                                        Vector2 position, Vector2 size)
+        {
+            var go = new GameObject(elementName, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = rect.anchorMax = anchor;
+            rect.pivot = pivot;
+            rect.anchoredPosition = position;
+            rect.sizeDelta = size;
+            return rect;
+        }
+
+        /// <summary>
+        /// A TMP element with its placeholder body and the hydrator that rebuilds the font from the
+        /// user's `.FNT` in a player.  localScale.x is the original column aspect, so a glyph cell
+        /// keeps the narrow shape it had on the 4:3 screen (RaceHud.PixelAspect).
+        /// </summary>
+        static TextMeshProUGUI NewHudText(string elementName, Transform parent, string fontAssetPath,
+                                          string fontId, string body, float fontSize, Color32 colour,
+                                          TextAlignmentOptions alignment, Vector2 anchor, Vector2 pivot,
+                                          Vector2 position, Vector2 size, string fontPalette = "")
+        {
+            var rect = NewHudRect(elementName, parent, anchor, pivot, position, size);
+            var text = rect.gameObject.AddComponent<TextMeshProUGUI>();
+            var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(fontAssetPath);
+            if (font != null) text.font = font;
+            text.fontSize = fontSize;
+            text.color = colour;
+            text.text = body;
+            text.alignment = alignment;
+            text.richText = false;
+            text.raycastTarget = false;
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+            text.overflowMode = TextOverflowModes.Overflow;
+            rect.localScale = new Vector3(RaceHud.PixelAspect, 1f, 1f);
+            var hydrator = rect.gameObject.AddComponent<TmpFontHydrator>();
+            hydrator.Configure(fontId, body);
+            if (!string.IsNullOrEmpty(fontPalette)) hydrator.ConfigurePalette(fontPalette);
+            return text;
+        }
+
+        /// <summary>
+        /// An Image with a baked sprite as its placeholder; the runtime sprite comes by id.  The
+        /// hydrator rebuilds it from the user's archive in a player (the bake strip removes the asset).
+        /// </summary>
+        static Image NewHudImage(string elementName, Transform parent, string spriteId, string paletteId,
+                                 Vector2 anchor, Vector2 pivot, Vector2 position, Vector2 size)
+        {
+            var rect = NewHudRect(elementName, parent, anchor, pivot, position, size);
+            var image = rect.gameObject.AddComponent<Image>();
+            image.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(SpriteFolder + spriteId + ".asset");
+            image.raycastTarget = false;
+            image.preserveAspect = false;
+            var hydrator = rect.gameObject.AddComponent<SpriteHydrator>();
+            hydrator.Configure(spriteId, paletteId);
+            return image;
+        }
+
+        /// <summary>
+        /// One damage bar: a solid rect the width of the fill (FUN_000572F2 fills from x0), so no sprite
+        /// is needed and the placeholder in the Editor is the full bar.
+        /// </summary>
+        static Image NewHudBar(string elementName, Transform parent, Color32 colour, float left)
+        {
+            var rect = NewHudRect(elementName, parent, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                                  new Vector2(left, RaceHud.BarBottom),
+                                  new Vector2(RaceHud.BarWidth * RaceHud.PixelAspect, RaceHud.BarThickness));
+            var image = rect.gameObject.AddComponent<Image>();
+            image.color = colour;
+            image.raycastTarget = false;
+            return image;
+        }
+
+        /// <summary>The weapon charge bar (FUN_0005733B): a 46x3 box the graphic splits into its pieces.</summary>
+        static WeaponChargeBar NewHudWeaponBar(string elementName, Transform parent, float left, float bottom,
+                                               float width, float height)
+        {
+            var rect = NewHudRect(elementName, parent, new Vector2(0f, 0f), new Vector2(0f, 0f),
+                                  new Vector2(left, bottom), new Vector2(width, height));
+            // a Graphic needs its CanvasRenderer; AddComponent does not add it for this subclass
+            rect.gameObject.AddComponent<CanvasRenderer>();
+            var bar = rect.gameObject.AddComponent<WeaponChargeBar>();
+            bar.raycastTarget = false;
+            return bar;
         }
 
         static void Build(string path, string rootName, bool withBootstrap)

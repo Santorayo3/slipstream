@@ -78,6 +78,32 @@ namespace Slipstream.Content
         }
     }
 
+    /// <summary>
+    /// One record of the table a .TRD appends at <see cref="TrackSlotGraph.PoolEnd"/>: the track's
+    /// centreline as a linked chain of cells.  `FUN_0003AF50` (the minimap) draws the map's outline
+    /// from these: a line from each cell's origin to the origin of the cell named at `+0x00`, and a
+    /// second one to the cell at `+0x04` when that word is not zero (docs/race-screen.md 13.4).
+    /// </summary>
+    public readonly struct TrackCell
+    {
+        /// <summary>The record's offset in the .TRD entry.</summary>
+        public int Offset { get; }
+        /// <summary>+0x00: the next cell's offset, 0 at the end of the chain.</summary>
+        public int Next { get; }
+        /// <summary>+0x04: a second cell this one connects to, 0 = none.</summary>
+        public int Branch { get; }
+        /// <summary>+0x0C/+0x10/+0x14: the cell's origin, 16.16 world units.</summary>
+        public TrackVector3 Origin { get; }
+
+        public TrackCell(int offset, int next, int branch, TrackVector3 origin)
+        {
+            Offset = offset;
+            Next = next;
+            Branch = branch;
+            Origin = origin;
+        }
+    }
+
     public sealed class TrackRoute
     {
         public TrackRoute(List<int> slots, bool closed)
@@ -104,11 +130,15 @@ namespace Slipstream.Content
         public const int SlotBytes = 0x22;
         public const int HeaderBytes = 0x12;
         public const int FormatWord = 0x000A;
+        /// <summary>The centreline records appended at <see cref="PoolEnd"/> (docs/race-screen.md 13.4).</summary>
+        public const int CellBytes = 0x32;
 
         readonly byte[] _bytes;
         readonly Dictionary<int, TrackSlot> _slots;
+        readonly Dictionary<int, TrackCell> _cells;
 
-        TrackSlotGraph(byte[] bytes, int size, int first, int last, int poolEnd, List<TrackSlot> slots)
+        TrackSlotGraph(byte[] bytes, int size, int first, int last, int poolEnd, List<TrackSlot> slots,
+                       List<TrackCell> cells)
         {
             _bytes = bytes;
             Size = size;
@@ -120,6 +150,9 @@ namespace Slipstream.Content
             Slots = ordered;
             _slots = new Dictionary<int, TrackSlot>(slots.Count);
             foreach (var s in slots) _slots.Add(s.Offset, s);
+            Cells = cells;
+            _cells = new Dictionary<int, TrackCell>(cells.Count);
+            foreach (var c in cells) _cells[c.Offset] = c;
         }
 
         /// <summary>The header's size word; equals the entry's length.</summary>
@@ -129,6 +162,8 @@ namespace Slipstream.Content
         public int PoolEnd { get; }
         /// <summary>Every slot reachable from First or Last, ordered by offset.</summary>
         public IReadOnlyList<TrackSlot> Slots { get; }
+        /// <summary>The centreline chain the minimap draws, in file order (empty when the entry has none).</summary>
+        public IReadOnlyList<TrackCell> Cells { get; }
         /// <summary>The four header words at 0x0A..0x11 that are not decoded yet.</summary>
         public ushort HeaderA => (ushort)U16(_bytes, 0x0A);
         public ushort HeaderB => (ushort)U16(_bytes, 0x0C);
@@ -144,6 +179,8 @@ namespace Slipstream.Content
                 throw new ArgumentException("no slot at 0x" + offset.ToString("x") + " in this graph", nameof(offset));
             return slot;
         }
+
+        public bool TryGetCell(int offset, out TrackCell cell) => _cells.TryGetValue(offset, out cell);
 
         public static ContentResult<TrackSlotGraph> Parse(byte[] trd, string label = "track.trd")
         {
@@ -195,7 +232,32 @@ namespace Slipstream.Content
                 }
             }
 
-            return ContentResult<TrackSlotGraph>.Success(new TrackSlotGraph(trd, size, first, last, poolEnd, slots));
+            return ContentResult<TrackSlotGraph>.Success(
+                new TrackSlotGraph(trd, size, first, last, poolEnd, slots, ParseCells(trd, poolEnd)));
+        }
+
+        /// <summary>
+        /// The centreline table at the pool end: `u16 count`, then `count` records of
+        /// <see cref="CellBytes"/>.  All ten shipped tracks carry one (43..86 records).  A count that
+        /// does not fit the entry is a broken file, and the table is then reported empty rather than
+        /// half-read - the minimap simply draws no outline.
+        /// </summary>
+        static List<TrackCell> ParseCells(byte[] bytes, int poolEnd)
+        {
+            var cells = new List<TrackCell>();
+            if (poolEnd <= 0 || poolEnd + 2 > bytes.Length) return cells;
+            int count = U16(bytes, poolEnd);
+            if (count == 0 || poolEnd + 2 + count * CellBytes > bytes.Length) return cells;
+            for (int i = 0; i < count; i++)
+            {
+                int at = poolEnd + 2 + i * CellBytes;
+                cells.Add(new TrackCell(
+                    offset: at,
+                    next: U16(bytes, at + 0x00),
+                    branch: U16(bytes, at + 0x04),
+                    origin: new TrackVector3(I32(bytes, at + 0x0C), I32(bytes, at + 0x10), I32(bytes, at + 0x14))));
+            }
+            return cells;
         }
 
         static ContentResult<TrackSlotGraph> Fail(int length, string label) =>

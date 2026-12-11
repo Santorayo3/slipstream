@@ -497,7 +497,10 @@ active input handler; uGUI and TextMesh Pro are installed.
 * **Cockpit and HUD**: uGUI canvas (Screen Space â€“ Overlay) with TMP.  The original bitmap fonts
   can be rendered by a custom bitmap-text graphic if pixel fidelity matters; TMP is the default
   for menus and layout.  Gauges, the weapon bar, the lap/timer text and the track map are UI
-  elements driven by simulation state, not by screen-space hacks in the sim.
+  elements driven by simulation state, not by screen-space hacks in the sim.  The race HUD's
+  elements are *scene content*: `SceneBuilder` writes them into `20_Race.unity` with placeholder
+  values and `RaceHud` only feeds them values, sprites and visibility - it builds nothing at run
+  time, so the layout is editable in the Inspector.
 * **Rear-view mirror**: a second camera to a low-resolution `RenderTexture` (the original mirror is
   low resolution anyway), clipped to the mirror rectangle.  Update at 30/60 Hz, not per frame, if
   the budget needs it.
@@ -529,18 +532,22 @@ most recent *steps* is not the same thing and leaves a 12 Hz staircase (measured
 * A `DynamicResolutionController` watches frame time (a rolling median, not a single spike),
   moves the scale in steps (0.5 â€¦ 1.0, maybe 0.4 â€¦ 1.0 at 4K), and has a floor and hysteresis so it
   does not oscillate.  The resolution menu offers **Native** (default), **Dynamic** (performance
-  fallback) and **320Ã—200** (aesthetic).
-* **Aspect policy**: the original is 320Ã—200 displayed at 4:3 (1.6 pixel aspect).  For 4:3 â€¦ 21:9
-  use **Hor+**: a constant vertical FOV, extra width appears.  Beyond 21:9 letterbox.  UI uses a
-  `CanvasScaler` in `Expand` mode with a 1920Ã—1080 reference and safe-area anchors; HUD elements
-  do not stretch, they anchor.
-* **Cockpit**: do **not** stretch the 4:3 cockpit bitmap.  Anchor cockpit elements to the screen
-  **corners and bottom**: gauges and the weapon bar stay on the bottom edge, the speed/lap/timer
-  cluster in the bottom corners, the mirror and map in the top corners, and the 3D view fills the
-  remaining space.  At 16:9/21:9 the elements spread outward; the centre of the cockpit does not
-  grow.  This means the cockpit is authored as anchored elements (left/right panels, bottom bar,
-  gauges) rather than one stretched image.  The 4:3 layout is the reference; the wider layout is
-  a presentation decision with a visual review, not a simulation one.
+  fallback) and **320x200** (aesthetic).
+* **Aspect policy**: the original is 320x200 displayed at 4:3 (a 5/6 column aspect).  For 4:3 ... 21:9
+  use **Hor+**: a constant vertical FOV, extra width appears.  Beyond 21:9 letterbox.  The HUD's
+  `CanvasScaler` is `ScaleWithScreenSize` on a 320x200 reference with `MatchWidthOrHeight` and
+  match = 1, so one canvas unit is one of the original's rows at every screen size and the extra
+  width appears beside the anchored elements; they do not stretch.  Each text's `localScale.x` is
+  the original column aspect (5/6), so the glyphs keep the shape they had on the 4:3 screen.
+* **Cockpit**: do **not** stretch the 4:3 cockpit bitmap.  The elements are anchored where
+  the original draws them (docs/race-screen.md section 6): the speed readout in the
+  **top-left**, the rank sprite, lap clock, lap line and best lap in the **top-right**, and
+  the console (both `CON<n>_` halves) with the damage bars in it on the **bottom centre**,
+  where the 3D view fills the rest.  At 16:9/21:9 the elements stay on their edges and the
+  centre of the cockpit does not grow; the cockpit is authored as anchored elements rather
+  than one stretched image, so its art keeps the original column aspect (5/6) instead of
+  widening with the screen.  The 4:3 layout is the reference; the wider layout is a
+  presentation decision with a visual review, not a simulation one.
 * **Performance budget**: the scene is low-poly, one directional light, no shadows, no
   post-processing by default.  The expensive items are the mirror camera and the content
   decoding at load; the simulation itself is cheap integer math.  Targets: 60 fps at 1080p on the
@@ -1131,7 +1138,7 @@ stream; it is labelled as such and must be replaced by implementations read out 
 | prototype item | the code to read before it is final |
 |---|---|
 | the first-person camera | **read (2026-12-08)** - `FUN_00044AF6`: the camera is the world position of the model node `head` of model `main` (`FUN_00011D36`) with the craft's own rotation (`FUN_000270ED`/`FUN_00027152`).  Implemented in `RaceCamera`; the screen's start camera (mode 0, `FUN_00044B85`) is implemented too, and Chase (4, `FUN_00044DFE` - its distance needs `FUN_00034CED`, a track query), Rear (5), TV (6), External (7) and Dropped (8) are **not**, so selecting them keeps the last pose |
-| the HUD | **read (2026-12-08)** - `FUN_000453B8` (text and bars) and `FUN_0004429D`/`FUN_00044557` (console and gauges): every element, its asset, its colour index and its coordinate, in [race-screen.md](./race-screen.md) sections 4-6.  Implemented in `RaceHud`; the weapon value and the two sights (`FUN_000521E4`/`FUN_000522C0`) are **not** (section 7) |
+| the HUD | **read (2026-12-08)** - `FUN_000453B8` (text and bars) and `FUN_0004429D`/`FUN_00044557` (console and gauges): every element, its asset, its colour index and its coordinate, in [race-screen.md](./race-screen.md) sections 4-6.  Implemented in `RaceHud`; the weapon display (`FUN_000521E4`) and the sight (`FUN_000522C0` -> `FUN_0005C234`, section 7.3) are in as well - `RaceSight` draws `NSIGHT` on the projection centre and the blinking `TSIGHT*` lock on the target's own pixel, with the aim scan's near and range tests |
 | the cockpit dashboard | **read** - `CON<n>_TN1` bottom-anchored on the viewport and `CON<n>_BN1` at `(4, y1+1)`, `n` from `[0x543F8]`; the labels (ENGINE DAMAGE â€¦) are the sprite's own pixels, the numbers come from the record's `+0x2A`/`+0x2E` |
 | the track's textures | **the four conventions settled from the data, plus the layering (2026-12-09)**: a textured panel shows its picture *untinted* (a record's three bytes are **not** a colour - they are the two ends of a shade ramp of palette indices; `FUN_0001a290` paints a flat panel with an index inside it at the mode's fixed shade, measured 0x1000, so CAN's `TrackFloor1` (ramp 4..18) fills with palette 7 and `SDYellow` (80..92) with 83, and the mode's six-row table then stipples the panel with the ramp's two neighbours while two further passes in a second material (measured 15 = SDYellow) draw the road's yellow edges); the panel's V counts down from the picture's top row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling; a sprite's transparent index is a cut-out, because the original's blitter skips those pixels; and **a record whose family holds a cut-out member always draws it** (CAN's shore: `canfl12` is the brown shore with the river as an opaque blue band, `canfl13` the same shore with that band transparent - so the water shows through wherever the shore is drawn, whatever is above or below it), decided by `TextureFamily.Resolve(registry, name, prefer)` with "the sprite names a transparent index" as the predicate - the game's own transparency rule (spr.md header `+0x08`), applied to the member we choose and to its pixels.  The layers themselves are ranked (overlays in `.MAT` record order, a covered surface *after* the layer it is cut out for) and the rank sorts the submeshes, but the coincident tie is decided by **the panel's own index in its box's panel list** - the order `FUN_00039ACA` draws a box's panels in - which every corner carries in `TEXCOORD1.x`: the track shaders lean the fragment towards the camera by `index x LayerDepthBias`, so a later panel wins the depth test exactly where the file paints it later (the same material pair is ordered both ways in different boxes, so no per-material rank can do it).  **No vertex is moved**: measured, the river and the bank on it are *coincident* (both y = 16.000) in the file and in the running game alike (traced through `0x38709`), and the earlier 5 cm-per-rank lift was a divergence from the original that floated the river up to 45 cm above the canyon floor.  Reference frames of the working look live in `build32/reference/`, and `tools/compare-shots.ps1` diffs a new render against them. Still open: which family member a panel picks inside a family that holds no cut-out member (CAN's `+0x09` is 0 on every panel, so that byte is not the selector there), and the `.MAT` factor/shift shading |
 | the sky and the fog | the sky is **read and implemented (2026-12-09)**: the ramp the draw callback fills it with - the `Sky` record's two indices, the 16 levels at `45/16` degrees, the `48 * tan^2` band offsets and their conversion to world elevation - in [race-screen.md](./race-screen.md) section 11 (`SkyRamp`, `RaceSky`, `PaletteSky.shader`), and the billboards over it in section 10 (`TrackSky`, `RaceClouds`).  The scene no longer creates a `Skybox/Procedural` sky.  Still open: the other nine tracks' `Sky` records (their material entry and `EBP` are not read, so only CAN has a ramp), whether the original fogs by distance, and the palette's day-sky entries below the horizon |
@@ -1443,9 +1450,15 @@ the bank they lean with).
    Then the whole race under `machinecheck` against a harness run of the same script - Step 3's last
    exit criterion and the first honest check of the finish/rank/standings path.
 2. Presentation the machine's state already carries but the scene does not draw: projectiles and
-   weapon sight, the standings screen, the attract race.  The cockpit overlay sprites (`CON<n>_TN1` /
-   `_BN1`, chosen by `PlayerConsoleIndex` = `[0x543F8] - 1`) are already drawn; the weapon/sight layer
-   (`FUN_000521E4` / `FUN_000522C0` / `0x5C12D` / `0x5BE65`) still needs its records read - the
+   the standings screen, the attract race.  The cockpit overlay sprites (`CON<n>_TN1` /
+   `_BN1`, chosen by `PlayerConsoleIndex` = `[0x543F8] - 1`) are already drawn, as are the weapon
+   display (`FUN_000521E4`) and the sight (**`RaceSight`, 2026-12-12**: `FUN_000522C0` ->
+   `FUN_0005C234`, `NSIGHT` on the projection centre and the blinking `TSIGHT*` lock on the target's
+   projected pixel, `docs/race-screen.md` section 7.3).  The lock reads the machine's own target word
+   (entity `+0x7C`, written by the aim scan `FUN_000140BF`; its cone half-angle is the weapon record's
+   `+0x2C` = 1.79 degrees, doubled by `word[vehicle + 0x46]` bit 1, measured 3.57 degrees in a race),
+   so the presentation never re-decides the gameplay question.  The projectile bodies
+   (`0x5C12D` / `0x5BE65`) still need their records read - the
    decompiler's register-passed arguments have to be followed through each body before any of it is
    implemented.  **The pickups are drawn (2026-12-11):** `RacePickups` presents every record whose
    draw body is `0x42B99` as the original's camera-facing square, at the track table's own position

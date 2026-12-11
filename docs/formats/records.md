@@ -32,7 +32,8 @@ index word is 10 of 10, and in Practice (1 record) it is 1):
 | `+0x28` | u16 | **current slot** (`0x0836` mid-race, `0x1EB2` at the spawn on track 6) | dumps |
 | `+0x2A` | i32 | engine damage, 16.16 | `FUN_00052035` adds on contact |
 | `+0x2E` | i32 | control damage, 16.16 | `FUN_00052035` adds on contact |
-| `+0x32`..`+0x38` | u16 | `0xFFFF` x4 when there is no best lap | dump below |
+| `+0x32`, `+0x36` | i32 | **the two weapon slots' ids**, `-1` = empty: the index into the `0x38`-byte name table at `0x5D612` (race-screen.md section 7.2).  `FUN_000521E4` reads them as **dwords** (`MOV EAX,dword [EBX+0x32]` / `[+0x36]`), so the four `0xFFFF` words a spawn dump shows at `+0x32..+0x39` are these two ids followed by the two levels | `0x521E4`, dumps |
+| `+0x3A`, `+0x3E` | i32 | **the two weapon slots' upgrade levels**, `-1` = none; `FUN_0005C00F` appends `level + '0'` to the name when it is not `-1` | `0x521E4`, `0x5C02F` |
 | `+0x4A` | u16 | ? (3 on the player, 0 on opponents) | dump below |
 | rest | | **not decoded** | |
 
@@ -55,7 +56,13 @@ A doubly-linked list of `0xAE`-byte records: the head is the list itself (`+0` l
 | `+0x3C` | u32 | **the draw body**, called by the scene's draw pass `FUN_00026BA1`: `0x42B99` on a bonus (a `BONUS*.SPR` billboard), `0x5949A` on a car (the assembly) |
 | `+0x48`..`+0x59` | 9 × i16 | **the craft's attitude**: a 3x3 basis in row-major order with `0x4000` = 1.0 - words `0..2` the right axis, `3..5` **up**, `6..8` forward.  The cockpit view copies these 18 bytes into its view entity (`FUN_0002723a` -> `0x27254` -> `FUN_00027152`), so the up row is the **bank** the player sees; the vehicle update maintains it (`FUN_0002708f` rotates it about its own axes with `FUN_00022d61` as the roll, `FUN_00023003` re-orthonormalises).  Measured: held left, the player's craft read 0 -> 44.1 degrees of roll over twelve frames, and the camera has no timing of its own beyond this matrix (it copies these bytes every frame, so the ramp *is* the camera's bank - [race-screen.md](../race-screen.md) section 8).  The forward row is the same vector the vehicle update writes at `+0x5A..+0x5E` (measured equal to within one unit a frame) |
 | `+0x5A`, `+0x5C`, `+0x5E` | i16 | **the craft's direction**, three components with `0x4000` = 1.0 - the attitude matrix's **forward row**, written beside it.  Measured against the movement of all nine AI cars in a Single Race over ten frames: dot product 0.99..1.00 (`single-arizona.simrec`, records 880/890) |
-| `+0x60` | i32 | **the bonus type** on a sprite record, 0..5 (the picture index after the constructor's random pick and mode substitutions - docs/race-screen.md section 12) |
+| `+0x60` | i32 | **the bonus type** on a sprite record, 0..5 (the picture index after the constructor's random pick and mode substitutions - docs/race-screen.md section 12).  On a **car** record `+0x60` is where its *vehicle block* starts: `FUN_00026F95` returns `entity + 0x60` and the cockpit gauges read it (the rows below) |
+| `+0x74` | u16 | the cockpit's **weapon type**, 0..3 (0 = blaster, 3 = turbo; docs/race-screen.md section 7.2) |
+| `+0x76`, `+0x78`, `+0x7A` | u16 | the charge of weapon type 0, 1 and 2, `0x4000` = full |
+| `+0x7C` | u16 | the vehicle block's `+0x1C`: **the aim scan's target handle** - the entity a shot would hit, or 0.  The vehicle update `fn_00050dd5` runs `FUN_000140BF` every frame and stores its result here (`0x510C7`; 0 when nothing is in the sight, `0x5108C`), and `FUN_000522C0` reads the same word to draw the cockpit's lock ([race-screen.md](../race-screen.md) section 7.3).  Measured in a CAN race: `0x570` (the craft two records along) held for the frames the AI player sat inside the sight cone |
+| `+0x80` | u32 | the vehicle block's `+0x20`: a pointer to the driver's record - measured `0x54446` for the player, i.e. driver record 0 of the array above |
+| `+0x8E`, `+0x94` | u16 | the **turbo lamp**'s two flags; either non-zero lights `TURBO_N` (section 7.1) |
+| `+0x92` | u16 | the charge of weapon type 3 ("Turbo") |
 | `+0x64` | i32 | **the bonus lifetime** in ms, `-1` = forever; `FUN_00042BD5` counts it down and frees the record |
 | `+0x6C` | i32 | power (the vehicle update writes it from the thrust table at `0x51D6B`) |
 | `+0x90`, `+0x9C` | u32 | fire state (the trigger changes `+0x90` 0 -> `0x1F4` and `+0x9C` 0 -> 1) |

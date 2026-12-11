@@ -22,6 +22,11 @@ namespace Slipstream.Game
             // exactly these indices resolved through MAINMENU.SPR's palette (0xa5 -> 252,252,252;
             // 0x88 -> 100,100,156; 0x47 -> 164,176,228)
             { "menufont.fnt", "mainmenu.spr" },
+
+            // the cockpit's weapon line and READY/LOADING (docs/race-screen.md section 7): SMALLEST's
+            // two ink indices, 0x88 and 0x8D, are the same orange ramp in every track palette (measured
+            // on CAN, NORWAY, CAVE, EGYPT, LONDON), so a track palette stands in for "the race palette"
+            { "smallest.fnt", SpritePaletteTable.TrackPalette },
         };
 
         /// <summary>The `.SPR` whose palette this font's indices were authored against, or null.</summary>

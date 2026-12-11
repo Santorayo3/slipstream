@@ -3,16 +3,31 @@
 // Nothing here is placed by eye.  The screen is the original's 320x200 pixel space; every coordinate is
 // the constant its routine uses, expressed against the viewport rectangle FUN_00044812 installs:
 //
-//   x0 = 4, x1 = 0x13B, y0 = 8 (0x20 with the cockpit overlay), y1 = 0xA6
-//   (FUN_00018B71/FUN_00018BAD, docs/race-screen.md section 4)
+//   x0 = 4, x1 = 0x13B, y0 = 8, y1 = 0xA6
+//
+// y0 is 8 in the frames the game actually draws: FUN_00044812 reads the cockpit-overlay flag at
+// 0x492FC, which starts 0 and which only a pointer-table callback (0x49E6F) ever sets, so the 0x20
+// branch is not the state a race is drawn in - `build32/frame-race-grey.png`, a dump of the original's
+// 320x200 framebuffer with the dashboard up, puts the clock's ink on row 14 = y0 + 6.
 //
 // Left-hand elements hang off x0, right-hand ones off x1 (the original reads CX = ECX = x1 for those),
 // top ones off y0.  The clock format, the speed divisor, the bar percentages and the console sprite
 // family are all the original's own.
 //
-// Not drawn yet, because the rule is not read: the view-mode name flash (FUN_00044654's TEXT.FNT line),
-// the turbo lamp (its two record fields are not identified), the weapon value and the sight
-// (FUN_000521E4/FUN_000522C0, docs/race-screen.md section 7).
+// The elements themselves live in the scene (SceneBuilder authors them; the port never builds a HUD
+// at run time), anchored to the screen's top-left, top-right and bottom-centre, so the layout survives
+// any aspect ratio.  This component only feeds them the values: text, sprites, fills, visibility.
+//
+// One original column is 5/6 of a row - 320x200 was shown on a 4:3 screen - so the horizontal half of
+// the design is scaled by PixelAspect (anchored positions, sprite widths and each text's localScale.x).
+//
+// Not drawn yet, because the rule is not read: the view-mode name flash (FUN_00044654's TEXT.FNT line)
+// and the sight (FUN_000522C0, docs/race-screen.md section 7.3).
+//
+// Alignment: the original's text routine has four modes (FUN_0002A439) - 0/1 leave CX where the
+// caller put it, 2 centres the line in the clip rectangle, 3 right-aligns it.  The lap line and the
+// console's weapon name are drawn in mode 2, so they are centred, not left-aligned; the clock, the
+// best lap and the speed are direct blits at an explicit column.
 using Slipstream.Content;
 using Slipstream.Sim;
 using TMPro;
@@ -30,25 +45,91 @@ namespace Slipstream.Game
         public const float ScreenWidth = 320f;
         public const float ScreenHeight = 200f;
 
-        /// <summary>FUN_00044812: the viewport rectangle and its centre.</summary>
+        /// <summary>FUN_00044812: the viewport rectangle (docs/race-screen.md section 4).</summary>
         public const float ViewX0 = 4f;
         public const float ViewX1 = 315f;
         public const float ViewY0 = 8f;
-        public const float ViewY0Cockpit = 32f;
         public const float ViewY1 = 166f;
+
+        /// <summary>
+        /// One original column in rows: the 320x200 frame was shown on a 4:3 screen, so a column is
+        /// 320/200 / (4/3) = 5/6 of a row wide.  Every horizontal design value multiplies by this.
+        /// </summary>
+        public const float PixelAspect = 5f / 6f;
 
         const float RankDx = -0x1A, RankDy = 4f;
         const float ClockDx = -0x3C, ClockDy = 6f, BestLapDy = 0x18;
-        const float LapClipX1 = 0x123, LapDy = 0xF;
+        const float LapDy = 0xF;
         const float SpeedDx = 0xA, SpeedDy = 6f;
         const float CountdownDy = 5f;
         const float BarLeftX0 = 0x18, BarLeftX1 = 0x43, BarRightX0 = 0xFC, BarRightX1 = 0x127;
-        const float BarY0 = 0xB8, BarY1 = 0xBA;
+
+        /// <summary>The bar rows 0xB8..0xBA sit six rows above the console art's bottom row (0xC0).</summary>
+        const float BarYFromBottom = 6f, BarHeight = 3f;
+
+        // ---------------------------------------------------------------- the scene's design
+
+        /// <summary>The clock's left edge: x1 - 0x3C = 255, i.e. 65 columns from the right edge.</summary>
+        public const float ClockRight = ScreenWidth - (ViewX1 + ClockDx);
+        public const float BestLapRight = ClockRight;
+        /// <summary>
+        /// The lap line's clip rectangle is columns 0xFD..0x123, 67 columns in from the right edge.
+        /// Text mode 2 is *centred* (FUN_0002A439: `CX = left + (right - left + 1 - width) / 2`), so
+        /// the line sits in the middle of the rectangle: "LAP  1" (advance 28) starts at column 258,
+        /// which is where the original's framebuffer puts its ink.
+        /// </summary>
+        public const float LapRight = ScreenWidth - 0xFD;
+        public const float LapWidth = 0x123 - 0xFD + 1f;
+        /// <summary>The rank sprite's right edge is 9 columns from the screen's right edge (289 + 22).</summary>
+        public const float RankRight = ScreenWidth - (ViewX1 + RankDx) - 22f;
+        public const float SpeedLeft = ViewX0 + SpeedDx;
+        public const float SpeedTop = ViewY0 + SpeedDy;
+        public const float RankTop = ViewY0 + RankDy;
+        public const float ClockTop = ViewY0 + ClockDy;
+        public const float LapTop = ViewY0 + LapDy;
+        public const float BestLapTop = ViewY0 + BestLapDy;
+        public const float CountdownTop = ViewY0 + CountdownDy;
+
+        /// <summary>POS&lt;rank-1&gt;.SPR is 22x27; the console art is 312 wide, 15 + 26 tall.</summary>
+        public const float RankWidth = 22f, RankHeight = 27f;
+        public const float ConsoleWidth = ViewX1 - ViewX0 + 1f, ConsoleTopHeight = 15f, ConsoleBottomHeight = 26f;
+
+        /// <summary>The bars, in columns from the console's left edge and rows from its bottom edge.</summary>
+        public const float BarLeftOffset = BarLeftX0 - ViewX0, BarRightOffset = BarRightX0 - ViewX0;
+        public const float BarWidth = BarLeftX1 - BarLeftX0 + 1f;
+        public const float BarBottom = BarYFromBottom, BarThickness = BarHeight;
+
+        /// <summary>
+        /// The cockpit's weapon display (FUN_000521E4 -> 0x5C12D / 0x5BE65), in columns from the
+        /// console's left edge and rows above its bottom edge.  The name and the READY/LOADING line
+        /// are **centred** in the clip rectangle 0x80..0xBF - text mode 2 in FUN_0002A439 is
+        /// `CX = left + (right - left + 1 - width) / 2`, which is why "Blaster" (28 columns) starts at
+        /// column 146 rather than at the rectangle's edge; the charge bar is 0x89..0xB6, whose centre
+        /// is the same 159.5.  The READY line is six rows under the name, the bar is on rows
+        /// 0xAF..0xB1, and the turbo lamp TURBO_N sits at 0xBE on rows 0xA8..0xB0 (25x9).  The name
+        /// is one row higher when an upgraded weapon prints the READY line under it than when the
+        /// charge bar is drawn (FUN_0005C12D's 0xA8 vs 0xA9).
+        /// </summary>
+        public const float WeaponNameOffset = 0x80 - ViewX0;
+        public const float WeaponTextWidth = 0xBF - 0x80 + 1f;
+        public const float WeaponNameBottom = 19f, WeaponNameBottomBar = 18f;
+        public const float WeaponStateBottom = 13f;
+        public const float WeaponBarOffset = 0x89 - ViewX0, WeaponBarWidth = 0xB6 - 0x89 + 1f;
+        public const float WeaponBarBottom = 15f, WeaponBarHeight = 3f;
+        public const float TurboLampOffset = 0xBE - ViewX0, TurboLampWidth = 25f, TurboLampHeight = 9f;
+        public const float TurboLampBottom = 16f;
 
         /// <summary>Palette indices the draw code passes to FUN_0002A62A.</summary>
         public const int ClockColour = 0xFE;
         public const int SpeedColour = 0xFC;
         public const int BarColour = 0x39;
+
+        /// <summary>FUN_0005733B's five ink indices: the charge bar's two pieces and their outlines.</summary>
+        public const int WeaponChargedOutline = 0x85;
+        public const int WeaponChargedFill = 0xFC;
+        public const int WeaponFullOutline = 0x78;
+        public const int WeaponEmptyOutline = 0x33;
+        public const int WeaponEmptyFill = 0x39;
 
         /// <summary>The two divisors at 0x4543B: 715 with the glyph ':' (miles), 444 with ';' (km/h).</summary>
         public const int MilesDivisor = 715;
@@ -62,12 +143,6 @@ namespace Slipstream.Game
         [SerializeField] RaceSession session;
         [SerializeField] RaceCamera view;
 
-        [Tooltip("TIME.FNT as a TextMeshPro asset (Assets/Generated/Fonts/time.fnt), the clock's font.")]
-        [SerializeField] TMP_FontAsset timeFont;
-
-        [Tooltip("SPD.FNT as a TextMeshPro asset, the speed's font.")]
-        [SerializeField] TMP_FontAsset speedFont;
-
         [Tooltip("The race palette the ink indices are read from; empty = the track's own.")]
         [SerializeField] string paletteId = "";
 
@@ -77,16 +152,42 @@ namespace Slipstream.Game
         [Tooltip("The port's own diagnostic line, off by default (never part of the original's screen).")]
         [SerializeField] bool showStatus;
 
-        readonly Color32 _clockFallback = new Color32(255, 240, 90, 255);
-        readonly Color32 _speedFallback = new Color32(90, 255, 90, 255);
-        readonly Color32 _barFallback = new Color32(200, 60, 60, 255);
+        [Header("Elements authored on the HUD canvas (docs/race-screen.md section 6)")]
+        [SerializeField] TMP_Text clock;
+        [SerializeField] TMP_Text bestLap;
+        [SerializeField] TMP_Text lap;
+        [SerializeField] TMP_Text speed;
+        [SerializeField] TMP_Text countdown;
+        [SerializeField] TMP_Text status;
+        [SerializeField] Image rank;
+        [SerializeField] Image consoleTop;
+        [SerializeField] Image consoleBottom;
+        [SerializeField] Image barEngine;
+        [SerializeField] Image barControl;
 
-        RectTransform _screen;
-        TextMeshProUGUI _clock, _bestLap, _speed, _lap, _countdown, _status;
-        Image _rank, _consoleTop, _consoleBottom, _barEngine, _barControl;
-        string _consoleFamily;
+        [Header("The console's weapon display (docs/race-screen.md section 7)")]
+        [SerializeField] TMP_Text weaponName;
+        [SerializeField] TMP_Text weaponState;
+        [SerializeField] WeaponChargeBar weaponBar;
+        [SerializeField] Image turboLamp;
+
+        readonly Color32 _clockFallback = new Color32(255, 255, 0, 255);
+        readonly Color32 _speedFallback = new Color32(0, 255, 0, 255);
+        readonly Color32 _barFallback = new Color32(146, 28, 28, 255);
+        readonly Color32 _weaponChargedOutline = new Color32(113, 65, 24, 255);
+        readonly Color32 _weaponChargedFill = new Color32(0, 255, 0, 255);
+        readonly Color32 _weaponFullOutline = new Color32(52, 81, 60, 255);
+        readonly Color32 _weaponEmptyOutline = new Color32(97, 0, 0, 255);
+        readonly Color32 _weaponEmptyFill = new Color32(146, 28, 28, 255);
+
         string _resolvedPalette;
-        float _y0 = float.NaN;
+        bool _coloursApplied;
+        int _rank = int.MinValue;
+        string _rankId;
+        int _consoleIndex = int.MinValue;
+        string _consoleTopId, _consoleBottomId;
+        int _weaponType = int.MinValue, _weaponId, _weaponLevel;
+        string _weaponName, _weaponStateText;
 
         public RaceSession Session
         {
@@ -100,122 +201,226 @@ namespace Slipstream.Game
             set => view = value;
         }
 
-        public TMP_FontAsset TimeFont
-        {
-            get => timeFont;
-            set => timeFont = value;
-        }
-
-        public TMP_FontAsset SpeedFont
-        {
-            get => speedFont;
-            set => speedFont = value;
-        }
-
         public string PaletteId
         {
             get => paletteId;
             set => paletteId = value;
         }
 
-        void Awake()
+        public bool Kilometres
         {
-            // The canvas scales to the window; the HUD must stay in the original's 320x200 pixel space,
-            // so it hangs off a fixed rect of exactly that size, centred (letterboxed) in the canvas.
-            var frame = new GameObject("Screen", typeof(RectTransform));
-            frame.transform.SetParent(transform, false);
-            _screen = (RectTransform)frame.transform;
-            _screen.anchorMin = _screen.anchorMax = new Vector2(0.5f, 0.5f);
-            _screen.pivot = new Vector2(0.5f, 0.5f);
-            _screen.anchoredPosition = Vector2.zero;
-            _screen.sizeDelta = new Vector2(ScreenWidth, ScreenHeight);
-
-            if (!ContentRuntime.Ready) ContentPreview.EnsureStarted(null);
-
-            PaletteFile palette = ResolvePalette();
-            _clock = BuildText("Clock", timeFont, HudContent.Colour(palette, ClockColour, _clockFallback));
-            _bestLap = BuildText("Best lap", timeFont, HudContent.Colour(palette, ClockColour, _clockFallback));
-            _lap = BuildText("Lap", timeFont, HudContent.Colour(palette, ClockColour, _clockFallback));
-            _countdown = BuildText("Countdown", timeFont, HudContent.Colour(palette, ClockColour, _clockFallback));
-            _speed = BuildText("Speed", speedFont, HudContent.Colour(palette, SpeedColour, _speedFallback));
-            _lap.alignment = TextAlignmentOptions.TopRight;
-            _countdown.alignment = TextAlignmentOptions.Top;
-
-            _rank = BuildImage("Rank");
-            _consoleTop = BuildImage("Console top");
-            _consoleBottom = BuildImage("Console bottom");
-            Color32 barColour = HudContent.Colour(palette, BarColour, _barFallback);
-            _barEngine = BuildBar("Engine damage", barColour);
-            _barControl = BuildBar("Control damage", barColour);
-
-            _status = BuildText("Status", timeFont, new Color32(200, 210, 230, 255));
-            _status.fontSize = 6f;
-            _status.gameObject.SetActive(showStatus);
+            get => kilometres;
+            set => kilometres = value;
         }
 
-        PaletteFile ResolvePalette()
+        public bool ShowStatus
         {
-            string id = paletteId;
-            if (string.IsNullOrEmpty(id) && session != null)
-                id = ContentRequirements.TrackName(session.TrackId).ToLowerInvariant() + ".pal";
-            // the archive's ids are lower case ("can.pal"); an editor-built scene passes the id verbatim
-            id = id.ToLowerInvariant();
-            _resolvedPalette = id;
-            return HudContent.Palette(id);
+            get => showStatus;
+            set => showStatus = value;
+        }
+
+        public TMP_Text Clock
+        {
+            get => clock;
+            set => clock = value;
+        }
+
+        public TMP_Text BestLap
+        {
+            get => bestLap;
+            set => bestLap = value;
+        }
+
+        public TMP_Text Lap
+        {
+            get => lap;
+            set => lap = value;
+        }
+
+        public TMP_Text Speed
+        {
+            get => speed;
+            set => speed = value;
+        }
+
+        public TMP_Text Countdown
+        {
+            get => countdown;
+            set => countdown = value;
+        }
+
+        public TMP_Text Status
+        {
+            get => status;
+            set => status = value;
+        }
+
+        public Image Rank
+        {
+            get => rank;
+            set => rank = value;
+        }
+
+        public Image ConsoleTop
+        {
+            get => consoleTop;
+            set => consoleTop = value;
+        }
+
+        public Image ConsoleBottom
+        {
+            get => consoleBottom;
+            set => consoleBottom = value;
+        }
+
+        public Image BarEngine
+        {
+            get => barEngine;
+            set => barEngine = value;
+        }
+
+        public Image BarControl
+        {
+            get => barControl;
+            set => barControl = value;
+        }
+
+        public TMP_Text WeaponName
+        {
+            get => weaponName;
+            set => weaponName = value;
+        }
+
+        public TMP_Text WeaponState
+        {
+            get => weaponState;
+            set => weaponState = value;
+        }
+
+        public WeaponChargeBar WeaponBar
+        {
+            get => weaponBar;
+            set => weaponBar = value;
+        }
+
+        public Image TurboLamp
+        {
+            get => turboLamp;
+            set => turboLamp = value;
+        }
+
+        void Awake()
+        {
+            if (status != null) status.gameObject.SetActive(showStatus);
+            ApplyColours();
         }
 
         void Update()
         {
             if (session == null) session = FindFirstObjectByType<RaceSession>();
             if (view == null) view = FindFirstObjectByType<RaceCamera>();
+
+            // Before a race the scene's own placeholder values stay on screen, so the canvas is a
+            // complete preview of the HUD in the Editor and in the first frames of Play Mode.
             if (session == null || session.State == null) return;
 
             RaceState state = session.State;
             Sim.DriverRecordTable drivers = state.Drivers;
             int player = RaceSimulation.PlayerRecord;
 
-            Layout();
+            if (!_coloursApplied) ApplyColours();
 
             // clock: the record's +0x0E, formatted by FUN_00017DB4 (docs/race-screen.md 6.1)
-            _clock.text = FormatClock(drivers.LapMs(player));
+            SetText(clock, FormatClock(drivers.LapMs(player)));
 
             // best lap: the second clock, drawn only when 0x456BC is not -1
             ushort best = drivers.BestLapMs(player);
-            _bestLap.gameObject.SetActive(best != 0);
-            if (best != 0) _bestLap.text = FormatClock(best);
+            SetVisible(bestLap, best != 0);
+            if (best != 0) SetText(bestLap, FormatClock(best));
 
-            // lap number: "=%2ld" of the record's +0x20; TIME.FNT's '=' glyph is blank, so it indents
-            _lap.text = "=" + drivers.Lap(player).ToString().PadLeft(2);
+            // lap number: "=%2ld" of the record's +0x20, at y0 + 0xF.  TIME.FNT's '=' glyph is the
+            // word "LAP" (its advance is 23 and its ink is L-A-P), and the original skips the whole
+            // line while the lap is 0 (`CMP [0x456B4],0` at 0x4550E).
+            int lapNumber = drivers.Lap(player);
+            SetVisible(lap, lapNumber != 0);
+            if (lapNumber != 0) SetText(lap, "=" + lapNumber.ToString().PadLeft(2));
 
             // speed: FUN_00052014's value over the divisor, then the unit glyph (':' is the SPEED font's
             // "mph" glyph, ';' its "km/h")
             int divisor = kilometres ? KilometreDivisor : MilesDivisor;
-            _speed.text = (session.PlayerSpeed / divisor) + (kilometres ? ";" : ":");
+            SetText(speed, (session.PlayerSpeed / divisor) + (kilometres ? ";" : ":"));
 
-            // rank sprite: POS<rank-1>.SPR at (x1-0x1A, y0+4)
+            // rank sprite: POS<rank-1>.SPR at (x1-0x1A, y0+4); rank 0 means "not drawn"
             SetRank(drivers.Rank(player));
 
             // countdown: "Prepare to Race <n>" while 0x54408 is non-zero
-            ushort countdown = state.Countdown;
-            _countdown.gameObject.SetActive(countdown != 0);
-            if (countdown != 0) _countdown.text = "Prepare to Race " + (char)('0' + countdown);
+            ushort countdownValue = state.Countdown;
+            SetVisible(countdown, countdownValue != 0);
+            if (countdownValue != 0) SetText(countdown, "Prepare to Race " + (char)('0' + countdownValue));
 
             // the two bars, percent of the 16.16 damage fields
-            SetBar(_barEngine, drivers.EngineDamage(player));
-            SetBar(_barControl, drivers.ControlDamage(player));
+            SetBar(barEngine, drivers.EngineDamage(player));
+            SetBar(barControl, drivers.ControlDamage(player));
 
             SetConsoles(session.PlayerConsoleIndex);
+            SetWeapon(state);
 
-            if (_status != null && showStatus)
+            if (showStatus && status != null)
             {
-                string status = "P" + state.Phase.ToString("x2") + "  TRACK " + state.Track + "  SLOT 0x" +
-                                drivers.Slot(player).ToString("x3") + "  LAP " + drivers.Lap(player) + "  MODE " +
-                                (view != null ? view.Mode.ToString() : "?") +
-                                (view != null && !view.IsTranscribed ? " (not transcribed)" : "");
-                if (session.IsTrace) status += "  (measured trace)";
-                if (session.Source == RaceSource.Original) status += "  (original machine)";
-                if (!string.IsNullOrEmpty(session.Status)) status += "  " + session.Status;
-                _status.text = status;
+                string line = "P" + state.Phase.ToString("x2") + "  TRACK " + state.Track + "  SLOT 0x" +
+                              drivers.Slot(player).ToString("x3") + "  LAP " + lapNumber + "  MODE " +
+                              (view != null ? view.Mode.ToString() : "?") +
+                              (view != null && !view.IsTranscribed ? " (not transcribed)" : "");
+                if (session.IsTrace) line += "  (measured trace)";
+                if (session.Source == RaceSource.Original) line += "  (original machine)";
+                if (!string.IsNullOrEmpty(session.Status)) line += "  " + session.Status;
+                status.text = line;
+            }
+        }
+
+        // ---------------------------------------------------------------- palette
+
+        /// <summary>
+        /// The ink colours, resolved once the palette is readable: 0xFE and 0xFC are the system tail's
+        /// yellow and green, 0x39 the track palette's dark red (docs/race-screen.md section 6).  Until
+        /// then the colours authored in the scene stand, so the Editor shows the right ones anyway.
+        /// </summary>
+        void ApplyColours()
+        {
+            if (_coloursApplied) return;
+
+            string id = paletteId;
+            if (string.IsNullOrEmpty(id) && session != null)
+                id = ContentRequirements.TrackName(session.TrackId).ToLowerInvariant() + ".pal";
+            // the archive's ids are lower case ("can.pal"); an editor-built scene passes the id verbatim
+            id = id.ToLowerInvariant();
+
+            if (!ContentRuntime.Ready) ContentPreview.EnsureStarted(null);
+            PaletteFile palette = HudContent.Palette(id);
+            if (palette == null) return;   // no content yet: the scene's own colours stand
+
+            _resolvedPalette = id;
+            _coloursApplied = true;
+
+            Color32 clockColour = HudContent.Colour(palette, ClockColour, _clockFallback);
+            if (clock != null) clock.color = clockColour;
+            if (bestLap != null) bestLap.color = clockColour;
+            if (lap != null) lap.color = clockColour;
+            if (countdown != null) countdown.color = clockColour;
+            if (speed != null) speed.color = HudContent.Colour(palette, SpeedColour, _speedFallback);
+
+            Color32 barColour = HudContent.Colour(palette, BarColour, _barFallback);
+            if (barEngine != null) barEngine.color = barColour;
+            if (barControl != null) barControl.color = barColour;
+
+            if (weaponBar != null)
+            {
+                weaponBar.SetColours(
+                    HudContent.Colour(palette, WeaponChargedOutline, _weaponChargedOutline),
+                    HudContent.Colour(palette, WeaponChargedFill, _weaponChargedFill),
+                    HudContent.Colour(palette, WeaponFullOutline, _weaponFullOutline),
+                    HudContent.Colour(palette, WeaponEmptyOutline, _weaponEmptyOutline),
+                    HudContent.Colour(palette, WeaponEmptyFill, _weaponEmptyFill));
             }
         }
 
@@ -241,135 +446,181 @@ namespace Slipstream.Game
             return percent / 100f;
         }
 
-        // ---------------------------------------------------------------- layout
+        // ---------------------------------------------------------------- the elements
 
-        void Layout()
+        static void SetText(TMP_Text element, string value)
         {
-            float y0 = view != null && view.Mode == RaceViewMode.Cockpit ? ViewY0Cockpit : ViewY0;
-            _y0 = y0;
-
-            Place(_clock.rectTransform, ViewX1 + ClockDx, y0 + ClockDy, 120f, 12f);
-            Place(_bestLap.rectTransform, ViewX1 + ClockDx, y0 + BestLapDy, 120f, 12f);
-            Place(_lap.rectTransform, LapClipX1 - 60f, y0 + LapDy, 60f, 12f);
-            Place(_speed.rectTransform, ViewX0 + SpeedDx, y0 + SpeedDy, 120f, 16f);
-            Place(_countdown.rectTransform, ScreenWidth * 0.5f - 80f, y0 + CountdownDy, 160f, 12f);
-            Place(_rank.rectTransform, ViewX1 + RankDx, y0 + RankDy, 32f, 16f);
-            Place(_status.rectTransform, ViewX0, ScreenHeight - 10f, ScreenWidth - 8f, 10f);
-
-            Place(_barEngine.rectTransform, BarLeftX0, BarY0, BarLeftX1 - BarLeftX0 + 1f, BarY1 - BarY0 + 1f);
-            Place(_barControl.rectTransform, BarRightX0, BarY0, BarRightX1 - BarRightX0 + 1f, BarY1 - BarY0 + 1f);
+            if (element != null) element.text = value;
         }
 
-        void SetRank(int rank)
+        static void SetVisible(Component element, bool visible)
         {
-            Sprite sprite = rank >= 1 && rank <= 10 ? HudContent.Sprite("pos" + (rank - 1) + ".spr", _resolvedPalette) : null;
-            _rank.gameObject.SetActive(sprite != null);
-            if (sprite == null) return;
-            _rank.sprite = sprite;
-            Place(_rank.rectTransform, ViewX1 + RankDx, _y0 + RankDy, sprite.rect.width, sprite.rect.height);
+            if (element != null && element.gameObject.activeSelf != visible)
+                element.gameObject.SetActive(visible);
         }
 
+        void SetRank(int rankValue)
+        {
+            if (rank == null) return;
+            if (rankValue != _rank)
+            {
+                _rank = rankValue;
+                _rankId = rankValue >= 1 && rankValue <= 10 ? "pos" + (rankValue - 1) + ".spr" : null;
+            }
+            // the scene's hydrator may overwrite the Image with its placeholder after the race began,
+            // so the comparison is against the sprite we want, not against "already assigned"
+            if (_rankId != null && rank.sprite != null && rank.sprite.name == _rankId) return;
+
+            Sprite sprite = _rankId != null ? HudContent.Sprite(_rankId, _resolvedPalette) : null;
+            SetVisible(rank, sprite != null);
+            if (sprite != null) rank.sprite = sprite;
+        }
+
+        /// <summary>
+        /// FUN_000572F2 fills (x1-x0+1)*percent/100 pixels of the row from x0, so the bar is a rect
+        /// whose width is the fill; its left edge stays where the scene put it.  (The scene stores the
+        /// full width, which is also the Editor's placeholder.)
+        /// </summary>
         void SetBar(Image bar, int damage)
         {
-            bar.fillAmount = BarFill(damage);
+            if (bar == null) return;
+            var rect = (RectTransform)bar.transform;
+            Vector2 size = rect.sizeDelta;
+            size.x = BarWidth * PixelAspect * BarFill(damage);
+            rect.sizeDelta = size;
         }
 
+        /// <summary>
+        /// CON&lt;index&gt;_TN1 / CON&lt;index&gt;_BN1: the console family's frame 1 is the one-player build
+        /// (frame 2 is the second player's, docs/race-screen.md section 5).  Re-assigned when the
+        /// scene's hydrator has put its placeholder family back (see SetRank).
+        /// </summary>
         void SetConsoles(int consoleIndex)
         {
-            // CON<index>_TN1 / CON<index>_BN1: the console family's frame 1 is the one-player build
-            // (frame 2 is the second player's, docs/race-screen.md section 5).
-            string family = "con" + consoleIndex;
-            if (family == _consoleFamily) return;
-            _consoleFamily = family;
-
-            Sprite top = HudContent.Sprite(family + "_tn1.spr", _resolvedPalette);
-            Sprite bottom = HudContent.Sprite(family + "_bn1.spr", _resolvedPalette);
-            _consoleTop.gameObject.SetActive(top != null);
-            _consoleBottom.gameObject.SetActive(bottom != null);
-
-            if (top != null)
+            if (consoleTop == null && consoleBottom == null) return;
+            if (consoleIndex != _consoleIndex)
             {
-                _consoleTop.sprite = top;
-                float height = top.rect.height;
-                // the cockpit overlay's bottom sits on the viewport's bottom (DX = y1 - (h-1))
-                Place(_consoleTop.rectTransform, ViewX0, ViewY1 - height, top.rect.width, height);
+                _consoleIndex = consoleIndex;
+                _consoleTopId = "con" + consoleIndex + "_tn1.spr";
+                _consoleBottomId = "con" + consoleIndex + "_bn1.spr";
             }
-            if (bottom != null)
+
+            bool topOk = consoleTop == null || (consoleTop.sprite != null && consoleTop.sprite.name == _consoleTopId);
+            bool bottomOk = consoleBottom == null ||
+                            (consoleBottom.sprite != null && consoleBottom.sprite.name == _consoleBottomId);
+            if (topOk && bottomOk) return;
+
+            Sprite top = consoleTop != null ? HudContent.Sprite(_consoleTopId, _resolvedPalette) : null;
+            Sprite bottom = consoleBottom != null ? HudContent.Sprite(_consoleBottomId, _resolvedPalette) : null;
+            SetVisible(consoleTop, top != null);
+            SetVisible(consoleBottom, bottom != null);
+            if (top != null) consoleTop.sprite = top;
+            if (bottom != null) consoleBottom.sprite = bottom;
+        }
+
+        // ---------------------------------------------------------------- the weapon display
+
+        /// <summary>
+        /// FUN_000521E4's second half: the turbo lamp and the selected weapon (docs/race-screen.md
+        /// section 7).  The record read is the player's *vehicle block* at entity +0x60
+        /// (<see cref="EntityRecordTable.WeaponType"/> and friends); the weapon ids and levels of
+        /// types 1 and 2 come from the driver record's +0x32/+0x36/+0x3A/+0x3E, and the names are the
+        /// user's own image data, read where 0x5C00F/0x5BE65 read them.
+        /// </summary>
+        void SetWeapon(RaceState state)
+        {
+            if (weaponName == null && weaponState == null && weaponBar == null && turboLamp == null) return;
+            int entity = session.PlayerEntity;
+            if (entity < 0) return;
+
+            Sim.EntityRecordTable entities = state.Entities;
+            Sim.DriverRecordTable drivers = state.Drivers;
+            int player = RaceSimulation.PlayerRecord;
+
+            int type = entities.WeaponType(entity);
+            int id, level, charge;
+            switch (type)
             {
-                _consoleBottom.sprite = bottom;
-                // the console compositor blits it at (4, y1+1)
-                Place(_consoleBottom.rectTransform, ViewX0, ViewY1 + 1f, bottom.rect.width, bottom.rect.height);
+                case 1:
+                    id = drivers.WeaponId(player, 1);
+                    level = drivers.WeaponLevel(player, 1);
+                    charge = entities.Slot1Charge(entity);
+                    break;
+                case 2:
+                    id = drivers.WeaponId(player, 2);
+                    level = drivers.WeaponLevel(player, 2);
+                    charge = entities.Slot2Charge(entity);
+                    break;
+                case 3:
+                    id = -1;
+                    level = -1;
+                    charge = entities.TurboCharge(entity);
+                    break;
+                default:
+                    id = 0;
+                    level = -1;
+                    charge = entities.BlasterCharge(entity);
+                    break;
             }
+
+            if (type != _weaponType || id != _weaponId || level != _weaponLevel)
+            {
+                _weaponType = type;
+                _weaponId = id;
+                _weaponLevel = level;
+                _weaponName = ResolveWeaponName(type, id, level);
+                if (_weaponName != null && weaponName != null)
+                {
+                    SetText(weaponName, _weaponName);
+                    PlaceWeaponName(level >= 0);
+                }
+            }
+
+            // an upgraded weapon prints READY / LOADING under its name; anything else draws the
+            // charge bar instead
+            bool upgraded = level >= 0;
+            if (weaponState != null)
+            {
+                string text = upgraded
+                    ? session.ImageText(charge == RaceWeapons.FullCharge
+                        ? RaceWeapons.ReadyName
+                        : RaceWeapons.LoadingName)
+                    : null;
+                SetVisible(weaponState, text != null);
+                if (text != null && text != _weaponStateText)
+                {
+                    _weaponStateText = text;
+                    SetText(weaponState, text);
+                }
+            }
+            if (weaponBar != null)
+            {
+                SetVisible(weaponBar, !upgraded);
+                if (!upgraded) weaponBar.SetCharge(charge);
+            }
+
+            SetVisible(turboLamp, entities.TurboLampA(entity) != 0 || entities.TurboLampB(entity) != 0);
         }
 
-        // ---------------------------------------------------------------- element construction
-
-        TextMeshProUGUI BuildText(string elementName, TMP_FontAsset font, Color32 colour)
+        /// <summary>FUN_0005C00F: the table's name for the id, plus the upgrade digit BL + '0'.</summary>
+        string ResolveWeaponName(int type, int id, int level)
         {
-            var rect = NewRect(elementName, _screen);
-            var text = rect.gameObject.AddComponent<TextMeshProUGUI>();
-            if (font != null) text.font = font;
-            text.fontSize = font != null ? font.faceInfo.pointSize : 8f;
-            text.color = colour;
-            text.richText = false;
-            text.raycastTarget = false;
-            text.textWrappingMode = TextWrappingModes.NoWrap;
-            text.alignment = TextAlignmentOptions.TopLeft;
-            text.text = string.Empty;
-            return text;
+            string name = type == 3
+                ? session.ImageText(RaceWeapons.TurboName)
+                : RaceWeapons.HasName(id) ? session.ImageText(RaceWeapons.NameAddress(id)) : null;
+            if (name == null) return null;
+            if (level >= 0) name += (char)(byte)(level + 0x30);
+            return name;
         }
 
-        Image BuildImage(string elementName)
+        /// <summary>FUN_0005C12D prints the name one row higher when the READY line follows it.</summary>
+        void PlaceWeaponName(bool upgraded)
         {
-            var rect = NewRect(elementName, _screen);
-            var image = rect.gameObject.AddComponent<Image>();
-            image.raycastTarget = false;
-            image.preserveAspect = false;
-            image.enabled = true;
-            return image;
-        }
-
-        Image BuildBar(string elementName, Color32 colour)
-        {
-            Image bar = BuildImage(elementName);
-            bar.sprite = WhiteSprite();
-            bar.color = colour;
-            bar.type = Image.Type.Filled;
-            bar.fillMethod = Image.FillMethod.Horizontal;
-            bar.fillOrigin = (int)Image.OriginHorizontal.Left;
-            bar.fillAmount = 1f;
-            return bar;
-        }
-
-        static Sprite _white;
-
-        /// <summary>Image.Filled needs a sprite; one white texel is enough for a solid bar.</summary>
-        static Sprite WhiteSprite()
-        {
-            if (_white != null) return _white;
-            var texture = new Texture2D(1, 1, TextureFormat.RGBA32, false) { name = "HUD bar" };
-            texture.SetPixel(0, 0, Color.white);
-            texture.Apply();
-            _white = Sprite.Create(texture, new Rect(0f, 0f, 1f, 1f), Vector2.zero);
-            _white.name = "HUD bar";
-            return _white;
-        }
-
-        RectTransform NewRect(string elementName, Transform parent)
-        {
-            var go = new GameObject(elementName, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
-            var rect = (RectTransform)go.transform;
-            rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
-            rect.pivot = new Vector2(0f, 1f);
-            rect.sizeDelta = new Vector2(64f, 12f);
-            return rect;
-        }
-
-        static void Place(RectTransform rect, float x, float y, float width, float height)
-        {
-            rect.anchoredPosition = new Vector2(x, -y);
-            rect.sizeDelta = new Vector2(width, height);
+            if (weaponName == null) return;
+            var rect = (RectTransform)weaponName.transform;
+            Vector2 position = rect.anchoredPosition;
+            position.y = upgraded ? WeaponNameBottom : WeaponNameBottomBar;
+            rect.anchoredPosition = position;
         }
     }
 }

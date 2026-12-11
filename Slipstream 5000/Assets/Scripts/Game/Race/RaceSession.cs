@@ -1,4 +1,4 @@
-﻿// The race scene's driver: it owns the race state for the scene and runs it from the fixed-step
+// The race scene's driver: it owns the race state for the scene and runs it from the fixed-step
 // runner (docs/unity-plan.md, D1).
 //
 // Three sources of state, in the order the scene prefers them:
@@ -19,6 +19,7 @@
 // the machine produced, blended on the guest's clock by FrameTimeline (a race frame is 71-114 ms, not
 // one 70 Hz step, so the renderer fills five draws out of six).
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Slipstream.Content;
 using Slipstream.Sim;
@@ -415,7 +416,7 @@ namespace Slipstream.Game
             state.Drivers.SetFieldIndex(RaceSimulation.PlayerRecord, 1);
             state.Drivers.SetEntityHandle(RaceSimulation.PlayerRecord, EntityRecordTable.HandleOf(1));
             state.Drivers.SetRank(RaceSimulation.PlayerRecord, 1);
-            state.Drivers.SetBestLapWordsAbsent(RaceSimulation.PlayerRecord);
+            state.Drivers.SetWeaponsAbsent(RaceSimulation.PlayerRecord);
 
             int slot = _track != null ? _track.LastSlot : 0;
             state.Drivers.SetSlot(RaceSimulation.PlayerRecord, slot);
@@ -935,6 +936,24 @@ namespace Slipstream.Game
                 int vehicle = State.Drivers.VehicleType(RaceSimulation.PlayerRecord);
                 return Mathf.Clamp(vehicle - 1, 0, 9);
             }
+        }
+
+        readonly Dictionary<uint, string> _imageTexts = new Dictionary<uint, string>();
+
+        /// <summary>
+        /// A NUL-terminated string in the user's image, cached - the cockpit's weapon names and its
+        /// READY/LOADING line are the original's own data, read where its code reads them
+        /// (docs/race-screen.md section 7).  Null when there is no machine or the bytes are not a
+        /// printable string, so a caller keeps its placeholder.
+        /// </summary>
+        public string ImageText(uint address, int maxBytes = RaceWeapons.RecordBytes)
+        {
+            if (_machine == null) return null;
+            string text;
+            if (_imageTexts.TryGetValue(address, out text)) return text;
+            text = RaceWeapons.Text(_machine.Read(address, maxBytes));
+            if (text != null) _imageTexts[address] = text;
+            return text;
         }
 
         static string ResolvePath(string path)
