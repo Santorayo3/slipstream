@@ -11,9 +11,21 @@
 // the branch writes the record's world position back into the vehicle block's +0xC/+0x10/+0x14
 // (entity +0x6C/+0x70/+0x74) as it goes, so the next frame's line starts there.
 //
-// So a shot is a tracer: a one-pixel line in the view's own colour, from the position stored for it
-// last frame to the position it has now.  This component draws exactly that - one line per shot
-// record, into a 320x200 surface on the HUD canvas, in the record's own ink.
+// So a shot is a tracer: a stripe in the view's own colours, from the position stored for it last
+// frame to the position it has now.  This component draws exactly that: one **stripe** per live shot
+// record in the view's own plane, made of the ink word's two ends - a red row above and below a
+// yellow one, which is the picture the original's 320x200 frame paints (0xFD and 0xFE are both used
+// at once: red, yellow, red).  The pairs the two muzzles fire converge on the sight because the
+// records do.
+//
+// The stripe is world geometry, not a 320x200 picture.  The original's line is three rows of its
+// 200-row frame, so the stripe is LineWidthFraction of the view's height - with a CoreWidthFraction
+// yellow core - whatever resolution the port renders at (a smooth polygon instead of an upscaled
+// pixel run), and it is depth-tested against the track like the rest of the scene, so a wall in
+// front of a shot hides it.  A screen-space overlay can be neither.  Both ends are blended between
+// the two original frames the picture is drawn from (RaceSession.PresentedFrames, the same bracket
+// the craft's pose uses), so a bolt slides at the render's frame rate rather than stepping at the
+// machine's own 71-114 ms frame.
 //
 // **The impact is a Fire*.SPR sprite** (docs/race-screen.md section 7.6).  The family is loaded once
 // per race by FUN_0004FB76 (0x4FC1E: the name "Fire*.SPR" at 0x4F13F, four frames, table 0x4F25E),
@@ -42,22 +54,48 @@ using System.Collections.Generic;
 using Slipstream.Content;
 using Slipstream.Sim;
 using UnityEngine;
-using UnityEngine.UI;
+using UnityEngine.Rendering;
 
 namespace Slipstream.Game
 {
     [AddComponentMenu("Slipstream/Race projectiles")]
     [DisallowMultipleComponent]
+    [DefaultExecutionOrder(100)] // after RaceCamera, which writes the camera pose in LateUpdate
     public sealed class RaceProjectiles : MonoBehaviour
     {
         /// <summary>+0x38 of a shot: the per-frame body the weapon record's +0x28 installs.</summary>
         public const int ShotBody = 0x5C481;
 
-        /// <summary>0xFD00FE's low byte: the tracer's ink (palette index, the DAC's system tail).</summary>
+        /// <summary>0xFD00FE's low byte: the stripe's core (palette index, the DAC's system tail).</summary>
         public const int ShotInk = 0xFE;
 
-        /// <summary>0xFD00FE's high byte: the ink the hit/moved flag selects.</summary>
+        /// <summary>0xFD00FE's high byte: the rows above and below the core.</summary>
         public const int ShotHitInk = 0xFD;
+
+        /// <summary>Entity positions are 16.16 guest units; 65536 of them are one world unit.</summary>
+        public const float PositionScale = 1f / 65536f;
+
+        /// <summary>
+        /// The stripe's full width: the original draws the tracer as three rows of its 200-row frame -
+        /// a red row above and below a yellow one - so the port's stripe is the same fraction of the
+        /// view's height at any resolution and any field of view.
+        /// </summary>
+        public const float LineWidthFraction = 3f / 200f;
+
+        /// <summary>The yellow row in the middle of the three.</summary>
+        public const float CoreWidthFraction = 1f / 200f;
+
+        /// <summary>
+        /// How many of its own frame-lengths behind the newer frame's stored point a shot may be and
+        /// still be the same bolt.  The two bracket frames are about two machine frames apart, so a
+        /// bolt lies a couple of flights back along its own line; a record slot a newly fired shot took
+        /// over is nowhere near it, and blending across that gap would draw a line from one bolt to
+        /// the other.
+        /// </summary>
+        public const float SameBoltFlights = 6f;
+
+        /// <summary>The shader the bands are drawn with (a Resources asset, so a build can find it).</summary>
+        public const string TracerShader = "Slipstream/Tracer";
 
         /// <summary>
         /// `FUN_00035DF3` passes this as the sprite square's half-size: `EDX = 0xA00` (0.039 world
@@ -77,11 +115,8 @@ namespace Slipstream.Game
 
         [SerializeField] RaceSession session;
 
-        [Tooltip("The camera the view is drawn with; the tracers use its projection.")]
+        [Tooltip("The camera the view is drawn with; the bands live in its own plane.")]
         [SerializeField] Camera view;
-
-        [Tooltip("The RawImage the tracers are drawn into (320x200, transparent elsewhere).")]
-        [SerializeField] RawImage target;
 
         [Tooltip("The race palette the ink indices are read from; empty = the track's own.")]
         [SerializeField] string paletteId = "";
@@ -90,12 +125,19 @@ namespace Slipstream.Game
                  "frame; the port holds the same picture long enough to read at a high frame rate.")]
         [SerializeField, Min(0.01f)] float flashSeconds = DefaultFlashSeconds;
 
-        Color32[] _pixels;
-        Color32[] _upload;
-        Texture2D _texture;
-        Color32 _ink = new Color32(255, 255, 0, 255);      // 0xFE: the stored end
-        Color32 _tipInk = new Color32(255, 40, 40, 255);  // 0xFD: the live end
+        Color32 _ink = new Color32(255, 255, 0, 255);      // 0xFE: the stripe's core
+        Color32 _edgeInk = new Color32(255, 40, 40, 255);  // 0xFD: the rows around it
         bool _colours;
+
+        GameObject _streakObject;
+        MeshFilter _streakFilter;
+        MeshRenderer _streakRenderer;
+        Mesh _streakMesh;
+        Material _streakMaterial;
+        readonly List<Vector3> _streakVertices = new List<Vector3>();
+        readonly List<Color32> _streakColours = new List<Color32>();
+        readonly List<int> _streakTriangles = new List<int>();
+        readonly Vector3[] _band = new Vector3[4];
 
         sealed class Flash
         {
@@ -127,12 +169,6 @@ namespace Slipstream.Game
             set => view = value;
         }
 
-        public RawImage Target
-        {
-            get => target;
-            set => target = value;
-        }
-
         public string PaletteId
         {
             get => paletteId;
@@ -151,33 +187,21 @@ namespace Slipstream.Game
             if (session == null) session = FindFirstObjectByType<RaceSession>();
             if (view == null) view = Camera.main;
             if (session == null || session.State == null) return;
-
-            EnsureTexture();
-            EnsureColours();
-            if (view == null) return;
-            WarmFlashes();
-
-            EntityRecordTable entities = session.State.Entities;
-            _liveShot.Clear();
-            int drawn = 0;
-            if (_pixels != null)
-                for (int i = 0; i < _pixels.Length; i++) _pixels[i] = default;
-            for (int record = 1; record < EntityRecordTable.Records; record++)
+            if (view == null)
             {
-                if (!entities.Live(record) || entities.Handler(record) != ShotBody) continue;
-                if (_pixels != null && Draw(entities, record)) drawn++;
-                _liveShot.Add(record);
-                _shotPosition[record] = new Vector3(entities.X(record) / 65536f,
-                                                   entities.Y(record) / 65536f,
-                                                   entities.Z(record) / 65536f);
+                HideStreaks();
+                return;
             }
 
+            WarmFlashes();
+
+            // the same two original frames the craft's pose is blended from: a race frame lasts
+            // 71-114 ms, so the stripes have to move on the render clock or they step at ~12 Hz
+            session.PresentedFrames(out RaceState older, out RaceState newer, out float alpha);
+            Draw(older != null ? older.Entities : null,
+                 newer != null ? newer.Entities : session.State.Entities, alpha);
             SpawnFlashes();
             DrawFlashes();
-
-            if (_pixels == null || target == null) return;
-            if (drawn > 0) Upload();
-            else if (target.color.a > 0f) target.color = new Color(1f, 1f, 1f, 0f);
         }
 
         /// <summary>
@@ -310,44 +334,125 @@ namespace Slipstream.Game
             return ContentRequirements.TrackName(track) + ".pal";
         }
 
-        /// <summary>One tracer: where the record was last frame to where it is now (0x5C4BB).</summary>
-        bool Draw(EntityRecordTable entities, int record)
+        /// <summary>
+        /// The frame's stripes: one per live shot, from where the shot body stored it last frame to
+        /// where it is now (0x5C4BB), in the ink word's two ends - the red-and-yellow stripe the
+        /// original's own screen shows.  Both ends are blended from <paramref name="older"/> towards
+        /// <paramref name="newer"/> by <paramref name="alpha"/> (FrameTimeline), so the stripe slides on
+        /// the render clock instead of stepping at the machine's frame rate; a shot the older frame does
+        /// not have has nothing to blend from and is drawn as <paramref name="newer"/> has it.  This is
+        /// the whole of the picture the component makes, so a test or a tool can draw record tables
+        /// without a race.
+        /// </summary>
+        public void Draw(EntityRecordTable older, EntityRecordTable newer, float alpha)
         {
-            Vector2 from, to;
-            if (!Pixel(entities.ShotFromX(record) / 65536f, entities.ShotFromY(record) / 65536f,
-                       entities.ShotFromZ(record) / 65536f, out from)) return false;
-            if (!Pixel(entities.X(record) / 65536f, entities.Y(record) / 65536f,
-                       entities.Z(record) / 65536f, out to)) return false;
+            EnsureColours();
+            Matrix4x4 toView = view.transform.worldToLocalMatrix;
+            _liveShot.Clear();
+            _streakVertices.Clear();
+            _streakColours.Clear();
+            _streakTriangles.Clear();
 
-            // the queue entry's ink word is 0xFD00FE - one ink per end (0xFE stored, 0xFD live), which
-            // is the two-tone streak the original's own screen shows: half in each colour
-            Vector2 mid = (from + to) * 0.5f;
-            RaceMinimap.Line(_pixels, Mathf.RoundToInt(from.x), Mathf.RoundToInt(from.y),
-                             Mathf.RoundToInt(mid.x), Mathf.RoundToInt(mid.y), _ink);
-            RaceMinimap.Line(_pixels, Mathf.RoundToInt(mid.x), Mathf.RoundToInt(mid.y),
-                             Mathf.RoundToInt(to.x), Mathf.RoundToInt(to.y), _tipInk);
+            for (int record = 1; record < EntityRecordTable.Records; record++)
+            {
+                if (!newer.Live(record) || newer.Handler(record) != ShotBody) continue;
+                _liveShot.Add(record);
+
+                Vector3 head = PositionOf(newer, record);
+                Vector3 tail = StoredOf(newer, record);
+                _shotPosition[record] = head;        // where the impact flash goes, unblended
+
+                // is the older frame drawn from this same bolt, or from the shot that held the slot
+                // before it?  A bolt lies a couple of its own flights back along its line
+                bool sameBolt = false;
+                if (older != null)
+                {
+                    float flight = (head - tail).magnitude;
+                    sameBolt = flight > 1e-4f &&
+                               (PositionOf(older, record) - tail).sqrMagnitude <
+                                   SameBoltFlights * SameBoltFlights * flight * flight;
+                }
+                if (sameBolt && alpha < 1f &&
+                    older.Live(record) && older.Handler(record) == ShotBody)
+                {
+                    head = Vector3.Lerp(PositionOf(older, record), head, alpha);
+                    tail = Vector3.Lerp(StoredOf(older, record), tail, alpha);
+                }
+
+                // in the view's own plane the screen-space line is a band, at any distance
+                Vector3 fromView = toView.MultiplyPoint3x4(tail);
+                Vector3 toViewPoint = toView.MultiplyPoint3x4(head);
+
+                // the stripe, in the view's own plane: the red rows first, the yellow core over them
+                // (one mesh, one submesh: the later triangles are the ones that win the blend)
+                AppendBand(fromView, toViewPoint, LineWidthFraction, _edgeInk);
+                AppendBand(fromView, toViewPoint, CoreWidthFraction, _ink);
+            }
+
+            UploadStreaks();
+        }
+
+        /// <summary>The record's world position in one frame (entity +0x14/+0x18/+0x1C, 16.16).</summary>
+        static Vector3 PositionOf(EntityRecordTable entities, int record) =>
+            new Vector3(entities.X(record) * PositionScale, entities.Y(record) * PositionScale,
+                        entities.Z(record) * PositionScale);
+
+        /// <summary>The world position the shot body stored for it last frame (entity +0x6C..+0x74).</summary>
+        static Vector3 StoredOf(EntityRecordTable entities, int record) =>
+            new Vector3(entities.ShotFromX(record) * PositionScale,
+                        entities.ShotFromY(record) * PositionScale,
+                        entities.ShotFromZ(record) * PositionScale);
+
+        /// <summary>Appends the camera-facing quad between two points of the view's own plane.</summary>
+        void AppendBand(Vector3 from, Vector3 to, float widthFraction, Color32 ink)
+        {
+            if (!Band(from, to, view.fieldOfView, widthFraction, _band)) return;
+            int first = _streakVertices.Count;
+            for (int i = 0; i < 4; i++)
+            {
+                // the corners are in the view's plane; the mesh is in world space (the renderer has
+                // no parent and no pose of its own)
+                _streakVertices.Add(view.transform.TransformPoint(_band[i]));
+                _streakColours.Add(ink);
+            }
+            _streakTriangles.Add(first);
+            _streakTriangles.Add(first + 1);
+            _streakTriangles.Add(first + 2);
+            _streakTriangles.Add(first);
+            _streakTriangles.Add(first + 2);
+            _streakTriangles.Add(first + 3);
+        }
+
+        /// <summary>
+        /// The four corners of the camera-facing band between two points of the view's own plane
+        /// (x right, y up, z forward), in the order from-left, from-right, to-right, to-left.  Each end
+        /// is offset perpendicular to the line's screen direction by <see cref="HalfWidth"/> of its own
+        /// depth, so the band covers `widthFraction` of the view's height at any distance and any
+        /// field of view - the original's rows.  False when the two points project to one spot.
+        /// </summary>
+        public static bool Band(Vector3 from, Vector3 to, float fieldOfView, float widthFraction,
+                                Vector3[] corners)
+        {
+            var axis = new Vector2(to.x - from.x, to.y - from.y);
+            if (axis.sqrMagnitude < 1e-10f) return false;
+            axis.Normalize();
+            var normal = new Vector2(-axis.y, axis.x);
+            float fromHalf = HalfWidth(from.z, fieldOfView, widthFraction);
+            float toHalf = HalfWidth(to.z, fieldOfView, widthFraction);
+            corners[0] = new Vector3(from.x - normal.x * fromHalf, from.y - normal.y * fromHalf, from.z);
+            corners[1] = new Vector3(from.x + normal.x * fromHalf, from.y + normal.y * fromHalf, from.z);
+            corners[2] = new Vector3(to.x + normal.x * toHalf, to.y + normal.y * toHalf, to.z);
+            corners[3] = new Vector3(to.x - normal.x * toHalf, to.y - normal.y * toHalf, to.z);
             return true;
         }
 
-        /// <summary>The 320x200 pixel a world point projects to, or false behind the camera.</summary>
-        bool Pixel(float x, float y, float z, out Vector2 pixel)
-        {
-            pixel = default;
-            Vector3 point = view.WorldToViewportPoint(new Vector3(x, y, z));
-            if (point.z <= 0f || point.x < 0f || point.x > 1f || point.y < 0f || point.y > 1f) return false;
-            RectTransform area = CanvasRect();
-            Vector2 size = area != null ? area.rect.size
-                                        : new Vector2(RaceHud.ScreenWidth, RaceHud.ScreenHeight);
-            pixel = new Vector2(point.x * size.x / RaceHud.PixelAspect, RaceHud.ScreenHeight - point.y * size.y);
-            return true;
-        }
-
-        RectTransform CanvasRect()
-        {
-            Canvas canvas = target != null ? target.GetComponentInParent<Canvas>() : null;
-            if (canvas == null) return null;
-            return (RectTransform)canvas.rootCanvas.transform;
-        }
+        /// <summary>
+        /// Half the band's width at a depth of the view: half the height of a perspective view at depth
+        /// z is `z * tan(fov/2)` world units, and the band is `widthFraction` of the whole height, so
+        /// its half-width is `z * tan(fov/2) * widthFraction`.
+        /// </summary>
+        public static float HalfWidth(float viewDepth, float fieldOfView, float widthFraction) =>
+            Mathf.Max(0f, viewDepth) * Mathf.Tan(fieldOfView * 0.5f * Mathf.Deg2Rad) * widthFraction;
 
         void EnsureColours()
         {
@@ -355,36 +460,73 @@ namespace Slipstream.Game
             var palette = HudContent.Palette(PaletteIdForTrack());
             if (palette == null) return;
             _ink = HudContent.Colour(palette, ShotInk, _ink);
-            _tipInk = HudContent.Colour(palette, ShotHitInk, _tipInk);
+            _edgeInk = HudContent.Colour(palette, ShotHitInk, _edgeInk);
             _colours = true;
         }
 
-        void EnsureTexture()
+        /// <summary>
+        /// The frame's bands live in one mesh, rebuilt in place: a shot's position is simulation state,
+        /// so what is drawn is a presentation of that frame and nothing is kept between frames.
+        /// </summary>
+        void UploadStreaks()
         {
-            if (_texture != null || target == null) return;
-            int width = (int)RaceHud.ScreenWidth, height = (int)RaceHud.ScreenHeight;
-            _pixels = new Color32[width * height];
-            _upload = new Color32[_pixels.Length];
-            _texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            if (_streakVertices.Count == 0)
             {
-                name = "Slipstream projectiles",
-                filterMode = FilterMode.Point,
-                wrapMode = TextureWrapMode.Clamp,
-            };
-            target.texture = _texture;
-            target.color = new Color(1f, 1f, 1f, 0f);
+                HideStreaks();
+                return;
+            }
+
+            EnsureStreakMesh();
+            _streakMesh.Clear();
+            _streakMesh.SetVertices(_streakVertices);
+            _streakMesh.SetColors(_streakColours);
+            _streakMesh.SetTriangles(_streakTriangles, 0);
+            _streakMesh.RecalculateBounds();
+            _streakRenderer.enabled = true;
         }
 
-        void Upload()
+        void HideStreaks()
         {
-            int width = _texture.width, height = _texture.height;
-            // a Texture2D's first row is the bottom one, the drawing is y-down
-            for (int y = 0; y < height; y++)
-                System.Array.Copy(_pixels, y * width, _upload, (height - 1 - y) * width, width);
-            _texture.SetPixels32(_upload);
-            _texture.Apply(false);
-            if (target != null && target.color.a < 1f) target.color = Color.white;
+            if (_streakRenderer != null) _streakRenderer.enabled = false;
         }
+
+        /// <summary>
+        /// The one renderer the bands are drawn with.  Its material is the tracer shader: unlit,
+        /// vertex-coloured, alpha-blended and **depth-tested** (`ZTest LEqual`, no depth write), which is
+        /// what makes a wall in front of a shot hide it instead of the tracer painting over the scene.
+        /// </summary>
+        void EnsureStreakMesh()
+        {
+            if (_streakMesh != null) return;
+
+            Shader shader = Shader.Find(TracerShader);
+            if (shader == null) shader = Shader.Find("Sprites/Default");
+            if (shader != null) _streakMaterial = new Material(shader) { name = "Projectile tracers" };
+
+            // no parent: the vertices are world-space and a canvas' scale would distort them
+            _streakObject = new GameObject("Projectile tracers");
+            _streakFilter = _streakObject.AddComponent<MeshFilter>();
+            _streakRenderer = _streakObject.AddComponent<MeshRenderer>();
+            _streakRenderer.sharedMaterial = _streakMaterial;
+            _streakRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            _streakRenderer.receiveShadows = false;
+            _streakRenderer.lightProbeUsage = LightProbeUsage.Off;
+            _streakRenderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            _streakRenderer.enabled = false;
+
+            _streakMesh = new Mesh { name = "Projectile tracers" };
+            _streakMesh.MarkDynamic();
+            _streakFilter.sharedMesh = _streakMesh;
+        }
+
+        /// <summary>
+        /// How many bands the last draw left in the mesh - two per live shot (the red stripe and its
+        /// yellow core), and fewer when a shot has not moved yet.
+        /// </summary>
+        public int BandCount => _streakVertices.Count / 4;
+
+        /// <summary>The bands of the last draw, for a test or a tool.</summary>
+        public Mesh StreakMesh => _streakMesh;
 
         /// <summary>How many impact flashes are on screen after the last draw.</summary>
         public int FlashCount => _flashes.Count;
@@ -399,6 +541,9 @@ namespace Slipstream.Game
                 if (renderer != null) Destroy(renderer.gameObject);
             _flashRenderers.Clear();
             _flashes.Clear();
+            if (_streakObject != null) Destroy(_streakObject);
+            if (_streakMesh != null) Destroy(_streakMesh);
+            if (_streakMaterial != null) Destroy(_streakMaterial);
         }
     }
 }

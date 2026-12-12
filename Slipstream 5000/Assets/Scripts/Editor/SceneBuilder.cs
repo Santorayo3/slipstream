@@ -615,6 +615,15 @@ namespace Slipstream.Editor
             effects.Session = session;
             effects.ViewCamera = cam;
 
+            // The weapons' projectiles (docs/race-screen.md section 7.4).  A shot is a stripe of world
+            // geometry in the view's own plane, red around a yellow core, so the track occludes it like
+            // anything else; what is drawn comes from the shot records, so nothing here is a scene
+            // asset.
+            var projectiles = root.AddComponent<RaceProjectiles>();
+            projectiles.Session = session;
+            projectiles.View = cam;
+            projectiles.PaletteId = ContentRequirements.TrackName(session.TrackId) + ".pal";
+
             // The race's sound effects (docs/race-screen.md section 15).  Nothing here is a scene
             // asset: the sounds are the machine's own voice table and the entries come from the
             // user's archives at run time.  Every source plays into MainMixer's *Sound* group so the
@@ -824,22 +833,6 @@ namespace Slipstream.Editor
             sightComponent.Sight = sightImage;
             sightComponent.Target = lockImage;
             sightComponent.PaletteId = trackPalette;
-
-            // ---- the weapons' projectiles (section 7.4).  A shot is a tracer line in the view's own
-            // ink, so the layer is the original's own 320x200 drawing surface, transparent until a
-            // shot record exists.
-            var shotRect = NewHudRect("Projectiles", canvas, new Vector2(0f, 1f), new Vector2(0f, 1f),
-                                      Vector2.zero,
-                                      new Vector2(RaceHud.ScreenWidth * k, RaceHud.ScreenHeight));
-            var shotImage = shotRect.gameObject.AddComponent<RawImage>();
-            shotImage.raycastTarget = false;
-            shotImage.texture = null;
-            shotImage.color = new Color(1f, 1f, 1f, 0f);   // a RawImage with no texture draws white
-            var projectiles = shotRect.gameObject.AddComponent<RaceProjectiles>();
-            projectiles.Session = session;
-            projectiles.View = camera != null ? camera.GetComponent<Camera>() : null;
-            projectiles.Target = shotImage;
-            projectiles.PaletteId = trackPalette;
 
             // ---- the rear-view mirror (FUN_00044A25, section 14).  The race loop draws the box at
             // (0xD2,0x63)-(0x12D,0x93) over the view: a one-pixel outline in ink 0 (0x44A2C), the scene

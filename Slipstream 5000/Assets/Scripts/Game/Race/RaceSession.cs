@@ -815,6 +815,20 @@ namespace Slipstream.Game
                                   : _frameCount > 0 ? FrameAt(_frameCount - 1)
                                   : State;
 
+        /// <summary>
+        /// The two original frames the picture is blended from and how far the render moment sits
+        /// between them (FrameTimeline).  A presentation that draws entity *records* - the projectiles'
+        /// stripes do - blends them exactly as the craft's pose is blended, so everything on screen
+        /// moves on the render clock instead of stepping at the machine's own frame rate.  With no
+        /// bracket there is no <paramref name="older"/> frame and <paramref name="alpha"/> is 1.
+        /// </summary>
+        public void PresentedFrames(out RaceState older, out RaceState newer, out float alpha)
+        {
+            older = _presentOlder >= 0 ? FrameAt(_presentOlder) : null;
+            newer = NewerFrameState;
+            alpha = older != null ? _presentAlpha : 1f;
+        }
+
         /// <summary>A degenerate heading (no direction words yet) falls back to the last good one.</summary>
         Quaternion HeadingOrNearest(Quaternion heading) =>
             heading == Quaternion.identity && _forward.sqrMagnitude > 1e-6f

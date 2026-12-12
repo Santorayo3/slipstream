@@ -335,18 +335,30 @@ The blit offsets, the sprite ids, the sizes, the blink and the turbo gate are th
 
 **What the port implements.**  `RaceProjectiles` draws one tracer per shot record - from the
 position the shot body stored for it last frame (the vehicle block's `+0xC/+0x10/+0x14`, entity
-`+0x6C/+0x70/+0x74`) to where the record is now - as a one-pixel line in the record's own ink
-(0xFE), into a 320x200 surface on the HUD canvas (transparent until a shot exists, so a scene
-rebuild never shows a white rectangle).  The record set is the pool itself: the sim contract now
-carries **64** entity records, because a ten-car race uses about forty (head, ten cars, fourteen
-pickups, shots, exhaust puffs) and the earlier 20-record window hid every shot - and five of the
-pickups.  Measured after the change: `stateShots=8 guestShots=8`.
+`+0x6C/+0x70/+0x74`) to where the record is now - as a **stripe of world geometry** in the view's own
+plane.  The stripe is three rows of the original's 200-row frame - red (0xFD) above and below a
+yellow core (0xFE), both bytes of the ink word at once, which is the picture the 320x200 frame paints.
+`LineWidthFraction`/`CoreWidthFraction` are those fractions of the view's height, so the original's
+three rows survive any resolution and any field of view as a smooth polygon instead of an upscaled
+pixel run; the two bolts a volley carries converge on the sight because the records do.  It is drawn
+by `Slipstream/Tracer` - unlit, vertex-coloured, two-sided (`Cull Off`), `ZTest LEqual`, no depth
+write - so the track occludes it like anything else and a shot crossing the view is never seen
+edge-on; a 320x200 picture on the HUD canvas could be neither sharp at native resolution nor hidden by
+a wall, which is why it is no longer one.  **Both ends are blended on the render clock**:
+`RaceSession.PresentedFrames` hands over the same two original frames the craft's pose is blended
+from (`FrameTimeline`), and the head and the tail are lerped between them by its alpha, so the stripe
+slides at the render's frame rate instead of stepping at the machine's 71-114 ms frame.  The record
+set is the pool itself: the sim contract now carries **64** entity records, because a ten-car race
+uses about forty (head, ten cars, fourteen pickups, shots, exhaust puffs) and the earlier 20-record
+window hid every shot - and five of the pickups.  Measured after the change: `stateShots=8
+guestShots=8`.
 
-**Still owed.**  The tracer is drawn from what the record carries (position now, and the position it
-stored last frame); the original's queue entry also carries the size the renderer scales the streak
-with, which `FUN_000383F8`/`FUN_0003A99B` apply at flush time, so the port's line is a one-pixel
-tracer rather than a distance-scaled streak.  The hit ink (0xFD) is not selected yet either: the flag
-that switches it (`0x5C656`/`0x5C65C`) is a per-shot temporary in the shot body, not a record field.
+**Still owed.**  The original's queue entry also carries the size the renderer scales the streak with,
+which `FUN_000383F8`/`FUN_0003A99B` apply at flush time; until that size is read the port's stripe is
+the three rows the original's screen shows rather than a distance-scaled streak.  The hit ink's role
+is read as the two inks of one stripe (0xFD edges, 0xFE core); the separate per-shot flag at
+`0x5C656`/`0x5C65C` is a temporary in the shot body and is not in the record, so the port does not
+switch an ink on it.
 
 ### 7.4 The projectiles
 
@@ -616,7 +628,7 @@ correction was caught.
 | console sprites `CON<n>_TN1` / `CON<n>_BN1` / `CONS_EXT` | implemented (Â§5) |
 | minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4) |
 | weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (Â§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something |
-| the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a one-pixel line per shot from the position its body stored last frame to its live position, in the shot's own ink `0xFE`; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices.  Still owed: the distance-scaled streak and the `0xFD` hit ink of the tracer |
+| the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a **stripe of world geometry** per shot from the position its body stored last frame to its live position: three rows of the original's 200-row view - red above and below a yellow core (both bytes of the ink word `0xFD00FE`) - at the render's own resolution, two-sided and depth-tested by `Slipstream/Tracer`, so the track hides a shot behind it and a shot crossing the view is never edge-on; both ends are blended between the two original frames around the render moment (`RaceSession.PresentedFrames`, `FrameTimeline`), so the bolt slides at the render's frame rate instead of stepping at the machine's; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices.  Still owed: the distance-scaled streak (the queue entry's size field, applied at flush) |
 | the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the filled turned quad the vanish bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
 | rear-view mirror box | implemented (§14) — `RaceMirror` renders the scene into a 90×47 `RenderTexture` from the main view's eye turned 180° about its up axis with the original's fixed focal (64 px), and `SceneBuilder` authors the box, its one-pixel frame and the centred `Rear` label at (210,99)-(301,147) anchored bottom-right |
