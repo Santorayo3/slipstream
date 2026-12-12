@@ -39,6 +39,8 @@ namespace Slipstream.Game
             if (Starts(name, "CON") && name.Length > 3 && char.IsDigit(name[3])) return TrackPalette;
             if (Starts(name, "TURBO_")) return TrackPalette;
             if (Starts(name, "TSIGHT") || Starts(name, "NSIGHT")) return TrackPalette;
+            // the opponent comments' portraits: drawn in a race, over the track's DAC (race-screen 16)
+            if (Starts(name, "GAMEF")) return TrackPalette;
 
             // front-end groups
             if (Starts(name, "BEST")) return "bestback.spr";

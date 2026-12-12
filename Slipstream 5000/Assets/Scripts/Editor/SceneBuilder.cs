@@ -44,6 +44,7 @@ namespace Slipstream.Editor
         public const string TimeFontAsset = "Assets/Generated/Fonts/time.fnt.asset";
         public const string SpeedFontAsset = "Assets/Generated/Fonts/spd.fnt.asset";
         public const string SmallestFontAsset = "Assets/Generated/Fonts/smallest.fnt.asset";
+        public const string SmallFontAsset = "Assets/Generated/Fonts/small.fnt.asset";
 
         /// <summary>Where the bake writes a sprite: "&lt;id&gt;.asset" under this folder (docs/asset-pipeline.md).</summary>
         public const string SpriteFolder = "Assets/Generated/Sprites/";
@@ -634,6 +635,15 @@ namespace Slipstream.Editor
             raceAudio.Session = session;
             raceAudio.SoundGroup = LoadSoundGroup();
 
+            // The opponent comments (docs/race-screen.md section 16).  Nothing here decides when a
+            // comment happens: the machine's message ids do, and this component presents the speaker's
+            // portrait, their rank and the voice clip the record names.
+            var commentsObject = new GameObject("Race Comments");
+            commentsObject.transform.SetParent(root.transform, false);
+            var comments = commentsObject.AddComponent<RaceComments>();
+            comments.Session = session;
+            comments.SoundGroup = LoadSoundGroup();
+
             // The HUD is scene content: a screen-space canvas whose elements are anchored to the
             // screen's top-left, top-right and bottom-centre (RaceHud's design constants), so the
             // layout holds at any aspect ratio and every element can be edited in the Inspector.
@@ -650,7 +660,7 @@ namespace Slipstream.Editor
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
             scaler.matchWidthOrHeight = 1f;
 
-            BuildHudElements(canvasObject.transform, session, raceCamera, mirrorCamera);
+            BuildHudElements(canvasObject.transform, session, raceCamera, mirrorCamera, comments);
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, RaceScene);
@@ -686,7 +696,8 @@ namespace Slipstream.Editor
         /// "LAP 1", the last-place rank, console 0) are what the Editor shows; RaceHud replaces them
         /// with the simulation's values and keeps them until a race exists.
         /// </summary>
-        static void BuildHudElements(Transform canvas, RaceSession session, RaceCamera camera, Camera mirrorCamera)
+        static void BuildHudElements(Transform canvas, RaceSession session, RaceCamera camera, Camera mirrorCamera,
+                                      RaceComments comments)
         {
             float k = RaceHud.PixelAspect;
             string trackPalette = ContentRequirements.TrackName(session.TrackId) + ".pal";
@@ -757,6 +768,24 @@ namespace Slipstream.Editor
                                      new Vector2(-RaceHud.BestLapRight * k, -RaceHud.BestLapTop),
                                      new Vector2(100f, 8f));
 
+            // ---- the opponent comment (race loop 0x58BE2..0x58C6F, docs/race-screen.md section 16):
+            // GAMEF<speaker-1>.SPR at (0x104,0x28) - 52x48, opaque - and the speaker's rank (or
+            // "FINISHED") centred under it in SMALL.FNT, ink 0xFE.  The original clears [0x52EF4]
+            // between comments, so both elements start hidden and RaceHud shows them while the
+            // machine's message state names a speaker.
+            var commentFace = NewHudImage("Comment face", canvas, "gamef0.spr", trackPalette,
+                                          new Vector2(1f, 1f), new Vector2(1f, 1f),
+                                          new Vector2(-RaceHud.CommentFaceRight * k, -RaceHud.CommentFaceTop),
+                                          new Vector2(RaceHud.CommentWidth * k, RaceHud.CommentHeight));
+            var commentCaption = NewHudText("Comment rank", canvas, SmallFontAsset, "small.fnt", "10", 8,
+                                            clockInk, TextAlignmentOptions.Top,
+                                            new Vector2(1f, 1f), new Vector2(0.5f, 1f),
+                                            new Vector2(-RaceHud.CommentCaptionCentre * k,
+                                                        -RaceHud.CommentCaptionTop),
+                                            new Vector2(RaceHud.CommentCaptionWidth, 8f), trackPalette);
+            commentFace.gameObject.SetActive(false);
+            commentCaption.gameObject.SetActive(false);
+
             // ---- top centre: the countdown
             var countdown = NewHudText("Countdown", canvas, TimeFontAsset, "time.fnt", "Prepare to Race 3", 7,
                                        clockInk, TextAlignmentOptions.Top, new Vector2(0.5f, 1f),
@@ -826,6 +855,9 @@ namespace Slipstream.Editor
             hud.WeaponState = weaponState;
             hud.WeaponBar = weaponBar;
             hud.TurboLamp = turboLamp;
+            hud.CommentFace = commentFace;
+            hud.CommentCaption = commentCaption;
+            hud.Comments = comments;
 
             var sightComponent = canvas.gameObject.AddComponent<RaceSight>();
             sightComponent.Session = session;

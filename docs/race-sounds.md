@@ -11,9 +11,10 @@ and so are the front-end's own sounds (the studio logo voice `REFINERY.SMP` at `
 ## Where a race's sound comes from
 
 The image holds a bank of **24 `.SMP` names** at `0x4aebe` (`RaceAudio.NamesAddress`).  It is the
-only sound data the race loads - every name string elsewhere in the image is unreferenced (see
-"Dead data" below).  The loaded bank gives three ways to reach the card, and each one is a separate
-path in the port:
+only sound data the **effect** path loads.  The race also speaks: the message system starts recorded
+comment lines from its own banks (§4 below, [race-screen.md](./race-screen.md) §16), and those are a
+separate path in the port (`RaceComments`).  The loaded bank gives three ways to reach the card, and
+each one is a separate path in the port:
 
 | path | what it is | how the race asks | in the port |
 |---|---|---|---|
@@ -49,10 +50,11 @@ The weapon ids (`6`, `7`, `8`, `0xA`, `0xB`, `0x7`) are the *weapon* numbers in 
 compared in `FUN_0005047c` before each site - which weapon the player carries decides which of
 ids 9..16 the race can use at all.
 
-There is **no per-opponent speech**: an opponent's engine start, hit or crash registers the same ids
-through the same table, positioned at that craft, so it is heard only when the listener rule lets it
-through.  Id 12 (`ENGSTART.SMP`) is the one the countdown itself asks for (`0x59052`, mode 0, i.e.
-wherever the listener is) - the cue at the start of a race.
+There is **no per-opponent speech through this table**: an opponent's engine start, hit or crash
+registers the same ids through the same table, positioned at that craft, so it is heard only when the
+listener rule lets it through.  Id 12 (`ENGSTART.SMP`) is the one the countdown itself asks for
+(`0x59052`, mode 0, i.e. wherever the listener is) - the cue at the start of a race.  An opponent's
+*voice* comes from the message system instead (§4), which is a different path with its own samples.
 
 "own-craft: full" is the rule at `0x4b5c1`: a voice whose object is the listener's own object (the
 player's craft in a race) is played **without attenuation**, not silenced.  Voices on other objects
@@ -86,22 +88,29 @@ indexed reader is `FUN_0004b769`'s `[0x4b7c4 + id*4]`, whose 16 entries cover sl
 5,3,4,6,7,8,11,13,14,15,16,17,19,20,21,22.  Slots 1, 9 and 10 are in neither set.  The bank loads
 them (they are in the name table) and a race can never ask for them.
 
-## 4. Dead data - name blocks no code references
+## 4. The comment voices - a second path, not the 24-name bank
 
-These exist in the image and look like sound tables, and none of them is used by any instruction
-(searched for the address and for its little-endian bytes):
+A race's **effects** are the 24-name bank and nothing else, but a race is not silent: the message
+system ([race-screen.md](./race-screen.md) §16) starts **speech** from its own tables, through the
+same SOS play body (`FUN_00011184`) the engine start uses.  Two blocks that this file used to list as
+"dead data" are that system - the address in the old note was the block's first *name*, not the
+pointer the code holds:
 
-| address | contents |
+| block | what it is |
 |---|---|
-| `0x4586c` | ten names: `EM47`, `EM50`, `EM49`, `EF45`, `EM51`, `EM52`, `EM48`, `EF43`, `EF44`, `EM53` |
-| `0x52320` | 0x1C-stride records: `EM28a.SMP`, `EM28c.SMP`, `EM28e.SMP`, ... up to `EM108` |
-| `0x52cac` | the same shape for `EPS0.SMP` ... `EPS9.SMP` |
-| `0x5439c` | `BANG1.SMP` (not even in the archive) |
-| `0x58258` | `????.SMP` - the **init script's** load buffer, not a sample: type-2 commands copy a
-name here and load it (`0x581f4`, `FUN_00024b4e`).  The front-end's own samples come through it. |
+| `0x52318` / `0x5231C` | **comment bank 1** - `u32 12` and twelve 0x1C-byte records (`EM28a.SMP`, `EM28c.SMP`, `EM28e.SMP`, `EM29`..`EM37`, …).  The record layout and the other two banks are in [race-screen.md](./race-screen.md) §16.1; `FUN_000530B8` loads the record's sample and plays it |
+| `0x5258C` | **comment bank 3**, the in-race set: `u32 85` and eighty-five records (`EF93`, `EF104`, `EM38`, … `EPS0`..`EPS9`, `EM95`..`EM101`).  `FUN_00052F10(3, 0, 1)` at `0x58999` loads all of them at race start |
+| `0x45840` / `0x4586C` | the **results screen's** ten lines (`EM47`, `EM50`, `EM49`, `EF45`, `EM51`, `EM52`, `EM48`, `EF43`, `EF44`, `EM53`), one per finishing position: `FUN_000458C8` indexes the pointer table at `0x45842` with `[0x457EC]` and loads that name.  This is the manual's "Lyall will read out your position and no doubt add a comment" |
 
-So a race's whole sound is the 24-name bank and nothing else.  The extra families in the archive
-(`FM`/`GM`/`FF`/`GF`/`EPS`/...) are not reachable from a race.
+Still unreferenced: `0x5439c` (`BANG1.SMP`, not even in the archive) and `0x58258` (`????.SMP`, the
+init script's load buffer, not a sample).  `0x52cac` is the same shape as a bank but no `[0x52EE4]`
+entry points at it - the three banks a race can select are `0x5231C`, `0x52470` and `0x5258C`.
+
+So the families `EM##`/`EF##`/`EPS#` **are** reachable from a race (as speech, not as effects), and
+the port plays them: `RaceComments` reads the record the machine is playing and plays the `.SMP` it
+names, at full volume - the original starts these samples with no volume word (`FUN_00011184` sets
+`[0x79532] = 0`, the "a volume is given" flag).
+
 
 ## 5. The rules the port reproduces (and the two that were wrong)
 

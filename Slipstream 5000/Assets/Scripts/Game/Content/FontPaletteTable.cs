@@ -27,6 +27,10 @@ namespace Slipstream.Game
             // two ink indices, 0x88 and 0x8D, are the same orange ramp in every track palette (measured
             // on CAN, NORWAY, CAVE, EGYPT, LONDON), so a track palette stands in for "the race palette"
             { "smallest.fnt", SpritePaletteTable.TrackPalette },
+
+            // the opponent comment's rank line (docs/race-screen.md section 16): drawn during a race
+            // in ink 0xFE, i.e. the track palette's system tail
+            { "small.fnt", SpritePaletteTable.TrackPalette },
         };
 
         /// <summary>The `.SPR` whose palette this font's indices were authored against, or null.</summary>

@@ -130,6 +130,23 @@ namespace Slipstream.Game
         public const int SpeedColour = 0xFC;
         public const int BarColour = 0x39;
 
+        /// <summary>
+        /// The opponent comment (docs/race-screen.md section 16): the race loop blits
+        /// GAMEF&lt;speaker-1&gt;.SPR at (0x104, 0x28) and then prints the speaker's rank - or
+        /// "FINISHED" - with SMALL.FNT in ink 0xFE, centred in columns 0x104..0x137, on the row the
+        /// face's own row plus 0x27 lands on (0x58C0E; PUSHAD around the blit leaves EDX at 0x28).
+        /// </summary>
+        public const float CommentFaceLeft = 0x104, CommentFaceTop = 0x28;
+        public const float CommentWidth = 52f, CommentHeight = 48f;
+        public const float CommentCaptionTop = 0x28 + 0x27;
+        public const float CommentCaptionLeft = 0x104, CommentCaptionWidth = 0x137 - 0x104 + 1f;
+        public const int CommentCaptionColour = 0xFE;
+        /// <summary>The portrait's right edge is 8 columns from the screen's (260 + 52 = 312).</summary>
+        public const float CommentFaceRight = ScreenWidth - (CommentFaceLeft + CommentWidth);
+        /// <summary>The caption is centred in its clip rectangle, so the element is anchored by its centre.</summary>
+        public const float CommentCaptionCentre = ScreenWidth -
+                                                  (CommentCaptionLeft + CommentCaptionWidth * 0.5f);
+
         /// <summary>FUN_0005733B's five ink indices: the charge bar's two pieces and their outlines.</summary>
         public const int WeaponChargedOutline = 0x85;
         public const int WeaponChargedFill = 0xFC;
@@ -177,6 +194,11 @@ namespace Slipstream.Game
         [SerializeField] WeaponChargeBar weaponBar;
         [SerializeField] Image turboLamp;
 
+        [Header("The opponent comment (docs/race-screen.md section 16)")]
+        [SerializeField] RaceComments comments;
+        [SerializeField] Image commentFace;
+        [SerializeField] TMP_Text commentCaption;
+
         readonly Color32 _clockFallback = new Color32(255, 255, 0, 255);
         readonly Color32 _speedFallback = new Color32(0, 255, 0, 255);
         readonly Color32 _barFallback = new Color32(146, 28, 28, 255);
@@ -191,6 +213,7 @@ namespace Slipstream.Game
         int _rank = int.MinValue;
         string _rankId;
         int _consoleIndex = int.MinValue;
+        string _commentFaceId;
         string _consoleTopId, _consoleBottomId;
         int _weaponType = int.MinValue, _weaponId, _weaponLevel;
         string _weaponName, _weaponStateText;
@@ -315,6 +338,25 @@ namespace Slipstream.Game
             set => turboLamp = value;
         }
 
+        /// <summary>The machine's comment state this HUD presents (docs/race-screen.md section 16).</summary>
+        public RaceComments Comments
+        {
+            get => comments;
+            set => comments = value;
+        }
+
+        public Image CommentFace
+        {
+            get => commentFace;
+            set => commentFace = value;
+        }
+
+        public TMP_Text CommentCaption
+        {
+            get => commentCaption;
+            set => commentCaption = value;
+        }
+
         void Awake()
         {
             if (status != null) status.gameObject.SetActive(showStatus);
@@ -370,6 +412,7 @@ namespace Slipstream.Game
 
             SetConsoles(session.PlayerConsoleIndex);
             SetWeapon(state);
+            SetComment();
 
             if (showStatus && status != null)
             {
@@ -428,6 +471,9 @@ namespace Slipstream.Game
                     HudContent.Colour(palette, WeaponEmptyOutline, _weaponEmptyOutline),
                     HudContent.Colour(palette, WeaponEmptyFill, _weaponEmptyFill));
             }
+
+            Color32 captionColour = HudContent.Colour(palette, CommentCaptionColour, _clockFallback);
+            if (commentCaption != null) commentCaption.color = captionColour;
         }
 
         // ---------------------------------------------------------------- format, from the code
@@ -480,6 +526,35 @@ namespace Slipstream.Game
             Sprite sprite = _rankId != null ? HudContent.Sprite(_rankId, _resolvedPalette) : null;
             SetVisible(rank, sprite != null);
             if (sprite != null) rank.sprite = sprite;
+        }
+
+        /// <summary>
+        /// The opponent comment (docs/race-screen.md section 16).  The race loop blits
+        /// GAMEF&lt;speaker-1&gt;.SPR at (0x104,0x28) while the machine's [0x52EF4] names a speaker
+        /// (0x58BE2), then prints that speaker's rank - or "FINISHED" once their record has the finished
+        /// byte - centred under the portrait (0x58C55).  A speaker with no driver record of that vehicle
+        /// type gets the face alone: FUN_0005842C's carry skips only the caption, not the blit.
+        /// </summary>
+        void SetComment()
+        {
+            int speaker = comments != null && comments.Visible ? comments.Speaker : 0;
+            SetVisible(commentFace, speaker > 0);
+            if (speaker > 0 && commentFace != null)
+            {
+                string id = comments.FaceSpriteId;
+                // the scene's hydrator may put its placeholder back after a comment began, so the
+                // comparison is against the sprite we want (see SetRank)
+                if (id != _commentFaceId || (commentFace.sprite != null && commentFace.sprite.name != id))
+                {
+                    _commentFaceId = id;
+                    Sprite sprite = id != null ? HudContent.Sprite(id, _resolvedPalette) : null;
+                    if (sprite != null) commentFace.sprite = sprite;
+                }
+            }
+
+            string caption = speaker > 0 ? comments.Caption : null;
+            SetVisible(commentCaption, !string.IsNullOrEmpty(caption));
+            if (!string.IsNullOrEmpty(caption)) SetText(commentCaption, caption);
         }
 
         /// <summary>

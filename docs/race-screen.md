@@ -1315,3 +1315,122 @@ way in - including the countdown, where `0x59052` asks for `ENGSTART` - are neve
 same reason the HUD's countdown digits are not shown on this boot path.  The port's sound therefore
 starts with the first frame the session steps, which is the engine loop's start.  A boot that hands
 the race over earlier (or a fixture recorded before the countdown) would present those frames too.
+
+## 16. The opponent comments (`FUN_000530B8`, `FUN_00053061`, race loop `0x58BE2`)
+
+A race is not silent about its own events.  When a shot hits an opponent, when a craft's rank
+changes, when the player fires or when a weapon slot runs dry, the program asks for a **comment**: a
+voice line, and - when the line belongs to one of the ten drivers - that driver's face and current
+rank, shown over the HUD's top-right corner while the line plays.  This section is the transcription
+of that system.  It is not a transcription of the *wording*: the lines are the archive's `.SMP`
+files, and what each one says is the recording itself.
+
+### 16.1 The message body (`FUN_000530B8`)
+
+`FUN_000530B8(id)` is called with the message id in `EAX` by every trigger site (§16.4):
+
+| step | site | what it does |
+|---|---|---|
+| gate | `0x530B9`, `0x530C6` | returns unless `[0x54084]` (digital audio) and `[0x52EDC]` (a bank is loaded) are both non-zero |
+| dedupe | `0x530D3..0x53106` | `[0x52F0C]` enables it: an id equal to any of the last **four** played is dropped |
+| remember | `0x5310C` | `[0x531F1] = id` |
+| retire | `0x53111..0x53160` | walks the bank's records and, for each one whose `+0x14` play handle is set and whose sample `FUN_000114E4` reports finished, clears `+0x14`/`+0x10` and releases the sample (`FUN_00024978`) |
+| load | `0x53162..0x5319A` | `EDI = bank + 4 + id*0x1C`; when the record has no sample handle yet: `AL = FUN_00049D67()` (always `0x45` = `'E'`) is written over the record's first byte and `FUN_00024B4E(record)` loads the `.SMP` the record names; the handle goes to `+0x0E` |
+| play | `0x5319E..0x531B2` | `FUN_000248A5` gives the sample's data pointer (`+0x10`) and `FUN_00011184` starts it through the SOS play block, returning the play handle (`+0x14`) |
+| ring | `0x531B5..0x531DC` | shifts the four remembered ids down and stores this one |
+| speaker | `0x531E1` | `[0x52EF4] = [record+0x18]` and `[0x52EF8] = record` |
+
+**The bank.**  `FUN_00052F10(bank, preload, gate)` selects it at race start (`0x58999`: bank 3 with
+`EBX = 0`, i.e. every record's sample is loaded up front) and stores the 1-based index in
+`[0x52EDC]`.  `[0x52EE4 + 4*bank]` is the bank's base; a bank is `{ u32 count; records[0x1C] }` and a
+record is
+
+| offset | size | meaning |
+|---|---|---|
+| `+0x00` | 14 | the `.SMP` name, NUL-terminated (`FUN_00024B4E` resolves it) |
+| `+0x0E` | u16 | the loaded sample's handle, 0 until the line first plays |
+| `+0x10` | u32 | its data pointer (`FUN_000248A5`) |
+| `+0x14` | u32 | the play handle (`FUN_00011184`), 0 once the voice has finished |
+| `+0x18` | u32 | **the speaker**: 1..10 is the vehicle type, i.e. which `GAMEF` face; 0 = no portrait |
+
+| bank | base | lines | what it is |
+|---|---|---|---|
+| 1 | `0x5231C` | 12 (`EM28a`, `EM28c`, `EM28e`, `EM29`..`EM37`, …) | no portrait on any line |
+| 2 | `0x52470` | 10 (`EF01`, `EM23`, `EF05`, …) | no portrait on any line |
+| 3 | `0x5258C` | **85** | the in-race set: **six groups of ten lines, one per driver** (ids 4..13, 14..23, 24..33, 34..43, 44..53, 75..84, each group's `+0x18` running 1..10), plus eleven announcer lines (ids 54..64) and the ten position lines 65..74.  Ids 0..3 and 54..74 carry `+0x18 = 0`. |
+
+Bank 3's sample names are the `EM##`/`EF##`/`EPS#` families the earlier sound inventory listed as
+"dead data": the `0x52318` table is this bank, and `0x52EDC = 3` is what a race sets (corrected in
+[race-sounds.md](./race-sounds.md)).
+
+### 16.2 The per-frame question (`FUN_00053061`)
+
+The race loop calls it once a frame (`0x58BDD`).  It returns the speaker `[0x52EF4]` while the sample
+plays and 0 once it has: when the record's `+0x14` handle is set and `FUN_000114E4` reports the sample
+finished, it releases it (`FUN_00024978`) and clears `+0x14`, `+0x10` and `[0x52EF4]` (`0x53098`).
+So `[0x52EF4] != 0` is exactly "a comment is up".
+
+### 16.3 The draw (race loop `0x58BE2..0x58C6F`)
+
+| element | site | what it does |
+|---|---|---|
+| speaker | `0x58BEB` | `SI = word[0x55719 + 2*speaker]` - the ten `GAMEF0..9` handles, loaded by the race loader at `0x589A7` (`"GAMEF*.SPR"`, count `0xA` into `0x5571B`); the 1-based index makes the base `0x55719` |
+| portrait | `0x58BF3`, `0x58C09` | blit at `CX = 0x104`, `DX = 0x28` through the transparent-capable `FUN_000328E8` (the sprites are opaque, so it takes the `rep movsb` path).  `0x58BFD` asks `FUN_00049E67` whether the "rear monitor" option is on and would put the portrait at row `0x40`; that function reads `0x492FC` and returns 0 in the shipped image, so the row is **40** |
+| caption | `0x58C42..0x58C6F` | `EDX += 0x27` (the blit is `PUSHAD`ed, so `EDX` is still 40) → row **79**; `ESI = "FINISHED"`; `EAX = speaker`, `EBX = [0x592D0]` (the driver records), `FUN_0005842C` finds the record whose `+0x00` (vehicle type) equals the speaker; the carry skips the caption; a set `+0x0D` (finished) prints "FINISHED", otherwise `+0x24` (the rank) through `"%d"` at `0x592BC` |
+| ink | `0x58C37`, `0x58C12` | `SMALL.FNT` (`[0x54382]`; 7x8 cells) in ink **0xFE**, text mode 2 (**centred** in the clip rectangle `0x104..0x137`) |
+| release | `0x58C47` | the face is dropped from the loader's list after the blit (`FUN_00024978` inside `FUN_000328E8`) |
+
+So the portrait is a 52x48 `GAMEF` at `(260,40)` and the rank sits *inside* the picture's lower
+border, centred on the same 52 columns, on row 79 - which is what the original's screen shows.
+
+### 16.4 The triggers
+
+Twenty-four sites call `FUN_000530B8`.  The ids are the tables' values (the base is 1-based unless
+noted; index 0 is the table's own preceding bytes):
+
+| site | id | what the code checks first |
+|---|---|---|
+| `0x50689` | `14..23` = `[0x50881 + 4*victimType]` | a weapon hit whose victim is an AI record (`+0x02 == 2`) and whose attacker (`CX`) is the player's record (`0x543DD`): **the victim comments** |
+| `0x5087E` | `14..23`, same table | the same check in the other weapon class's hit handler (`AX == 0x543DD`) |
+| `0x506D2` | `0x3F` (63) | the blaster's hit path when the hit craft is the player's (`SI == 0x543DD`) - an announcer line |
+| `0x50940` | `0x40` (64) | the explosion weapon's hit when the hit craft is the player's |
+| `0x509B7` | `4..13` = `[0x509BA + 4*victimType]` | a hit whose vehicle block's `+0x02` is 2 (a car) - the victim comments |
+| `0x50C00` | `24..33` = `[0x50C03 + 4*type]` or `33..42` = `[0x50C2B + 4*type]`, the 0-based variant chosen by the sign of `FUN_0002428D`'s byte | the "destroyed" branch of `FUN_0005047C` |
+| `0x50D3A`, `0x50D7C` | `0` | a weapon slot's timer reaches zero (`DEC dword [EBX+0x3E]` / `+0x3A`) - an announcer line |
+| `0x515A1` | `44..53` = `[0x515A4 + 4*victimType]` | `FUN_0005135E`'s damage message on an AI record |
+| `0x5213A`, `0x52184` | `2` or `3`, by the carry of `SHR AX,1` | the player's own craft was hit |
+| `0x5A613` | `65..74` = `[0x5A7A4 + 4*rank]` | the player's rank was rewritten: the announcer reads the new position |
+| `0x5A6B4` | `75..84` = `[0x5A7CC + 4*type]` | an AI record's rank was rewritten: that driver comments |
+| `0x5A9CC` | `0..4` = `[0x5ACB4 + 4*n]` or `[0x5ACBC + 4*n]`, variant by `FUN_000242C0` | an overtake (the new rank is 1) |
+| `0x5C689` | `0x36` (54) | the blaster fires (the firer is `0x543DD`) |
+| `0x5C949`, `0x5CC06`, `0x5CD13`, `0x5CE20`, `0x5CF2D`, `0x5D03A`, `0x5D147` | `0x3B`, `0x39`, `0x3A`, `0x37`, `0x38`, `0x3E`, `0x3C` (59, 57, 58, 55, 56, 62, 60) | each of the other seven weapon bodies firing, when the firer is the player - announcer lines |
+| `0x5D5CF` | `1` | a mine is dropped |
+| `0x46C95` | `0..9` = `[0x46F54 + 4*[0x46F88]]` | the front end's vehicle screen: clicking a character's face plays their catchphrase (the manual's "click on the characters face") |
+
+Ids 54..64 and 0..3 name lines with `+0x18 = 0`, so those comments are **voice only** - no portrait
+appears; the announcer is heard, not seen.  Ids 4..13, 14..23, 24..33, 34..43, 44..53 and 75..84 are
+the ten drivers' lines: the face that appears is the one the line belongs to.
+
+### 16.5 The port
+
+* `RaceComments` reads `[0x54084]`, `[0x52EDC]`, `[0x52EF4]` and `[0x52EF8]` once an original frame,
+  exactly like `RaceAudio` reads its tables, and resolves the speaker's caption from the same driver
+  records the HUD's other elements read (`Sim.DriverRecordTable`, `+0x00`/`+0x0D`/`+0x24`).
+* `RaceHud` shows the scene-authored `Comment face` image and `Comment rank` text at the original's
+  position - `GAMEF<speaker-1>.SPR`, 52x48 at `(260,40)`, and the caption in `SMALL.FNT` at row 79,
+  ink `0xFE`, centred on columns 260..311 - and hides both while `[0x52EF4]` is 0.
+* `RaceComments` plays the record's `.SMP` once per comment, at full volume (the original starts it
+  with no volume word).  The face and the caption are shown while the line is audible: the original's
+  own end is `FUN_00053061` returning 0 once the SOS mixer has played the sample out, and **this
+  port's SOS/SB16 model never retires a voice** - measured on the harness (67 M polls) and in Play
+  Mode, the record's play handle stays `0x1000C` and `[0x52EF4]` stays 1, so the original's test would
+  leave the portrait up for the rest of the race.  The port therefore ends the comment when its own
+  clip ends (the clip *is* the line); if the clip could not be loaded, the machine's word stands.  The
+  model gap is a machine item, named here rather than hidden: the SOS driver's per-voice status word
+  (the far pointer at `0x70D28 + n*0xC0`, `+0x30` bit 15) never clears.
+* `GAMEF*.SPR` and `SMALL.FNT` resolve through the **track palette** (`SpritePaletteTable`,
+  `FontPaletteTable`): a comment is drawn during a race, over the DAC the track `.PAL` set, and the
+  archive's own ordering would otherwise hand them the Best Drivers screen's palette.
+* **The fallback does not comment.**  The comment triggers are the machine's own code; the
+  transcribed `Slipstream.Sim` race does not carry them, so a port running on the fallback sim shows
+  no comments rather than an approximation of when they happen.
