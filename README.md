@@ -1,4 +1,4 @@
-# Slipstream 5000 â€” Unity recompilation
+# Slipstream 5000 Unity recompilation
 
 A from-scratch recompilation of the MS-DOS game *Slipstream 5000* (The Software
 Refinery / Gremlin Interactive, 1995) into Unity.
