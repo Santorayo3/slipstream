@@ -372,9 +372,9 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
-        /// The .ART bake: the prefab is the assembly the reader describes - every node, every placed mesh
-        /// and every mount anchor, at the position the file gives - and the runtime hydrator, the path the
-        /// player takes after the strip, builds the same hierarchy.
+        /// The .ART bake: the prefab is the assembly the reader describes - every node, the mesh it draws
+        /// (bank 1, slot 0) and every mount anchor, at the position the file gives - and the runtime
+        /// hydrator, the path the player takes after the strip, builds the same hierarchy.
         /// </summary>
         [Test]
         public void TheBakedAssemblyEqualsTheRuntimeBuild()
@@ -390,21 +390,27 @@ namespace Slipstream.Tests
                         Is.EqualTo(ContentId.GuidFor("racer0.art#assembly").ToString("N")),
                         "the prefab's GUID comes from its id and role");
 
-            // the baked hierarchy, in the order the builder writes it
+            // the baked hierarchy, in the order the builder writes it: one mesh per node, the most
+            // detailed bank-1 slot (art.md, "The banks are levels of detail")
             var bakedParts = Collect(baked.transform, new System.Collections.Generic.List<string>());
-            Assert.That(bakedParts.Count, Is.EqualTo(21),
-                        "17 placements on main, 2 on fan1, 1 on shld, 1 on drv1");
+            Assert.That(bakedParts.Count, Is.EqualTo(4),
+                        "one drawn mesh per node: main, fan1, shld, drv1 (bank 1, slot 0)");
             Assert.That(bakedParts, Does.Contain("main/bank1[0] RACER0"));
+            Assert.That(bakedParts, Does.Contain("main/fan1/bank1[0] RACER0F0"));
+            Assert.That(bakedParts, Does.Contain("main/shld/bank1[0] RACER0SH"));
             Assert.That(bakedParts, Does.Contain("main/shld/drv1/bank1[0] RACER0H"));
-            Assert.That(bakedParts.Count, Is.EqualTo(21));
-            Assert.That(baked.GetComponentsInChildren<MeshFilter>(true).Length, Is.EqualTo(21),
-                        "every placement carries a mesh in the baked prefab");
+            Assert.That(baked.GetComponentsInChildren<MeshFilter>(true).Length, Is.EqualTo(4),
+                        "no bank 2 LOD chain and no crash fragments in the hull");
             var bakedNames = new System.Collections.Generic.List<string>();
             foreach (var child in Flatten(baked.transform, new System.Collections.Generic.List<Transform>()))
                 bakedNames.Add(child.name);
             Assert.That(bakedNames, Does.Contain("mount[1] lasr"), "the mount tail is authored as anchors");
             Assert.That(bakedNames, Does.Contain("mount[5] (empty)"),
                         "the sixth slot keeps its place even though its tag is empty");
+            Assert.That(bakedNames.Exists(n => n.StartsWith("bank2[")), Is.False,
+                        "bank 2 is the other draw entry's chain, not part of this hull");
+            Assert.That(bakedNames.Exists(n => n.StartsWith("bank3[") || n.StartsWith("bank4[")), Is.False,
+                        "banks 3 and 4 are the crash fragments");
 
             // the shipping path: the same model assembled in memory, with the same names and positions
             var host = new GameObject("assembly parity probe");
@@ -418,7 +424,8 @@ namespace Slipstream.Tests
 
                 Assert.That(hydrator.Assembly, Is.Not.Null, "the runtime path assembled nothing: " + hydrator.LastProblem);
                 Assert.That(hydrator.Problems, Is.Empty, string.Join("; ", hydrator.Problems));
-                Assert.That(hydrator.Assembly.Placements.Count, Is.EqualTo(21));
+                Assert.That(hydrator.Assembly.Placements.Count, Is.EqualTo(21),
+                            "the decode still reports every placement in all four banks");
 
                 var runtimeParts = Collect(host.transform, new System.Collections.Generic.List<string>());
                 Assert.That(runtimeParts.Count, Is.EqualTo(bakedParts.Count));

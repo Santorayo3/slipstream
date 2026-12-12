@@ -980,7 +980,11 @@ Editor.**
   and by the eleven in-RAM copies in an attract race (`RACER0` `0x8BEC18`, 0 differing bytes).
   `ArtFile` is engine-free; `ArtTests` pins the measured trees of `RACER0`/`RACER8`/`DRONE`, the
   totals (47 nodes, 253 names, 88 positioned records, 60 mounts), the mirrored mounts, the dump
-  comparison and the rejections.
+  comparison and the rejections.  **What the banks are** was answered on 2026-12-12: bank 1 is the
+  node's level-of-detail chain - nearest slot first, picked by `FUN_00011E2F` from the header's `+0x28`
+  distances, `RACER0` falling 466, 270, 118, 66, 38, 22 triangles - bank 2 the chain the garage and
+  showroom draw, banks 3/4 the crash fragments.  The port draws bank 1's slot 0 only
+  ([assemblies.md](assemblies.md), [formats/art.md](formats/art.md) "The banks are levels of detail").
 * **The second executable (2026-12-08)** - `PLAYGDV.EXE`, the `.GDV` cutscene player, is an LE
   module of its own (`SLIP.BAT`: `logo.exe`, `playgdv intro.gdv`, `slipstrm 5000`); the same
   `le-image.ps1` + Ghidra pipeline builds and decompiles it, and the same harness runs it in
@@ -1092,7 +1096,7 @@ player from the user's archive.
   pair; the strip probe also asserts a part mesh inside the hierarchy is removed and the model id kept.
 * **Scene** - `34_AssemblyPreview.unity` (built by `SceneBuilder.BuildAssemblyPreview`) shows the
   assembled `RACER0`; it instantiates the baked prefab when it exists and a bare hydrator otherwise.
-* **Verified** - the bake reports `41 materials, 11 assemblies`, `contenttests` 139/139 and EditMode
+* **Verified** - the bake reports `40 materials, 11 assemblies`, `contenttests` 139/139 and EditMode
   35/35 stay green, and the build audit stays clean (the prefabs live under `Assets/Generated/`, which
   the strip owns).
 

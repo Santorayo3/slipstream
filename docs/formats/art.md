@@ -38,7 +38,7 @@ text before the dot is the `.SHP` entry, the extension is not part of the lookup
 | `+0x1C` | `u32` | the entry's own length - equal to the entry size on all eleven |
 | `+0x20` | `u32` | the root node's offset - `0x58` on all eleven |
 | `+0x24` | `i32` | `-1` on all eleven |
-| `+0x28` | 12 × `i32` | identical in **all eleven** files (`a208 10ae0 1a360 23be0 2fa80 4a7680 0 0 f7d0 2fa80 3b9200 0`); not model data, exposed verbatim |
+| `+0x28` | 12 × `i32` | identical in **all eleven** files (`a208 10ae0 1a360 23be0 2fa80 4a7680 0 0 f7d0 2fa80 3b9200 0`); the six level-of-detail switching distances for bank 1, two spare words, then four for bank 2 - see "The banks are levels of detail" |
 
 The box is the body mesh's box in a unit ~1.199× larger than the `.SHP`'s 1/64 (see "Measured
 cross-checks").  Measured boxes: `RACER0` ±2999/3000, ±880, ±4472; `DRONE` ±5632, ±1792, ±5632.
@@ -105,7 +105,9 @@ with it is not established.
 
 A jet or fan node fills bank 1 with its own meshes (`RACER1J0`..`J3`, `RACER1F0`, `RACER1F1`) and
 leaves the other three empty; `DRONE` fills banks 1 and 2 only.  The `u16` at `+0x0C` of a positioned
-record is `0x12` on all 88 of them; neither pass reads it.
+record is `0x12` on all 88 of them; neither pass reads it.  **What the slots mean** - bank 1 is a node's
+level-of-detail chain at falling triangle counts, bank 2 the other screen's chain, banks 3/4 the crash
+fragments - is "The banks are levels of detail" below.
 
 **The mount tail.**  On each of the ten racers the root carries six records: `lasl`, `lasr` (a pair
 mirrored in x on all ten), `weap`, `head` and `smok` with a position each, and one empty slot.
@@ -129,6 +131,40 @@ mirrored in x on all ten), `weap`, `head` and `smok` with a position each, and o
   measurement during the race.
 * The cull reads the box (`+0x04`..`+0x18`) and `+0x24` (pc `0x271B0`); the eight words at `+0x28` are
   read at pc `0x233E9`.
+
+## The banks are levels of detail (2026-12-12)
+
+The four banks are **not** four parts of one hull.  A bank-1 slot is not "a part", it is "this node at
+that distance":
+
+* The header's words at `+0x28` are copied to the runtime record's `+0x7C` by `FUN_00011808`.  The
+  draw body of the car entity (`CALL 0x11E2F` at `0x5949A` - the same call `docs/formats/records.md`
+  records for the car) computes `value = ([0x180FC] * depth) >> 16` from `FUN_0002701E`'s camera-space
+  depth, then takes the **first** slot `i` whose `+0x7C[i]` is greater than `value`, clamps it up to
+  the minimum at `[0x11558]`, and `FUN_00011EBA` reads `word[record + 0x3C + 2*i]` - bank 1's handle at
+  that slot.  Small depth therefore means slot 0, so **slot 0 is the nearest and most detailed mesh**.
+* The six distances are `41480, 68320, 107360, 146400, 195200, 4880000`, then two spare zeros.  The word
+  at `[0x180FC]` scales the depth before the comparison, so the raw values are switch points, not world
+  units.  The two zero thresholds can never be "greater" than a non-negative depth, so the ladder has
+  six reachable levels - which is exactly how many slots each file fills.
+* The second chain `FUN_00011EEC` does the same with the record's `+0x9C` (header `+0x48`: `63440,
+  195200, 3904000, 0`) and reads **bank 2** at `record + 0x4C + 2*i`; it is registered at view `+0x40`
+  by `FUN_00026F03` and used by the garage (`0x4A306`) and the showroom (`0x46A94`).
+* `FUN_00012183` picks a **random** record out of banks 3 and 4 - the positioned banks - and the debris
+  spawner `FUN_0004F81F` draws it with body `0x1FB0C`.  Those eight small meshes (`R0FRG00`.. and so
+  on) are the crash fragments, never part of the ship.
+
+So a race draws **bank 1 only**, and the name of the level is `RACER0`, `RACER0A` .. `RACER0E` for the
+six slots of `RACER0`'s `main`.  Measured triangles for that ladder: **466, 270, 118, 66, 38, 22** -
+monotonically falling, which is what makes the reading safe.  Bank 2 starts at 81 (`RACER0S`) and
+bank 3's fragments are 2 triangles each.  The slots of the other nodes are the same idea on a smaller
+scale: `RACER1`'s pods are `RACER1J0..J3`, its fans `RACER1F0`/`RACER1F1` (with `F1` repeated into the
+third slot), and `DRONE` - which has only two models - fills slots 0..2 with `DRONE` and 3..5 with
+`DRONEA`.
+
+Every node in all eleven files has a non-empty slot 0 in bank 1 (47 nodes, 47 slot-0 meshes), so slot 0
+is never "the empty one".  The port draws it and nothing else: no level of detail, no second chain, no
+fragments (`ShipAssemblyBuilder.HighestDetail`, [../assemblies.md](../assemblies.md)).
 
 ## Proof (state, not a picture)
 
@@ -197,19 +233,20 @@ part before the dot cannot be an eight-character archive name).
 
 Written down rather than guessed:
 
-* which of the four banks the renderer picks for which situation (the runtime keeps all four);
 * the class word's meaning beyond the measured distribution (`0`, `4`, `8`, `12`);
-* the twelve header words at `+0x28` (constant in all eleven files) and the `0x12` word in every
-  positioned record (nothing reads it);
+* the `0x12` word in every positioned record (nothing reads it), and the spare header words at
+  `+0x40`, `+0x44` and `+0x54` that are zero in all eleven files;
 * the ~1.199 unit factor between the `.ART` box and the `.SHP` box;
 * the sixth mount slot: an empty tag and a zero position on all ten racers - whether the game skips it
   or takes it as a mount at the origin was not followed.
 
 ## The visible half - assembled (2026-12-08)
 
-The eleven trees are now assembled: `ArtAssembly` (engine-free) turns a model into 253 placements and
+The eleven trees are assembled: `ArtAssembly` (engine-free) turns a model into 253 placements and
 60 mounts with accumulated world positions, and `ContentBaker` writes `Assemblies/<id>.prefab` -
-nodes as transforms, placed meshes as `MeshFilter`/`MeshRenderer` children and mount tags as anchors -
-with `ShipAssemblyHydrator` rebuilding the same hierarchy in the player.  Totals, the two placement
-decisions (positions are relative to the parent; the measured 1.199 unit factor) and the parity test
-are in [../assemblies.md](../assemblies.md).
+nodes as transforms, the drawn mesh (bank 1, slot 0) as a `MeshFilter`/`MeshRenderer` child and mount
+tags as anchors - with `ShipAssemblyHydrator` rebuilding the same hierarchy in the player.  The
+placements stay decoded in full (all four banks, so the data is not lost); only the hierarchy is the
+ship.  Totals, the three placement decisions (positions are relative to the parent; the measured 1.199
+unit factor; bank 1's slot 0 is the hull) and the parity test are in
+[../assemblies.md](../assemblies.md).
