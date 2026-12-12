@@ -628,6 +628,11 @@ SLIP_AUTO_TURN=3.15                          # ... release the throttle above th
 SLIP_AUTO_LOG=1                              # ... print every decision
 SLIP_AI_LOG=1                                # the opponents' 16.16 positions every SLIP_AI_EVERY polls
 SLIP_COUNT=42a9a,586f2                       # how often those body starts are entered (both builds)
+SLIP_SOUNDLOG=1                              # the sound module's play pass: every registered voice
+                                             #   (`sfx:` id/mode/object/position) and the listener it
+                                             #   resolves distances against (`sfxlistener:`), one line
+                                             #   per pass - the oracle side of RaceAudio, see
+                                             #   docs/race-sounds.md
 SLIP_ENTRY_SET=build32\es.txt                 # write every body start entered, one hex line each,
                                              #   at exit (see "Coverage", below)
 SLIP_SIM_SNAPSHOT=build32\s.simrec:1000000    # write the simulation-state stream (record every

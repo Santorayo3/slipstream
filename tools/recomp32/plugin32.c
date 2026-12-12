@@ -418,6 +418,13 @@ int slip_machine_open_state(const char *exe_path, const char *res_root,
     g_guest_entry = st.target ? st.target : st.entry;
     state_free(&st);
     g_from_fixture = 1;
+    /* The machine is entered at a body's first instruction with a stack this host builds, so a
+     * POPFD/IRETD early in that body can restore flags from whatever is there and clear IF -
+     * and the retrace tick, which is what advances the guest's clock, is only delivered with IF
+     * set (runtime32.c host_poll).  A frame boundary has interrupts enabled by construction, so
+     * the gates are re-armed here.  Measured 2026-12-12: without this the race ran 60 frames a
+     * second with [0x12e54] frozen at the fixture's own value. */
+    runtime_irq_reset();
     /* The fixture's machine has already been given every script event up to its poll; a
      * host that schedules the same script must not see them delivered a second time. */
     input_skip_before(host_polls());
@@ -575,6 +582,16 @@ int slip_step(void)
 }
 
 unsigned long long slip_guest_ms(void) { return (unsigned long long)(uint32_t)guest_u32(0x12e54u); }
+
+/* Why the guest's clock is (or is not) moving: the three gates host_poll needs before it
+ * delivers the retrace tick, the timer's tick and delivery counters, the PIT's divisor and
+ * reloads, and the clock itself.  Returns the number of words written (RUNTIME_IRQ_STATE_WORDS).
+ * Diagnosis only - nothing in the port's behaviour depends on it. */
+int slip_irq_state(int *out) { return runtime_irq_state(out); }
+
+/* The race's one-shot voices as the machine's own play pass saw them (runtime32.c).  Returns
+ * RUNTIME_SOUND_STATE_BYTES, or 0 before the first play pass. */
+int slip_sound_state(void *dst, int len) { return runtime_sound_state(dst, len); }
 
 long long slip_run_until_ms(unsigned long long target_ms, int max_frames)
 {

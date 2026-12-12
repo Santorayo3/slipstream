@@ -1138,3 +1138,168 @@ than it did next to the original's 62.7 x 35.1 degree view.  The port's mirror s
 the screenshot of the original it is checked against has it on; the original's own flag starts clear.
 The centre message window (`0x44946`) is not implemented, so there is nothing for the mirror to yield
 to yet.
+
+## 15. The race's sound (the module under `0x4b000`)
+
+The program's whole sound system for a race is one small module in the image.  Nothing about the
+race's sound is in the scene's data: the samples come from the archive, the *choice* of sound is the
+running program's, and the volume is computed from the listener's own position.  The port therefore
+does not decide anything about sound - it reads the module's tables every frame and plays them
+(`RaceAudio`, `docs/unity-plan.md` step "Sound").
+
+**The bank.** 24 `.SMP` names sit in the image at `0x4aebe`, packed and NUL-terminated:
+
+| slot | name | slot | name | slot | name |
+|---|---|---|---|---|---|
+| 0 | `LOW.SMP` | 8 | `BONUSCOL.SMP` | 16 | `DISRUPTR.SMP` |
+| 1 | `HIGH.SMP` | 9 | `PITSLP.SMP` | 17 | `ENGSTART.SMP` |
+| 2 | `JETPASS1.SMP` | 10 | `CROWDLP.SMP` | 18 | *per track* (`EFnn`/`EMnn`) |
+| 3 | `SCRAPE2.SMP` | 11 | `MINEDROP.SMP` | 19 | `BOMBER.SMP` |
+| 4 | `SCRAPE1.SMP` | 12 | *per track* (`EMnn`/`EFnn`) | 20 | `SCRAMBLE.SMP` |
+| 5 | `CRASH.SMP` | 13 | `WATERHIT.SMP` | 21 | `HYPERNEU.SMP` |
+| 6 | `BLASTER.SMP` | 14 | `EXPLOSN.SMP` | 22 | `AMBLER.SMP` |
+| 7 | `MISSILE.SMP` | 15 | `LASERHIT.SMP` | 23 | `WOOSH.SMP` |
+
+Slots 12 and 18 are the two `????.SMP` entries and are **rewritten per track** before the bank is
+loaded (`0x4b2ca..0x4b2ee`): the track id `[0x543fc]` indexes two tables of four-character codes,
+`0x4b38b + 4*track` (slot 12) and `0x4b3b3 + 4*track` (slot 18), both 1-based:
+
+| track | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| slot 12 | `EM01` | `EF12` | `EM09` | `EF08` | `EF10` | `EF06` | `EM03` | `EM05` | `EM07` | `EM11` |
+| slot 18 | `EM02` | `EF13` | `EM10` | `EF09` | `EF11` | `EF07` | `EM04` | `EM06` | `EM08` | `EM12` |
+
+so a race on Arizona (track 6) loads `EF06.SMP` and `EF07.SMP` beside the 22 fixed names - measured
+in the machine's own name table at the race.  `FUN_0004b298` loads every entry through
+`FUN_00024b4e` and keeps its resource handle at `0x4afd4` (word), its data pointer at `0x4b004` and
+its length at `0x4b064` (dword each); `FUN_0004b41f` unlocks and frees them.
+
+**The flags.** `0x4aeb8` (byte) = the module is installed (`FUN_0004b290`, called from the sound
+install `FUN_00010aa4`); `0x4aeb9` (byte) = sound enabled, set by `FUN_0004b298` once the bank is
+loaded and tested by every play routine; `0x4aeba` (dword) = the engine loops are wanted
+(`FUN_0004b4d0`, the race loop's start).  With the machine's SB16 model the install succeeds, so all
+three are 1 in a race.
+
+**The one-shot voices.** 20 slots of 0x14 bytes at `0x4b0f0`:
+
+| offset | type | meaning |
+|---|---|---|
+| `+0x00` | dword | sound id, 1..16 (0 = the slot is free) |
+| `+0x04` | word | mode: 2 = the position below is the sound's, anything else = the object at `+0x06` |
+| `+0x06` | word | object handle: `FUN_000271b0` adds it to the pool `[0x26628]` and reads `+0x14/+0x18/+0x1c` |
+| `+0x08`, `+0x0c`, `+0x10` | dword | the position (16.16) a mode-2 voice plays at |
+
+`FUN_0004b92a` takes `EDX` = id, `EDI` = mode, `EAX/EBX/ECX` = position and `SI` = object, and fills
+the first free slot.  `FUN_0004b498` **zeroes all 20 in every race-loop frame, immediately after that
+frame's voices have been played** (`0x58d05` plays, `0x58d0a` clears, inside `FUN_000586f2`), so the
+rest of the frame re-registers what the program still wants and the table read at the frame boundary
+holds exactly those sounds - which the next frame then plays.  `FUN_0004b4db` walks them with
+the frame's listener - `EDX` = mode, `EAX/EBX/ECX` = the listener's position, `SI`/`DI` = the two
+objects that count as the listener's own (the call at `0x57f41` passes mode 1, the race camera's
+position and `[0x543dd]`) - and:
+
+```
+mode 2          position = the slot's +0x08/+0x0c/+0x10
+otherwise       position = the object record's +0x14/+0x18/+0x1c (0x271b0)
+                (a voice whose object is the listener's own - 0x4b5c1 - takes the
+                 distance 0 below, i.e. it plays at full volume; it is NOT silenced)
+the listener    at mode 1 the stored +4/+8/+0xc are not used: the pass resolves object 1's
+                position instead (0x4b602), because a race's listener is the player's craft
+distance        = FUN_00021f87(relative):  max(|x|,|y|,|z|) + ((the other two) >> 2)
+drop it         if the distance is over 0x11df0
+volume          = FUN_0004b769: 0x7fff * (0x11df0 - distance) / 0x11df0   (full at 0)
+```
+
+and at most **four** voices are played a frame (`EBX = 4` at `0x4b596`, decremented per play).
+
+**The id table.**  The id is not the slot: `0x4b7c4` holds 16 dwords, 1-based, each one the address
+of a pointer in the `0x4b004` array (and the matching length in `0x4b064`) -
+
+| id | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| slot | 5 | 3 | 4 | 6 | 7 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 19 | 20 | 21 | 22 |
+| name | CRASH | SCRAPE2 | SCRAPE1 | BLASTER | MISSILE | BONUSCOL | MINEDROP | WATERHIT | EXPLOSN | LASERHIT | DISRUPTR | ENGSTART | BOMBER | SCRAMBLE | HYPERNEU | AMBLER |
+
+`RaceAudio.TableMatchesMachine` checks the port's copy of this table against the machine's every
+race, so a mistyped row shows up as a warning instead of as the wrong sound.
+
+**What asks for what.**  Every call of `FUN_0004b92a` in the program, with the id it passes:
+
+| site | id | sound | when |
+|---|---|---|---|
+| `0x50ab6` / `0x50ac2` | `EBP`: 3, or 2 above a speed of `0x22e98`, or 8 for water | SCRAPE1 / SCRAPE2 / WATERHIT | the craft's own track impact (`0x50a64`): the scrape id follows the speed read by `FUN_00027145` (`0x50a8e`), the `"WATE"` material (`CMP EAX,0x45544157` at `0x50aad`) overrides it with 8 |
+| `0x5098d`..`0x50997` | 1, mode **2** | CRASH | the same body's message path, at the craft's own position |
+| `0x506bf` | 0xA | LASERHIT | the strike message, per the attacking weapon (the switch at `0x506a4`) |
+| `0x506f3`, `0x507f2` | 0xB | DISRUPTR | idem |
+| `0x508d2` | 0x10 | AMBLER | idem |
+| `0x508f6` | 0xD | BOMBER | idem |
+| `0x50917` | 0xF | HYPERNEU | idem |
+| `0x5092d`, `0x50967` | 9 | EXPLOSN | idem |
+| `0x50956` | 0xE | SCRAMBLE | idem |
+| `0x50797`, `0x507ba`, `0x507d6`, `0x50826` | 6 | BONUSCOL | a bonus taken (one site per bonus type) |
+| `0x5080e`, `0x50ce5` | 0xC | ENGSTART | the craft's engine start |
+| `0x59052` | 0xC, mode **0** | ENGSTART | the countdown reaching 3 (`[0x54408]`), no position: played at full volume wherever the listener is |
+| `0x5c6b3` | 4 | BLASTER | the blaster body firing |
+| `0x5c3b6`, `0x5ca11`, `0x5caf0`, `0x5cce8`, `0x5cdf5`, `0x5cf02`, `0x5d00f`, `0x5d11c`, `0x5d236` | 5 | MISSILE | the other weapon bodies firing |
+| `0x5d5bc` | 7 | MINEDROP | a mine released |
+
+**The engine loops.**  Two slots of 0x16 bytes at `0x4b0c4`: `+0` object handle, `+2` gear word,
+`+4` the last update time (ms), `+8` the speed the pitch comes from, `+0x10` a flip-flop the update
+reads, `+0x12` the driver's handle (0 = not running).  `FUN_0004b86d` fills one from the vehicle
+update (`0x5118f`, `0x512b8`: the craft's handle, `FUN_00027145` = record `+0x2c` = **speed**,
+gear 0), and `FUN_0004b4db` starts **`LOW.SMP`** on it (`0x4b55d` reads `[0x4b004]`) and sets the
+pitch every frame:
+
+```
+pitch (16.16) = (speed >> 2) + 0x10000        ; 0x4b570, i.e. 1.0 + speed/4
+```
+
+Both slots play `LOW.SMP`; one slot per craft (a one-player race writes slot 0 only - measured in
+the machine: slot 0 `+0x12 = 0x10004` and a pitch that follows the craft's speed, slot 1 all zero).
+
+**The three samples the voice table never shows.**  `JETPASS1` (`FUN_0004b840`, volume `0x4000`), the
+two per-track engine starts (`FUN_0004b975` at the countdown setup `0x58af3`, `FUN_0004b99d` at
+count 1 `0x59063`) and `WOOSH` (`FUN_0004b86d`, when an engine slot's change is not the gear-2
+case) bypass the voice table and go straight to the driver through the play block at `0x7950a`:
+`+0` data pointer, `+8` length, `+0x14` volume, `+0x28` = `0x100` when `FUN_0001120c` supplied that
+volume (`FUN_000110fc` plays without one).  Matching the block's pointer against the bank's 24 data
+pointers is the only way to see them.
+
+**The port (`RaceAudio`).**  Reads the flags, the names, the 20 voices, the two engine slots, the
+listener block and the play block once per *original frame* - `RaceSession.OriginalFrameAdvanced`,
+raised after the machine parks, because the voice table is cleared and rebuilt inside each frame -
+and:
+
+* plays a voice's clip when its slot's id appears (or changes), at the volume the original's rule
+  gives, and repeats it if it ends while the id is still registered; the four-a-frame limit is
+  applied as the machine applies it.  The listener is the player's craft in a race and a voice on
+  the craft itself plays at full volume, both exactly as `0x4b5e6`/`0x4b5c1` do - getting those two
+  wrong is what made the player's own blaster, scrapes, hits and pickups silent;
+* keeps `LOW.SMP` looping while an engine slot's driver handle is set, at the machine's pitch;
+* plays `JETPASS1`, the two per-track engine samples and `WOOSH` from the play block when its
+  pointer changes, ignoring the pointers of the samples the voice table already covers.
+
+The original's card is **mono at 11 025 Hz** (`docs/formats/smp.md`), so there is no panning to
+reproduce; the distance rule above *is* the stereo image the game had.  Every source plays into the
+**Sound** group of `Assets/Audio/MainMixer` (Master > Sound, Music), so the two halves of the mix can
+be balanced independently; `SceneBuilder` assigns the group when it writes the scene.
+
+**What is still unknown, and therefore not implemented.**  Whether the SOS play service *restarts* a
+sample that is re-issued every frame or continues it (the port takes the continuing reading: one
+play per voice, repeated only when the clip has ended); what the engine slot's `+0x0c` and `+0x10`
+mean beyond the stop test the update makes on `+0x10`.  `HIGH`, `PITSLP` and `CROWDLP` (slots 1, 9
+and 10) are in the bank but **no instruction anywhere in the image reads their pointers** - the five
+by-address reads of `0x4b004` are slots 0, 2, 12, 18 and 23, and the only indexed read is the id
+table - so a race can never ask for them and the port never plays them
+([race-sounds.md](./race-sounds.md) §3 has the scan).  Music is out of
+scope: the MIDI path (`0x4ae8b`, `0x4b280`, `FUN_0004b658`) is a separate module.
+
+The checklist of every sound a race can make, with the site, the trigger and what has been heard
+in the port, is in [race-sounds.md](./race-sounds.md).
+
+**One limit of the boot, not of the sound.**  The machine reaches the race on its own thread before
+the session adopts it (`MachineHost.Boot`, `RunToRaceFrames`), so the frames the program runs on the
+way in - including the countdown, where `0x59052` asks for `ENGSTART` - are never presented: the
+same reason the HUD's countdown digits are not shown on this boot path.  The port's sound therefore
+starts with the first frame the session steps, which is the engine loop's start.  A boot that hands
+the race over earlier (or a fixture recorded before the countdown) would present those frames too.

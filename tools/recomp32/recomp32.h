@@ -235,6 +235,27 @@ int  machine_prepare(const char *res_root);
  * machine as it stands. */
 void simstate_build(uint8_t *record);
 
+/* The interrupt gates and the timer's counters (runtime32.c), for a host whose guest clock
+ * stopped: out[] = { IF, in a handler, no-irq switch, ticks reported, ticks delivered, the
+ * PIT divisor the guest programmed, its reload count, the guest's clock [0x12e54] }. */
+#define RUNTIME_IRQ_STATE_WORDS 8
+int  runtime_irq_state(int *out);
+/* Re-arms the gates for a machine entered at a body with a host-built stack (the fixture
+ * boot): interrupts are enabled at a frame boundary by construction. */
+void runtime_irq_reset(void);
+
+/* The 8253's programmed channel-0 divisor and its reload count (pit.c), for the same report. */
+unsigned pit_divisor_now(void);
+unsigned long long pit_wrap_count(void);
+
+/* The sound module's one-shot voices and listener as the machine's own play pass
+ * (FUN_0004b4db) saw them: 20 voices of 0x14 bytes (0x4b0f0) followed by the 0x18-byte
+ * listener block (0x4b644).  The race loop registers a frame's sounds earlier in the frame and
+ * clears the table right after the play, so the parked frame never shows them - a host that
+ * presents the sound reads this.  Returns the bytes written, 0 before the first play pass. */
+#define RUNTIME_SOUND_STATE_BYTES (20 * 0x14 + 0x18)
+int runtime_sound_state(void *dst, int len);
+
 /* The harness exits at DOS termination and at its poll budget; a plugin host owns the
  * process and parks its guest thread instead.  runtime32.c calls this when set. */
 extern void (*g_plugin_terminate)(const char *why);

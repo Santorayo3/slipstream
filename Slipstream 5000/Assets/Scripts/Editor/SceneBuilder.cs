@@ -7,6 +7,7 @@ using TMPro;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Audio;
 using UnityEngine.UI;
 namespace Slipstream.Editor
 {
@@ -614,6 +615,16 @@ namespace Slipstream.Editor
             effects.Session = session;
             effects.ViewCamera = cam;
 
+            // The race's sound effects (docs/race-screen.md section 15).  Nothing here is a scene
+            // asset: the sounds are the machine's own voice table and the entries come from the
+            // user's archives at run time.  Every source plays into MainMixer's *Sound* group so the
+            // mix's two halves - Sound and Music - can be balanced separately.
+            var audioObject = new GameObject("Race Audio");
+            audioObject.transform.SetParent(root.transform, false);
+            var raceAudio = audioObject.AddComponent<RaceAudio>();
+            raceAudio.Session = session;
+            raceAudio.SoundGroup = LoadSoundGroup();
+
             // The HUD is scene content: a screen-space canvas whose elements are anchored to the
             // screen's top-left, top-right and bottom-centre (RaceHud's design constants), so the
             // layout holds at any aspect ratio and every element can be edited in the Inspector.
@@ -636,6 +647,23 @@ namespace Slipstream.Editor
             EditorSceneManager.SaveScene(scene, RaceScene);
             Debug.Log("Slipstream: race scene written to " + RaceScene + " (track " + RaceTrackContent +
                       ", trace " + RaceTracePath + ")");
+        }
+
+        /// <summary>The project's mixer (docs/race-screen.md section 15): every sound the game plays is in its Sound group.</summary>
+        public const string MixerAssetPath = "Assets/Audio/MainMixer.mixer";
+
+        /// <summary>The group of <see cref="MixerAssetPath"/> the race's sources are routed to.</summary>
+        public const string SoundGroupName = "Sound";
+
+        /// <summary>The mixer's Sound group, or null when the asset or the group is missing.</summary>
+        static AudioMixerGroup LoadSoundGroup()
+        {
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(MixerAssetPath))
+                if (asset is AudioMixerGroup group && group.name == SoundGroupName)
+                    return group;
+            Debug.LogWarning("Slipstream: " + MixerAssetPath + " has no \"" + SoundGroupName +
+                             "\" group - the race's sound is not routed to the mixer");
+            return null;
         }
 
         /// <summary>

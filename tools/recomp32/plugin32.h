@@ -113,6 +113,20 @@ SLIP_API long long slip_run_until_ms(unsigned long long target_ms, int max_frame
 /* [0x12E54]: the guest's millisecond clock. */
 SLIP_API unsigned long long slip_guest_ms(void);
 
+/* Why the guest's clock is (or is not) moving - diagnosis only, nothing depends on it.
+ * Writes RUNTIME_IRQ_STATE_WORDS words: { IF, inside a handler, no-interrupt switch, ticks
+ * reported by the PIT model, ticks delivered to the guest, programmed divisor, reloads,
+ * [0x12E54] }.  The retrace tick is what advances the clock and it is delivered only with IF
+ * set (runtime32.c host_poll), so a tick count that climbs while the delivery count stays
+ * put means a gate is shut. */
+SLIP_API int slip_irq_state(int *out);
+
+/* The race's one-shot voices + listener as the machine's play pass saw them (see runtime32.c
+ * and docs/race-sounds.md): RUNTIME_SOUND_STATE_BYTES into `dst`, or 0 before the first pass.
+ * The table at 0x4b0f0 is cleared right after the play pass, so the parked frame cannot show
+ * it - this is the only way a host sees what the race just played. */
+SLIP_API int slip_sound_state(void *dst, int len);
+
 /* The player's controls, applied at the next frame boundary. */
 SLIP_API void slip_set_controls(unsigned controls);
 

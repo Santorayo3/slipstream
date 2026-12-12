@@ -138,6 +138,21 @@ the same bytes, for any track, vehicle, mode and field, with nothing enumerated 
    have written (Step 5).  The original's menus are then not needed at all: they exist to produce
    this configuration, and the configuration is ours to author.
 
+**One machine-state correction this boot path needed (2026-12-12).**  A fixture is entered at a
+body's first instruction with a stack the *host* builds, so a `POPFD`/`IRETD` early in that body can
+restore flags from whatever happens to be there and clear **IF**.  The retrace tick is the only thing
+that advances the guest's clock `[0x12e54]` and it is delivered only with IF set (`runtime32.c`
+`host_poll`, [formats/clock.md](./formats/clock.md)), so such a boot ran frames at full speed with
+the race's clock frozen at the fixture's own value: `[0x12e54]` stayed at 34 214, the game's frame
+delta sat at its 14 ms floor, and `RaceSession.StepOriginal` - which steps frames until that clock
+reaches the step's target - ran its full eight-frame cap on every step (64 machine frames per
+rendered frame at 16.5 ms each), which is the 1 fps the scene showed.  `slip_machine_open_state` now
+re-arms the gates after `state_apply` (`runtime_irq_reset()`, a frame boundary has interrupts enabled
+by construction), and `slip_irq_state` reports the three gates, the PIT's tick and delivery counts,
+the programmed divisor and the clock, so this is read from a running scene instead of inferred.
+Measured on `20_Race` before/after: clock frozen at 34 214, delta 14, ~0.7 fps -> clock advancing at
+the 70 Hz rate (delta 72/57), every tick delivered, ~500 fps in Play Mode.
+
 ### The surface, as far as it is measured today
 
 | word | meaning | where it comes from |
@@ -1525,7 +1540,21 @@ the bank they lean with).
 3. Tracks 2..10: the machine loads them; the scene's track, sky and HUD content is Arizona-only, and
    the boot script only clicks the first Choose Track row ("Arizona (233,33)"), so the row geometry of
    the other nine is a measurement still to make.
-4. Sound: the SB16/OPL model runs inside the machine, but nothing in Unity listens yet.
+4. ~~Sound: the SB16/OPL model runs inside the machine, but nothing in Unity listens yet.~~
+   **Done (2026-12-12).**  `RaceAudio` presents the machine's own sound module: the 20 one-shot
+   voices at `0x4b0f0`, the two engine loops at `0x4b0c4` and the three samples that go straight to
+   the driver through the play block at `0x7950a`, read once per original frame (the module clears
+   and re-registers its voice table inside every frame) and played at the volume the original's own
+   distance rule gives.  Every source plays into the **Sound** group of `Assets/Audio/MainMixer`, so
+   Sound and Music can be balanced separately; no music is played (the MIDI path is deferred).
+   `docs/race-screen.md` section 15 has the tables, the id map and the call sites, and
+   `docs/race-sounds.md` is the checklist of every sound a race can make.  Two rules were read
+   wrong at first and are what made a played race silent apart from its engine: a race's listener
+   is the *player's craft* (`0x4b5e6` resolves object 1 and ignores the block's stored position,
+   which is a leftover), and a voice on the listener's own craft plays at **full volume**
+   (`0x4b5c1`), it is not silenced.  With both corrected, `BLASTER`, `SCRAPE1`/`SCRAPE2` and
+   `BONUSCOL` are heard in a driven race at volume 1.00 (`RaceAudioTests` pins the rules, and the
+   oracle's own play pass logs the same ids through `SLIP_SOUNDLOG=1`).
 6. ~~The craft's yaw correction is a **prototype** (`ModelYawOffset`, the `head` anchor as a stand-in for
    the assembly's forward axis) - replace it with the axis the assembly data actually gives.~~
    **Done (2026-12-10).**  The axis is read out of the code, not measured: the entity matrix's third

@@ -89,6 +89,12 @@ namespace Slipstream.Sim
         [DllImport(Dll, EntryPoint = "slip_guest_ms", CallingConvention = CallingConvention.Cdecl)]
         static extern ulong GuestMsNative();
 
+        [DllImport(Dll, EntryPoint = "slip_irq_state", CallingConvention = CallingConvention.Cdecl)]
+        static extern int IrqStateNative(int[] state);
+
+        [DllImport(Dll, EntryPoint = "slip_sound_state", CallingConvention = CallingConvention.Cdecl)]
+        static extern int SoundStateNative(byte[] destination, int length);
+
         [DllImport(Dll, EntryPoint = "slip_set_controls", CallingConvention = CallingConvention.Cdecl)]
         static extern void SetControlsNative(uint controls);
 
@@ -311,6 +317,36 @@ namespace Slipstream.Sim
 
         /// <summary><c>[0x12E54]</c>: the original's millisecond clock.</summary>
         public ulong GuestMilliseconds => GuestMsNative();
+
+        /// <summary>
+        /// Why the guest's clock is (or is not) moving - diagnosis only.  Fills
+        /// <paramref name="state"/> with <see cref="IrqStateWords"/> words: 0 IF, 1 inside a
+        /// handler, 2 the A/B no-interrupt switch, 3 ticks the PIT model reported, 4 ticks the
+        /// guest was given, 5 the programmed PIT divisor, 6 its reload count, 7 the clock
+        /// <c>[0x12e54]</c>.  The retrace tick is what advances that clock, and it is delivered
+        /// only with IF set (docs/formats/clock.md, tools/recomp32/runtime32.c host_poll), so
+        /// words 3/4 apart mean a gate is shut and word 3 flat means the model is not running.
+        /// </summary>
+        public bool TryIrqState(int[] state) =>
+            state != null && state.Length >= IrqStateWords && IrqStateNative(state) == IrqStateWords;
+
+        /// <summary>The number of words <see cref="TryIrqState"/> writes.</summary>
+        public const int IrqStateWords = 8;
+
+        /// <summary>
+        /// The race's one-shot voices and the listener they were played against, as the machine's
+        /// own play pass (`FUN_0004b4db`) saw them: 20 voices of 0x14 bytes (the table at
+        /// <c>0x4b0f0</c>) followed by the 0x18-byte listener block (<c>0x4b644</c>).  The race loop
+        /// registers a frame's sounds earlier in the frame and clears the table right after the
+        /// play, so reading guest memory at the parked boundary always shows an empty table - this
+        /// snapshot is the only place the frame's sounds can be seen (docs/race-sounds.md).
+        /// </summary>
+        public bool TrySoundState(byte[] destination) =>
+            destination != null && destination.Length >= SoundStateBytes &&
+            SoundStateNative(destination, SoundStateBytes) == SoundStateBytes;
+
+        /// <summary>Bytes <see cref="TrySoundState"/> fills: 20 voices then the listener block.</summary>
+        public const int SoundStateBytes = 20 * 0x14 + 0x18;
 
         /// <summary>One original frame.  False when the program ended.</summary>
         public bool Step() => StepOnce() != 0;

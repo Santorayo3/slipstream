@@ -72,7 +72,20 @@ static unsigned long long g_io_in, g_io_out;
 static unsigned g_port_hits[0x10000];
 static int      g_in_isr;                       /* inside a delivered interrupt handler */
 static int      g_no_irq;                       /* SLIP_NO_IRQ=1: deliver nothing (for A/B) */
+static unsigned long long g_timer_ticks;        /* tick reports from pit_tick() */
+static unsigned long long g_timer_delivered;    /* ticks actually handed to the guest */
 static unsigned long long g_tick_chain;         /* ticks the BIOS handler completed for a chain */
+
+/* The sound module's one-shot voices and listener as they stand at the race loop's play pass
+ * (FUN_0004b4db, entered at 0x4b4db).  The race loop registers a frame's sounds earlier in the
+ * frame and FUN_0004b498 clears the 20 slots immediately after the play pass (0x58d0a), so a
+ * host that reads guest memory at the parked frame boundary always sees an empty table: the
+ * sounds were already played and forgotten.  The plugin exports this snapshot instead
+ * (slip_sound_state) - 20 voices of 0x14 bytes, then the 0x18-byte listener block. */
+static uint8_t  g_snd_voices[20 * 0x14];
+static uint8_t  g_snd_listener[0x18];
+static unsigned g_snd_passes;                   /* play passes seen; 0 = nothing captured yet */
+static void     sound_snapshot(void);
 /* The last few places an interrupt interrupted the guest, so a fault that shows up after a
  * handler returned still names the body that was running (the entry ring cannot: the
  * handler's own entries overwrite it). */
@@ -1758,6 +1771,7 @@ void host_poll(void)
     vga_tick(g_vt_us);
     sb16_tick(g_vt_us);
     int ticked = pit_tick(g_vt_us);
+    if (ticked) g_timer_ticks++;
 
     /* The timer is delivered as DOS/4GW delivers it, not through the PIC: the extender
      * keeps the 8259 masked (the guest never unmasks IRQ0 - the SOS driver reads 0xFF from
@@ -1769,7 +1783,7 @@ void host_poll(void)
      * handler and has interrupts enabled.  host_poll() runs at the loop heads the emitter
      * identified, which is where the original spends its time. */
     if (g_iflag && !g_in_isr && !g_no_irq) {
-        if (ticked) deliver_vector(0x08, -1);
+        if (ticked) { g_timer_delivered++; deliver_vector(0x08, -1); }
         else { int irq = intr_ack(); if (irq >= 0) deliver_vector((uint8_t)(0x08 + irq), irq); }
     }
     press_tick();
@@ -1795,6 +1809,93 @@ void host_poll(void)
         oracle_replay_end("budget");
         END_RUN("budget", 0);                   /* the harness prints its summary at exit */
     }
+}
+
+/* --- the interrupt gates, for a host that has to know why the guest's clock is not moving ---
+ *
+ * The 70 Hz retrace tick is delivered only with IF set, outside a handler and with the A/B
+ * switch off (host_poll above), and the guest's clock [0x12e54] only advances in that tick
+ * (docs/formats/clock.md).  `ticks` counts what the PIT model reported, `delivered` what the
+ * guest was actually given: ticks without deliveries means a gate is shut, and no ticks at all
+ * means the model is not running at the programmed divisor.  The plugin exports this because a
+ * host that sees the clock stall cannot tell those two cases apart from guest memory. */
+int runtime_irq_state(int *out)
+{
+    if (!out) return 0;
+    out[0] = g_iflag;
+    out[1] = g_in_isr;
+    out[2] = g_no_irq;
+    out[3] = (int)g_timer_ticks;
+    out[4] = (int)g_timer_delivered;
+    out[5] = (int)pit_divisor_now();
+    out[6] = (int)pit_wrap_count();
+    out[7] = (int)MEM32(0x12e54u);
+    return 8;
+}
+
+/* Interrupts are enabled at a parked frame boundary by construction: the guest is waiting for
+ * the retrace with the program's own loops running.  A host that enters a body directly (the
+ * fixture boot) starts from a stack it built, so a POPFD/IRETD early in that body can restore
+ * flags from whatever is there and clear IF - after which no tick is ever delivered and the
+ * race's clock never advances.  Measured 2026-12-12: such a boot ran 60 frames a second with
+ * [0x12e54] frozen at the fixture's own value. */
+void runtime_irq_reset(void)
+{
+    g_iflag = 1;
+    g_in_isr = 0;
+}
+
+/* --- the sound module's one-shot voices, captured where the machine reads them --------------- */
+
+/* Called from guest_entry() when the race loop's play pass is about to run (see g_snd_voices). */
+static uint32_t snd_rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void sound_snapshot(void)
+{
+    /* SLIP_SOUNDLOG=1: print what the pass is about to play.  This is the oracle side of
+     * RaceAudio: the same table, the same ids, and the listener the pass resolves its
+     * distances against, so the port's own reading can be compared with the original's. */
+    static int log_on;
+    if (log_on == 0) {
+        const char *e = getenv("SLIP_SOUNDLOG");
+        log_on = (e && *e && *e != '0') ? 1 : -1;
+    }
+
+    memcpy(g_snd_voices, g_mem + 0x4b0f0u, sizeof g_snd_voices);
+    memcpy(g_snd_listener, g_mem + 0x4b644u, sizeof g_snd_listener);
+    g_snd_passes++;
+
+    if (log_on > 0) {
+        int i;
+        const uint8_t *l = g_mem + 0x4b644u;
+        fprintf(stderr, "sfxlistener: pass=%u polls=%llu mode=%d obj1=%04x obj2=%04x\n",
+                g_snd_passes, g_polls, (int)snd_rd32(l),
+                (unsigned)(l[0x10] | (l[0x11] << 8)), (unsigned)(l[0x12] | (l[0x13] << 8)));
+        for (i = 0; i < 20; i++) {
+            const uint8_t *v = g_mem + 0x4b0f0u + i * 0x14u;
+            uint32_t id;
+            memcpy(&id, v, 4);
+            if (!id) continue;
+            fprintf(stderr,
+                    "sfx: pass=%u polls=%llu slot=%d id=%u mode=%u obj=%04x pos=%d,%d,%d\n",
+                    g_snd_passes, g_polls, i, (unsigned)id,
+                    (unsigned)(v[4] | (v[5] << 8)), (unsigned)(v[6] | (v[7] << 8)),
+                    (int)snd_rd32(v + 8), (int)snd_rd32(v + 0x0c), (int)snd_rd32(v + 0x10));
+        }
+    }
+}
+
+/* The last captured voices + listener (RUNTIME_SOUND_STATE_BYTES); 0 when the play pass has
+ * not run yet, so a host can fall back to the live table. */
+int runtime_sound_state(void *dst, int len)
+{
+    if (!dst || len < RUNTIME_SOUND_STATE_BYTES || g_snd_passes == 0) return 0;
+    memcpy(dst, g_snd_voices, sizeof g_snd_voices);
+    memcpy((uint8_t *)dst + sizeof g_snd_voices, g_snd_listener, sizeof g_snd_listener);
+    return RUNTIME_SOUND_STATE_BYTES;
 }
 
 static int trace_entry(void)
@@ -2247,6 +2348,7 @@ void guest_entry(uint32_t addr)
     for (int i = 0; i < g_countn; i++)
         if (g_count[i].a == addr) g_count[i].n++;
     g_pc_hint = addr;
+    if (addr == 0x4b4dbu) sound_snapshot();
     oracle_state_at(addr, g_entries);
     oracle_state_entry(addr);
     g_trace[g_trace_n % TRACE_RING] = addr;

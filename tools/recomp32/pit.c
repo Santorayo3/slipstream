@@ -70,6 +70,11 @@ int pit_tick(unsigned long long micros)
     return 0;
 }
 
+/* Diagnostics (runtime_irq_state): the divisor the guest programmed and how many channel-0
+ * reloads the model has counted. */
+unsigned pit_divisor_now(void) { return pit_divisor; }
+unsigned long long pit_wrap_count(void) { return pit_wraps; }
+
 static uint32_t pit_live_count(void)
 {
     unsigned long long ticks = pit_ticks(pit_now) - pit_epoch_ticks;

@@ -17,6 +17,7 @@ Refinery / Gremlin Interactive, 1995) into Unity.
 | [docs/formats/trk.md](docs/formats/trk.md) | **the scenery tree**: the binary tree the renderer culls with - a lattice box per node, a draw entry per leaf, and the starting grid in the header |
 | [docs/formats/cam.md](docs/formats/cam.md) | **the camera stations**: 60 sixteen-sixteenths positions per track, picked by proximity - the race's finished-position camera |
 | [docs/formats/ann.md](docs/formats/ann.md) | **the caption scripts**: eight bytes name a screen, then waits and string tags that resolve in that screen's own .ST table |
+| [docs/race-sounds.md](docs/race-sounds.md) | **every sound a race can make**: the 24-name bank, the 16 voice ids with the site and trigger of each, the engine loop, the four samples that bypass the voice table, the three that are never played, and what has been heard in the port |
 | `Slipstream 5000/` | the Unity project (6000.3.23f1) |
 | `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, â€¦ |
 | `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness â€” see [tools/README.md](tools/README.md) |

@@ -145,6 +145,14 @@ namespace Slipstream.Game
         /// <summary>The state of the last step, or null before the first one.</summary>
         public RaceState State { get; private set; }
 
+        /// <summary>
+        /// Raised once per *original frame*, after the machine parked and the frame's state was read:
+        /// a step that runs no frame does not raise it, and a step that runs three raises it three
+        /// times.  A presentation that must see every frame (the sound module's voice table is cleared
+        /// and rebuilt inside each one) can subscribe instead of sampling LateUpdate.
+        /// </summary>
+        public event Action OriginalFrameAdvanced;
+
         /// <summary>Where this state comes from.</summary>
         public RaceSource Source => _source;
 
@@ -642,14 +650,39 @@ namespace Slipstream.Game
 
             for (int ran = 0; ran < 8 && _machine.GuestMilliseconds < (ulong)Math.Max(0, target); ran++)
             {
+                ulong before = _machine.GuestMilliseconds;
                 if (!_machine.Step())
                 {
                     Status = _machine.Status.Length > 0 ? _machine.Status : "the machine stopped";
                     break;
                 }
                 PushFrame(_machine.GuestMilliseconds);
+
+                // What the loop chases is the guest's own clock (`[0x12e54]`, the 70 Hz retrace
+                // accumulator, docs/formats/clock.md).  A frame that did not move it is not progress:
+                // nothing this step can run will reach the target, so the remaining frames would only
+                // burn host time.  Measured 2026-12-12: a machine whose clock had stalled (the
+                // retrace interrupt was not being delivered) ran the full eight-frame cap on every
+                // step, 64 machine frames per rendered frame, and the scene fell to 1 fps.
+                if (_machine.GuestMilliseconds == before)
+                {
+                    NoteStalledClock();
+                    break;
+                }
+                _clockStalled = false;
             }
             State = _current;
+        }
+
+        /// <summary>True once the machine's clock has been seen to stall (a report, not a repair).</summary>
+        bool _clockStalled;
+
+        void NoteStalledClock()
+        {
+            if (_clockStalled) return;
+            _clockStalled = true;
+            Debug.LogWarning("RaceSession: the machine's clock ([0x12e54]) is not advancing - the race's " +
+                             "own time is frozen, so it will not progress", this);
         }
 
         /// <summary>
@@ -663,6 +696,8 @@ namespace Slipstream.Game
             if (state == null) return;
             _current.Restore(state);
             RecordFrame(guestMs);
+            var advanced = OriginalFrameAdvanced;
+            if (advanced != null) advanced();
         }
 
         /// <summary>Appends the current state to the history (FrameTimeline's timeline).</summary>
