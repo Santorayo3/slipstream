@@ -62,5 +62,20 @@ namespace Slipstream.Tests
             Assert.AreEqual(0xFE, RaceProjectiles.ShotInk);
             Assert.AreEqual(0xFD, RaceProjectiles.ShotHitInk);
         }
+
+        [Test]
+        public void TheImpactIsAFireSpriteThePortHoldsForOneOriginalFrame()
+        {
+            // FUN_00035DF3 draws the Fire*.SPR family through FUN_00019ACC with EDX = 0xA00 as the
+            // half-size, cycling the family's four frames on the shared index 0x35DF1.
+            Assert.AreEqual(0xA00, RaceProjectiles.FlashHalfSize, "the sprite square's half-size");
+            Assert.AreEqual(4, RaceProjectiles.FlashFrames, "the family is four frames");
+
+            // one original frame is 1/70 s and a renderer can straddle it: the flash must never go
+            // before it has been drawn once, and must go as soon as the guest frame counter moves on
+            Assert.IsFalse(RaceProjectiles.FlashExpired(10, false, 11), "not dropped before it was drawn");
+            Assert.IsFalse(RaceProjectiles.FlashExpired(10, true, 10), "it keeps its own original frame");
+            Assert.IsTrue(RaceProjectiles.FlashExpired(10, true, 11), "one original frame later it is gone");
+        }
     }
 }

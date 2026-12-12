@@ -14,6 +14,29 @@
 // So a shot is a tracer: a one-pixel line in the view's own colour, from the position stored for it
 // last frame to the position it has now.  This component draws exactly that - one line per shot
 // record, into a 320x200 surface on the HUD canvas, in the record's own ink.
+//
+// **The impact is a Fire*.SPR sprite** (docs/race-screen.md section 7.6).  The family is loaded once
+// per race by FUN_0004FB76 (0x4FC1E: the name "Fire*.SPR" at 0x4F13F, four frames, table 0x4F25E),
+// registered beside the other effect families by FUN_00035DE6 (the pointer lands in 0x35DED), and the
+// **only** routine that draws one is FUN_00035DF3:
+//
+//   PUSHAD; if ([0x35DED] == 0) return
+//   EBX = the running frame index 0x35DF1; CALL 0x35E2B -> the next frame's handle; store it back
+//   EDX = 0xA00                               <- the half-size the square is drawn at
+//   CALL FUN_00019ACC                         <- the camera-facing sprite square (the pickups' primitive)
+//
+// Its only call site is 0x3DCDC, inside the effect/model draw FUN_0003DB46, gated on bit 31 of the
+// record's +0x2C (the "flame" flag) and on its +0x30 being 0.  Measured in the harness on the same
+// race with and without the trigger held: FUN_00035DF3 28 vs 8 entries, FUN_00019ACC 212 vs 192 - one
+// fire sprite per impact - and in the machine's own framebuffer the hit frame paints a 4x5 blob whose
+// palette indices (5A..5E, A0..A3, 2E, 2F) are exactly FIRE1.SPR's.  The flash record itself lives
+// inside the frame that draws it, so it is never in the pool at a frame boundary: the port therefore
+// fires it where a shot record ends its flight, which is the same point.
+//
+// One original frame is 1/70 s, which a 60 fps (or faster) renderer can straddle, so a flash is held
+// until it has been drawn **and** the guest frame counter has moved on - one original frame, never
+// fewer than one draw (<see cref="FlashExpired"/>).
+using System.Collections.Generic;
 using Slipstream.Content;
 using Slipstream.Sim;
 using UnityEngine;
@@ -34,6 +57,21 @@ namespace Slipstream.Game
         /// <summary>0xFD00FE's high byte: the ink the hit/moved flag selects.</summary>
         public const int ShotHitInk = 0xFD;
 
+        /// <summary>
+        /// `FUN_00035DF3` passes this as the sprite square's half-size: `EDX = 0xA00` (0.039 world
+        /// units, the same order as the impact primitives), so the square is 2 * 0xA00 / 65536 across.
+        /// </summary>
+        public const int FlashHalfSize = 0xA00;
+
+        /// <summary>The `Fire*.SPR` family is four frames; `0x35DF1` is the index they cycle on.</summary>
+        public const int FlashFrames = 4;
+
+        /// <summary>
+        /// A safety cap, in seconds: a flash is dropped by the guest frame counter, but a stopped
+        /// clock must not leave one on screen.
+        /// </summary>
+        public const float FlashTimeout = 0.25f;
+
         [SerializeField] RaceSession session;
 
         [Tooltip("The camera the view is drawn with; the tracers use its projection.")]
@@ -51,6 +89,24 @@ namespace Slipstream.Game
         Color32 _ink = new Color32(255, 255, 0, 255);      // 0xFE: the stored end
         Color32 _tipInk = new Color32(255, 40, 40, 255);  // 0xFD: the live end
         bool _colours;
+
+        sealed class Flash
+        {
+            public Vector3 Position;
+            public long Step;
+            public bool Drawn;
+            public int Frame;
+            public float CreatedAt;
+            public SpriteRenderer Renderer;
+        }
+
+        readonly List<Flash> _flashes = new List<Flash>();
+        readonly List<SpriteRenderer> _flashRenderers = new List<SpriteRenderer>();
+        readonly Dictionary<int, Vector3> _shotPosition = new Dictionary<int, Vector3>();
+        readonly List<int> _trackedShot = new List<int>();
+        readonly List<int> _liveShot = new List<int>();
+        readonly Sprite[] _flashSprites = new Sprite[FlashFrames];
+        int _flashFrame;
 
         public RaceSession Session
         {
@@ -84,20 +140,150 @@ namespace Slipstream.Game
 
             EnsureTexture();
             EnsureColours();
-            if (_pixels == null || view == null) return;
-
-            for (int i = 0; i < _pixels.Length; i++) _pixels[i] = default;
+            if (view == null) return;
 
             EntityRecordTable entities = session.State.Entities;
+            _liveShot.Clear();
             int drawn = 0;
+            if (_pixels != null)
+                for (int i = 0; i < _pixels.Length; i++) _pixels[i] = default;
             for (int record = 1; record < EntityRecordTable.Records; record++)
             {
                 if (!entities.Live(record) || entities.Handler(record) != ShotBody) continue;
-                if (Draw(entities, record)) drawn++;
+                if (_pixels != null && Draw(entities, record)) drawn++;
+                _liveShot.Add(record);
+                _shotPosition[record] = new Vector3(entities.X(record) / 65536f,
+                                                   entities.Y(record) / 65536f,
+                                                   entities.Z(record) / 65536f);
             }
 
+            SpawnFlashes();
+            DrawFlashes();
+
+            if (_pixels == null || target == null) return;
             if (drawn > 0) Upload();
-            else if (target != null && target.color.a > 0f) target.color = new Color(1f, 1f, 1f, 0f);
+            else if (target.color.a > 0f) target.color = new Color(1f, 1f, 1f, 0f);
+        }
+
+        /// <summary>
+        /// `0x35DF3`'s flash, fired where a shot record ended its flight: the shot body frees the
+        /// record on the frame it reports the hit (`0x5C599` -> `0x26D98`), so a record that was live
+        /// on the last draw and is gone on this one stopped at the position it had then.
+        /// </summary>
+        void SpawnFlashes()
+        {
+            for (int i = 0; i < _trackedShot.Count; i++)
+            {
+                int record = _trackedShot[i];
+                if (_liveShot.Contains(record)) continue;
+                Vector3 at;
+                if (_shotPosition.TryGetValue(record, out at)) AddFlash(at);
+                _shotPosition.Remove(record);
+            }
+
+            _trackedShot.Clear();
+            _trackedShot.AddRange(_liveShot);
+        }
+
+        void AddFlash(Vector3 position)
+        {
+            // 0x35DF3 advances the family's shared index on every sprite it draws
+            _flashFrame = (_flashFrame + 1) % FlashFrames;
+            _flashes.Add(new Flash
+            {
+                Position = position,
+                Step = GuestStep,
+                Frame = _flashFrame,
+                CreatedAt = Time.time,
+            });
+        }
+
+        void DrawFlashes()
+        {
+            long step = GuestStep;
+            Quaternion facing = view != null ? view.transform.rotation : Quaternion.identity;
+            // exactly the live flashes get a renderer this pass, so a removed one cannot leave a ghost
+            for (int i = 0; i < _flashRenderers.Count; i++)
+                if (_flashRenderers[i] != null) _flashRenderers[i].enabled = false;
+            for (int i = _flashes.Count - 1; i >= 0; i--)
+            {
+                Flash flash = _flashes[i];
+                if (FlashExpired(flash.Step, flash.Drawn, step) ||
+                    Time.time - flash.CreatedAt > FlashTimeout)
+                {
+                    _flashes.RemoveAt(i);
+                    continue;
+                }
+
+                Sprite sprite = FlashSprite(flash.Frame);
+                if (sprite == null)
+                {
+                    flash.Drawn = true;
+                    continue;
+                }
+
+                SpriteRenderer renderer = RendererFor(i);
+                Transform t = renderer.transform;
+                float side = RacePickups.SideOf(FlashHalfSize);
+                // the square is centred half its own width in front of the point: a billboard that
+                // lands exactly on a wall's face would be lost to the depth test, while the original's
+                // own blit draws after the polygons and wins it
+                Vector3 toView = view.transform.position - flash.Position;
+                float distance = toView.magnitude;
+                t.position = distance > 1e-4f ? flash.Position + toView / distance * (side * 0.5f)
+                                              : flash.Position;
+                t.rotation = facing;   // FUN_00019ACC builds the square in the camera's own axes
+                float grow = RaceEffects.SizeFloor(side, distance, view.fieldOfView) / side;
+                t.localScale = RacePickups.ScaleFor(side, sprite.texture.width, sprite.texture.height) * grow;
+                renderer.sprite = sprite;
+                renderer.color = Color.white;
+                renderer.enabled = true;
+                flash.Renderer = renderer;
+                flash.Drawn = true;
+            }
+        }
+
+        /// <summary>
+        /// Whether a flash must go: it keeps the one original frame it has in the machine (the guest
+        /// frame counter moving on) and is never dropped before it has been drawn, so a 60 fps - or
+        /// faster - renderer cannot straddle it.
+        /// </summary>
+        public static bool FlashExpired(long flashStep, bool drawn, long step) => drawn && step > flashStep;
+
+        /// <summary>The original frame the runner is on (it counts retraces in both race sources).</summary>
+        long GuestStep => session != null && session.Runner != null ? session.Runner.StepCount : 0;
+
+        /// <summary>`FUN_00019ACC`'s picture: `FIRE<frame>.SPR`, the family `0x4F25E` holds.</summary>
+        Sprite FlashSprite(int frame)
+        {
+            if (frame < 0 || frame >= _flashSprites.Length) return null;
+            if (_flashSprites[frame] != null) return _flashSprites[frame];
+            _flashSprites[frame] = HudContent.Sprite("fire" + (frame + 1) + ".spr", PaletteIdForTrack());
+            return _flashSprites[frame];
+        }
+
+        SpriteRenderer RendererFor(int index)
+        {
+            while (_flashRenderers.Count <= index) _flashRenderers.Add(null);
+            SpriteRenderer renderer = _flashRenderers[index];
+            if (renderer != null) return renderer;
+
+            // no parent: the square is placed in world space and a canvas' scale would distort it
+            var go = new GameObject("Impact flash " + index);
+            renderer = go.AddComponent<SpriteRenderer>();
+            renderer.enabled = false;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            _flashRenderers[index] = renderer;
+            return renderer;
+        }
+
+        /// <summary>The palette the flash's picture indices resolve through, as the track names it.</summary>
+        string PaletteIdForTrack()
+        {
+            if (!string.IsNullOrEmpty(paletteId)) return paletteId;
+            int track = session != null ? session.TrackId : RaceSession.DefaultTrackId;
+            return ContentRequirements.TrackName(track) + ".pal";
         }
 
         /// <summary>One tracer: where the record was last frame to where it is now (0x5C4BB).</summary>
@@ -142,10 +328,7 @@ namespace Slipstream.Game
         void EnsureColours()
         {
             if (_colours) return;
-            string id = string.IsNullOrEmpty(paletteId) ? null : paletteId;
-            if (string.IsNullOrEmpty(id) && session != null)
-                id = ContentRequirements.TrackName(session.TrackId) + ".pal";
-            var palette = HudContent.Palette(id);
+            var palette = HudContent.Palette(PaletteIdForTrack());
             if (palette == null) return;
             _ink = HudContent.Colour(palette, ShotInk, _ink);
             _tipInk = HudContent.Colour(palette, ShotHitInk, _tipInk);
@@ -177,6 +360,21 @@ namespace Slipstream.Game
             _texture.SetPixels32(_upload);
             _texture.Apply(false);
             if (target != null && target.color.a < 1f) target.color = Color.white;
+        }
+
+        /// <summary>How many impact flashes are on screen after the last draw.</summary>
+        public int FlashCount => _flashes.Count;
+
+        /// <summary>The position of a live impact flash, for a test or a tool.</summary>
+        public Vector3 FlashPositionOf(int index) =>
+            index >= 0 && index < _flashes.Count ? _flashes[index].Position : Vector3.zero;
+
+        void OnDestroy()
+        {
+            foreach (SpriteRenderer renderer in _flashRenderers)
+                if (renderer != null) Destroy(renderer.gameObject);
+            _flashRenderers.Clear();
+            _flashes.Clear();
         }
     }
 }
