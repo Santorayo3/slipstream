@@ -191,6 +191,30 @@ void sb16_tick(unsigned long long vt_us)
     if (g_xfer_auto) start_transfer(g_block_size ? g_block_size : g_xfer_len, 1);
 }
 
+/* The card consumes the block as it plays, so the 8237's current address advances and its
+ * count runs down *during* the transfer - not only at terminal count.  The SOS driver never
+ * takes its block completion from the IRQ (its handler only acknowledges the DSP and sends
+ * the EOI); it polls channel 1's count register (out 0x0C, in 0x03 twice) and mixes that many
+ * bytes into the ring.  A model whose register only moves at the end answers "nothing has
+ * played" on every poll, the mixer advances no voice, and a one-shot sample therefore never
+ * reports finished (FUN_000114E4 -> FUN_0006388D), which left the race's opponent comments
+ * stuck after the first one.  Derived from the virtual clock, so the value is identical in the
+ * translation and in the interpreter. */
+int sb16_dma_consumed(int channel, uint32_t *bytes)
+{
+    uint32_t rate;
+    unsigned long long span, start, now, played;
+    if (!g_xfer_on || channel < 0 || channel != g_xfer_ch) return 0;
+    rate = g_rate ? g_rate : 11025u;
+    span = (unsigned long long)g_xfer_len * 1000000ull / rate;
+    start = g_xfer_end_us > span ? g_xfer_end_us - span : 0;
+    now = host_virtual_us();
+    played = now > start ? (now - start) * rate / 1000000ull : 0;
+    if (played > g_xfer_len) played = g_xfer_len;
+    *bytes = (uint32_t)played;
+    return 1;
+}
+
 static void give_read(uint8_t v)
 {
     if (g_fifo_n < SB_FIFO) g_fifo[g_fifo_n++] = v;

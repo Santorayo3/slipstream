@@ -19,6 +19,7 @@
 #include "recomp32.h"
 #include "dma32.h"
 #include "state32.h"
+#include "sb16.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,13 +83,41 @@ static void write_byte(int ch, int is_count, uint8_t v)
     g_ff ^= 1;
 }
 
+/* What a read of a channel's address/count register returns.  While the card is playing, the
+ * 8237's current address has advanced and its count has run down: the driver computes how much
+ * it may mix from exactly this (see sb16_dma_consumed), so the live value has to be answered
+ * and not only the one latched when the channel was armed. */
+static void dma_current_registers(int ch, uint16_t *addr, uint16_t *count)
+{
+    uint32_t consumed = 0, units;
+    *addr = g_cur_addr[ch];
+    *count = g_cur_count[ch];
+    if (!sb16_dma_consumed(ch, &consumed)) return;
+    units = ch >= 4 ? consumed / 2u : consumed;         /* a 16-bit channel counts words */
+    if (g_count[ch]) {
+        uint32_t len = (uint32_t)g_count[ch] + 1u;
+        units %= len;                                   /* auto-init reloads at terminal count */
+        *addr = (uint16_t)(g_addr[ch] + units);
+        *count = (uint16_t)(g_count[ch] - units);
+    }
+}
+
 uint8_t dma_in(uint16_t port)
 {
     int is_count = 0;
-    int ch = word_channel(port, &is_count);
+    int ch;
+    if (port <= 0x07) {                     /* 8-bit channels 0-3: address in the even port */
+        ch = (int)(port >> 1);
+        is_count = (port & 1) != 0;
+    } else {
+        ch = word_channel(port, &is_count);
+    }
     if (ch >= 0) {
-        uint16_t v = is_count ? g_cur_count[ch] : g_cur_addr[ch];
-        uint8_t b = (uint8_t)(g_ff ? (v >> 8) : v);
+        uint16_t a, c, v;
+        uint8_t b;
+        dma_current_registers(ch, &a, &c);
+        v = is_count ? c : a;
+        b = (uint8_t)(g_ff ? (v >> 8) : v);
         g_ff ^= 1;
         return b;
     }

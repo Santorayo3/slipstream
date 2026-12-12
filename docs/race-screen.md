@@ -1334,7 +1334,7 @@ files, and what each one says is the recording itself.
 | gate | `0x530B9`, `0x530C6` | returns unless `[0x54084]` (digital audio) and `[0x52EDC]` (a bank is loaded) are both non-zero |
 | dedupe | `0x530D3..0x53106` | `[0x52F0C]` enables it: an id equal to any of the last **four** played is dropped |
 | remember | `0x5310C` | `[0x531F1] = id` |
-| retire | `0x53111..0x53160` | walks the bank's records and, for each one whose `+0x14` play handle is set and whose sample `FUN_000114E4` reports finished, clears `+0x14`/`+0x10` and releases the sample (`FUN_00024978`) |
+| retire | `0x53111..0x53160` | walks the bank's records and, for each one whose `+0x14` play handle is set and whose sample `FUN_000114E4` reports finished, clears `+0x14`/`+0x10` and releases the sample (`FUN_00024978`).  A record still **playing** makes it return at once (`0x5313F`), so one unfinished voice blocks every later comment - the reason a stuck voice shows up as "one comment per race" (§16.6) |
 | load | `0x53162..0x5319A` | `EDI = bank + 4 + id*0x1C`; when the record has no sample handle yet: `AL = FUN_00049D67()` (always `0x45` = `'E'`) is written over the record's first byte and `FUN_00024B4E(record)` loads the `.SMP` the record names; the handle goes to `+0x0E` |
 | play | `0x5319E..0x531B2` | `FUN_000248A5` gives the sample's data pointer (`+0x10`) and `FUN_00011184` starts it through the SOS play block, returning the play handle (`+0x14`) |
 | ring | `0x531B5..0x531DC` | shifts the four remembered ids down and stores this one |
@@ -1420,17 +1420,58 @@ the ten drivers' lines: the face that appears is the one the line belongs to.
   position - `GAMEF<speaker-1>.SPR`, 52x48 at `(260,40)`, and the caption in `SMALL.FNT` at row 79,
   ink `0xFE`, centred on columns 260..311 - and hides both while `[0x52EF4]` is 0.
 * `RaceComments` plays the record's `.SMP` once per comment, at full volume (the original starts it
-  with no volume word).  The face and the caption are shown while the line is audible: the original's
-  own end is `FUN_00053061` returning 0 once the SOS mixer has played the sample out, and **this
-  port's SOS/SB16 model never retires a voice** - measured on the harness (67 M polls) and in Play
-  Mode, the record's play handle stays `0x1000C` and `[0x52EF4]` stays 1, so the original's test would
-  leave the portrait up for the rest of the race.  The port therefore ends the comment when its own
-  clip ends (the clip *is* the line); if the clip could not be loaded, the machine's word stands.  The
-  model gap is a machine item, named here rather than hidden: the SOS driver's per-voice status word
-  (the far pointer at `0x70D28 + n*0xC0`, `+0x30` bit 15) never clears.
+  with no volume word).  The face and the caption are shown for exactly as long as `[0x52EF4]` is
+  non-zero - the original's own test - because the machine now retires the voice (§16.6); the clip is
+  only the port's copy of what the original hears.
 * `GAMEF*.SPR` and `SMALL.FNT` resolve through the **track palette** (`SpritePaletteTable`,
   `FontPaletteTable`): a comment is drawn during a race, over the DAC the track `.PAL` set, and the
   archive's own ordering would otherwise hand them the Best Drivers screen's palette.
 * **The fallback does not comment.**  The comment triggers are the machine's own code; the
   transcribed `Slipstream.Sim` race does not carry them, so a port running on the fallback sim shows
   no comments rather than an approximation of when they happen.
+
+### 16.6 Why a second comment needed a machine fix (the 8237 position poll)
+
+The comments played exactly **once per race** in the port, and the cause was not in the comment code:
+after the first line, every later `FUN_000530B8` aborted in its retire loop (§16.1).  That loop stops
+the whole message as soon as it finds a record whose play handle is set and whose
+`FUN_000114E4(handle)` says *not finished*, and `FUN_000114E4` (`0x114E4`) asks `FUN_0006388D`
+(`0x6388D`), which returns 0 when bit 15 of the word at `voice_descriptor + 0x30` is **set**.  That bit
+is "this voice is playing", written by the SOS voice allocator (`0x62A10`, `0x6309E`) and cleared by
+the SOS mixer when it has played the sample out.
+
+The mixer is the callback at `0x8027A0` in the loaded driver module (the "HMI DMA Driver For SB16 8
+Mono" image at `0x800000`; the SOS runs it from its five-entry callback table at `0x2871C`, driven by
+the BIOS tick).  Per call it advances each voice by `[0x1308] + [0x1310]` bytes - the amount it may
+mix - which it derives from **the 8237's channel 1 count register**:
+
+```
+out 0x0C, al        ; clear the address flip-flop
+in  al, 0x03        ; count low
+in  al, 0x03        ; count high        -> 2 328 polls in one 48.8 M-poll race run
+```
+
+The card's terminal-count interrupt plays no part: the driver's IRQ7 handler at `0x800680` only reads
+base+0x0E to acknowledge the DSP and sends the EOI.
+
+The machine's 8237 model answered reads of ports `0x00..0x07` with `0xFF` (only the 16-bit half and
+the status port were wired) and moved the current address/count only at terminal count, so the driver
+became "0 bytes were played since the last poll", the mixer advanced no voice, the descriptor's
+remaining count stayed at the sample's full length and bit 15 never cleared.  Measured before the fix
+(msgstate at poll `0x2E80000`): `[0x52EF4] = 1`, `[0x52EF8] = 0x52718`, ring `0x52EFC = 0x0E`, and
+voice 12's descriptor `+0x1C = 0xB5A9` with `+0x08` still at the sample's start.
+
+`dma32.c` now answers those reads with the **live** register (`dma_current_registers`): the address is
+the armed address plus the bytes consumed, the count is the armed count minus them, wrapped at the
+block length for an auto-init transfer, and the consumed byte count comes from the card's own clock
+(`sb16_dma_consumed`, derived from `host_virtual_us()` so both builds agree).  After the fix, the same
+watch over `0x52EDC..0x52F0C` shows the whole cycle:
+
+| poll | write |
+|---|---|
+| `48092245` | `[0x52EF4] = 1`, `[0x52EF8] = 0x52718`, ring `0x0E` - the first comment |
+| `52402371` | `[0x52EF4] = 0` (`0x24F1F`) - the mixer played the sample out, `FUN_00053061` released it |
+| `53051759` | `[0x52EF4] = 3`, `[0x52EF8] = 0x52750`, ring `0x10` - a second comment, a different driver |
+
+and voice 12's descriptor moves as it should (`+0x08` past the sample's start, `+0x1C` down from
+`0xB5A9`).  The comment's life is 4.3 M polls ≈ 4.3 s, the length of a 46 505-byte `.SMP`.

@@ -101,15 +101,13 @@ namespace Slipstream.Game
         public bool Active { get; private set; }
 
         /// <summary>
-        /// True while the comment belongs on screen: the machine names a speaker *and* the line is still
-        /// audible.  The original's own end test is `FUN_00053061`'s - `FUN_000114E4` reports the SOS
-        /// slot free once the mixer has played the sample out - and this port's SOS/SB16 model never
-        /// retires the voice (measured: the record's play handle stays `0x1000C` and `[0x52EF4]` stays 1
-        /// for the rest of a 67 M-poll run), so the face would never go away.  The clip the port plays
-        /// *is* the line, so its end is the original's end; when the clip could not be loaded, the
-        /// machine's word stands.  See the note in docs/race-screen.md section 16.5.
+        /// True while the comment belongs on screen: the original's own test, `[0x52EF4]` is not 0
+        /// (FUN_00053061).  That word is the machine's, so the face goes away exactly when the
+        /// original's does - the SOS mixer plays the voice out and the driver's status bit clears
+        /// (see docs/race-screen.md section 16.5 for how the 8237 model has to answer the driver's
+        /// position poll for that to happen at all).
         /// </summary>
-        public bool Visible => Speaker != 0 && (_voice == null || _clip == null || _voice.isPlaying);
+        public bool Visible => Speaker != 0;
 
 
         /// <summary>The speaker's vehicle type, 1..10, which is also the GAMEF index; 0 = none.</summary>

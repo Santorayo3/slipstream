@@ -24,5 +24,9 @@ int      sb16_irq(void);
 /* Advances a running transfer against the virtual clock: a block lasts len/rate seconds of
  * guest time, and its end raises the card's IRQ (the terminal count). */
 void     sb16_tick(unsigned long long vt_us);
+/* How many bytes of the running transfer the card has consumed so far, so the 8237 model can
+ * answer a driver that polls its count register (dma32.c).  Returns 0 when this channel is
+ * not the one playing. */
+int      sb16_dma_consumed(int channel, uint32_t *bytes);
 
 #endif /* SLIPSTREAM_SB16_H */

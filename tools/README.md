@@ -208,8 +208,8 @@ ground truth, an interpretation of it is not.
 | `recomp32/simstate.h`, `recomp32/tape.h` | the wire formats: the simulation-state contract (v2) and the input/time tape (v1) |
 | `recomp32/dos32.c` | DOS/DPMI/BIOS service models: file I/O, descriptors, memory blocks, the PSP and its environment |
 | `recomp32/i386.c` | the 386 interpreter: it runs the driver modules the program loads at run time *and*, with `--oracle`, the whole program - the differential oracle (see below) |
-| `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model: the documented SB16 command lengths (0x41 takes 2 bytes and carries the rate itself, 0xB0..0xCF take 3), the transfer the driver starts (length from the command, source from the 8237), completion on the poll clock and the terminal-count IRQ |
-| `recomp32/dma32.c` | the 8237 DMA controller: per-channel address/count (two bytes through the shared flip-flop), page, mode and mask; `dma_source()` resolves the armed transfer so the card model - and the harness - can name the block the guest is playing |
+| `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model: the documented SB16 command lengths (0x41 takes 2 bytes and carries the rate itself, 0xB0..0xCF take 3), the transfer the driver starts (length from the command, source from the 8237), completion on the poll clock and the terminal-count IRQ; `sb16_dma_consumed()` reports how much of the block the card has played, which is what the driver polls |
+| `recomp32/dma32.c` | the 8237 DMA controller: per-channel address/count (two bytes through the shared flip-flop), page, mode and mask; `dma_source()` resolves the armed transfer so the card model - and the harness - can name the block the guest is playing; a read of a channel register answers the **live** position while the card is playing (`dma_current_registers`), because the SOS driver mixes from it |
 | `recomp32/vga.c` | the VGA: the status register at 0x3DA (vertical retrace) on a poll-driven raster, the mode state (INT 10h 00h/0Fh/13h), the DAC at 0x3C7..0x3C9, and the mode 13h framebuffer - the guest's own bytes in guest RAM, dumpable through the DAC it programmed |
 | `recomp32/pit.c` | the 8253's channel 0 (0x40/0x43), the counter the guest's delay loops latch and read - ported from the 16-bit project's timer, on the poll clock |
 | `recomp32/intr.c` | the 8259A pair (mask/request/in-service, EOI, 0x20/0x21/0xA0/0xA1) and the vector table the guest installs, so the timer tick reaches its handler |
@@ -1988,6 +1988,22 @@ SOS install (`FUN_00010AA4` returns 0 immediately for a zero card id) and goes o
 > instead of `call_near`; the pushed frame still carries the interrupted CS/EIP/EFLAGS and the
 > handler's IRETD returns through it.  That is what unblocked `.SMP` (docs/formats/smp.md) - the
 > game's own copies in RAM and the card's blocks are now comparable byte for byte.
+
+> **The 8237 answers its position, not just its programming (2026-12-12).**  The card's block
+> completion was modelled, and the terminal-count IRQ was delivered, but a driver that *polls* the
+> controller still learned nothing: reads of ports `0x00..0x07` were not answered at all (`0xFF`), and
+> the current address/count only moved when a block ended.  The SOS mixer depends on exactly that
+> value: the HMI module's per-callback mixer (`0x8027A0` in the driver image at `0x800000`, one of the
+> five callbacks at `0x2871C`) clears the flip-flop (`out 0x0C`) and reads channel 1's count register
+> (`in 0x03` twice) to learn how many bytes it may mix - 2 328 such polls in one 48.8 M-poll race run,
+> while the IRQ7 handler at `0x800680` only acknowledges the DSP and sends the EOI.  With the register
+> frozen the mixer mixed nothing, so a one-shot sample never reported finished: every `.SMP` play
+> handle stayed `0x1000C` and the race played one opponent comment and then dropped every later one
+> (`FUN_000530B8`'s retire loop aborts while any record is busy).  Both registers now answer the live
+> position derived from the card's own clock, wrapped at the block length for auto-init transfers;
+> measured after the fix, the voice's descriptor advances and its remaining count runs down
+> (`0xB5A9 -> 0x9485`), `[0x52EF4]` clears 4.3 s after the comment starts, and a second comment plays.
+> The 8237's status port (`0x08`) still reports no terminal counts: nothing in this program reads it.
 
 
 With the SB16 selected - the configuration the GOG install ships - the guest now:
