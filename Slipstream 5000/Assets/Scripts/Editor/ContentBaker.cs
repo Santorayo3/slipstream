@@ -301,7 +301,7 @@ namespace Slipstream.Editor
                         material = BakeMaterial(paletteContentId, materialContentId, group.Name, group.PaletteIndex,
                                                 shipLut, report);
                         // a .SHP solid's colour is its record's shade ramp walked by the face normal
-                        // (ShipPalette), not one fixed index
+                        // (ShipShading), not one fixed index
                         ShipShading.Configure(material, group);
                         materialSlots[key] = material;
                     }

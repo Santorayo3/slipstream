@@ -46,10 +46,12 @@ namespace Slipstream.Tests
             var built = ShpMeshBuilder.Build(shape.Value, materials.Value, "RACER0.SHP");
             try
             {
-                // one corner per face vertex: 866 on RACER0
-                Assert.AreEqual(866, built.Mesh.vertexCount);
-                Assert.AreEqual(866, built.Mesh.vertices.Length);
-                Assert.AreEqual(866, built.Mesh.normals.Length);
+                // one corner per drawn face vertex: 802 of the file's 866, because the model authors
+                // sixteen faces a second time for the other side of the surface (Build keeps the first)
+                Assert.AreEqual(802, built.Mesh.vertexCount);
+                Assert.AreEqual(802, built.Mesh.vertices.Length);
+                Assert.AreEqual(802, built.Mesh.normals.Length);
+                Assert.AreEqual(16, built.CoincidentFaces);
 
                 var names = new List<string>();
                 foreach (var group in built.Groups) names.Add(group.Name);
@@ -85,6 +87,62 @@ namespace Slipstream.Tests
             int n = 0;
             foreach (var group in groups) if (group.FaceCount > 0) n++;
             return n;
+        }
+
+        /// <summary>
+        /// A model authors a two-sided surface twice: the same face again with the winding reversed and
+        /// usually the inside's material.  `RACER8`'s pod is the measured example - faces 6..13 are its
+        /// outer walls (`REDMETAL`/`WHITEPLASTIC`) and 16..23 the same eight quads again, reversed and
+        /// painted `INTAKES`.  The pair is one plane, so the original (which draws a mesh in face order and
+        /// has no depth buffer) shows one of them, and a depth buffer makes them fight: that was the black
+        /// plate sitting on a pod's outside.  Culling cannot separate them (a hull's faces point out, a
+        /// canopy's glass points in), so the builder keeps the first of the pair.
+        /// </summary>
+        [Test]
+        public void AFaceAuthoredTwiceIsDrawnOnce()
+        {
+            string archive = Archive();
+            if (archive == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var materials = MaterialFile.Parse(Entry("CARS", ".MAT"), "CARS.MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+
+            var pod = ShpFile.Parse(Entry("RACER8J0", ".SHP"), "RACER8J0.SHP");
+            Assert.IsTrue(pod.Ok, pod.Problem?.ToString());
+            var built = ShpMeshBuilder.Build(pod.Value, materials.Value, "RACER8J0.SHP");
+            try
+            {
+                Assert.AreEqual(26, pod.Value.Faces.Count);
+                Assert.AreEqual(8, built.CoincidentFaces, "the pod's eight lining quads");
+                Assert.AreEqual(18, pod.Value.Faces.Count - built.CoincidentFaces, "drawn faces");
+                Assert.AreEqual(80, built.Mesh.vertexCount);
+
+                // the lining is gone; the inlet disc (the same material, a plane of its own) stays
+                foreach (var group in built.Groups)
+                    if (group.Name == "INTAKES")
+                        Assert.AreEqual(1, group.FaceCount, "the INTAKES lining is not drawn");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+
+            // the whole hull: sixteen repeats on RACER0's main mesh, none of them a coloured surface's twin
+            var hull = ShpFile.Parse(Entry("RACER0", ".SHP"), "RACER0.SHP");
+            Assert.IsTrue(hull.Ok, hull.Problem?.ToString());
+            var body = ShpMeshBuilder.Build(hull.Value, materials.Value, "RACER0.SHP");
+            try
+            {
+                Assert.AreEqual(16, body.CoincidentFaces);
+                Assert.AreEqual(802, body.Mesh.vertexCount);
+                foreach (var group in body.Groups)
+                    if (group.Name == "REDMETAL")
+                        Assert.AreEqual(119, group.FaceCount, "the hull's own faces are all kept");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(body.Mesh);
+            }
         }
 
         [Test]

@@ -100,7 +100,8 @@ namespace Slipstream.Game
 
             transform.localScale = Vector3.one * meshScale;
             Debug.Log("ShipMeshHydrator: " + id.FileName + " -> " + built.Mesh.vertexCount + " vertices, " +
-                      built.Mesh.subMeshCount + " material slots (" + Describe(built.Groups) + ")", this);
+                      built.Mesh.subMeshCount + " material slots, " + built.CoincidentFaces +
+                      " coincident faces dropped (" + Describe(built.Groups) + ")", this);
         }
 
         static string Describe(IReadOnlyList<ShpMeshGroup> groups)

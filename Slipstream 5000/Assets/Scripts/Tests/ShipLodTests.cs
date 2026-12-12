@@ -210,9 +210,10 @@ namespace Slipstream.Tests
                     new[] { "bank1[0] RACER0", "bank1[0] RACER0F0", "bank1[0] RACER0SH", "bank1[0] RACER0H" }, names,
                     "the drawn mesh is bank 1's slot 0, with no second chain and no fragments");
 
-                // and the body really is the detailed one: 466 triangles, not one of the coarser levels
+                // and the body really is the detailed one: the 466 triangles of RACER0's slot 0 minus the
+                // 32 the sixteen coincident faces carry (ShpMeshBuilder drops a two-sided repeat)
                 var body = meshes.Find(t => t.name == "bank1[0] RACER0");
-                Assert.AreEqual(466, body.GetComponent<MeshFilter>().sharedMesh.triangles.Length / 3,
+                Assert.AreEqual(434, body.GetComponent<MeshFilter>().sharedMesh.triangles.Length / 3,
                                 "the hull is RACER0, the most detailed bank-1 slot");
             }
             finally

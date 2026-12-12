@@ -20,10 +20,15 @@
 // system with no correction anywhere.
 //
 // A material's colour is not a guessed RGB: the `.MAT` record is a shade ramp of palette indices and the
-// renderer walks it with the face's own light term, which is transcribed in `ShipPalette` and evaluated
+// renderer walks it with the face's own light term, which is transcribed in `ShipShading` and evaluated
 // by the `PaletteLit` shader (`_ShipLit`).  The nearest-RGB read the viewer used to do painted every ship
 // the same colour, because a ramp's two ends are not a colour.
-using System;using System.Collections.Generic;
+//
+// A face whose vertex set repeats an earlier face's is not drawn: a model authors every two-sided surface
+// twice (outside material one way, inside material the other) and the pair is one plane, so a depth
+// buffer shows them fighting.  `Build` keeps the first of the pair.
+using System;
+using System.Collections.Generic;
 using Slipstream.Content;
 using UnityEngine;
 
@@ -63,14 +68,21 @@ namespace Slipstream.Game
 
     public sealed class ShpMeshResult
     {
-        public ShpMeshResult(Mesh mesh, IReadOnlyList<ShpMeshGroup> groups)
+        public ShpMeshResult(Mesh mesh, IReadOnlyList<ShpMeshGroup> groups, int coincidentFaces)
         {
             Mesh = mesh;
             Groups = groups;
+            CoincidentFaces = coincidentFaces;
         }
 
         public Mesh Mesh { get; }
         public IReadOnlyList<ShpMeshGroup> Groups { get; }
+
+        /// <summary>
+        /// How many faces were not drawn because their vertex set repeats an earlier face's - a surface the
+        /// model authors twice, once per side (<see cref="ShpMeshBuilder"/>).
+        /// </summary>
+        public int CoincidentFaces { get; }
     }
 
     public static class ShpMeshBuilder
@@ -94,6 +106,28 @@ namespace Slipstream.Game
         {
             if (shape == null) throw new ArgumentNullException(nameof(shape));
 
+            // A model authors a two-sided surface twice: the same face again with the winding reversed, and
+            // often with the inside's material (INTAKES for a duct's lining, DARK INSIDE for a cockpit).  The
+            // original's renderer draws a mesh's faces in face-table order and has no depth buffer, so only
+            // one of the pair is ever seen; in a depth buffer the two are the same plane and z-fight, which
+            // is the black plate that used to sit on a pod's outside.  Neither winding is consistently the
+            // "outside" one (a hull's faces point out, a canopy's glass points in), so the pair is resolved
+            // here instead: keep the first face and drop the repeat.  Measured over the ten racers: 100 such
+            // faces, every pair ordering the coloured surface first.
+            var drawn = new bool[shape.Faces.Count];
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            int coincident = 0;
+            for (int f = 0; f < shape.Faces.Count; f++)
+            {
+                var face = shape.Faces[f];
+                var indices = new int[face.Indices.Length];
+                Array.Copy(face.Indices, indices, indices.Length);
+                Array.Sort(indices);
+                var key = string.Join(",", indices);
+                if (!seen.Add(key)) { coincident++; continue; }
+                drawn[f] = true;
+            }
+
             // the face -> group mapping first, in name-table order so the submesh order is stable
             var groupOfFace = new int[shape.Faces.Count];
             var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -111,6 +145,7 @@ namespace Slipstream.Game
 
             for (int f = 0; f < shape.Faces.Count; f++)
             {
+                if (!drawn[f]) continue;
                 var face = shape.Faces[f];
                 var name = shape.MaterialOf(face);
                 string key = name.HasValue ? name.Value.Name : "NONE";
@@ -142,9 +177,10 @@ namespace Slipstream.Game
                 groups.Add(built);
             }
 
-            // one Quad per face corner: the index buffer is the face fan, 0,1,2 / 0,2,3 / ...
+            // one Quad per drawn face corner: the index buffer is the face fan, 0,1,2 / 0,2,3 / ...
             int corners = 0;
-            foreach (var face in shape.Faces) corners += face.VertexCount;
+            for (int f = 0; f < shape.Faces.Count; f++)
+                if (drawn[f]) corners += shape.Faces[f].VertexCount;
 
             var positions = new Vector3[corners];
             var normals = new Vector3[corners];
@@ -155,6 +191,7 @@ namespace Slipstream.Game
             int at = 0;
             for (int f = 0; f < shape.Faces.Count; f++)
             {
+                if (!drawn[f]) continue;
                 var face = shape.Faces[f];
 
                 int first = at;
@@ -204,7 +241,7 @@ namespace Slipstream.Game
             }
             if (submeshes == 0) mesh.SetTriangles(new int[0], 0);
             mesh.RecalculateBounds();
-            return new ShpMeshResult(mesh, groups);
+            return new ShpMeshResult(mesh, groups, coincident);
         }
 
         /// <summary>A 256×1 palette LUT texture: point filtered, no mips, clamped.</summary>

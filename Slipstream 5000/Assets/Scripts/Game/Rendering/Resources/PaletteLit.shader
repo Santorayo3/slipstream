@@ -1,4 +1,4 @@
-﻿// The flat-surface material the track feeds (docs/unity-plan.md section 4; docs/formats/pal.md,
+// The flat-surface material the track feeds (docs/unity-plan.md section 4; docs/formats/pal.md,
 // docs/formats/mat.md "the shade ramp").
 //
 // A 256x1 LUT built from PaletteFile.ToEightBitImage() is the whole colour source, exactly as the
@@ -29,7 +29,7 @@
 //
 // A `.SHP` solid (a ship's hull) uses the same `FUN_0001CE38` term but without the stipple - one ramp
 // entry per face - and it walks the *record's* ramp with the record's own ambient/diffuse factors:
-// `_ShipLit`/`_ShipShade`/`_ShipGain`, transcribed in `ShipPalette` (docs/formats/mat.md).
+// `_ShipLit`/`_ShipShade`/`_ShipGain`, transcribed in `ShipShading` (docs/formats/mat.md).
 Shader "Slipstream/PaletteLit"
 {
     Properties
@@ -43,7 +43,7 @@ Shader "Slipstream/PaletteLit"
         _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
         _Shade ("The shade the panel is painted at (2.14)", Range(0,1)) = 0.25
         // A .SHP solid (a ship part): the ramp is the .MAT record's, walked by the face's own light term
-        // (`ShipPalette`): `index = base + (top - base) * clamp(ambient + gain * dot(normal, up))`.
+        // (`ShipShading`): `index = base + (top - base) * clamp(ambient + gain * dot(normal, up))`.
         _ShipLit ("A .SHP solid: shade the record's ramp by the face normal", Range(0,1)) = 0
         _ShipShade ("The record's normal-independent shade (2.14)", Range(0,1)) = 0
         _ShipGain ("The record's diffuse factor (2.14)", Range(0,1)) = 0
@@ -169,7 +169,7 @@ Shader "Slipstream/PaletteLit"
                 }
                 if (_ShipLit > 0.5)
                 {
-                    // A .SHP solid - a ship's hull, a debris fragment (`ShipPalette`).  `FUN_0001CE38`
+                    // A .SHP solid - a ship's hull, a debris fragment (`ShipShading`).  `FUN_0001CE38`
                     // takes the light term `max(0, -(n . L))` with the race's light straight up
                     // (`[0x181F8]+0x18..20` measured `(0, 0xC000, 0)`, read as a signed word, so the term
                     // is `+n.y`), `FUN_0001C4B6` adds the record's own ambient/diffuse factors, and the
