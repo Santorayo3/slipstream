@@ -42,10 +42,8 @@ namespace Slipstream.Tests
             Assert.IsTrue(shape.Ok, shape.Problem?.ToString());
             var materials = MaterialFile.Parse(Entry("CARS", ".MAT"), "CARS.MAT");
             Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
-            var palette = PaletteFile.ParseTrackPalette(Entry("NORWAY", ".PAL"), "NORWAY.PAL");
-            Assert.IsTrue(palette.Ok, palette.Problem?.ToString());
 
-            var built = ShpMeshBuilder.Build(shape.Value, materials.Value, palette.Value, "RACER0.SHP");
+            var built = ShpMeshBuilder.Build(shape.Value, materials.Value, "RACER0.SHP");
             try
             {
                 // one corner per face vertex: 866 on RACER0
@@ -59,9 +57,12 @@ namespace Slipstream.Tests
                 Assert.Contains("BLUEGLASS", names);
                 Assert.AreEqual(built.Mesh.subMeshCount, CountWithFaces(built.Groups));
 
-                // every group resolved to a palette entry from the .PAL's 248
+                // every group resolved to its .MAT record's shade ramp (ShipShading, not a guessed RGB)
                 foreach (var group in built.Groups)
+                {
                     Assert.That(group.PaletteIndex, Is.InRange(0, PaletteFile.TrackPaletteEntries - 1));
+                    Assert.That(group.PaletteTop, Is.GreaterThanOrEqualTo(group.PaletteIndex));
+                }
 
                 // the bounds are the pooled vertices in Unity units (1/64), in the game's own axes
                 Bounds bounds = built.Mesh.bounds;

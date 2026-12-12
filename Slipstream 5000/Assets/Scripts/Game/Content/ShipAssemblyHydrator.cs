@@ -114,7 +114,7 @@ namespace Slipstream.Game
                     return null;
                 }
 
-                var built = ShpMeshBuilder.Build(shape.Value, materials, palette, partId.FileName);
+                var built = ShpMeshBuilder.Build(shape.Value, materials, partId.FileName);
                 built.Mesh.name = partId.FileName;
                 meshes[meshName] = built.Mesh;
 
@@ -125,7 +125,7 @@ namespace Slipstream.Game
                 {
                     var material = new Material(shader) { name = partId.FileName + " " + built.Groups[i].Name };
                     material.SetTexture("_MainTex", lut);
-                    material.SetFloat("_PaletteIndex", built.Groups[i].PaletteIndex);
+                    ShipShading.Configure(material, built.Groups[i]);
                     groupMaterials[i] = material;
                 }
                 slots[meshName] = groupMaterials;

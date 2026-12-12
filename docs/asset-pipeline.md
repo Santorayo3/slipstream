@@ -72,7 +72,7 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 |---|---|---|
 | `Meshes/<id>.asset` | `Mesh`, one submesh per `.SHP` material name | `ShpMeshBuilder.Build` |
 | `Palettes/<id>.asset` | 256×1 point-sampled palette texture | `PaletteFile.ToEightBitImage()` |
-| `Materials/<paletteId>/<materialId>/<Name>.mat` | `PaletteLit` material with the LUT and `_PaletteIndex` | `MaterialFile` record → `ShpMeshBuilder.NearestPaletteIndex` |
+| `Materials/<paletteId>/<materialId>/<Name>.mat` | `PaletteLit` material with the LUT, the record's shade ramp (`_PaletteIndex`/`_PaletteTop`) and, for a ship's material, `_ShipLit`/`_ShipShade`/`_ShipGain` | `MaterialFile` record → `ShipShading` ([formats/mat.md](./formats/mat.md), "The `.SHP` shade") |
 | `Sprites/<id>.asset` | a real `Sprite` with a top-left pivot, referencing `Sprites/<id>.texture.asset` | `SpriteFile` + `SpriteTexture.Build`/`ToSprite` through the sprite's own palette, its screen/track source (`SpritePaletteTable`), or the `norway.pal` default |
 | `Sprites/<id>.texture.asset` | RGBA32 `Texture2D`, point-sampled, rows flipped, alpha 0 for the `+0x08` transparent index | `SpriteFile` + `SpriteTexture.Build` |
 | `Fonts/<id>.asset` | a complete TextMeshPro **bitmap** font asset: one glyph per character (rect, metrics, the `.FNT` table's advance), the material, and the glyph atlas as a sub-asset | `TmpFontBuilder.BuildComplete` over `FontFile` |

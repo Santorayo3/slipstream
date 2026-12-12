@@ -98,9 +98,17 @@ namespace Slipstream.Tests
                     Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(bakedRenderer.sharedMaterials.Length),
                                 "one submesh and one material slot per .SHP material name");
                     for (int i = 0; i < renderer.sharedMaterials.Length; i++)
+                    {
                         Assert.That(renderer.sharedMaterials[i].GetFloat("_PaletteIndex"),
                                     Is.EqualTo(bakedRenderer.sharedMaterials[i].GetFloat("_PaletteIndex")),
-                                    "slot " + i + " resolves to a different palette entry");
+                                    "slot " + i + " resolves to a different shade ramp");
+                        Assert.That(renderer.sharedMaterials[i].GetFloat("_PaletteTop"),
+                                    Is.EqualTo(bakedRenderer.sharedMaterials[i].GetFloat("_PaletteTop")),
+                                    "slot " + i + " resolves to a different shade ramp");
+                        Assert.That(renderer.sharedMaterials[i].GetFloat("_ShipLit"),
+                                    Is.EqualTo(bakedRenderer.sharedMaterials[i].GetFloat("_ShipLit")),
+                                    "slot " + i + " is not shaded like a .SHP solid");
+                    }
                 }
             }
             finally

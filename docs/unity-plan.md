@@ -1415,8 +1415,21 @@ the bank they lean with).
   presents it: one craft per driver record, the assembly named by the record's vehicle type
   (`RACER<type-1>.ART`), turned by the entity's direction vector.  Player keys go in as the scan codes
   the original binds (Space/Alt/Ctrl/arrows) through the guest's INT 15h hook.
-* **The camera**: `PresentedRotation` is the craft's own **attitude matrix** - `FUN_00027152` copies the
-  nine words at entity `+0x48` into the view entity, so the right/up/forward basis, and with it the
+* **A ship's colour is a shade ramp walked by its own normal** (2026-12-12).  The opponents all came out
+  the same green: the viewer had resolved each `.SHP` material to the *nearest palette entry* of the
+  `.MAT` record's three ramp bytes, and those bytes are not a colour.  The original takes an entry
+  **inside** the record's ramp - `colour = base + ((top - base) * shade >> 14)` - with
+  `shade = ambient*f18 + f1A*max(0, n.y)` (`FUN_0001CE38` 0x1CEAA..0x1CF03 and `FUN_0001C4B6`; the race's
+  light is `(0, 0xC000, 0)`, dumped from the view record `[0x181F8]` at four frames, read as a signed
+  word, so the term is `+n.y`, and `[0x18234]`/`[0x1825C]` measured 3128/13255).  So a material walks its
+  own sixteen-entry family - `RedMetal` 48..63, `BlueMetal` 64..79, `GreenMetal` 112..127 - and each
+  racer's faces name different materials (`RACER0` `REDMETAL` x119, `RACER3` `PURPLEMETAL` x120,
+  `RACER6` `BLUEMETAL` x69, ...).  `ShipShading` is the transcription, `PaletteLit.shader`'s `_ShipLit`
+  path evaluates it per pixel from the interpolated normal, the material carries
+  `_PaletteIndex`/`_PaletteTop`/`_ShipShade`/`_ShipGain`, and `ShipColourTests` holds the ramp's ends
+  (50 and 63 for `RedMetal`), the ten families and the numbers the built ship's material carries.
+  [formats/mat.md](formats/mat.md) "The `.SHP` shade".
+* **The camera**: `PresentedRotation` is the craft's own **attitude matrix** - `FUN_00027152` copies the  nine words at entity `+0x48` into the view entity, so the right/up/forward basis, and with it the
   bank the vehicle update rolls into it, is the original's own (`FUN_0002708f` + `FUN_00023003`); the
   port turns the craft models and the camera with `LookRotation(forward row, up row)`, their local `+Z`
   being the nose (the entity matrix's third column), so no per-assembly correction exists any more.

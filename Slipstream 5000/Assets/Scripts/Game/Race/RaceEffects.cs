@@ -666,7 +666,7 @@ namespace Slipstream.Game
 
             PaletteFile palette = HudContent.Palette(PaletteIdForTrack());
             if (palette == null) return null;   // no LUT, no mesh - the palette indexes are meaningless
-            var built = ShpMeshBuilder.Build(parsed.Value, materials, palette, id.FileName);
+            var built = ShpMeshBuilder.Build(parsed.Value, materials, id.FileName);
 
             var shader = Shader.Find("Slipstream/PaletteLit");
             if (shader == null) shader = Shader.Find("Unlit/Color");
@@ -676,7 +676,7 @@ namespace Slipstream.Game
             {
                 var material = new Material(shader) { name = id.FileName + " " + built.Groups[i].Name };
                 material.SetTexture("_MainTex", lut);
-                material.SetFloat("_PaletteIndex", built.Groups[i].PaletteIndex);
+                ShipShading.Configure(material, built.Groups[i]);
                 slots[i] = material;
             }
 

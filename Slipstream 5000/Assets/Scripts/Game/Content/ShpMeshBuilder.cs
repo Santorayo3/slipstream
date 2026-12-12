@@ -19,12 +19,11 @@
 // in the same frame (docs/formats/trc-geometry.md), so a craft and its track share one coordinate
 // system with no correction anywhere.
 //
-// One presentation choice is marked as such: the palette LUT index of a material is the nearest entry
-// of the track palette to the .MAT record's RGB.  The original shades with that RGB directly; the
-// viewer samples the real palette because the plan's PaletteLit material is built around the LUT, and
-// the material's exact index is not decoded.
-using System;
-using System.Collections.Generic;
+// A material's colour is not a guessed RGB: the `.MAT` record is a shade ramp of palette indices and the
+// renderer walks it with the face's own light term, which is transcribed in `ShipPalette` and evaluated
+// by the `PaletteLit` shader (`_ShipLit`).  The nearest-RGB read the viewer used to do painted every ship
+// the same colour, because a ramp's two ends are not a colour.
+using System;using System.Collections.Generic;
 using Slipstream.Content;
 using UnityEngine;
 
@@ -33,16 +32,29 @@ namespace Slipstream.Game
     /// <summary>One material slot of a built ship mesh.</summary>
     public sealed class ShpMeshGroup
     {
-        public ShpMeshGroup(string name, int paletteIndex)
+        public ShpMeshGroup(string name, int paletteIndex, int paletteTop, int shadeConstant, int shadeGain)
         {
             Name = name;
             PaletteIndex = paletteIndex;
+            PaletteTop = paletteTop;
+            ShadeConstant = shadeConstant;
+            ShadeGain = shadeGain;
         }
 
         /// <summary>The .SHP name-table name (or "NONE" for faces without one).</summary>
         public string Name { get; }
-        /// <summary>The nearest track-palette entry to the material's RGB, or 0 without a record.</summary>
+        /// <summary>
+        /// The bottom of the material's shade ramp: the `.MAT` record's `+0x10`, the runtime entry's
+        /// `+0x10`.  A face is painted with an index inside [PaletteIndex, PaletteTop], never with one
+        /// fixed colour - <see cref="ShipShading"/> is the formula (0 for a material with no record).
+        /// </summary>
         public int PaletteIndex { get; }
+        /// <summary>The top of the same ramp: the runtime entry's `+0x14`.</summary>
+        public int PaletteTop { get; }
+        /// <summary>The record's normal-independent shade, in 2.14 (<see cref="ShipShading"/>).</summary>
+        public int ShadeConstant { get; }
+        /// <summary>The record's diffuse factor, in 2.14.</summary>
+        public int ShadeGain { get; }
         /// <summary>The first face of the group, across the whole mesh (for logging and tests).</summary>
         public int FirstFace { get; set; }
         /// <summary>How many faces the group holds.</summary>
@@ -75,10 +87,10 @@ namespace Slipstream.Game
 
         /// <summary>
         /// Builds the mesh.  <paramref name="materials"/> may be null (then every group's palette
-        /// index is 0); it is the .MAT library the .SHP's material names resolve against.
+        /// index is 0); it is the .MAT library the .SHP's material names resolve against, and it decides
+        /// each group's shade ramp (<see cref="ShipShading"/>).
         /// </summary>
-        public static ShpMeshResult Build(ShpFile shape, MaterialFile materials, PaletteFile palette,
-                                          string meshName = "ship")
+        public static ShpMeshResult Build(ShpFile shape, MaterialFile materials, string meshName = "ship")
         {
             if (shape == null) throw new ArgumentNullException(nameof(shape));
 
@@ -117,10 +129,11 @@ namespace Slipstream.Game
             for (int g = 0; g < order.Count; g++)
             {
                 var record = materials?.Find(order[g]);
-                int paletteIndex = record.HasValue && palette != null
-                    ? NearestPaletteIndex(palette, record.Value.Red, record.Value.Green, record.Value.Blue)
-                    : 0;
-                var built = new ShpMeshGroup(order[g], paletteIndex);
+                int baseIndex = record.HasValue ? record.Value.ShadeBase : 0;
+                int topIndex = record.HasValue ? Mathf.Max(baseIndex, record.Value.ShadeTop) : 0;
+                var built = new ShpMeshGroup(order[g], baseIndex, topIndex,
+                                             record.HasValue ? ShipShading.ShadeConstant(record.Value) : 0,
+                                             record.HasValue ? ShipShading.ShadeGain(record.Value) : 0);
                 if (g < groupFaces.Count && groupFaces[g].Count > 0)
                 {
                     built.FirstFace = groupFaces[g][0];
@@ -136,7 +149,6 @@ namespace Slipstream.Game
             var positions = new Vector3[corners];
             var normals = new Vector3[corners];
             var uvs = new Vector2[corners];
-            var colors = new Color32[corners];
             var triangles = new List<int>[order.Count];
             for (int g = 0; g < triangles.Length; g++) triangles[g] = new List<int>(64);
 
@@ -144,11 +156,6 @@ namespace Slipstream.Game
             for (int f = 0; f < shape.Faces.Count; f++)
             {
                 var face = shape.Faces[f];
-                var group = groups[groupOfFace[f]];
-                var record = materials?.Find(group.Name);
-                var tint = record.HasValue
-                    ? new Color32((byte)record.Value.Red, (byte)record.Value.Green, (byte)record.Value.Blue, 255)
-                    : new Color32(255, 255, 255, 255);
 
                 int first = at;
                 for (int v = 0; v < face.VertexCount; v++)
@@ -168,7 +175,6 @@ namespace Slipstream.Game
                     }
                     else uvs[at] = Vector2.zero;
 
-                    colors[at] = tint;
                     at++;
                 }
 
@@ -186,8 +192,6 @@ namespace Slipstream.Game
             mesh.vertices = positions;
             mesh.normals = normals;
             mesh.uv = uvs;
-            mesh.colors32 = colors;
-
             int submeshes = 0;
             foreach (var list in triangles) if (list.Count != 0) submeshes++;
             mesh.subMeshCount = Math.Max(1, submeshes);
@@ -201,26 +205,6 @@ namespace Slipstream.Game
             if (submeshes == 0) mesh.SetTriangles(new int[0], 0);
             mesh.RecalculateBounds();
             return new ShpMeshResult(mesh, groups);
-        }
-
-        /// <summary>The nearest of the palette's 248 entries to an RGB triple (squared distance).</summary>
-        public static int NearestPaletteIndex(PaletteFile palette, int red, int green, int blue)
-        {
-            byte[] rgb = palette.ToEightBitImage();
-            int best = 0, bestDistance = int.MaxValue;
-            for (int i = 0; i < PaletteFile.TrackPaletteEntries; i++)
-            {
-                int dr = rgb[i * 3] - red;
-                int dg = rgb[i * 3 + 1] - green;
-                int db = rgb[i * 3 + 2] - blue;
-                int distance = dr * dr + dg * dg + db * db;
-                if (distance < bestDistance)
-                {
-                    bestDistance = distance;
-                    best = i;
-                }
-            }
-            return best;
         }
 
         /// <summary>A 256×1 palette LUT texture: point filtered, no mips, clamped.</summary>

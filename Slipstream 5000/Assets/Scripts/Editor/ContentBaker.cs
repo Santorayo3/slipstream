@@ -1,4 +1,4 @@
-﻿// The bake step of docs/asset-pipeline.md section 4: turn the extracted cache into real Mesh, Texture2D,
+// The bake step of docs/asset-pipeline.md section 4: turn the extracted cache into real Mesh, Texture2D,
 // Material and prefab assets under Assets/Generated/, so a scene references them like any Unity asset.
 //
 // Two rules hold the design together:
@@ -218,7 +218,7 @@ namespace Slipstream.Editor
 
             if ((parts & BakePart.Ships) != 0)
                 BakeShipMeshes(store, meshIds, paletteId, materialId, paletteContentId, materialContentId,
-                               palettes, luts, parts, report);
+                               luts, parts, report);
 
             if ((parts & BakePart.Fonts) != 0)
                 foreach (ContentId id in store.Registry.Ids)
@@ -249,14 +249,11 @@ namespace Slipstream.Editor
         /// </summary>
         static void BakeShipMeshes(ContentStore store, List<ContentId> meshIds, string paletteId, string materialId,
                                    ContentId paletteContentId, ContentId materialContentId,
-                                   Dictionary<ContentId, PaletteFile> palettes, Dictionary<ContentId, Texture2D> luts,
-                                   BakePart parts, BakeReport report)
+                                   Dictionary<ContentId, Texture2D> luts, BakePart parts, BakeReport report)
         {
             MaterialFile materials = store.Registry.Contains(materialContentId)
                 ? ReadMaterials(store, materialContentId, report)
                 : null;
-            PaletteFile shipPalette;
-            palettes.TryGetValue(paletteContentId, out shipPalette);
             Texture2D shipLut;
             luts.TryGetValue(paletteContentId, out shipLut);
 
@@ -281,7 +278,7 @@ namespace Slipstream.Editor
                     continue;
                 }
 
-                var built = ShpMeshBuilder.Build(shape.Value, materials, shipPalette, id.FileName);
+                var built = ShpMeshBuilder.Build(shape.Value, materials, id.FileName);
                 var mesh = built.Mesh;
                 mesh.name = id.FileName;
                 string meshPath = ContentPaths.BakedPath("Meshes", id.Value + ".asset");
@@ -303,6 +300,9 @@ namespace Slipstream.Editor
                     {
                         material = BakeMaterial(paletteContentId, materialContentId, group.Name, group.PaletteIndex,
                                                 shipLut, report);
+                        // a .SHP solid's colour is its record's shade ramp walked by the face normal
+                        // (ShipPalette), not one fixed index
+                        ShipShading.Configure(material, group);
                         materialSlots[key] = material;
                     }
                     slots[i] = material;
@@ -501,6 +501,8 @@ namespace Slipstream.Editor
                         {
                             material = BakeMaterial(paletteContentId, materialContentId, group.Name,
                                                     group.PaletteIndex, lut, report);
+                            var builtGroup = builtMeshes[meshName].Groups[i];
+                            ShipShading.Configure(material, builtGroup);
                             materialSlots[key] = material;
                         }
                         slots[i] = material;

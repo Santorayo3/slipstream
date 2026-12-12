@@ -36,7 +36,8 @@ record size is not a guess - `CAN.MAT` is 2 764 = 4 + 60 * 46, `LONDON.MAT` 5 43
 ```
 
 The three bytes are **not an RGB colour**: they are the two ends of a *shade ramp* of palette indices,
-plus one byte the renderer copies to `+0x50` and no read of which is decoded.  `FUN_0001a290` paints an
+plus one byte the renderer copies to `+0x50` (it is the substitute for a face one step *below* the ramp's
+base, `0x1A282`).  `FUN_0001a290` paints an
 untextured panel by picking an index inside the ramp:
 
 ```
@@ -76,15 +77,18 @@ a face's `+0x2F`/`+0x30` remap indexes).
 +0x14  u32       the ramp's top: (base + clamp(G-base, 0..0x70)) - (2^shift - 1)
 +0x18  u16       sign-extended flag (+0x14)
 +0x1A  u16       sign-extended flag (+0x15)
-+0x1C  u32       factor (+0x16)
-+0x20  u32       factor (+0x18)
-+0x24  u32       factor (+0x1A)
-+0x28  u32       factor (+0x1C)
++0x1C  u32       f16 - a constant shade, when set (the navigation markers)
++0x20  u32       f18 - multiplies the ambient light
++0x24  u32       f1A - multiplies the diffuse (the face's light term)
++0x28  u32       f1C - multiplies the third term (0 on every material a racer's faces name)
 +0x2C  u32       shift (+0x1E)
 +0x30  u32       sign-extended flag (+0x13)
 +0x34  char[12]  texture (+0x22)
 +0x50  u32       B
 ```
+
+The four factors are the record's **lighting equation**, read by `FUN_0001C4B6` - see "The `.SHP`
+shade" below.
 
 Ghidra's decompilation of `FUN_00018D0F` is what settles `+0x14`:
 
@@ -144,3 +148,59 @@ exactly a record of `CARS.MAT` (`RedMetal`, `Flat Red`, ...), so a ship's materi
 **name**, which is what `ShipMeshHydrator` does.  The index arithmetic (`+0x2F`/`+0x30`) is the
 renderer's remap into the *global* table built from all loaded libraries, so it is not a file offset and
 must not be used as one.
+
+## The `.SHP` shade: which entry of the ramp (2026-12-12)
+
+A panel's index comes from the mode's constant shade; a **`.SHP` face's** index comes from the face's own
+light term, and this is where a ship's colour comes from:
+
+* `FUN_0001CE38` (0x1CEAA..0x1CF03) - the light term.  The inputs are the face's (or the vertex's) normal
+  in `AX`/`BX`/`CX` and the view record `[0x181F8]`, whose `+0x18`/`+0x1C`/`+0x20` are the light.  That
+  light is `(0, 0xC000, 0)` - dumped from the record at four different race frames, always the same -
+  and it is read as a *signed* word (`IMUL word ptr [EDI+0x1C]`), so the word is `(0, -1, 0)` and
+  `-(n . L)` is exactly `+n.y`: 0 for a face whose normal points down, the whole light for one pointing
+  up.  Then `MUL word [0x1825C]` and `>> 14`, where `[0x1825C]` is the light's **diffuse**
+  coefficient (measured 13255 = `0x33C7`).
+* `FUN_0001C4B6` - the record's own four 2.14 factors (`+0x16`..`+0x1C`, the runtime entry's
+  `+0x1C`..`+0x28`):
+
+  ```
+  shade = (ambient * f18 >> 14) + (f1A * term >> 14)      ; clamped to 0x4000
+  ```
+
+  with `[0x18234]` the **ambient** coefficient (measured 3128; the two are normalised by `FUN_0001958F` so
+  their sum is 0x4000).  A record whose three factors are all zero - the lasers - takes the whole light.
+  A record with `f16` set takes that factor as a constant shade instead; no material a racer's faces name
+  does (the navigation markers do).
+* `colour = base + ((top - base) * shade >> 14)` at 0x1CF5B..0x1CF75 (and 0x1CF64 in the flat variant
+  `FUN_0001CCE9`), the same expression the panel fill uses, with `base`/`top` the runtime entry's
+  `+0x10`/`+0x14`.
+
+So **a material never takes one fixed colour**: it walks its own sixteen-entry family.  The families are
+laid out the same in every track palette - 48..63 red, 64..79 blue, 80..95 yellow, 96..111 purple,
+112..127 green, 128..143 orange, 144..156 sky, 0..47 grey - which is why a ship keeps its colour on every
+track, and why the ten opponents look different:
+
+| racer | hull material of its faces | ramp |
+|---|---|---|
+| `RACER0` | `REDMETAL` x119, `SHINYMETAL` x32, `BLUEGLASS` x15 | 48..63 |
+| `RACER1` | `SHINYBLACK` x101, `BLUEGLASS` x12 | 0..47 |
+| `RACER2` | `GREENMETAL` x59, `YELLOWMETAL` x52, `FLAT GREEN` x34 | 112..127 |
+| `RACER3` | `PURPLEMETAL` x120, `SHINYMETAL` x35, `FLAT PURPLE` x26 | 96..111 |
+| `RACER4` | `ORANGEMETAL` x37, `WHITEPLASTIC` x24, `SHINYMETAL` x20 | 128..143 |
+| `RACER5` | `SHINYBLACK` x75, `SHINYMETAL` x50, `MATTBLACK` x20 | 0..47 |
+| `RACER6` | `BLUEMETAL` x69, `YELLOWMETAL` x38, `REDMETAL` x27 | 64..79 |
+| `RACER7` | `YELLOWMETAL` x75, `BLUEMETAL` x45, `FLAT YELLOW` x9 | 80..95 |
+| `RACER8` | `WHITEPLASTIC` x46, `FLAT RED` x31, `REDMETAL` x27 | 32..47 / 48..63 |
+| `RACER9` | `ORANGEMETAL` x57, `BLUEGLASS` x28, `PURPLEMETAL` x23 | 128..143 |
+
+Unlit (`n.y <= 0`) a face sits at `base` (a lit face's neighbourhood is `base + small`), fully lit at
+`top`: `RedMetal` is 50 and 63 respectively, `ShinyBlack` 0 and 10 (its `f18` is 0, so it has no ambient
+light at all - hence "black").
+
+The port transcribes this in `ShipShading` (Game/Content) and `PaletteLit.shader`'s `_ShipLit` path: the
+material carries the ramp (`_PaletteIndex`/`_PaletteTop`) and the two coefficients,
+`_ShipShade`/`_ShipGain`, and the shader takes the entry from the interpolated normal.  Before that the
+viewer looked up the nearest palette entry to the record's three ramp bytes - which is not a colour, so
+every ship came out the same muddy green.  `ShipColourTests` holds the ends of the ramp, the ten
+families and the material the built ship carries.

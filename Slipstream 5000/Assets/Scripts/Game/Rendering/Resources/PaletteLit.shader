@@ -26,6 +26,10 @@
 // `max(0, -(n . L))`, the light straight up, and the data's normals point into the solid, so a floor is
 // lit), and its fill is a *stipple* of neighbouring ramp entries (`FUN_0002D614` lays them down in
 // error-diffused runs).  `_ShadedFill` selects that; `TrackMeshGroup.IsShadedFill` says which groups.
+//
+// A `.SHP` solid (a ship's hull) uses the same `FUN_0001CE38` term but without the stipple - one ramp
+// entry per face - and it walks the *record's* ramp with the record's own ambient/diffuse factors:
+// `_ShipLit`/`_ShipShade`/`_ShipGain`, transcribed in `ShipPalette` (docs/formats/mat.md).
 Shader "Slipstream/PaletteLit"
 {
     Properties
@@ -38,6 +42,11 @@ Shader "Slipstream/PaletteLit"
         _LightLit ("Palette index of a lit ceiling light", Float) = 0
         _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
         _Shade ("The shade the panel is painted at (2.14)", Range(0,1)) = 0.25
+        // A .SHP solid (a ship part): the ramp is the .MAT record's, walked by the face's own light term
+        // (`ShipPalette`): `index = base + (top - base) * clamp(ambient + gain * dot(normal, up))`.
+        _ShipLit ("A .SHP solid: shade the record's ramp by the face normal", Range(0,1)) = 0
+        _ShipShade ("The record's normal-independent shade (2.14)", Range(0,1)) = 0
+        _ShipGain ("The record's diffuse factor (2.14)", Range(0,1)) = 0
         // A *shaded* fill (TrackMeshGroup.IsShadedFill): the walker's own fill takes its shade from the
         // panel normal against the track light and then dithers the index across the ramp's neighbours.
         _ShadedFill ("Shade from the panel normal and dither the index", Range(0,1)) = 0
@@ -77,6 +86,9 @@ Shader "Slipstream/PaletteLit"
             float _UseLightBlink;
             float _LightLit;
             float _Shade;
+            float _ShipLit;
+            float _ShipShade;
+            float _ShipGain;
             float _ShadedFill;
             float _FillShade;
             float _LayerDepthBias;
@@ -155,6 +167,24 @@ Shader "Slipstream/PaletteLit"
                     UNITY_APPLY_FOG(i.fogCoord, light);
                     return light;
                 }
+                if (_ShipLit > 0.5)
+                {
+                    // A .SHP solid - a ship's hull, a debris fragment (`ShipPalette`).  `FUN_0001CE38`
+                    // takes the light term `max(0, -(n . L))` with the race's light straight up
+                    // (`[0x181F8]+0x18..20` measured `(0, 0xC000, 0)`, read as a signed word, so the term
+                    // is `+n.y`), `FUN_0001C4B6` adds the record's own ambient/diffuse factors, and the
+                    // index is `base + (top - base) * shade >> 14`.  A face is one ramp entry, so the
+                    // surface stays inside its own colour family - that is where a ship's colour comes
+                    // from.  The per-pixel normal is the Gouraud face's interpolated vertex normal.
+                    float term = saturate(normalize(i.worldNormal).y);
+                    float shade = saturate(_ShipShade + _ShipGain * term);
+                    float index = floor(_PaletteIndex + (_PaletteTop - _PaletteIndex) * shade + 1e-4);
+                    index = clamp(index, _PaletteIndex, _PaletteTop);
+                    lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));
+                    fixed4 solid = fixed4(lut.rgb * _Tint.rgb, lut.a * _Tint.a);
+                    UNITY_APPLY_FOG(i.fogCoord, solid);
+                    return solid;
+                }
                 if (_UseShadeRamp > 0.5)
                 {
                     float index;
@@ -196,9 +226,8 @@ Shader "Slipstream/PaletteLit"
                     UNITY_APPLY_FOG(i.fogCoord, c);
                     return c;
                 }
-                // the same LUT entry, shaded by the scene's light: used where the content has no ramp of
-                // its own (the .SHP solids), because a craft made only of a flat palette colour has no
-                // readable form (docs/unity-plan.md section 4: presentation is Tier B)
+                // the same LUT entry, shaded by the scene's light: the fallback for content with neither a
+                // track ramp nor a .SHP record (an untextured placeholder, a painted quad)
                 float u = (_PaletteIndex + 0.5) / 256.0;
                 lut = tex2D(_MainTex, float2(u, 0.5));
                 float3 lightDir = normalize(_WorldSpaceLightPos0.xyz);

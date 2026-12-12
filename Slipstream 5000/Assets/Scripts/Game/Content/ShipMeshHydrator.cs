@@ -86,7 +86,7 @@ namespace Slipstream.Game
             PaletteFile palette = ReadPalette();
             if (palette == null) return;
 
-            var built = ShpMeshBuilder.Build(shape.Value, materials, palette, id.FileName);
+            var built = ShpMeshBuilder.Build(shape.Value, materials, id.FileName);
             BuiltMesh = built.Mesh;
             Groups = built.Groups;
 
@@ -129,7 +129,7 @@ namespace Slipstream.Game
             {
                 var material = new Material(shader) { name = meshName + " " + groups[i].Name };
                 material.SetTexture("_MainTex", lut);
-                material.SetFloat("_PaletteIndex", groups[i].PaletteIndex);
+                ShipShading.Configure(material, groups[i]);
                 built[i] = material;
             }
             return built;
