@@ -107,6 +107,7 @@ namespace Slipstream.Game
         readonly List<int> _liveShot = new List<int>();
         readonly Sprite[] _flashSprites = new Sprite[FlashFrames];
         int _flashFrame;
+        bool _flashWarm;
 
         public RaceSession Session
         {
@@ -141,6 +142,7 @@ namespace Slipstream.Game
             EnsureTexture();
             EnsureColours();
             if (view == null) return;
+            WarmFlashes();
 
             EntityRecordTable entities = session.State.Entities;
             _liveShot.Clear();
@@ -252,6 +254,22 @@ namespace Slipstream.Game
 
         /// <summary>The original frame the runner is on (it counts retraces in both race sources).</summary>
         long GuestStep => session != null && session.Runner != null ? session.Runner.StepCount : 0;
+
+        /// <summary>
+        /// Decodes the family and builds the renderer pool while the race is still starting, so the
+        /// first impact does not pay for four sprite decodes and the sprite shader's first use inside
+        /// the frame that reports the hit.  Content that is not readable yet returns null, and the
+        /// warm-up retries on the next draw.
+        /// </summary>
+        void WarmFlashes()
+        {
+            if (_flashWarm) return;
+            for (int i = 0; i < FlashFrames; i++) FlashSprite(i);
+            if (_flashSprites[0] == null) return;
+            _flashWarm = true;
+            RendererFor(0);
+            RendererFor(1);
+        }
 
         /// <summary>`FUN_00019ACC`'s picture: `FIRE<frame>.SPR`, the family `0x4F25E` holds.</summary>
         Sprite FlashSprite(int frame)

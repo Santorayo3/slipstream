@@ -550,6 +550,10 @@ one per flash, as `0x35DF1` does.
 - and never drops it before it has been drawn, because a 60 fps (or faster) renderer can straddle a
 14 ms window.  `RaceProjectiles.FlashExpired` is that rule.
 
+**It is loaded before the first hit.**  The four pictures are decoded and the first two pooled
+renderers are built on the race's first drawn frames, not inside the frame that reports a hit, so the
+impact's own frame pays no sprite decode and no first use of the sprite shader.
+
 **Still owed.**  Which record `FUN_0003DB46` is drawing the flame for is not identified beyond its
 gate (bit 31 of `+0x2C`, `+0x30` zero); the flash is fired on the shot-record transition instead, which
 is the same event for a shot.  The four frames' relative timing inside one burst is the family's own
