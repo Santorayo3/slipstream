@@ -87,6 +87,16 @@ namespace Slipstream.Game
         /// <summary>`FUN_0002823E`: the same draw queued (the body `FUN_00027F72` installs).</summary>
         public const uint RotatedQueuedDrawBody = 0x2823E;
 
+        /// <summary>
+        /// The third sprite-square draw body, installed by the burst's own creators (`FUN_0001E714` /
+        /// `FUN_0001E896`): `0x1EAB7` runs the same `FUN_00027266` (picture at `+0x30`) -> `0x27273`
+        /// (half-size at `+0x34`) -> `0x2701E` -> `FUN_00019ACC` the billboards use, and its per-frame
+        /// body `0x1EAD2` is stepped by `FUN_0004F324`.  Measured live: a single record of this family
+        /// appears beside a `SMKGRY*`/`FIRE*` pair, so it is the burst's sprite family and this component
+        /// drew nothing for it before 2026-12-12.
+        /// </summary>
+        public const uint ParticleBurstDrawBody = 0x1EAB7;
+
         /// <summary>Entity positions are 16.16 guest units; 65536 of them are one world unit.</summary>
         public const float PositionScale = 1f / 65536f;
 
@@ -199,6 +209,11 @@ namespace Slipstream.Game
                    && _fragments[record].Object != null
                 ? _fragments[record].Object.transform.localScale.x : 0f;
 
+        /// <summary>The GameObject a record's fragment is drawn with, or null when it has none.</summary>
+        public GameObject FragmentObject(int record) =>
+            record >= 0 && record < _fragments.Count && _fragments[record] != null
+                ? _fragments[record].Object : null;
+
         /// <summary>The billboard drawn for a record, or null when it has none.</summary>
         public SpriteRenderer Particle(int record) =>
             record >= 0 && record < _particles.Count ? _particles[record] : null;
@@ -220,7 +235,8 @@ namespace Slipstream.Game
 
         /// <summary>`0x27DA2` / `0x27DB6`: the camera-facing sprite square.</summary>
         public static bool IsParticleDraw(uint draw) =>
-            draw == ParticleDrawBody || draw == ParticleQueuedDrawBody;
+            draw == ParticleDrawBody || draw == ParticleQueuedDrawBody ||
+            draw == ParticleBurstDrawBody;
 
         /// <summary>`0x2823E` / `0x28253`: the filled quad, turned by the low word of `+0x30`.</summary>
         public static bool IsRotatedParticleDraw(uint draw) =>
