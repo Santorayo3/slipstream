@@ -33,9 +33,11 @@
 // inside the frame that draws it, so it is never in the pool at a frame boundary: the port therefore
 // fires it where a shot record ends its flight, which is the same point.
 //
-// One original frame is 1/70 s, which a 60 fps (or faster) renderer can straddle, so a flash is held
-// until it has been drawn **and** the guest frame counter has moved on - one original frame, never
-// fewer than one draw (<see cref="FlashExpired"/>).
+// One original frame is 1/70 s, which a 60 fps (or faster) renderer can straddle, and it is short
+// enough that a hit reads as a single flicker at a high frame rate.  The port therefore shows the
+// picture for a presentation duration instead (FlashSeconds, a third of a second by default): the
+// sprite is the original's own frame, the time it stays is a presentation choice
+// (<see cref="FlashExpired"/>).
 using System.Collections.Generic;
 using Slipstream.Content;
 using Slipstream.Sim;
@@ -67,10 +69,11 @@ namespace Slipstream.Game
         public const int FlashFrames = 4;
 
         /// <summary>
-        /// A safety cap, in seconds: a flash is dropped by the guest frame counter, but a stopped
-        /// clock must not leave one on screen.
+        /// How long a flash stays on screen: the original paints one into a single 70 Hz frame
+        /// (14 ms), which at a modern frame rate reads as one flicker, so the port holds the same
+        /// picture for a presentation duration instead.
         /// </summary>
-        public const float FlashTimeout = 0.25f;
+        public const float DefaultFlashSeconds = 1f / 3f;
 
         [SerializeField] RaceSession session;
 
@@ -83,6 +86,10 @@ namespace Slipstream.Game
         [Tooltip("The race palette the ink indices are read from; empty = the track's own.")]
         [SerializeField] string paletteId = "";
 
+        [Tooltip("Seconds an impact flash stays on screen.  The original paints it into one 70 Hz " +
+                 "frame; the port holds the same picture long enough to read at a high frame rate.")]
+        [SerializeField, Min(0.01f)] float flashSeconds = DefaultFlashSeconds;
+
         Color32[] _pixels;
         Color32[] _upload;
         Texture2D _texture;
@@ -93,7 +100,6 @@ namespace Slipstream.Game
         sealed class Flash
         {
             public Vector3 Position;
-            public long Step;
             public bool Drawn;
             public int Frame;
             public float CreatedAt;
@@ -131,6 +137,13 @@ namespace Slipstream.Game
         {
             get => paletteId;
             set => paletteId = value;
+        }
+
+        /// <summary>Seconds a flash stays on screen (the original's picture, held for presentation).</summary>
+        public float FlashSeconds
+        {
+            get => flashSeconds;
+            set => flashSeconds = Mathf.Max(0.01f, value);
         }
 
         void LateUpdate()
@@ -194,7 +207,6 @@ namespace Slipstream.Game
             _flashes.Add(new Flash
             {
                 Position = position,
-                Step = GuestStep,
                 Frame = _flashFrame,
                 CreatedAt = Time.time,
             });
@@ -202,7 +214,6 @@ namespace Slipstream.Game
 
         void DrawFlashes()
         {
-            long step = GuestStep;
             Quaternion facing = view != null ? view.transform.rotation : Quaternion.identity;
             // exactly the live flashes get a renderer this pass, so a removed one cannot leave a ghost
             for (int i = 0; i < _flashRenderers.Count; i++)
@@ -210,8 +221,7 @@ namespace Slipstream.Game
             for (int i = _flashes.Count - 1; i >= 0; i--)
             {
                 Flash flash = _flashes[i];
-                if (FlashExpired(flash.Step, flash.Drawn, step) ||
-                    Time.time - flash.CreatedAt > FlashTimeout)
+                if (FlashExpired(flash.Drawn, Time.time - flash.CreatedAt, flashSeconds))
                 {
                     _flashes.RemoveAt(i);
                     continue;
@@ -246,14 +256,10 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// Whether a flash must go: it keeps the one original frame it has in the machine (the guest
-        /// frame counter moving on) and is never dropped before it has been drawn, so a 60 fps - or
-        /// faster - renderer cannot straddle it.
+        /// Whether a flash must go: it stays on screen for <paramref name="seconds"/> and is never
+        /// dropped in the same pass it was created, so at any frame rate it is seen at least once.
         /// </summary>
-        public static bool FlashExpired(long flashStep, bool drawn, long step) => drawn && step > flashStep;
-
-        /// <summary>The original frame the runner is on (it counts retraces in both race sources).</summary>
-        long GuestStep => session != null && session.Runner != null ? session.Runner.StepCount : 0;
+        public static bool FlashExpired(bool drawn, double age, float seconds) => drawn && age >= seconds;
 
         /// <summary>
         /// Decodes the family and builds the renderer pool while the race is still starting, so the

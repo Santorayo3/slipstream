@@ -64,18 +64,21 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void TheImpactIsAFireSpriteThePortHoldsForOneOriginalFrame()
+        public void TheImpactIsAFireSpriteHeldForAPresentationDuration()
         {
             // FUN_00035DF3 draws the Fire*.SPR family through FUN_00019ACC with EDX = 0xA00 as the
             // half-size, cycling the family's four frames on the shared index 0x35DF1.
             Assert.AreEqual(0xA00, RaceProjectiles.FlashHalfSize, "the sprite square's half-size");
             Assert.AreEqual(4, RaceProjectiles.FlashFrames, "the family is four frames");
 
-            // one original frame is 1/70 s and a renderer can straddle it: the flash must never go
-            // before it has been drawn once, and must go as soon as the guest frame counter moves on
-            Assert.IsFalse(RaceProjectiles.FlashExpired(10, false, 11), "not dropped before it was drawn");
-            Assert.IsFalse(RaceProjectiles.FlashExpired(10, true, 10), "it keeps its own original frame");
-            Assert.IsTrue(RaceProjectiles.FlashExpired(10, true, 11), "one original frame later it is gone");
+            // the original paints the picture into one 70 Hz frame; the port shows the same picture
+            // for a third of a second, and never drops it in the pass that created it
+            Assert.AreEqual(1f / 3f, RaceProjectiles.DefaultFlashSeconds, 1e-6f, "a third of a second");
+            float held = RaceProjectiles.DefaultFlashSeconds;
+            Assert.IsFalse(RaceProjectiles.FlashExpired(false, 10.0, held), "not dropped before it was drawn");
+            Assert.IsFalse(RaceProjectiles.FlashExpired(true, 0.0, held), "it is drawn on its own frame");
+            Assert.IsFalse(RaceProjectiles.FlashExpired(true, held * 0.99, held), "it stays for the duration");
+            Assert.IsTrue(RaceProjectiles.FlashExpired(true, held, held), "and goes when the time is up");
         }
     }
 }
