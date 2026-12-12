@@ -68,11 +68,12 @@ namespace Slipstream.Game
 
     public sealed class ShpMeshResult
     {
-        public ShpMeshResult(Mesh mesh, IReadOnlyList<ShpMeshGroup> groups, int coincidentFaces)
+        public ShpMeshResult(Mesh mesh, IReadOnlyList<ShpMeshGroup> groups, int coincidentFaces, int recessedFaces)
         {
             Mesh = mesh;
             Groups = groups;
             CoincidentFaces = coincidentFaces;
+            RecessedFaces = recessedFaces;
         }
 
         public Mesh Mesh { get; }
@@ -80,9 +81,16 @@ namespace Slipstream.Game
 
         /// <summary>
         /// How many faces were not drawn because their vertex set repeats an earlier face's - a surface the
-        /// model authors twice, once per side (<see cref="ShpMeshBuilder"/>).
+        /// model authors twice with the same outline (<see cref="ShpMeshBuilder"/>).
         /// </summary>
         public int CoincidentFaces { get; }
+
+        /// <summary>
+        /// How many faces were stepped back because their plane already carried an earlier face - one
+        /// surface authored as several pieces, which otherwise fight in a depth buffer
+        /// (<see cref="ShpMeshBuilder.PlaneToleranceWords"/>).
+        /// </summary>
+        public int RecessedFaces { get; }
     }
 
     public static class ShpMeshBuilder
@@ -96,6 +104,22 @@ namespace Slipstream.Game
         public const float VertexScale = 1f / 64f;
         /// <summary>Normals and texture coordinates are in 1/16384.</summary>
         public const float DirectionScale = 1f / 16384f;
+
+        /// <summary>
+        /// Two faces whose planes are this close (in pool words) are the same surface as far as a depth
+        /// buffer is concerned: `RACER0`'s tail has a `REDMETAL` lining and an `INTAKES` panel 0.3 and 1.2
+        /// words apart, while the nearest genuinely separated pair is 17 words.  Such a group is *ordered*:
+        /// see <see cref="StackStepWords"/>.
+        /// </summary>
+        public const float PlaneToleranceWords = 4f;
+
+        /// <summary>
+        /// How far each later face of one plane group steps back, in pool words - more than a depth quantum
+        /// at any scale the port draws a craft at, and 0.03 % of `RACER0`'s length, so the step itself is
+        /// invisible.  The first face of a group therefore wins the depth test, which is what the original's
+        /// painter shows: it draws a mesh's faces in face-table order.
+        /// </summary>
+        public const float StackStepWords = 3f;
 
         /// <summary>
         /// Builds the mesh.  <paramref name="materials"/> may be null (then every group's palette
@@ -126,6 +150,80 @@ namespace Slipstream.Game
                 var key = string.Join(",", indices);
                 if (!seen.Add(key)) { coincident++; continue; }
                 drawn[f] = true;
+            }
+
+            // A lining that shares its plane with a skin of *different* outline is not a repeat, so it stays
+            // in the mesh - it is the backdrop of a vent - but the two are one plane and z-fight.  Worse, one
+            // plane can carry several of them (`RACER0`'s tail: a `REDMETAL` lining at x = 1055 and an
+            // `INTAKES` panel on the very same plane, under skins of yet another outline, some of them only
+            // a fraction of a pool word apart).  Every such group is therefore *ordered*: the faces of one
+            // plane step back by StackStepWords each, in face order, so no two are at one depth any more and
+            // the earliest face of the group wins - which is what the original's painter, drawing a mesh's
+            // faces in that same order with no depth buffer, shows.
+            var recess = new Vector3[shape.Faces.Count];
+            int recessed = 0;
+            {
+                var byPlane = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+                var canonical = new Dictionary<string, Vector3>(StringComparer.Ordinal);
+                for (int f = 0; f < shape.Faces.Count; f++)
+                {
+                    if (!drawn[f]) continue;
+                    var face = shape.Faces[f];
+                    var n = new Vector3(face.Normal.X, face.Normal.Y, face.Normal.Z);
+                    if (n.sqrMagnitude < 1e-6f) continue;
+                    n.Normalize();
+                    if (n.x < 0f || (n.x == 0f && (n.y < 0f || (n.y == 0f && n.z < 0f)))) n = -n;
+
+                    var v0 = shape.Vertices[face.Indices[0]];
+                    float offset = Vector3.Dot(n, new Vector3(v0.X, v0.Y, v0.Z)) / PlaneToleranceWords;
+                    string plane = Mathf.RoundToInt(n.x * 512f) + "," + Mathf.RoundToInt(n.y * 512f) + "," +
+                                   Mathf.RoundToInt(n.z * 512f) + "," + Mathf.RoundToInt(offset);
+                    List<int> list;
+                    if (!byPlane.TryGetValue(plane, out list))
+                    {
+                        list = new List<int>();
+                        byPlane[plane] = list;
+                        canonical[plane] = n;
+                    }
+                    list.Add(f);
+                }
+
+                foreach (var plane in byPlane)
+                {
+                    if (plane.Value.Count < 2) continue;
+                    var n = canonical[plane.Key];
+
+                    // which way out of the solid this plane faces: away from the mesh's own centre
+                    var centre = Vector3.zero;
+                    foreach (int f in plane.Value)
+                    {
+                        var face = shape.Faces[f];
+                        foreach (int index in face.Indices)
+                        {
+                            var v = shape.Vertices[index];
+                            centre += new Vector3(v.X, v.Y, v.Z);
+                        }
+                    }
+                    centre /= plane.Value.Count;
+                    var spot = Vector3.zero;
+                    {
+                        var face = shape.Faces[plane.Value[0]];
+                        foreach (int index in face.Indices)
+                        {
+                            var v = shape.Vertices[index];
+                            spot += new Vector3(v.X, v.Y, v.Z);
+                        }
+                        spot /= face.Indices.Length;
+                    }
+                    if (Vector3.Dot(n, spot - centre) < 0f) n = -n;
+
+                    // the faces of one plane step back in face order, so the earliest one is nearest
+                    for (int rank = 1; rank < plane.Value.Count; rank++)
+                    {
+                        recess[plane.Value[rank]] = -n * (StackStepWords * rank);
+                        recessed++;
+                    }
+                }
             }
 
             // the face -> group mapping first, in name-table order so the submesh order is stable
@@ -200,6 +298,9 @@ namespace Slipstream.Game
                     var vertex = shape.Vertices[face.Indices[v]];
                     positions[at] = new Vector3(vertex.X * VertexScale, vertex.Y * VertexScale,
                                                 vertex.Z * VertexScale);
+                    // a face that shares its plane with an earlier one steps back, so only one of them is
+                    // at the plane and they stop fighting (RecessFraction)
+                    if (recess[f] != Vector3.zero) positions[at] += recess[f] * VertexScale;
 
                     var normal = face.VertexNormals != null ? face.VertexNormals[v] : face.Normal;
                     normals[at] = new Vector3(normal.X * DirectionScale, normal.Y * DirectionScale,
@@ -241,7 +342,7 @@ namespace Slipstream.Game
             }
             if (submeshes == 0) mesh.SetTriangles(new int[0], 0);
             mesh.RecalculateBounds();
-            return new ShpMeshResult(mesh, groups, coincident);
+            return new ShpMeshResult(mesh, groups, coincident, recessed);
         }
 
         /// <summary>A 256×1 palette LUT texture: point filtered, no mips, clamped.</summary>

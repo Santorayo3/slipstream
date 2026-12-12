@@ -1429,16 +1429,23 @@ the bank they lean with).
   `_PaletteIndex`/`_PaletteTop`/`_ShipShade`/`_ShipGain`, and `ShipColourTests` holds the ramp's ends
   (50 and 63 for `RedMetal`), the ten families and the numbers the built ship's material carries.
   [formats/mat.md](formats/mat.md) "The `.SHP` shade".
-* **A two-sided surface is drawn once** (2026-12-12).  Some ships showed black plates and z-fighting on
-  their pods: a model authors every two-sided surface twice - the same face with the winding reversed and
-  the inside's material (`RACER8`'s pod: faces 6..13 outer `REDMETAL`/`WHITEPLASTIC`, 16..23 the same
-  eight quads in `INTAKES`).  Measured 100 repeats over the ten racers' twenty-one meshes, always with
-  the coloured surface first.  The original draws a mesh in face-table order with no depth buffer, so one
-  of the pair is never seen; ours showed both and they fought.  Back-face culling is not the answer - a
-  hull's normals point out, a canopy's glass normals point in, so `Cull Back` hollows the canopy and
-  `Cull Front` blacks out the pods (both measured) - so `ShpMeshBuilder` keeps the first face of each
-  coincident set (`ShpMeshResult.CoincidentFaces`; RACER0 200 faces -> 184, RACER8's pod 26 -> 18) and
-  `ShpMeshTests.AFaceAuthoredTwiceIsDrawnOnce` holds it.  [formats/shp.md](formats/shp.md).
+* **A two-sided surface is drawn once, and a plane is drawn in order** (2026-12-12).  Some ships showed
+  black plates and z-fighting on their pods and along the body.  Two different cases:
+  1. the model authors a two-sided surface twice - the same face with the winding reversed and the
+     inside's material (`RACER8`'s pod: faces 6..13 outer `REDMETAL`/`WHITEPLASTIC`, 16..23 the same eight
+     quads in `INTAKES`); measured 100 repeats over the ten racers' twenty-one meshes, always with the
+     coloured surface first, so `ShpMeshBuilder` keeps the first of each set (`CoincidentFaces`; RACER0
+     200 faces -> 184, a pod 26 -> 18);
+  2. a plane carries surfaces of *different* outline that cannot be told apart by their vertex set
+     (`RACER0`'s tail: the `INTAKES` panel at x = 1055 with a `REDMETAL` lining on the same plane under
+     skins of another outline, some pairs a third of a pool word apart).  Those all stay and are
+     *ordered*: every face after the first of one plane steps back by 3 pool words (`StackStepWords`), so
+     the earliest wins the depth test - the order the original's painter shows - and none fight.
+     Measured 35 on `RACER0`, 18 on `RACER6`, 0 on a pod.
+  Back-face culling is not the answer to either: a hull's normals point out, a canopy's glass normals
+  point in, so `Cull Back` hollows the canopy and `Cull Front` blacks out the pods (both measured).
+  `ShpMeshTests.AFaceAuthoredTwiceIsDrawnOnce` and `APlaneCarriedBySeveralFacesIsOrdered` hold it.
+  [formats/shp.md](formats/shp.md).
 * **The camera**: `PresentedRotation` is the craft's own **attitude matrix** - `FUN_00027152` copies the  nine words at entity `+0x48` into the view entity, so the right/up/forward basis, and with it the
   bank the vehicle update rolls into it, is the original's own (`FUN_0002708f` + `FUN_00023003`); the
   port turns the craft models and the camera with `LookRotation(forward row, up row)`, their local `+Z`

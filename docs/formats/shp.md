@@ -177,6 +177,17 @@ normals point *into* the cockpit, so either cull direction breaks one of the two
 therefore keeps the first face of each coincident set and drops the repeat (`ShpMeshResult.CoincidentFaces`,
 logged by `ShipMeshHydrator`).  `ShpMeshTests.AFaceAuthoredTwiceIsDrawnOnce` holds it.
 
+**A plane can carry several surfaces of *different* outline, and those are ordered.**  `RACER0`'s tail is
+an `INTAKES` panel at x = 1055 with a `REDMETAL` lining on the *very same* plane, under skins of yet
+another outline, and some of those planes are only a third of a pool word apart (`RACER0` faces 20 vs 89,
+95 vs 101, 99 vs 183), which cannot be told apart by their vertex set.  They all stay - the lining is the
+dark backdrop of an opening - but the group is *ordered*: every face after the first of one plane steps
+back by `StackStepWords` (3 pool words, 0.03 % of the craft, more than a depth quantum at any scale the
+port draws at), so the earliest face of the group wins the depth test, which is the order the original's
+painter shows.  Measured: 35 such faces on `RACER0`, 10 on `RACER8`, 18 on `RACER6`, none on a pod (its
+lining is a repeat and is dropped instead).  `ShpMeshResult.RecessedFaces`;
+`ShpMeshTests.APlaneCarriedBySeveralFacesIsOrdered` holds it.
+
 **The axes are the game's own, and they are read out of the code.**  Nothing is mirrored any more:
 
 * the entity's rotation matrix has the craft's **direction of travel in its third column**:

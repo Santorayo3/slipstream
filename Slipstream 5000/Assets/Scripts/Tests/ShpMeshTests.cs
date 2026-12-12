@@ -145,6 +145,55 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// A plane can carry a whole group of surfaces of *different* outline - `RACER0`'s tail is an
+        /// `INTAKES` panel at x = 1055 with a `REDMETAL` lining on the very same plane, under skins of yet
+        /// another outline, some of them a third of a pool word apart - and those cannot be told apart by
+        /// their vertex set, so they all stay.  The builder orders them instead: every face after the first
+        /// of a plane steps back by `StackStepWords`, so one of them wins the depth test (the earliest, which
+        /// is the order the original paints a mesh in) and none of them fight.
+        /// </summary>
+        [Test]
+        public void APlaneCarriedBySeveralFacesIsOrdered()
+        {
+            string archive = Archive();
+            if (archive == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var materials = MaterialFile.Parse(Entry("CARS", ".MAT"), "CARS.MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+
+            var hull = ShpFile.Parse(Entry("RACER0", ".SHP"), "RACER0.SHP");
+            Assert.IsTrue(hull.Ok, hull.Problem?.ToString());
+            var body = ShpMeshBuilder.Build(hull.Value, materials.Value, "RACER0.SHP");
+            try
+            {
+                Assert.AreEqual(35, body.RecessedFaces, "faces sharing a plane with an earlier one");
+
+                // the order is what changes; every group keeps all of its faces
+                var intakes = 0;
+                foreach (var group in body.Groups)
+                    if (group.Name == "INTAKES") intakes = group.FaceCount;
+                Assert.AreEqual(8, intakes, "the intake panels are still there, only ordered");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(body.Mesh);
+            }
+
+            // the pod's lining is a *repeat*, so it is dropped and nothing needs ordering
+            var pod = ShpFile.Parse(Entry("RACER8J0", ".SHP"), "RACER8J0.SHP");
+            Assert.IsTrue(pod.Ok, pod.Problem?.ToString());
+            var built = ShpMeshBuilder.Build(pod.Value, materials.Value, "RACER8J0.SHP");
+            try
+            {
+                Assert.AreEqual(0, built.RecessedFaces);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
         [Test]
         public void PaletteLutIsA256x1PointTexture()
         {
