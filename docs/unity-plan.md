@@ -503,7 +503,10 @@ active input handler; uGUI and TextMesh Pro are installed.
   time, so the layout is editable in the Inspector.
 * **Rear-view mirror**: a second camera to a low-resolution `RenderTexture` (the original mirror is
   low resolution anyway), clipped to the mirror rectangle.  Update at 30/60 Hz, not per frame, if
-  the budget needs it.
+  the budget needs it.  **Implemented** (`RaceMirror`, [race-screen.md](./race-screen.md) section
+  14): the camera is the main view's eye turned 180 degrees about its own up axis, the projection is
+  the original's fixed 64-pixel focal in a 90x47 texture, and the box and `Rear` label are the
+  original's own rectangle (210,99)-(301,147).
 * **Track and ships**: hydrated meshes from `.TRC`/`.TRK`/`.SHP`, `MeshFilter` + our shaders.
   Static batching for track geometry; GPU instancing for repeated scenery.
 * **Sprites**: `.SPR`/`.ST*`/`.ART` decoded into RGBA textures (or palette textures + LUT) and

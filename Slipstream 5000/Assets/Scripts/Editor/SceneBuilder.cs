@@ -569,6 +569,25 @@ namespace Slipstream.Editor
             var raceCamera = cameraObject.AddComponent<RaceCamera>();
             raceCamera.Session = session;
 
+            // The rear-view mirror's camera (FUN_00044A25, docs/race-screen.md section 14).  The original
+            // copies the current view's eye and rotation, negates the right and forward rows and renders
+            // the scene into the box with a focal length of 0x40 (0x44A5B over [0x18104]).  A child at a
+            // 180-degree local yaw is that pose; RaceMirror keeps it there and owns the render texture.
+            var mirrorObject = new GameObject("Mirror Camera", typeof(Camera));
+            mirrorObject.transform.SetParent(cameraObject.transform, false);
+            mirrorObject.transform.localPosition = Vector3.zero;
+            mirrorObject.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            var mirrorCamera = mirrorObject.GetComponent<Camera>();
+            mirrorCamera.enabled = false;   // RaceMirror turns it on when the texture and a race exist
+            mirrorCamera.clearFlags = cam.clearFlags;
+            mirrorCamera.backgroundColor = cam.backgroundColor;
+            mirrorCamera.nearClipPlane = cam.nearClipPlane;
+            mirrorCamera.farClipPlane = cam.farClipPlane;
+            mirrorCamera.fieldOfView = RaceMirror.FieldOfView;
+            mirrorCamera.aspect = RaceMirror.Aspect;
+            mirrorCamera.allowHDR = false;
+            mirrorCamera.allowMSAA = false;
+
             // The track's sky billboards (docs/race-screen.md section 10).  The catalogues are the
             // original's own static tables in SLIPSTRM.EXE, so they are not a scene asset; the pictures
             // stream from the user's archive like the HUD's.
@@ -611,7 +630,7 @@ namespace Slipstream.Editor
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
             scaler.matchWidthOrHeight = 1f;
 
-            BuildHudElements(canvasObject.transform, session, raceCamera);
+            BuildHudElements(canvasObject.transform, session, raceCamera, mirrorCamera);
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, RaceScene);
@@ -630,7 +649,7 @@ namespace Slipstream.Editor
         /// "LAP 1", the last-place rank, console 0) are what the Editor shows; RaceHud replaces them
         /// with the simulation's values and keeps them until a race exists.
         /// </summary>
-        static void BuildHudElements(Transform canvas, RaceSession session, RaceCamera camera)
+        static void BuildHudElements(Transform canvas, RaceSession session, RaceCamera camera, Camera mirrorCamera)
         {
             float k = RaceHud.PixelAspect;
             string trackPalette = ContentRequirements.TrackName(session.TrackId) + ".pal";
@@ -793,6 +812,52 @@ namespace Slipstream.Editor
             projectiles.View = camera != null ? camera.GetComponent<Camera>() : null;
             projectiles.Target = shotImage;
             projectiles.PaletteId = trackPalette;
+
+            // ---- the rear-view mirror (FUN_00044A25, section 14).  The race loop draws the box at
+            // (0xD2,0x63)-(0x12D,0x93) over the view: a one-pixel outline in ink 0 (0x44A2C), the scene
+            // rendered into the inset interior, and "Rear" centred on the interior's top row + 2
+            // (0x44AA6..0x44ADE, TIME.FNT ink 0xFF).  Anchored to the screen's bottom-right corner: the
+            // box's last column is 18 columns from the right edge and its last row 52 rows from the
+            // bottom.  RaceMirror renders the scene into a 90x47 texture and shows it here.
+            float mirrorRightMargin = RaceHud.ScreenWidth - (RaceMirror.BoxRight + 1);
+            float mirrorBottomMargin = RaceHud.ScreenHeight - (RaceMirror.BoxBottom + 1);
+            var mirrorRect = NewHudRect("Rear view", canvas, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                                        new Vector2(-mirrorRightMargin * k, mirrorBottomMargin),
+                                        new Vector2((RaceMirror.BoxRight - RaceMirror.BoxLeft + 1) * k,
+                                                    RaceMirror.BoxBottom - RaceMirror.BoxTop + 1));
+            var mirrorFrame = mirrorRect.gameObject.AddComponent<Image>();
+            mirrorFrame.color = Color.black;   // 0x44A2C: EBP = 0x8000 draws the outline in ink 0
+            mirrorFrame.raycastTarget = false;
+
+            var interior = new GameObject("Rear view picture", typeof(RectTransform));
+            interior.transform.SetParent(mirrorRect, false);
+            var interiorRect = (RectTransform)interior.transform;
+            interiorRect.anchorMin = Vector2.zero;
+            interiorRect.anchorMax = Vector2.one;
+            interiorRect.pivot = new Vector2(0.5f, 0.5f);
+            interiorRect.offsetMin = new Vector2(RaceMirror.Border * k, RaceMirror.Border);
+            interiorRect.offsetMax = new Vector2(-RaceMirror.Border * k, -RaceMirror.Border);
+            var mirrorImage = interior.AddComponent<RawImage>();
+            mirrorImage.raycastTarget = false;
+            mirrorImage.texture = null;
+            mirrorImage.color = new Color(1f, 1f, 1f, 0f);   // a RawImage with no texture draws white
+
+            var mirrorLabel = NewHudText("Rear view label", mirrorRect, TimeFontAsset, "time.fnt",
+                                         RaceMirror.LabelText, 7, Color.white, TextAlignmentOptions.Top,
+                                         new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                                         new Vector2(0f, -(RaceMirror.LabelRow - RaceMirror.BoxTop)),
+                                         new Vector2(RaceMirror.InteriorWidth * k, 8f));
+
+            // the component lives on the canvas, so hiding the box (no race / 0x492DA clear) cannot
+            // disable the component that would show it again
+            var mirror = canvas.gameObject.AddComponent<RaceMirror>();
+            mirror.Session = session;
+            mirror.View = camera != null ? camera.GetComponent<Camera>() : null;
+            mirror.MirrorCamera = mirrorCamera;
+            mirror.Box = mirrorRect;
+            mirror.Target = mirrorImage;
+            mirror.Label = mirrorLabel;
+            mirror.PaletteId = trackPalette;
         }
 
         static RectTransform NewHudRect(string elementName, Transform parent, Vector2 anchor, Vector2 pivot,

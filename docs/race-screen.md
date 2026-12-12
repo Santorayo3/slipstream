@@ -61,7 +61,7 @@ forward vector.
 | 2 | *(empty)* | â€“ | `0x44CCC` | second chase variant (uses `FUN_00051F85`) |
 | 3 | `Cockpit View` | `;` / `@` | `0x44AF6` | first person, camera on the model node `head` of model `main`, then the cockpit overlay sprite |
 | 4 | `Chase Camera` | `<` / `A` | `0x44DFE` (activate `0x44DD2`) | chase: `d = 0x5000 + speed/16`, offset `d/2 >> 14` along âˆ’forward, plus a random shake |
-| 5 | `Rear View` | `=` / `B` | `0x44F64` | the scene rendered mirrored in the mirror box, labelled `Rear` (`0x44AF1`, drawn by `0x44A25`) |
+| 5 | `Rear View` | `=` / `B` | `0x44F64` | the whole screen from the `head` node looking back: `FUN_0002723A`'s matrix with its right and forward rows negated (0x44A6A's rule), then `FUN_00044906`; the boxed `Rear` mirror is a separate, always-available element (§14) |
 | 6 | `TV Camera` | `>` / `C` | `0x45196` (activate `0x45181`) | track camera stations (`0x42E1C`, 0x2D0 bytes loaded from `<track>.CAM`) |
 | 7 | `External Camera` | `?` / `D` | `0x44FB4` | outside the craft |
 | 8 | `Camera Dropped` | `<` / `A` | `0x45356` | `<` toggles 4 â‡„ 8 |
@@ -609,7 +609,7 @@ camera pointed 180 degrees away from the direction the craft was flying in, whic
 correction was caught.
 | chase camera, `d = 0x5000 + speed>>4`, `offset = d/2 >> 14` | implemented (mode 4) |
 | view keys `;` `<` and the chase â‡„ dropped cycle | implemented |
-| rear / TV / external cameras | **not implemented** â€” the routines are read but their parameters are not (`0x44F64`, `0x45196`, `0x44FB4`, `0x45356`) |
+| rear / TV / external cameras | **not implemented** â€” mode 5's rule is read (`0x44F64`: the `head` node, the matrix's right and forward rows negated, the whole screen); TV (6, `0x45196`), External (7, `0x44FB4`) and Dropped (8, `0x45356`) are not |
 | viewport rectangle, HUD anchors | implemented (Â§4) â€” the elements are **scene content**: `SceneBuilder` authors them on the `HUD` canvas in `20_Race.unity`, anchored to the screen's top-left (speed), top-right (rank, clock, lap, best lap) and bottom centre (console + bars), each text's `localScale.x` set to the original column aspect (5/6) so the glyphs keep the shape they had on the 4:3 screen; `RaceHud` only feeds them values and never builds one |
 | clock, speed, lap number, rank, countdown, damage bars | implemented (Â§6) â€” the ink comes from the palette's system tail and is scaled six-bit â†’ eight-bit |
 | turbo lamp, weapon name, READY/LOADING, weapon charge bar | implemented (Â§7) â€” the lamp's flags come from the entity's vehicle block, the names/READY/LOADING strings are read from the user's image (`0x5D612`, `0x5BF29`, `0x5C221`/`0x5C229`), and the bar is `FUN_0005733B`'s two three-row pieces |
@@ -619,7 +619,7 @@ correction was caught.
 | the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a one-pixel line per shot from the position its body stored last frame to its live position, in the shot's own ink `0xFE`; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices.  Still owed: the distance-scaled streak and the `0xFD` hit ink of the tracer |
 | the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the filled turned quad the vanish bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
-| rear-view mirror box | **not implemented** (Â§3, mode 5) |
+| rear-view mirror box | implemented (§14) — `RaceMirror` renders the scene into a 90×47 `RenderTexture` from the main view's eye turned 180° about its up axis with the original's fixed focal (64 px), and `SceneBuilder` authors the box, its one-pixel frame and the centred `Rear` label at (210,99)-(301,147) anchored bottom-right |
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
 
@@ -1068,3 +1068,73 @@ turns the buffer into a 320x200 texture on the scene's `HUD` canvas, flipped onc
 texture's first row is its bottom one.  The parity evidence is the third test: the recorded frame's
 centreline projected with that frame's own pose lands on the original's outline ink for over 90 % of
 its pixels.
+
+## 14. The rear-view mirror box (`FUN_00044A25`, called at `0x58BA0..0x58BD8`)
+
+The race loop does not draw a second view from scratch: it hands `FUN_00044A25` a rectangle in the
+four argument registers and the player's view handle in `ESI`, and the routine re-renders the scene
+into that rectangle.  This is the mirror that is *always* available from the cockpit, separate from
+the Rear View camera mode (`0x44F64`, which draws the whole screen the other way round).
+
+**The box and the label.**
+
+| step | site | what it does |
+|---|---|---|
+| caller | `0x58BA0..0x58BBD` | `EAX, EBX, ECX, EDX = 0xD2, 0x63, 0x12D, 0x93` (left, top, right, bottom on the 320x200 screen) |
+| gate | `0x58BB5..0x58BD8` | the message window `0x44946` draws the same box when `[0x492DC]` is set and a message is up, and its carry then skips the mirror; the mirror itself is drawn when `[0x492DA]` is set (`0x49F36` toggles it with `@`; the shipped image has it clear) |
+| outline | `0x44A2C`, `0x2CCD0` | `EBP = 0x8000`: bit 15 selects the four-line rectangle path of `FUN_0002CCD0`, so the box is outlined in ink `BP & 0x7FFF` = **0** (black) |
+| interior | `0x44A36..0x44A39` | `INC EAX, INC EBX, DEC ECX, DEC EDX`: the 3D viewport is the box minus one pixel on every side, **(211,100)-(300,146)**, 90x47 |
+| centre | `0x44A3C..0x44A44` | `EBP = (x1 + x0) >> 1`, `EDI = (y1 + y0) >> 1`, passed to `FUN_00018B71`: **(255,123)** |
+| label | `0x44AA6..0x44ADE` | `FUN_00018BAD` returns the interior; the label is centred (`AX = 2`, `FUN_0002A631`'s mode) across `x0..x1` with its cursor row at the interior's top **+ 2**, drawn with `TIME.FNT` (`[0x4319D]`) in ink **0xFF**, at `0x44AF1` - the bytes `52 65 61 72 00`, `"Rear"` |
+
+**The camera.** `FUN_00044A25` reads the *view that is already installed* rather than placing a
+camera of its own: `FUN_000271B0` returns the view entity's position (`+0x14..+0x1C`) and
+`FUN_0002723A` copies its nine-word matrix to the scratch buffer `0x27254`, then
+
+```
+0x44A6A  NEG word [EDI]     0x44A6D  NEG word [EDI+0x2]   0x44A71  NEG word [EDI+0x4]     ; right row
+0x44A75  NEG word [EDI+0xC] 0x44A79  NEG word [EDI+0xE]  0x44A7D  NEG word [EDI+0x10]    ; forward row
+0x44A81  XOR ESI,ESI        ; handle 0 = the render view
+0x44A83  FUN_000270ED       ; camera position := the pose read above
+0x44A88  FUN_00027152       ; camera rotation := the negated matrix
+0x44A8D  FUN_00019268 / FUN_00034187   ; the scene, through the per-track callback at 0x42C40
+```
+
+The matrix is three basis rows - right, up, forward (`docs/formats/records.md` `+0x48`) - so negating
+the right and forward rows and keeping the up row is a **180-degree turn about the camera's own up
+axis**.  The mirror's eye is therefore exactly the main view's eye (the cockpit's `head` node in mode
+3, the chase point in mode 4, the head again in mode 5, where the mirror then shows the forward view)
+and its up is the main view's up, so a banked cockpit shows a banked mirror.
+
+**The projection.** The mirror saves the screen's projection (`FUN_00018CC0`, `0x44A50`), sets
+`FUN_00018C29(0x4000)` (`0x44A5B`) and restores it after the label (`0x44AE4`).  With the race
+screen's `[0x18104] = 0x100` (set at `0x1E2AD`; the 3D library's own init sets `[0x18100] = 0x10000`
+there), `FUN_00018C91` gives
+
+```
+[0x18108] = (0x4000 * 0x100) >> 16 = 0x40 = 64 pixels
+```
+
+and `FUN_0001CB72` projects with `screen = centre + world * 64 / depth`.  That is a quarter of the
+race view's focal (256 px), so the box - itself a quarter of the screen's width - covers a *wider*
+angle than the view behind it: 2*atan(45/64) = **70.3 degrees** across, 2*atan(23.5/64) = **40.2
+degrees** down.  The vertical centre is the middle of the 47 rows; the horizontal one is the
+original's integer average, half a pixel left of the box's middle.
+
+**The port.** `RaceMirror` holds the same constants (box, border, label, projection, focal), creates
+a point-sampled `RenderTexture` and each frame puts its camera at the main view camera's position
+with `rotation * Quaternion.Euler(0, 180, 0)` and renders the scene into it.  The texture follows the
+port's native-resolution policy: the box is `InteriorHeight * screenHeight / 200` rows on screen, so at
+1080p it is 254 rows tall and 486 texels wide (the width keeps the 90:47 grid the projection assumes,
+i.e. 1.2 texels per screen pixel because the original's columns are 5:6); `OriginalResolution = true`
+renders the original's own 90x47 and is the hook the display configuration will use.  `SceneBuilder`
+authors the box on the `HUD` canvas anchored to the screen's bottom-right (18 columns from the right
+edge, 52 rows from the bottom, 92x49 columns/rows), with a black `Image` as the one-pixel frame, the
+`RawImage` inset by one column/row, and the `Rear` label in `TIME.FNT` at row 102 centred over the
+interior.  The projection is the original's fixed one independent of the view camera's field of view
+(the routine sets 0x4000 itself), so the box always covers the original's 70.3 x 40.3 degrees even
+though the port's view FOV is its own (Tier B) - the reason the mirror reads a little narrower here
+than it did next to the original's 62.7 x 35.1 degree view.  The port's mirror starts visible because
+the screenshot of the original it is checked against has it on; the original's own flag starts clear.
+The centre message window (`0x44946`) is not implemented, so there is nothing for the mirror to yield
+to yet.
