@@ -35,6 +35,9 @@ namespace Slipstream.Game
         [Tooltip("The vehicle selection screen the Single Race row opens.")]
         [SerializeField] VehicleScreen vehicleScreen;
 
+        [Tooltip("The track list the vehicle panel's Accept opens (FUN_0005ad44).")]
+        [SerializeField] TrackSelectScreen trackScreen;
+
         [Tooltip("The row of the main menu that opens the race-type menu (0 = One Player).")]
         [SerializeField] int onePlayerRow = 0;
 
@@ -68,6 +71,7 @@ namespace Slipstream.Game
         {
             Menu,
             Vehicle,
+            Track,
         }
 
         Stage _stage = Stage.Menu;
@@ -81,7 +85,11 @@ namespace Slipstream.Game
         public bool Transitioning => _phase != Phase.Idle;
         public MenuScreen CurrentMenu => _current;
         public VehicleScreen CurrentVehicle => _stage == Stage.Vehicle ? vehicleScreen : null;
+        public TrackSelectScreen CurrentTrack => _stage == Stage.Track ? trackScreen : null;
         public Stage CurrentStage => _stage;
+
+        /// <summary>The track id the last confirmed row answered with (0 while none is).</summary>
+        public int SelectedTrack { get; private set; }
 
         /// <summary>The running front end, so a probe or a test can drive it.</summary>
         public static MenuController Instance { get; private set; }
@@ -91,13 +99,15 @@ namespace Slipstream.Game
 
         /// <summary>For the scene builder and the tests.</summary>
         public void Configure(MenuScreen start, MenuScreen raceType, int onePlayer = 0,
-                              VehicleScreen vehicle = null, int singleRace = 1)
+                              VehicleScreen vehicle = null, int singleRace = 1,
+                              TrackSelectScreen track = null)
         {
             startMenu = start;
             raceTypeMenu = raceType;
             onePlayerRow = onePlayer;
             vehicleScreen = vehicle;
             singleRaceRow = singleRace;
+            trackScreen = track;
         }
 
         void Awake()
@@ -125,6 +135,13 @@ namespace Slipstream.Game
                 vehicleScreen.SetVisible(false);
             }
 
+            if (trackScreen != null)
+            {
+                if (!trackScreen.SetUp(out var problem))
+                    Debug.LogError("MenuController: the track list could not be built: " + problem, trackScreen);
+                trackScreen.SetVisible(false);
+            }
+
             _current = startMenu;
             BeginIn();
         }
@@ -139,6 +156,12 @@ namespace Slipstream.Game
             if (_stage == Stage.Vehicle)
             {
                 TickVehicle();
+                return;
+            }
+
+            if (_stage == Stage.Track)
+            {
+                TickTrack();
                 return;
             }
 
@@ -168,6 +191,58 @@ namespace Slipstream.Game
                 vehicle.Point(x, y);
 
             vehicle.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
+
+            // 0x46134's Accept: the original's next screen is the track list (FUN_0005ad44)
+            if (vehicle.AcceptRequested)
+            {
+                vehicle.AcceptRequested = false;
+                OpenTrack();
+            }
+        }
+
+        /// <summary>Shows the track list - the screen a confirmed vehicle leads to.</summary>
+        void OpenTrack()
+        {
+            if (trackScreen == null)
+            {
+                Debug.Log("MenuController: Accept leads to the track list, which this scene does not have");
+                return;
+            }
+
+            vehicleScreen?.SetVisible(false);
+            _stage = Stage.Track;
+            trackScreen.Reset();
+            trackScreen.SetVisible(true);
+        }
+
+        void TickTrack()
+        {
+            var track = trackScreen;
+            if (track == null) return;
+
+            var mouse = Mouse.current;
+            if (mouse != null && track.TryPoint(mouse.position.ReadValue(), out float x, out float y))
+                track.Point(x, y);
+
+            track.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
+
+            if (track.Phase != TrackSelectScreen.Stage.Finished) return;
+
+            if (track.Outcome == TrackSelectScreen.Result.Cancelled)
+            {
+                // Escape leaves the list: back to the showroom the panel sat on
+                track.SetVisible(false);
+                _stage = Stage.Vehicle;
+                vehicleScreen?.SetVisible(true);
+                return;
+            }
+
+            SelectedTrack = track.TrackId;
+            Debug.Log("MenuController: track " + SelectedTrack + " (" + TrackSelect.LabelOf(track.ChosenRow) +
+                      ") chosen - the race set-up behind the list is not built yet, so the list returns");
+
+            // the screen the original loads next is not translated yet, so the picker stays usable
+            track.Reset();
         }
 
         /// <summary>Escape (scancode 0x01) leaves a screen; in the vehicle panel it is Cancel.</summary>

@@ -1044,7 +1044,8 @@ namespace Slipstream.Editor
 
             // ---- the vehicle selection: the showroom and the panel, one canvas (FUN_000458c8)
             var vehicle = BuildVehicleCanvas("Vehicle Select", 2);
-            controller.Configure(start, raceType, 0, vehicle, 1);
+            var track = BuildTrackCanvas("Track Select", 3);
+            controller.Configure(start, raceType, 0, vehicle, 1, track);
 
             EditorSceneManager.MarkSceneDirty(scene);
             EditorSceneManager.SaveScene(scene, MenusScene);
@@ -1100,6 +1101,56 @@ namespace Slipstream.Editor
             vehicle.Configure(screenRect);
             canvas.enabled = false;
             return vehicle;
+        }
+
+        /// <summary>
+        /// The track list (docs/formats/track-select.md).  Only the starfield is authored - the title,
+        /// the ten row bitmaps with their stamped names and the globe are composed at run time from the
+        /// archive, which is what FUN_0005ad44 does.
+        /// </summary>
+        static TrackSelectScreen BuildTrackCanvas(string name, int order)
+        {
+            var canvasObject = new GameObject(name, typeof(Canvas), typeof(CanvasScaler),
+                                              typeof(GraphicRaycaster));
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = order;
+
+            var scaler = canvasObject.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(MenuScreen.FrameWidth, MenuScreen.FrameHeight);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+
+            var screen = new GameObject("Screen", typeof(RectTransform));
+            screen.transform.SetParent(canvasObject.transform, false);
+            var screenRect = (RectTransform)screen.transform;
+            screenRect.anchorMin = new Vector2(0.5f, 0.5f);
+            screenRect.anchorMax = new Vector2(0.5f, 0.5f);
+            screenRect.pivot = new Vector2(0.5f, 0.5f);
+            screenRect.anchoredPosition = Vector2.zero;
+            screenRect.sizeDelta = new Vector2(MenuScreen.ScreenWidth, MenuScreen.ScreenHeight);
+            screenRect.localScale = new Vector3(1f, 1f / MenuScreen.PixelAspect, 1f);
+
+            // STARS.SPR: the 320x200 starfield the screen is drawn over (0x5b2a1)
+            var background = new GameObject("Starfield", typeof(RectTransform), typeof(CanvasRenderer),
+                                            typeof(Image), typeof(SpriteHydrator));
+            background.transform.SetParent(screenRect, false);
+            var backgroundRect = (RectTransform)background.transform;
+            backgroundRect.anchorMin = new Vector2(0f, 1f);
+            backgroundRect.anchorMax = new Vector2(0f, 1f);
+            backgroundRect.pivot = new Vector2(0f, 1f);
+            backgroundRect.anchoredPosition = Vector2.zero;
+            backgroundRect.sizeDelta = new Vector2(TrackSelect.ScreenWidth, TrackSelect.ScreenHeight);
+            var backgroundImage = background.GetComponent<Image>();
+            backgroundImage.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(SpriteFolder + "stars.spr.asset");
+            backgroundImage.color = Color.white;
+            backgroundImage.raycastTarget = false;
+            background.GetComponent<SpriteHydrator>().Configure("stars.spr");
+
+            var track = canvasObject.AddComponent<TrackSelectScreen>();
+            track.Configure(screenRect);
+            canvas.enabled = false;
+            return track;
         }
 
         static MenuScreen BuildMenuCanvas(string name, int order, string[] tags, int rowCount)

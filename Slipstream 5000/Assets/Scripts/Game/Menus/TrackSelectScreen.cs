@@ -1,0 +1,414 @@
+// The Choose Track screen (docs/formats/track-select.md) - FUN_0005ad44.
+//
+// One canvas, the original's three states:
+//
+//   Appearing   the rows and the title dissolve in: FUN_00029ba8 tweens [0x5b35a] from 0 to 0xffff
+//               over 0x46 = 70 frames (0x5b08e..0x5b0b0).  The starfield and the globe are drawn
+//               solid throughout - FUN_0005b29d blits STARS.SPR with CX/DX 0 and only the ten rows go
+//               through the dissolve.
+//   Choosing    the frame loop (0x5b0b5): ramp [0x5b4d0] to 0x4000, hit-test the pointer against the
+//               ten rectangles, reset the level when the hovered row changes, draw.
+//   Leaving     a row was confirmed: it stays solid ([0x5b358]) while the rest dissolve out, and the
+//               screen answers with the row's track id, byte[0x54e10 + row].
+//
+// The pointer answers rows, not a selection list: FUN_0005b84e takes the pointer from FUN_0002011e and
+// walks the ten records the loader filled into 0x5b362, which are exactly TRKBT_<n>.SPR's own
+// rectangles (182, 25 + 17n) 132x15.
+using Slipstream.Content;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Slipstream.Game
+{
+    [AddComponentMenu("Slipstream/Track select screen")]
+    public sealed class TrackSelectScreen : MonoBehaviour
+    {
+        /// <summary>The screen's frame loop waits on the 70 Hz retrace, as the menus do.</summary>
+        public const float ScreenHz = 70f;
+
+        public enum Stage
+        {
+            Appearing,
+            Choosing,
+            Leaving,
+            Finished,
+        }
+
+        public enum Result
+        {
+            None,
+            Confirmed,
+            Cancelled,
+        }
+
+        [Tooltip("The 320x200 rect the screen lives in.")]
+        [SerializeField] RectTransform screen;
+
+        Canvas _canvas;
+        TrackSelectArt _art;
+        TrackGlobeView _globe;
+        Image _backdrop;
+        Image _title;
+        RawImage _globeImage;
+        Image[] _rows;
+        Material[] _rowMaterials;
+        Texture2D _pattern;
+
+        float _dissolveClock;
+        int _dissolveStep;
+
+        /// <summary>The ten rows' dissolve level - the original's [0x5b35a], 0..0xffff.</summary>
+        public int DissolveLevel { get; private set; }
+
+        /// <summary>The globe's level - the original's [0x5b4d0], 0..0x4000.</summary>
+        public int Level { get; private set; }
+
+        /// <summary>The row under the pointer - the original's [0x5b35e].</summary>
+        public int HoveredRow { get; private set; }
+
+        /// <summary>The row that was confirmed - the original's [0x5b358]; 0 while none is.</summary>
+        public int ChosenRow { get; private set; }
+
+        public Stage Phase { get; private set; }
+        public Result Outcome { get; private set; }
+
+        /// <summary>
+        /// The track id the screen answers with: byte[0x54e10 + row] (0 while nothing is chosen).  This
+        /// is what the race set-up receives as the track to load.
+        /// </summary>
+        public int TrackId => TrackSelect.TrackOf(ChosenRow);
+
+        /// <summary>
+        /// The row the confirm gate would allow.  The original asks FUN_0005b339, which answers
+        /// [0x54008] while [0x543f4] is zero - a value the front end overwrites with 1, so only the
+        /// first row can be confirmed from the menus (docs/formats/constants.md §10).  0 here means
+        /// "no gate", which is the state the port runs in until the race set-up that writes the word
+        /// is translated.
+        /// </summary>
+        public int AllowedRow { get; set; }
+
+        public bool Ready { get; private set; }
+        public bool Visible { get; private set; }
+        public RectTransform Screen => screen;
+        public TrackSelectArt Art => _art;
+        public TrackGlobeView Globe => _globe;
+
+        /// <summary>For the scene builder and the tests.</summary>
+        public void Configure(RectTransform screenRect) => screen = screenRect;
+
+        void Awake()
+        {
+            _canvas = GetComponent<Canvas>();
+            if (screen == null) screen = transform as RectTransform;
+        }
+
+        void OnDestroy()
+        {
+            if (_pattern != null) Destroy(_pattern);
+            if (_rowMaterials != null)
+                for (int i = 0; i < _rowMaterials.Length; i++)
+                    if (_rowMaterials[i] != null) Destroy(_rowMaterials[i]);
+            _art?.Release();
+        }
+
+        /// <summary>Builds the screen from the user's archive.  Safe to call once per scene.</summary>
+        public bool SetUp(out ContentProblem problem)
+        {
+            Ready = false;
+            if (screen == null) screen = transform as RectTransform;
+            if (screen == null)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the track screen has no 320x200 rect");
+                return false;
+            }
+
+            _art = new TrackSelectArt();
+            if (!_art.TryBuild(out problem)) return false;
+
+            BuildChildren();
+
+            _backdrop.sprite = _art.Backdrop;
+            Place(_backdrop, 0, 0, TrackSelect.ScreenWidth, TrackSelect.ScreenHeight);
+
+            _title.sprite = _art.Title;
+            Place(_title, TrackSelect.TitleX, TrackSelect.TitleY,
+                  TrackSelect.TitleWidth, TrackSelect.TitleHeight);
+
+            // the globe's camera renders into the RawImage that sits over the starfield
+            var globeObject = new GameObject("Globe view", typeof(RectTransform), typeof(CanvasRenderer),
+                                             typeof(RawImage));
+            globeObject.transform.SetParent(screen, false);
+            var globeRect = (RectTransform)globeObject.transform;
+            globeRect.anchorMin = new Vector2(0f, 1f);
+            globeRect.anchorMax = new Vector2(0f, 1f);
+            globeRect.pivot = new Vector2(0f, 1f);
+            Place(globeRect, 0, 0, TrackSelect.ScreenWidth, TrackSelect.ScreenHeight);
+
+            _globeImage = globeObject.GetComponent<RawImage>();
+            _globeImage.raycastTarget = false;
+            _globeImage.texture = null;
+
+            _globe = globeObject.AddComponent<TrackGlobeView>();
+            if (!_globe.SetUp(_art.Palette))
+            {
+                problem = new ContentProblem(ContentError.MissingEntry,
+                    "the globe did not assemble: " + (_globe.Problem ?? "unknown"));
+                return false;
+            }
+
+            _globeImage.texture = _globe.Texture;
+            globeObject.transform.SetSiblingIndex(1);   // over the starfield, under the title and rows
+
+            for (int i = 0; i < _rows.Length; i++)
+            {
+                var row = _art.Rows[i];
+                Place(_rows[i], row.X, row.Y, row.Width, row.Height);
+                _rows[i].sprite = row.Normal;
+            }
+
+            Ready = true;
+            Reset();
+            problem = null;
+            return true;
+        }
+
+        void BuildChildren()
+        {
+            _backdrop = NewImage("Starfield", screen.Find("Starfield"));
+            _title = NewImage("Title", screen.Find("Title"));
+
+            _rows = new Image[TrackSelect.RowCount];
+            _rowMaterials = new Material[TrackSelect.RowCount];
+            _pattern = MenuArt.Pattern(TrackSelect.RowWidth, TrackSelect.RowHeight);
+
+            for (int i = 0; i < _rows.Length; i++)
+            {
+                _rows[i] = NewImage("Row " + (i + 1), screen.Find("Row " + (i + 1)));
+
+                var shader = Shader.Find("Slipstream/Menu Dissolve");
+                if (shader == null) continue;
+
+                var material = new Material(shader)
+                {
+                    name = "track row " + (i + 1) + " (dissolve)",
+                    hideFlags = HideFlags.DontSave,
+                };
+                material.SetTexture("_Pattern", _pattern);
+                material.SetFloat("_Level", TrackSelect.DissolveOpaque);
+                _rows[i].material = material;
+                _rowMaterials[i] = material;
+            }
+        }
+
+        Image NewImage(string name, Transform existing)
+        {
+            Image image;
+            if (existing != null && existing.TryGetComponent(out image))
+            {
+            }
+            else
+            {
+                var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+                go.transform.SetParent(screen, false);
+                image = go.GetComponent<Image>();
+
+                var rect = (RectTransform)go.transform;
+                rect.anchorMin = new Vector2(0f, 1f);
+                rect.anchorMax = new Vector2(0f, 1f);
+                rect.pivot = new Vector2(0f, 1f);
+            }
+
+            image.raycastTarget = false;
+            image.preserveAspect = false;
+            return image;
+        }
+
+        static void Place(Image image, int x, int y, int width, int height) =>
+            Place((RectTransform)image.transform, x, y, width, height);
+
+        static void Place(RectTransform rect, int x, int y, int width, int height)
+        {
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
+        }
+
+        /// <summary>Back to the first frame: nothing hovered, nothing chosen, the rows dark.</summary>
+        public void Reset()
+        {
+            Phase = Stage.Appearing;
+            Outcome = Result.None;
+            ChosenRow = 0;
+            HoveredRow = 0;
+            Level = 0;
+            DissolveLevel = 0;
+            _dissolveClock = 0f;
+            _dissolveStep = 0;
+
+            ApplyDissolve();
+            if (_globe != null)
+            {
+                // 0x5b2c9: with no row hovered the pass draws the globe with the angles the globals still
+                // hold - and the object turns by itself until a row is hovered
+                _globe.Reset();
+                _globe.Show(0, Level, 0f);
+            }
+        }
+
+        public void SetVisible(bool visible)
+        {
+            if (_canvas == null) _canvas = GetComponent<Canvas>();
+            if (_canvas != null) _canvas.enabled = visible;
+            if (_globe != null) _globe.SetVisible(visible);
+            Visible = visible;
+        }
+
+        /// <summary>The pointer, mapped into the screen rect's own 320x200 pixels.</summary>
+        public void Point(float x, float y)
+        {
+            if (Phase != Stage.Choosing) return;
+            if (ChosenRow != 0) return;                     // 0x5b100: the list stops once a row is taken
+
+            int row = TrackSelect.RowAt((int)x, (int)y);
+            if (row == HoveredRow) return;
+
+            HoveredRow = row;
+            Level = 0;                                      // 0x5b128
+            _globe?.BeginTurn();
+            SetHoverPictures();
+        }
+
+        /// <summary>
+        /// One frame of the screen's clock.  <paramref name="confirm"/> is the mouse button or Enter,
+        /// <paramref name="cancel"/> is Escape (0x204f5(1) at 0x5b1xx sends a cancel).
+        /// </summary>
+        public void Tick(float deltaTime, bool confirm, bool cancel)
+        {
+            if (!Ready) return;
+
+            switch (Phase)
+            {
+                case Stage.Appearing:
+                    AdvanceDissolve(deltaTime);
+                    _globe?.Show(0, Level, deltaTime);
+                    break;
+
+                case Stage.Choosing:
+                    AdvanceLevel(deltaTime);
+
+                    if (cancel)
+                    {
+                        Phase = Stage.Leaving;
+                        _dissolveStep = 0;
+                        _dissolveClock = 0f;
+                        Outcome = Result.Cancelled;
+                        return;
+                    }
+
+                    if (confirm && HoveredRow > 0 && (AllowedRow == 0 || AllowedRow == HoveredRow))
+                    {
+                        ChosenRow = HoveredRow;                 // 0x5b1bb
+                        Outcome = Result.Confirmed;
+                        Phase = Stage.Leaving;
+                        _dissolveStep = 0;
+                        _dissolveClock = 0f;
+                        Level = TrackSelect.LevelTarget;
+                        ApplyDissolve();
+                        _globe?.Show(TrackSelect.TrackOf(ChosenRow), Level, deltaTime);
+                        return;
+                    }
+
+                    _globe?.Show(TrackSelect.TrackOf(HoveredRow), Level, deltaTime);
+                    break;
+
+                case Stage.Leaving:
+                    AdvanceDissolveOut(deltaTime);
+                    break;
+            }
+        }
+
+        void AdvanceLevel(float deltaTime)
+        {
+            Level = TrackSelect.AdvanceLevel(Level, deltaTime * 1000f);
+        }
+
+        void AdvanceDissolve(float deltaTime)
+        {
+            float seconds = 1f / ScreenHz;
+            _dissolveClock += deltaTime;
+            int steps = Mathf.FloorToInt(_dissolveClock / seconds);
+            if (steps <= 0) return;
+
+            _dissolveClock -= steps * seconds;
+            _dissolveStep = Mathf.Min(_dissolveStep + steps, TrackSelect.DissolveFrames);
+            DissolveLevel = TrackSelect.DissolveOpaque * _dissolveStep / TrackSelect.DissolveFrames;
+            ApplyDissolve();
+
+            if (_dissolveStep >= TrackSelect.DissolveFrames)
+            {
+                DissolveLevel = TrackSelect.DissolveOpaque;
+                Phase = Stage.Choosing;
+            }
+        }
+
+        void AdvanceDissolveOut(float deltaTime)
+        {
+            float seconds = 1f / ScreenHz;
+            _dissolveClock += deltaTime;
+            int steps = Mathf.FloorToInt(_dissolveClock / seconds);
+            if (steps <= 0) return;
+
+            _dissolveClock -= steps * seconds;
+            _dissolveStep = Mathf.Min(_dissolveStep + steps, TrackSelect.DissolveFrames);
+            DissolveLevel = TrackSelect.DissolveOpaque * (TrackSelect.DissolveFrames - _dissolveStep) /
+                            TrackSelect.DissolveFrames;
+            ApplyDissolve();
+
+            if (_dissolveStep >= TrackSelect.DissolveFrames)
+            {
+                DissolveLevel = 0;
+                ApplyDissolve();
+                Phase = Stage.Finished;
+            }
+        }
+
+        void ApplyDissolve()
+        {
+            if (_rowMaterials == null) return;
+            for (int i = 0; i < _rowMaterials.Length; i++)
+            {
+                if (_rowMaterials[i] == null) continue;
+                // 0x5b313: the chosen row is drawn solid, the rest through the level
+                _rowMaterials[i].SetFloat("_Level", i + 1 == ChosenRow
+                    ? TrackSelect.DissolveOpaque
+                    : DissolveLevel);
+            }
+        }
+
+        void SetHoverPictures()
+        {
+            if (_art == null || _art.Rows == null) return;
+            for (int i = 0; i < _rows.Length; i++)
+            {
+                var row = _art.Rows[i];
+                _rows[i].sprite = i + 1 == HoveredRow ? row.Highlight : row.Normal;
+            }
+        }
+
+        /// <summary>Maps a screen point into the 320x200 rect's top-left coordinates.</summary>
+        public bool TryPoint(Vector2 screenPosition, out float x, out float y)
+        {
+            x = y = 0f;
+            if (screen == null) return false;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(screen, screenPosition, null,
+                                                                        out var local))
+                return false;
+
+            var rect = screen.rect;
+            float fromLeft = local.x + rect.width * screen.pivot.x;
+            float fromBottom = local.y + rect.height * screen.pivot.y;
+            x = fromLeft;
+            y = rect.height - fromBottom;
+            return true;
+        }
+    }
+}

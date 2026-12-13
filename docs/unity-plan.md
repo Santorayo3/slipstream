@@ -1739,6 +1739,21 @@ document.  The
 attract timeout, the `.ST1`/`.ST2` switch and the screens after this pair are still
 owed as well; they are listed at the end of `docs/formats/mainmenu.md`.
 
+**Progress (2026-12-13, fourth pass): the track list.**  Accept now opens `FUN_0005AD44`'s screen
+(`docs/formats/track-select.md`): STARS.SPR's 320x200 starfield (its own 248-entry palette is the whole
+screen's DAC), the 176x15 `CH_TRACK.SPR` title bar at (72,3) with `CHTRACK.ST0`'s `TITL` stamped in, and
+the ten `TRKBT_0..9`/`TRKBTH0..9` rows at (182, 25+17n) with each track's name stamped centred in them
+(STARFONT, pen row 3, measured at 36..95x3..12 for "Arizona").  The hit test, the row-to-track
+permutation at `0x54E10`, the dissolve in and out over 70 frames, the hover swap and the chosen row drawn
+solid all follow the code, and `TrackSelectTests` pins them.  The globe is assembled from `GLOBE.SHP` and
+`GLOBE.MAT` (four Earth materials with their `EARTH1..4.SPR` textures, plus `FLAG.SHP` on the site) at
+6500 distance units, radius 2000, focal 0x100, window centre (91,109), turned to the hovered track's
+(longitude, latitude) by `0x5B6D6`'s two angles and blended over the level, which is measured to spread the
+visible turn across the whole 21 845 ms ramp.  **The globe does not yet render correctly**: `GLOBE.SHP`
+carries no texture coordinates (so every triangle samples one texel and the sphere is flat blue), and its
+place in the render texture is off and inside-out.  Both, and the confirm gate `[0x54008]`, are the owed
+list at the end of `docs/formats/track-select.md` §7.
+
 ### Step 6 â€” Presentation pass
 
 **Work.**

@@ -156,8 +156,17 @@ namespace Slipstream.Game
             return parsed.Value;
         }
 
+        /// <summary>
+        /// The palette to shade through, when the caller already has one.  The Choose Track screen's DAC
+        /// is STARS.SPR's own block rather than a track .PAL (docs/formats/track-select.md), so the
+        /// globe's materials need this instead of <see cref="paletteId"/>.
+        /// </summary>
+        public PaletteFile PaletteOverride { get; set; }
+
         PaletteFile ReadPalette()
         {
+            if (PaletteOverride != null) return PaletteOverride;
+
             ContentId id;
             if (!ContentId.TryParse(paletteId, out id))
             {

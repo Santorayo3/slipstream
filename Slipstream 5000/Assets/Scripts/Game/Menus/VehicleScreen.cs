@@ -17,8 +17,9 @@
 //              model of the ship turns in the window (31,14)-(287,183) (FUN_00046a94, VehicleView).
 //
 // Cancelling (the pointer on Cancel, or Escape) reverses the zoom and lets the palette come back to
-// colour by setting the target back to 0 (0x45a36).  Accept is recorded but leads nowhere yet: the race
-// set-up behind it is not read.
+// colour by setting the target back to 0 (0x45a36).  Accept answers with the craft's zone and sets
+// <see cref="AcceptRequested"/>; the screen that follows in the original is the track list
+// (FUN_0005ad44, TrackSelectScreen), which the MenuController opens.
 using Slipstream.Content;
 using UnityEngine;
 using UnityEngine.UI;
@@ -105,6 +106,15 @@ namespace Slipstream.Game
 
         /// <summary>The fade level the palette is heading for: 0x4000 grey, 0 colour.</summary>
         public int RampTarget { get; private set; }
+
+        /// <summary>
+        /// Set when Accept is answered (0x46134): the craft's zone, for the screen that follows.  The
+        /// controller clears the request once it has opened the track list.
+        /// </summary>
+        public bool AcceptRequested { get; set; }
+
+        /// <summary>The craft zone the panel's Accept answered with (1..10), or 0.</summary>
+        public int AcceptedZone { get; private set; }
 
         /// <summary>True once every picture came out of the content source.</summary>
         public bool Ready { get; private set; }
@@ -194,6 +204,8 @@ namespace Slipstream.Game
             Level = 0;
             ZoomLevel = 0;
             Phase = Stage.Showroom;
+            AcceptRequested = false;
+            AcceptedZone = 0;
             _animationClock = 0f;
             _titleClock = 0f;
             _frameClock = 0f;
@@ -379,8 +391,10 @@ namespace Slipstream.Game
                     break;
 
                 case 0:
-                    Debug.Log("VehicleScreen: Accept on craft zone " + SelectedZone +
-                              " - the race set-up behind it is not built yet");
+                    // 0x46134: Accept answers the race set-up with the craft's zone; the next screen in
+                    // the original is the track list (FUN_0005ad44), which the controller opens
+                    AcceptedZone = SelectedZone;
+                    AcceptRequested = true;
                     break;
             }
         }
