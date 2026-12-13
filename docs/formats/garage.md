@@ -23,7 +23,17 @@ Choose Track confirm (0x5B1AD, [0x5B358] = the row)
 
 Measured on the reference run: the **Weapons** row does not open the weapon grid directly - it opens a
 pod chooser (`Left Pod` / `Right Pod`, the two slots the panel shows as `EMPTY`), and the grid follows
-the pod.  The **Turbo** row opens a 3 x 2 grid directly (five turbos and `CANCEL`).
+the pod.  That grid is a **4 x 3 layout of eleven weapons plus `CANCEL`** - `Disrupter`, `Frag`,
+`Super Frag`, `Seeker` / `Super Seeker`, `Ambler`, `Scrambler`, `Hyper Neuro` / `Smoker`, `Bomber`,
+`Mini Mines`, `CANCEL` - i.e. the twelve-record table **without `Blaster`**, which is the free weapon the
+pods start with.  The **Turbo** row opens a **3 x 2** grid directly: the five turbos then `CANCEL`, in
+table order.
+
+Each of the four bodies has exactly one hit table of its own (`0x4D3B2` weapons, `0x4DAA5` turbo,
+`0x4E3A6` systems, `0x4E888` the fourth), used for the *sub-panel* a purchase opens (a `u16` count and
+8-byte rects in panel-local coordinates, after `SUB ECX,0x29` / `SUB EDX,0x36`); the **grid itself is
+not in a table** - it is laid out by arithmetic in the body's drawing loop, which is why the tile
+rectangles have to come from the listing rather than from a data dump.
 
 `FUN_000472FB`, `FUN_0004CF09`, `FUN_0004D4BB`, `FUN_0004DB5F` and `FUN_0004E4A8` **all fail to
 decompile**: each builds its text frame by *patching call arguments into its own code stream* (the
@@ -147,8 +157,10 @@ items' names must be reached through a table rather than a string match.
 1. **The three category screens' bodies.**  `FUN_0004CF09` (weapons), `FUN_0004D4BB` (turbo),
    `FUN_0004DB5F` (systems) and `FUN_0004E4A8` have to be read from the listing, block by block,
    including the patched text templates they jump into (the `0x4ACC0` region for the weapons grid).
-   What they own: the grid's tile rectangles, each tile's name/picture/price draw, the cost overlay and
-   its green/red choice, the buy/cancel sub-panel and its hit table, and the state writes.
+   What they own: the grid's **tile rectangles, which are computed in the drawing loop rather than
+   tabulated** (the only table each body carries is the purchase sub-panel's), each tile's
+   name/picture/price draw, the cost overlay and its green/red choice, the buy/cancel sub-panel, and
+   the state writes.
 2. **The systems' item tables** - names, prices, pictures (not found by string search; they will come
    out of `FUN_0004DB5F`'s tables).
 3. **The panel's exact geometry** (`FUN_0004C9B2`) and the framed border, so the box matches the
@@ -164,10 +176,12 @@ items' names must be reached through a table rather than a string match.
   their three pod prices and sight angles, five turbos with price/factor/duration) plus the
   affordability rule the hover overlay uses (`CanAfford`).  Pinned by `GarageTests`.
 * A reference run through the whole screen, captured with the existing garage input script
-  (`build32/parity_extra.ps1`): the Choose Track frame, the garage idle (the panel showing
-  `CASH: $750`, `EMPTY`/`EMPTY`, the three `NOT FITTED` lines and `TURBO: DELPHINE INJECTION`), the pod
-  chooser the Weapons row opens (`Left Pod` / `Right Pod`), the turbo grid (3 x 2: five turbos and
-  `CANCEL`) and the same grid with a hover cost (`$480` in red once the run's cash had been spent).
+  (`build32/parity_extra.ps1`) and a second one that walks into the pods: the Choose Track frame, the
+  garage idle (the panel showing `CASH: $750`, `EMPTY`/`EMPTY`, the three `NOT FITTED` lines and
+  `TURBO: DELPHINE INJECTION`), the pod chooser the Weapons row opens (`Left Pod` / `Right Pod`), the
+  weapon grid (4 x 3: the eleven weapons without `Blaster`, then `CANCEL`), the turbo grid (3 x 2: five
+  turbos and `CANCEL`) and the same grid with a hover cost (`$480` in red once the run's cash had been
+  spent).
 
 No screen code yet: the garage, its panel and the four category grids are the next step, and the four
 category bodies (section 6, item 1) are what they are waiting on.
