@@ -175,13 +175,63 @@ items' names must be reached through a table rather than a string match.
 * `Slipstream.Game.Garage` - the two item tables transcribed with their addresses (twelve weapons with
   their three pod prices and sight angles, five turbos with price/factor/duration) plus the
   affordability rule the hover overlay uses (`CanAfford`).  Pinned by `GarageTests`.
-* A reference run through the whole screen, captured with the existing garage input script
-  (`build32/parity_extra.ps1`) and a second one that walks into the pods: the Choose Track frame, the
-  garage idle (the panel showing `CASH: $750`, `EMPTY`/`EMPTY`, the three `NOT FITTED` lines and
-  `TURBO: DELPHINE INJECTION`), the pod chooser the Weapons row opens (`Left Pod` / `Right Pod`), the
-  weapon grid (4 x 3: the eleven weapons without `Blaster`, then `CANCEL`), the turbo grid (3 x 2: five
-  turbos and `CANCEL`) and the same grid with a hover cost (`$480` in red once the run's cash had been
-  spent).
+* `Slipstream.Game.GarageArt` - the pictures, the fonts, the string table and the text composers; the
+  measured layout constants live here.
+* `Slipstream.Game.VehicleLoadoutScreen` - the screen: `Stage.Menu` (Weapons / Turbo / Systems /
+  Start Race), `Stage.Pods` (the pod chooser), the three grids, the purchases and the panel; Start Race
+  raises `StartRaceRequested`, which `MenuController` answers by loading `20_Race`.
+* `Slipstream.Tests.VehicleLoadoutTests` - the row rectangles and their hit tests, the row and tile
+  labels, the panel's row constants, the grid shapes, the pod pricing, and the archive's own string
+  block (read from `SLIPCD.RES`).
 
-No screen code yet: the garage, its panel and the four category grids are the next step, and the four
-category bodies (section 6, item 1) are what they are waiting on.
+### 7.1 The screen's strings are data
+
+The four button labels are not in the hardware image at all: they are the archive entry
+**`garage.st0`** (139 bytes, `SLIPCD.RES` offset `0xDC165B`; `.st1`/`.st2` are the French and German
+tables), in the same `tag + u16 length + NUL-terminated text` form as the other `.ST` tables
+(`docs/formats/st.md`):
+
+    REP3 "Ok"          BUT1 "Weapons"     BUT2 "Turbo"      BUT3 "Systems"
+    BUT4 "Start Race"  WEP0 "Load..."     WEP1 "Left Pod"   WEP2 "Right Pod"
+    CANC "Cancel"      EXIT "Exit"
+
+### 7.2 The pod chooser is four rows, not two
+
+`FUN_0004BF26` draws `WEP0` with the button routine at screen rect `(13,83)-(113,105)` and then
+`WEP1`, `WEP2`, `REP3` from the row table at `0x4C124`.  Only **three** rows are in its hit table
+(`0x4C122`), and the two purchase paths it takes are hit rows 1 and 2, which are *screen* rows 2 and
+3 - so `Load...` is a header and the clickable rows are Left Pod (111), Right Pod (139) and Ok (167).
+That is exactly what the captured frame shows, and it is what `VehicleLoadoutScreen.PodFirstRow`
+encodes.
+
+### 7.3 The two fonts, measured
+
+The row labels use **CNFFONT** (`Weapons` measures 72 pixels, which is what the frame's 101-pixel box
+holds).  The panel and the grids use the 6x6 **GARWEAP**: in the original's own frame `Cash: $750`
+spans x 199..236 at y 97..101 and `Turbo: Delphine Injection` spans x 171..264, i.e. 3.8 pixels per
+character - `GARWEAP` measures 39 and 95 for those strings, `MENUFONT.FNT` would give 86 and 206.
+Composed with those fonts the port's panel lands on x 198..235 and 170..263, within a pixel of the
+capture.  The cost overlay uses the solid-colour blitter (`StampSolid`), as the original does for its
+green/red price.
+
+### 7.4 The 4:3 frame
+
+The garage's canvas is scaled with `CanvasScaler.ScreenMatchMode.Expand` against a 320x240 reference
+(the 320x200 screen stretched by 1/PixelAspect), the same as the scene's other menu canvases: the 4:3
+frame keeps its size at any window aspect and the surplus width becomes the black surround.  Matching
+by width instead crops the top and bottom - which is what it did before it was measured.
+
+### 7.5 Still owed
+
+1. **The button chrome.**  The rows are drawn as a filled rectangle with a one-pixel outline in the
+   port's own colours; the original's routine is undecoded (`FUN_0005609F`'s four `FUN_0002CDBE`
+   calls).  The rectangles, the labels and the hover behaviour are the original's.
+2. **`CNFBLOCK.SPR`** (119x19, a 50 % checkerboard whose first and last rows are empty) is loaded -
+   what the screen blits it for is not read.  The port loads it and nothing draws it yet.
+3. **The grid's own drawing loop** (`FUN_0004C476`): the port places the names and the price from the
+   cell rectangle it computes; the original computes its tile rectangles in the loop.  The names land
+   at the cell's top-left corner in both, and the port's placements are within a pixel on the panel,
+   but the tiles have not been verified the same way.
+4. The systems' item tables (section 6, item 2), so the Systems row has something to sell.
+5. The race set-up the original runs between this screen and the race itself.
+

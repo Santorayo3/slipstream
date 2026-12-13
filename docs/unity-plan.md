@@ -1797,6 +1797,20 @@ sites are `FUN_00022734`, `FUN_0001A816`/`FUN_0001A732` and the view record's ot
 `TrackGlobeView.SiteRotation` therefore stays a labelled prototype, and the flag's stand is owed the frame
 derived above.
 
+**Progress (2026-12-13, eighth pass): the garage screen.**  The screen after the track choice is now
+drawn from the original's own data and geometry (`docs/formats/garage.md` §7): the four rows at
+`(13,83)-(113,105)` and 28 apart with the labels read out of the archive's `garage.st0` block (they are
+*not* in the hardware image - `BUT1..BUT4`, `WEP0..WEP2`, `REP3`, `CANC`), the loadout panel `GARBOX1` at
+`(137,83)` with its seven lines, and the three grid panels `GARBOX2/3/4`.  Two findings replace guesses:
+the pod chooser is four rows with `Load...` as a header over Left Pod / Right Pod / Ok (only three rows
+are in `FUN_0004BF26`'s hit table, which is why its two purchase paths are hit rows 1 and 2), and the
+panel/grid font is the 6x6 `GARWEAP`, not `MENUFONT.FNT` - the original's `Cash: $750` spans 38 pixels
+and the port now lands on the same 38 within one pixel, where `MENUFONT` would have been 86 wide.  The
+canvas scales with `ScreenMatchMode.Expand` against the 320x240 reference like the scene's other menu
+canvases, so the 4:3 frame keeps its size and the surplus width is the black surround (matching by width
+cropped the top and bottom).  Still owed: the button chrome routine, what `CNFBLOCK.SPR` is blitted for,
+the systems' item tables, and the race set-up after Start Race (the port goes straight to `20_Race`).
+
 ### Step 6 â€” Presentation pass
 
 **Work.**

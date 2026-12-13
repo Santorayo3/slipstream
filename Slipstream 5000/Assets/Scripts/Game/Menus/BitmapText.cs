@@ -48,6 +48,23 @@ namespace Slipstream.Game
             });
         }
 
+        /// <summary>
+        /// The plain blitter, left-aligned: the pen starts at <paramref name="left"/> and the string runs
+        /// right.  The garage's grid names start at their cell's own left edge.
+        /// </summary>
+        public static void StampPaletteAt(Color32[] target, int width, int height, FontFile font,
+                                          byte[] paletteRgb, string text, int top, int left)
+        {
+            if (target == null || font == null || paletteRgb == null || string.IsNullOrEmpty(text)) return;
+
+            Stamp(target, width, height, font, text, top, left, left + font.Measure(text) - 1, (index, row, x) =>
+            {
+                int at = index * 3;
+                target[row + x] = new Color32(paletteRgb[at], paletteRgb[at + 1], paletteRgb[at + 2], 255);
+                return true;
+            });
+        }
+
         delegate bool Plot(byte index, int row, int x);
 
         static void Stamp(Color32[] target, int width, int height, FontFile font, string text,

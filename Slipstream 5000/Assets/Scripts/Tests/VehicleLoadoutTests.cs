@@ -1,0 +1,184 @@
+// The garage screen's geometry and its purchase rules (docs/formats/garage.md).
+using System;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+using Slipstream.Content;
+using Slipstream.Editor;
+using Slipstream.Game;
+using UnityEngine;
+
+namespace Slipstream.Tests
+{
+    public class VehicleLoadoutTests
+    {
+        [Test]
+        public void TheFourRowsAreTheMeasuredRectangles()
+        {
+            // measured on the original's frames: four rows 28 apart from y = 83, x 13..113, 23 tall
+            Assert.AreEqual(13, VehicleLoadoutScreen.RowX);
+            Assert.AreEqual(101, VehicleLoadoutScreen.RowWidth);
+            Assert.AreEqual(23, VehicleLoadoutScreen.RowHeight);
+            Assert.AreEqual(28, VehicleLoadoutScreen.RowStep);
+            Assert.AreEqual(83, VehicleLoadoutScreen.RowTop);
+            Assert.AreEqual(4, VehicleLoadoutScreen.StartRow);
+
+            for (int row = 1; row <= 4; row++)
+            {
+                int top = VehicleLoadoutScreen.RowTop + VehicleLoadoutScreen.RowStep * (row - 1);
+                Assert.AreEqual(row, VehicleLoadoutScreen.RowAt(63f, top, 4), "row " + row + " top");
+                Assert.AreEqual(row, VehicleLoadoutScreen.RowAt(63f, top + 22, 4), "row " + row + " bottom");
+            }
+
+            // the gaps between the rows are nobody's, and so is the space beside them
+            Assert.AreEqual(0, VehicleLoadoutScreen.RowAt(63f, 108f, 4), "the gap between rows 1 and 2");
+            Assert.AreEqual(0, VehicleLoadoutScreen.RowAt(5f, 90f, 4), "left of the rows");
+            Assert.AreEqual(0, VehicleLoadoutScreen.RowAt(200f, 90f, 4), "right of the rows");
+        }
+
+        [Test]
+        public void TheRowsAreWeaponsTurboSystemsAndStartRace()
+        {
+            Assert.AreEqual("Weapons", VehicleLoadoutScreen.RowLabel(1));
+            Assert.AreEqual("Turbo", VehicleLoadoutScreen.RowLabel(2));
+            Assert.AreEqual("Systems", VehicleLoadoutScreen.RowLabel(3));
+            Assert.AreEqual("Start Race", VehicleLoadoutScreen.RowLabel(4));
+            Assert.IsNull(VehicleLoadoutScreen.RowLabel(5));
+        }
+
+        [Test]
+        public void ThePodChooserIsAHeaderOverLeftPodRightPodAndOk()
+        {
+            // FUN_0004BF26 draws "Load..." (WEP0) on row 1 and only three rows are in the hit table:
+            // the two purchase paths it takes are rows 1 and 2 of that table, i.e. screen rows 2 and 3.
+            Assert.AreEqual(2, VehicleLoadoutScreen.PodFirstRow);
+            Assert.AreEqual(3, VehicleLoadoutScreen.PodRows);
+            Assert.AreEqual(4, VehicleLoadoutScreen.PodOkRow);
+
+            Assert.AreEqual(0, VehicleLoadoutScreen.RowAt(63f, 90f, VehicleLoadoutScreen.PodFirstRow, 3),
+                            "the Load... header is not clickable");
+            Assert.AreEqual(2, VehicleLoadoutScreen.RowAt(63f, 111f, VehicleLoadoutScreen.PodFirstRow, 3));
+            Assert.AreEqual(3, VehicleLoadoutScreen.RowAt(63f, 139f, VehicleLoadoutScreen.PodFirstRow, 3));
+            Assert.AreEqual(4, VehicleLoadoutScreen.RowAt(63f, 167f, VehicleLoadoutScreen.PodFirstRow, 3));
+        }
+
+        [Test]
+        public void ThePanelRowsAreTheOriginalsConstants()
+        {
+            // FUN_0004C9B2's FUN_00029DF4 calls, matched on the frame: the text sits at screen
+            // y 97/111/142/149/156/171 with the panel at (137,83)
+            Assert.AreEqual(137, GarageArt.PanelX);
+            Assert.AreEqual(83, GarageArt.PanelY);
+            Assert.AreEqual(0x0E, GarageArt.CashRow);
+            Assert.AreEqual(0x1C, GarageArt.PodRow);
+            Assert.AreEqual(0x3B, GarageArt.SystemRow);
+            Assert.AreEqual(7, GarageArt.SystemRowStep);
+            Assert.AreEqual(0x58, GarageArt.TurboRow);
+
+            Assert.AreEqual(83 + GarageArt.CashRow, 97);
+            Assert.AreEqual(83 + GarageArt.PodRow, 111);
+            Assert.AreEqual(83 + GarageArt.SystemRow, 142);
+            Assert.AreEqual(83 + GarageArt.SystemRow + GarageArt.SystemRowStep, 149);
+            Assert.AreEqual(83 + GarageArt.SystemRow + 2 * GarageArt.SystemRowStep, 156);
+            Assert.AreEqual(83 + GarageArt.TurboRow, 171);
+        }
+
+        [Test]
+        public void TheGridsAreFourByThreeAndThreeByTwo()
+        {
+            GarageArt.GridShape(GarageGrid.Weapons, out int columns, out int rows);
+            Assert.AreEqual(4, columns);
+            Assert.AreEqual(3, rows);
+
+            GarageArt.GridShape(GarageGrid.Turbos, out columns, out rows);
+            Assert.AreEqual(3, columns);
+            Assert.AreEqual(2, rows);
+        }
+
+        [Test]
+        public void TheWeaponGridListsTheElevenWeaponsForSaleAndCancel()
+        {
+            // Blaster is the pod's own free weapon, so the grid starts at Disrupter
+            string[] labels = VehicleLoadoutScreen.TileLabelsForTest(GarageGrid.Weapons);
+            Assert.AreEqual(12, labels.Length);
+            Assert.AreEqual("DISRUPTER", labels[0]);
+            Assert.AreEqual("FRAG", labels[1]);
+            Assert.AreEqual("MINI MINES", labels[10]);
+            Assert.AreEqual("Cancel", labels[11]);
+            Assert.IsFalse(labels.Contains("BLASTER"));
+        }
+
+        [Test]
+        public void TheTurboGridListsTheFiveTurbosAndCancel()
+        {
+            string[] labels = VehicleLoadoutScreen.TileLabelsForTest(GarageGrid.Turbos);
+            Assert.AreEqual(6, labels.Length);
+            Assert.AreEqual("DELPHINE INJECTION", labels[0]);
+            Assert.AreEqual("TECH TECH 301", labels[4]);
+            Assert.AreEqual("Cancel", labels[5]);
+        }
+
+        [Test]
+        public void ThePodsPriceTheSameWeaponDifferently()
+        {
+            // the panel's two pods take the record's first two prices (Frag 500 in the left, 550 right)
+            var frag = Garage.Weapons[2];
+            Assert.AreEqual(500, frag.PriceForSlot(0));
+            Assert.AreEqual(550, frag.PriceForSlot(1));
+            Assert.IsFalse(Garage.CanAfford(VehicleLoadoutScreen.StartCash - 300, frag.PriceForSlot(1)),
+                           "spending three hundred leaves too little for the right pod");
+            Assert.IsTrue(Garage.CanAfford(VehicleLoadoutScreen.StartCash, frag.PriceForSlot(1)),
+                          "a fresh profile can afford it");
+        }
+
+        [Test]
+        public void TheScreensStringsAreTheArchivesGarageBlock()
+        {
+            // the loader at 0x4723c reads this block with CNFFONT, GARAGEA, GARAGEB and CNFBLOCK; the
+            // labels are data, not code - the hardware image carries none of them
+            var settings = OpenContent();
+            try
+            {
+                Assert.IsTrue(MenuArt.TryRead(GarageArt.StringsId, out byte[] bytes, out var problem),
+                              problem?.ToString());
+                var table = StringTableFile.Parse(bytes, GarageArt.StringsId);
+                Assert.IsTrue(table.Ok, table.Problem?.ToString());
+
+                CollectionAssert.AreEqual(
+                    new[] { "REP3", "BUT1", "BUT2", "BUT3", "BUT4", "WEP0", "WEP1", "WEP2", "CANC", "EXIT" },
+                    table.Value.Entries.Select(e => e.Tag).ToArray());
+                Assert.AreEqual("Ok", table.Value.Get("REP3"));
+                Assert.AreEqual("Weapons", table.Value.Get("BUT1"));
+                Assert.AreEqual("Turbo", table.Value.Get("BUT2"));
+                Assert.AreEqual("Systems", table.Value.Get("BUT3"));
+                Assert.AreEqual("Start Race", table.Value.Get("BUT4"));
+                Assert.AreEqual("Load...", table.Value.Get("WEP0"));
+                Assert.AreEqual("Left Pod", table.Value.Get("WEP1"));
+                Assert.AreEqual("Right Pod", table.Value.Get("WEP2"));
+                Assert.AreEqual("Cancel", table.Value.Get("CANC"));
+
+                foreach (string id in new[] { GarageArt.BackdropId, GarageArt.OverlayId, GarageArt.LabelFontId,
+                                              GarageArt.PanelFontId, GarageArt.PanelId, GarageArt.WeaponGridId,
+                                              GarageArt.TurboGridId, GarageArt.SystemGridId })
+                    Assert.IsTrue(MenuArt.TryRead(id, out _, out var missing), id + ": " + missing?.ToString());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        static ContentSettings OpenContent()
+        {
+            string path = Path.Combine(BuildAudit.RepositoryRoot(), "res", "game", "SLIPCD.RES");
+            if (!File.Exists(path)) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var settings = ScriptableObject.CreateInstance<ContentSettings>();
+            settings.SetPaths(path, Path.Combine(Path.GetTempPath(), "slipstream-garage-tests-" +
+                                                       Guid.NewGuid().ToString("N").Substring(0, 8)));
+            var opened = ContentRuntime.Initialize(settings);
+            Assert.IsTrue(opened.Ok, opened.Problem?.ToString());
+            return settings;
+        }
+    }
+}

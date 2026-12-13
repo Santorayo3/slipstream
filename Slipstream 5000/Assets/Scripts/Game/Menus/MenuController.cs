@@ -13,6 +13,7 @@
 using Slipstream.Sim;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UI;
 
 namespace Slipstream.Game
 {
@@ -37,6 +38,9 @@ namespace Slipstream.Game
 
         [Tooltip("The track list the vehicle panel's Accept opens (FUN_0005ad44).")]
         [SerializeField] TrackSelectScreen trackScreen;
+
+        [Tooltip("The garage the track list's confirm opens; built at run time when it is not in the scene.")]
+        [SerializeField] VehicleLoadoutScreen loadoutScreen;
 
         [Tooltip("The row of the main menu that opens the race-type menu (0 = One Player).")]
         [SerializeField] int onePlayerRow = 0;
@@ -72,9 +76,17 @@ namespace Slipstream.Game
             Menu,
             Vehicle,
             Track,
+
+            /// <summary>The garage after the track choice (docs/formats/garage.md).</summary>
+            Loadout,
         }
 
         Stage _stage = Stage.Menu;
+
+        /// <summary>The loadout the last Start Race carried out (weapon ids, then the turbo index).</summary>
+        public int SelectedWeaponLeft { get; private set; } = -1;
+        public int SelectedWeaponRight { get; private set; } = -1;
+        public int SelectedTurbo { get; private set; }
 
         /// <summary>The mode the race-type menu last selected ([0x543F0]), or null.</summary>
         public RaceBootMode? SelectedMode { get; private set; }
@@ -86,6 +98,9 @@ namespace Slipstream.Game
         public MenuScreen CurrentMenu => _current;
         public VehicleScreen CurrentVehicle => _stage == Stage.Vehicle ? vehicleScreen : null;
         public TrackSelectScreen CurrentTrack => _stage == Stage.Track ? trackScreen : null;
+
+        /// <summary>The garage, whether or not it is the screen that is up.</summary>
+        public VehicleLoadoutScreen CurrentLoadout => loadoutScreen;
         public Stage CurrentStage => _stage;
 
         /// <summary>The track id the last confirmed row answered with (0 while none is).</summary>
@@ -100,7 +115,7 @@ namespace Slipstream.Game
         /// <summary>For the scene builder and the tests.</summary>
         public void Configure(MenuScreen start, MenuScreen raceType, int onePlayer = 0,
                               VehicleScreen vehicle = null, int singleRace = 1,
-                              TrackSelectScreen track = null)
+                              TrackSelectScreen track = null, VehicleLoadoutScreen loadout = null)
         {
             startMenu = start;
             raceTypeMenu = raceType;
@@ -108,6 +123,7 @@ namespace Slipstream.Game
             vehicleScreen = vehicle;
             singleRaceRow = singleRace;
             trackScreen = track;
+            loadoutScreen = loadout;
         }
 
         void Awake()
@@ -142,6 +158,8 @@ namespace Slipstream.Game
                 trackScreen.SetVisible(false);
             }
 
+            EnsureLoadout();
+
             _current = startMenu;
             BeginIn();
         }
@@ -162,6 +180,12 @@ namespace Slipstream.Game
             if (_stage == Stage.Track)
             {
                 TickTrack();
+                return;
+            }
+
+            if (_stage == Stage.Loadout)
+            {
+                TickLoadout();
                 return;
             }
 
@@ -239,10 +263,129 @@ namespace Slipstream.Game
 
             SelectedTrack = track.TrackId;
             Debug.Log("MenuController: track " + SelectedTrack + " (" + TrackSelect.LabelOf(track.ChosenRow) +
-                      ") chosen - the race set-up behind the list is not built yet, so the list returns");
+                      ") chosen - the garage follows (docs/formats/garage.md)");
+            OpenLoadout();
+        }
 
-            // the screen the original loads next is not translated yet, so the picker stays usable
-            track.Reset();
+        /// <summary>Shows the garage - the screen a confirmed track leads to (FUN_000472FB).</summary>
+        void OpenLoadout()
+        {
+            var loadout = EnsureLoadout();
+            if (loadout == null)
+            {
+                // no garage in this build: keep the picker usable rather than falling into a dead screen
+                trackScreen?.Reset();
+                return;
+            }
+
+            trackScreen?.SetVisible(false);
+            _stage = Stage.Loadout;
+            loadout.Reset();
+            loadout.SetVisible(true);
+        }
+
+        void TickLoadout()
+        {
+            var loadout = loadoutScreen;
+            if (loadout == null) return;
+
+            var mouse = Mouse.current;
+            if (mouse != null && loadout.TryPoint(mouse.position.ReadValue(), out float x, out float y))
+                loadout.Point(x, y);
+
+            loadout.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
+        }
+
+        /// <summary>
+        /// Start Race: the loadout goes into the race.  The race scene boots from the words the front
+        /// end publishes (docs/formats/race-config.md), so the selection is kept where the boot path can
+        /// read it and the scene is loaded.
+        /// </summary>
+        void OnStartRace(int leftWeapon, int rightWeapon, int turbo)
+        {
+            SelectedWeaponLeft = leftWeapon;
+            SelectedWeaponRight = rightWeapon;
+            SelectedTurbo = turbo;
+
+            Debug.Log("MenuController: Start Race - track " + SelectedTrack +
+                      ", weapons " + leftWeapon + "/" + rightWeapon + ", turbo " + turbo);
+
+            var bootstrap = FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap == null)
+            {
+                Debug.LogWarning("MenuController: there is no GameBootstrap to load the race scene");
+                return;
+            }
+
+            bootstrap.GoTo(RaceSceneName);
+        }
+
+        /// <summary>The race scene, committed under Assets/Scenes.</summary>
+        public const string RaceSceneName = "20_Race";
+
+        /// <summary>
+        /// The garage: the one in the scene when it was put there by hand, otherwise a canvas built here
+        /// the way the menus' canvases are - a centred 320x200 rect with the CRT pixel aspect, and the
+        /// black surround that keeps the 3D pass out of the letterbox.
+        /// </summary>
+        VehicleLoadoutScreen EnsureLoadout()
+        {
+            if (loadoutScreen != null && loadoutScreen.Ready) return loadoutScreen;
+
+            if (loadoutScreen == null)
+            {
+                var canvasObject = new GameObject("Vehicle Loadout", typeof(Canvas), typeof(CanvasScaler),
+                                                  typeof(GraphicRaycaster));
+                canvasObject.transform.SetParent(null, false);
+
+                var canvas = canvasObject.GetComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                canvas.sortingOrder = 4;
+
+                var scaler = canvasObject.GetComponent<CanvasScaler>();
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(MenuScreen.FrameWidth, MenuScreen.FrameHeight);
+                // Expand, like the scene's other menu canvases: the 4:3 frame keeps its size on any
+                // window and the extra width becomes the black surround, instead of the picture being
+                // cropped when the window is wider than 4:3.
+                scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+
+                var marginsObject = new GameObject("Frame margins", typeof(RectTransform), typeof(CanvasRenderer),
+                                                   typeof(Image));
+                marginsObject.transform.SetParent(canvasObject.transform, false);
+                var margins = (RectTransform)marginsObject.transform;
+                margins.anchorMin = Vector2.zero;
+                margins.anchorMax = Vector2.one;
+                margins.offsetMin = Vector2.zero;
+                margins.offsetMax = Vector2.zero;
+                var marginsImage = marginsObject.GetComponent<Image>();
+                marginsImage.color = Color.black;
+                marginsImage.raycastTarget = false;
+
+                var screenObject = new GameObject("Screen", typeof(RectTransform));
+                screenObject.transform.SetParent(canvasObject.transform, false);
+                var rect = (RectTransform)screenObject.transform;
+                rect.anchorMin = new Vector2(0.5f, 0.5f);
+                rect.anchorMax = new Vector2(0.5f, 0.5f);
+                rect.pivot = new Vector2(0.5f, 0.5f);
+                rect.anchoredPosition = Vector2.zero;
+                rect.sizeDelta = new Vector2(MenuScreen.ScreenWidth, MenuScreen.ScreenHeight);
+                rect.localScale = new Vector3(1f, 1f / MenuScreen.PixelAspect, 1f);
+
+                loadoutScreen = canvasObject.AddComponent<VehicleLoadoutScreen>();
+                loadoutScreen.Configure(rect);
+            }
+
+            if (!loadoutScreen.SetUp())
+            {
+                Debug.LogError("MenuController: the garage could not be built: " + loadoutScreen.Problem,
+                               loadoutScreen);
+                return null;
+            }
+
+            loadoutScreen.StartRaceRequested += OnStartRace;
+            loadoutScreen.SetVisible(false);
+            return loadoutScreen;
         }
 
         /// <summary>Escape (scancode 0x01) leaves a screen; in the vehicle panel it is Cancel.</summary>
