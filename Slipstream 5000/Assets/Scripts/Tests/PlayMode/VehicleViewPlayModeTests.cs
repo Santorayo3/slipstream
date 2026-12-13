@@ -1,0 +1,113 @@
+﻿// The View panel in a real play loop: FUN_00046a94's model has to reach the render texture, and the
+// render texture is the only place that can show it - the edit-mode tests pin the tables, the layout
+// and the projection, but not that the ship is actually drawn into the panel's window.
+//
+// Needs the user's copy (res/game); where it is missing the test says so instead of failing.
+using System.Collections;
+using System.IO;
+using NUnit.Framework;
+using Slipstream.Content;
+using Slipstream.Game;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Slipstream.PlayMode.Tests
+{
+    public class VehicleViewPlayModeTests
+    {
+        static string Archive()
+        {
+            // <project>/Assets -> <repository>/res/game; the PlayMode assembly has no Editor reference,
+            // so the repository is found from the data path rather than through BuildAudit
+            string path = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "res", "game", "SLIPCD.RES"));
+            return File.Exists(path) ? path : null;
+        }
+
+        static void OpenContent()
+        {
+            var settings = ScriptableObject.CreateInstance<ContentSettings>();
+            settings.SetPaths(Archive(), Path.Combine(Path.GetTempPath(), "slipstream-view-play-" +
+                                                              System.Guid.NewGuid().ToString("N").Substring(0, 8)));
+            var opened = ContentRuntime.Initialize(settings);
+            Assert.IsTrue(opened.Ok, opened.Problem?.ToString());
+        }
+
+        [UnityTest]
+        public IEnumerator TheShipIsDrawnIntoThePanelAndTurns()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            OpenContent();
+
+            var canvasObject = new GameObject("vehicle view test", typeof(Canvas));
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+
+            var screenObject = new GameObject("Screen", typeof(RectTransform));
+            screenObject.transform.SetParent(canvasObject.transform, false);
+            var screenRect = (RectTransform)screenObject.transform;
+            screenRect.sizeDelta = new Vector2(320, 200);
+
+            var vehicle = canvasObject.AddComponent<VehicleScreen>();
+            vehicle.Configure(screenRect);
+
+            yield return null;
+
+            Assert.IsTrue(vehicle.SetUp(out var problem), problem?.ToString());
+            vehicle.Reset();
+
+            // the panel up for craft 1, then its View slot - the hit list's third record.
+            // Point (145,136) is inside CAR0_FR1 (docs/formats/vehicle-select.md, the measured zones)
+            vehicle.Point(145, 136);
+            Assert.AreEqual(1, vehicle.HoverZone, "the pointer is over craft 1");
+            vehicle.Tick(0f, true, false);                     // confirm: the fade starts
+            for (int i = 0; i < 40 && vehicle.Phase != VehicleScreen.Stage.Panel; i++) vehicle.Tick(0.02f, false, false);
+            Assert.AreEqual(VehicleScreen.Stage.Panel, vehicle.Phase, "the panel opened");
+
+            vehicle.Point(235, 172);                           // the View button's own place (235,172)
+            Assert.AreEqual(2, vehicle.HoverSlot, "the pointer is over View");
+            vehicle.Tick(0.02f, true, false);
+            Assert.AreEqual(VehicleScreen.Stage.View, vehicle.Phase, "the view opened");
+
+            var model = vehicle.ModelView;
+            Assert.IsNotNull(model, "the view has a model");
+            Assert.IsTrue(model.Visible, "the model is showing");
+            Assert.IsNotNull(model.Texture, "the model has a render texture");
+
+            for (int i = 0; i < 5; i++) yield return null;
+
+            float first = model.Yaw;
+            model.Tick(1f);
+            Assert.Greater(model.Yaw, first, "the model turned");
+            Assert.AreEqual(360f / VehicleView.TurnSeconds, model.Yaw - first, 0.001f);
+
+            // the ship is in the texture: the panel's window is not empty.  The camera is rendered by
+            // hand so the read does not depend on where in the frame the test resumes.
+            var previous = RenderTexture.active;
+            model.Camera.targetTexture = model.Texture;
+            model.Camera.Render();
+            RenderTexture.active = model.Texture;
+            var pixels = new Texture2D(model.Texture.width, model.Texture.height, TextureFormat.RGBA32, false);
+            pixels.ReadPixels(new Rect(0, 0, model.Texture.width, model.Texture.height), 0, 0);
+            pixels.Apply();
+            RenderTexture.active = previous;
+
+            int drawn = 0;
+            var data = pixels.GetPixels32();
+            for (int i = 0; i < data.Length; i++) if (data[i].a > 0) drawn++;
+            Object.Destroy(pixels);
+
+            Assert.Greater(drawn, 1000, "the model reached the render texture");
+            Assert.Less(drawn, data.Length, "the window is not filled solid");
+
+            // any key or click closes the panel and gives the portrait back (0x46d4f, 0x46117)
+            vehicle.Tick(0f, true, false);
+            Assert.AreEqual(VehicleScreen.Stage.Panel, vehicle.Phase, "the panel is back");
+            Assert.IsFalse(model.Visible, "the model is put away");
+            Assert.IsNull(vehicle.ViewArt, "the view's pictures are released");
+
+            Object.Destroy(canvasObject);
+            yield return null;
+        }
+    }
+}
+

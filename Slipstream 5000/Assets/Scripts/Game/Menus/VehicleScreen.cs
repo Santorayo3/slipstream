@@ -1,6 +1,6 @@
 // The vehicle selection screen (docs/formats/vehicle-select.md), as FUN_000458c8 runs it.
 //
-// One canvas, four states:
+// One canvas, five states:
 //
 //   Showroom   CH_TEAM.SPR, the title, and the ten crafts drawn over their own places in it.  The
 //              pointer is hit-tested against CH_TEAMZ.ZON (FUN_0005b801), not against rectangles, and
@@ -13,10 +13,12 @@
 //              portrait's own place at (27,10); the count at 0x45faf steps it by 0x400.
 //   Panel      the grey copy of the background, the portrait with Accept / Cancel / View stamped in,
 //              and the lit picture of the button under the pointer (0x46032).
+//   View       the portrait becomes viewcar<n>.spr, the driver's description is stamped under it and a
+//              model of the ship turns in the window (31,14)-(287,183) (FUN_00046a94, VehicleView).
 //
 // Cancelling (the pointer on Cancel, or Escape) reverses the zoom and lets the palette come back to
-// colour by setting the target back to 0 (0x45a36).  Accept and View are recorded but lead nowhere yet:
-// the code that consumes them is FUN_00046a94 and the race set-up behind it, which is not read yet.
+// colour by setting the target back to 0 (0x45a36).  Accept is recorded but leads nowhere yet: the race
+// set-up behind it is not read.
 using Slipstream.Content;
 using UnityEngine;
 using UnityEngine.UI;
@@ -47,6 +49,7 @@ namespace Slipstream.Game
             Fading,
             ZoomingIn,
             Panel,
+            View,
             ZoomingOut,
         }
 
@@ -56,9 +59,14 @@ namespace Slipstream.Game
         Canvas _canvas;
         VehicleArt _art;
         VehiclePanelArt _panel;
+        VehicleViewArt _view;
+        VehicleModelView _modelView;
+        AudioSource _voice;
         Image _background;
         Image _title;
         Image _portrait;
+        Image _text;
+        RawImage _modelImage;
         Image[] _crafts;
         Material _grey;
         Sprite _titleNormal;
@@ -76,6 +84,12 @@ namespace Slipstream.Game
         public int HoverZone { get; private set; }
         public int SelectedZone { get; private set; }
         public int HoverSlot { get; private set; }
+
+        /// <summary>The View panel's own data while it is up (FUN_00046a94); null otherwise.</summary>
+        public VehicleViewArt ViewArt => _view;
+
+        /// <summary>The turning model inside the View panel; null when the view is closed.</summary>
+        public VehicleModelView ModelView => _modelView;
 
         /// <summary>
         /// The craft the showroom refuses to hover: the original compares the zone with the vehicle the
@@ -114,6 +128,7 @@ namespace Slipstream.Game
         void OnDestroy()
         {
             if (_grey != null) Destroy(_grey);
+            if (_voice != null && _voice.clip != null) Destroy(_voice.clip);
             _art?.Release();
             if (_titleNormal != null && _titleNormal.texture != null) Destroy(_titleNormal.texture);
             if (_titleAlternate != null && _titleAlternate.texture != null) Destroy(_titleAlternate.texture);
@@ -187,6 +202,7 @@ namespace Slipstream.Game
             if (_crafts != null)
                 for (int i = 0; i < _crafts.Length; i++) SetCraftFrame(i, 0);
 
+            ReleaseView();
             ReleasePanel();
             ApplyLevel();
         }
@@ -230,6 +246,12 @@ namespace Slipstream.Game
 
                 case Stage.Panel:
                     TickPanel(confirm, cancel);
+                    break;
+
+                case Stage.View:
+                    // 0x46d4f..0x46d77: any key, the mouse button or Escape closes the panel (tested with
+                    // FUN_000204f5, which *clears* the key, so the click that opened it cannot close it)
+                    TickView(deltaTime, confirm || cancel);
                     break;
 
                 case Stage.ZoomingOut:
@@ -353,8 +375,7 @@ namespace Slipstream.Game
                     break;
 
                 case 2:
-                    Debug.Log("VehicleScreen: View on craft zone " + SelectedZone +
-                              " - the view screen (FUN_00046a94) is not built yet");
+                    BeginView();
                     break;
 
                 case 0:
@@ -506,6 +527,131 @@ namespace Slipstream.Game
             Phase = Stage.ZoomingOut;
         }
 
+        /// <summary>
+        /// FUN_00046a94, the panel's third slot (0x46101): the picture <c>viewcar&lt;n&gt;.spr</c> replaces
+        /// the portrait in the portrait's own place, the driver's description is stamped under it, a model
+        /// of the ship turns in the window (31,14)-(287,183) and the voice line plays.
+        /// </summary>
+        void BeginView()
+        {
+            if (!_art.TryBuildView(SelectedZone, out _view, out var problem))
+            {
+                Debug.LogError("VehicleScreen: the view for zone " + SelectedZone + " failed: " + problem, this);
+                _view = null;
+                return;
+            }
+
+            Place(_portrait, _view.X, _view.Y, _view.Width, _view.Height);
+            _portrait.sprite = _view.Picture;
+            _portrait.gameObject.SetActive(true);
+
+            if (_text != null)
+            {
+                _text.sprite = _view.Text;
+                _text.gameObject.SetActive(true);
+            }
+
+            if (_modelView == null)
+            {
+                var go = new GameObject("Model view", typeof(VehicleModelView));
+                go.transform.SetParent(transform, false);
+                _modelView = go.GetComponent<VehicleModelView>();
+            }
+
+            if (_modelImage != null)
+            {
+                if (_modelView.Show(_view.Model, _art.ViewPalette, out string modelProblem))
+                {
+                    _modelImage.texture = _modelView.Texture;
+                    _modelImage.gameObject.SetActive(true);
+                }
+                else
+                {
+                    Debug.LogWarning("VehicleScreen: " + modelProblem, this);
+                    _modelImage.gameObject.SetActive(false);
+                }
+            }
+
+            PlayVoice(_view.Model.Voice);
+            Phase = Stage.View;
+        }
+
+        /// <summary>
+        /// The View's own frame: the model turns and any key, the mouse button or Escape closes the panel
+        /// (0x46d4f..0x46d77 test scancode 0x1c, the posted button 0x80 and 0x01 with FUN_000204f5, which
+        /// *clears* the key - so the click that opened the panel cannot close it again).
+        /// </summary>
+        void TickView(float deltaTime, bool leave)
+        {
+            if (_modelView != null) _modelView.Tick(deltaTime);
+            if (!leave) return;
+
+            ReleaseView();
+            HoverSlot = -1;
+            Phase = Stage.Panel;
+            if (_panel != null) _portrait.sprite = _panel.Panels[0];
+        }
+
+        /// <summary>
+        /// Puts the View's pictures and its model away.  The original frees them and re-uploads the
+        /// portrait's and the background's palettes (0x46117, 0x46123) before the panel draws again.
+        /// </summary>
+        void ReleaseView()
+        {
+            if (_modelView != null) _modelView.Hide();
+            if (_modelImage != null) _modelImage.gameObject.SetActive(false);
+            if (_text != null) _text.gameObject.SetActive(false);
+            if (_voice != null) _voice.Stop();
+            _view = null;
+        }
+
+        /// <summary>
+        /// The voice line: sample (zone - 1) of sound bank 2, the bank FUN_00052f10 loads at 0x46be4 and
+        /// FUN_000530b8 plays at 0x46c95 (the table at 0x46f54 is the identity).  The original passes no
+        /// volume word, so it plays at full volume (FUN_00011184 sets [0x79532] = 0).
+        /// </summary>
+        void PlayVoice(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+
+            if (_voice == null)
+            {
+                _voice = GetComponent<AudioSource>();
+                if (_voice == null) _voice = gameObject.AddComponent<AudioSource>();
+                _voice.playOnAwake = false;
+                _voice.loop = false;
+                _voice.spatialBlend = 0f;
+                _voice.volume = 1f;
+            }
+
+            _voice.Stop();
+            var previous = _voice.clip;
+
+            if (!MenuArt.TryRead(id, out byte[] bytes, out var problem))
+            {
+                Debug.LogWarning("VehicleScreen: no voice line " + id + ": " + problem, this);
+                return;
+            }
+
+            var sample = SoundSample.Parse(bytes, id);
+            if (!sample.Ok)
+            {
+                Debug.LogWarning("VehicleScreen: " + sample.Problem, this);
+                return;
+            }
+
+            var clip = SoundClip.Build(sample.Value, id);
+            if (clip == null) return;
+
+            _voice.clip = clip;
+            _voice.Play();
+            if (previous != null)
+            {
+                if (Application.isPlaying) Destroy(previous);
+                else DestroyImmediate(previous);
+            }
+        }
+
         void StepZoom(float deltaTime, int direction)
         {
             _frameClock += deltaTime;
@@ -536,7 +682,6 @@ namespace Slipstream.Game
             _panel = null;
             HoverSlot = -1;
         }
-
         void ApplyLevel()
         {
             if (_grey == null) return;
@@ -553,6 +698,43 @@ namespace Slipstream.Game
             for (int i = 0; i < _crafts.Length; i++) _crafts[i] = NewImage("Craft " + (i + 1), true);
 
             _portrait = NewImage("Portrait", false);
+
+            // the View panel: the model's render texture over the picture, the description over both
+            _modelImage = NewModelImage();
+            _text = NewImage("View text", false);
+            Place(_text, 0, 0, VehicleArt.ScreenWidth, VehicleArt.ScreenHeight);
+            _modelImage.gameObject.SetActive(false);
+            _text.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// The model's window (31,14)-(287,183) - FUN_00018b71's rectangle - as a RawImage the View's
+        /// camera renders into.
+        /// </summary>
+        RawImage NewModelImage()
+        {
+            var existing = screen.Find("Model");
+            RawImage image;
+            if (existing != null && existing.TryGetComponent(out image))
+            {
+            }
+            else
+            {
+                var go = new GameObject("Model", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+                go.transform.SetParent(screen, false);
+                image = go.GetComponent<RawImage>();
+
+                var rect = (RectTransform)go.transform;
+                rect.anchorMin = new Vector2(0f, 1f);
+                rect.anchorMax = new Vector2(0f, 1f);
+                rect.pivot = new Vector2(0f, 1f);
+            }
+
+            image.raycastTarget = false;
+            var place = (RectTransform)image.transform;
+            place.anchoredPosition = new Vector2(VehicleView.ViewLeft, -VehicleView.ViewTop);
+            place.sizeDelta = new Vector2(VehicleView.ViewWidth, VehicleView.ViewHeight);
+            return image;
         }
 
         Image NewImage(string name, bool greyed)

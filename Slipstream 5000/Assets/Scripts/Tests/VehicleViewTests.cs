@@ -1,0 +1,293 @@
+﻿// The View panel's measurable rules (docs/formats/vehicle-select.md, "The View panel"): the picture's
+// place, the description's layout - the three rules of the front end's text engine - the per-craft
+// model table and the projection the turning model is drawn with.
+//
+// The expected numbers are the original's own: the layout was measured on a frame of the running game
+// with craft 7 ("Cobra") up (the text's ink starts at x = 66, 37, 86 and y = 141, 151, 161), and the
+// camera's pitch is the matrix FUN_00046e7e left at 0x46faa (cos 0x3d3e, sin 0x1294).
+using System;
+using System.IO;
+using NUnit.Framework;
+using Slipstream.Content;
+using Slipstream.Editor;
+using Slipstream.Game;
+using UnityEngine;
+
+namespace Slipstream.Tests
+{
+    public class VehicleViewTests
+    {
+        static string Archive()
+        {
+            string path = Path.Combine(BuildAudit.RepositoryRoot(), "res", "game", "SLIPCD.RES");
+            return File.Exists(path) ? path : null;
+        }
+
+        static void OpenContent()
+        {
+            var settings = ScriptableObject.CreateInstance<ContentSettings>();
+            settings.SetPaths(Archive(), Path.Combine(Path.GetTempPath(), "slipstream-view-tests-" +
+                                                              Guid.NewGuid().ToString("N").Substring(0, 8)));
+            var opened = ContentRuntime.Initialize(settings);
+            Assert.IsTrue(opened.Ok, opened.Problem?.ToString());
+        }
+
+        static byte[] Read(string id)
+        {
+            Assert.IsTrue(MenuArt.TryRead(id, out byte[] bytes, out var problem), problem?.ToString());
+            return bytes;
+        }
+
+        static FontFile ViewFont()
+        {
+            OpenContent();
+            var parsed = FontFile.Parse(Read(VehicleView.FontId), VehicleView.FontId);
+            Assert.IsTrue(parsed.Ok, parsed.Problem?.ToString());
+            return parsed.Value;
+        }
+
+        static VehicleViewArt BuildView(int zone)
+        {
+            OpenContent();
+            var art = new VehicleArt();
+            Assert.IsTrue(art.TryBuild(out var problem), problem?.ToString());
+            Assert.IsTrue(art.TryBuildView(zone, out var view, out problem), problem?.ToString());
+            return view;
+        }
+
+        // ---------------------------------------------------------------- the picture
+
+        /// <summary>
+        /// viewcar&lt;n&gt;.spr is the panel's rectangle - 265x178 at (27,10) - and carries 185 palette
+        /// entries from 64, the same shape as a driver portrait: the name in its header is part of the
+        /// picture, because the only string the screen draws is the description (0x46b6b, 0x46d26).
+        /// </summary>
+        [Test]
+        public void TheViewPictureIsThePanelRectangle()
+        {
+            OpenContent();
+            var parsed = SpriteFile.Parse(Read(VehicleView.PictureId(7)), VehicleView.PictureId(7));
+            Assert.IsTrue(parsed.Ok, parsed.Problem?.ToString());
+
+            var picture = parsed.Value;
+            Assert.AreEqual(265, picture.Width);
+            Assert.AreEqual(178, picture.Height);
+            Assert.AreEqual(VehicleArt.PanelX, picture.DefaultX);
+            Assert.AreEqual(VehicleArt.PanelY, picture.DefaultY);
+            Assert.IsNotNull(picture.Palette);
+            Assert.AreEqual(64, picture.Palette.FirstIndex);
+            Assert.AreEqual(185, picture.Palette.Count);
+        }
+
+        /// <summary>The ids are built from the zone's digit, which is zone - 1 (0x46a9a: zone + 0x2f).</summary>
+        [Test]
+        public void EveryCraftHasItsOwnPictureAndModel()
+        {
+            Assert.AreEqual("viewcar0.spr", VehicleView.PictureId(1));
+            Assert.AreEqual("viewcar9.spr", VehicleView.PictureId(10));
+            Assert.AreEqual("racer0.art", VehicleView.AssemblyId(1));
+            Assert.AreEqual("racer9.art", VehicleView.AssemblyId(10));
+            Assert.AreEqual("view0.mat", VehicleView.MaterialId(1));
+            Assert.AreEqual("CAR6", VehicleView.DescriptionTag(7));
+        }
+
+        // ---------------------------------------------------------------- the description
+
+        /// <summary>
+        /// The three rules of the front end's text engine, on the string the original shows for craft 7:
+        /// the box is (33, 285) and a line breaks when the next glyph would reach the right edge
+        /// (FUN_0002a297), each line is centred in the box (0x2a4be), the pitch is the font's cell height
+        /// plus one, and the block is centred in the band 130..179 (FUN_00029ea8).
+        /// </summary>
+        [Test]
+        public void TheDescriptionBreaksIntoTheOriginalsThreeLines()
+        {
+            FontFile font = ViewFont();
+            Assert.AreEqual(6, font.Width);
+            Assert.AreEqual(9, font.Height);
+            Assert.AreEqual(10, VehicleView.LinePitch(font));
+
+            string text = "Cobra and the N.U.3 Series Viper. An intimidating man, Cobra hails from a " +
+                          "strict self imposed military background.";
+            string[] lines = VehicleView.Wrap(font, text, VehicleView.TextLeft, VehicleView.TextRight);
+
+            Assert.AreEqual(3, lines.Length);
+            Assert.AreEqual("Cobra and the N.U.3 Series Viper. An", lines[0]);
+            Assert.AreEqual("intimidating man, Cobra hails from a strict self", lines[1]);
+            Assert.AreEqual("imposed military background.", lines[2]);
+
+            Assert.AreEqual(186, font.Measure(lines[0]));
+            Assert.AreEqual(246, font.Measure(lines[1]));
+            Assert.AreEqual(146, font.Measure(lines[2]));
+        }
+
+        /// <summary>
+        /// Where those lines land: the original's frame has the first line's ink at y = 141, the second at
+        /// 151 and the third at 161, and their ink columns start at 66, 37 and 86 - i.e. the block's top
+        /// is row 140 (130 + (179 - 130 + 1 - 30) / 2) and each line starts at
+        /// 33 + (285 - 33 + 1 - width) / 2.
+        /// </summary>
+        [Test]
+        public void TheDescriptionLandsOnTheOriginalsRowsAndColumns()
+        {
+            FontFile font = ViewFont();
+            const string text = "Cobra and the N.U.3 Series Viper. An intimidating man, Cobra hails from a " +
+                                "strict self imposed military background.";
+
+            VehicleView.Layout(font, text, out int[] lefts, out int[] tops);
+
+            CollectionAssert.AreEqual(new[] { 66, 36, 86 }, lefts);
+            CollectionAssert.AreEqual(new[] { 140, 150, 160 }, tops);
+        }
+
+        /// <summary>The band's rule (0x29ec9): centred, and the original's "does not fit" branch is the top.</summary>
+        [Test]
+        public void TheBlockIsCentredInItsBand()
+        {
+            FontFile font = ViewFont();
+            Assert.AreEqual(140, VehicleView.BlockTop(font, 3, 130, 179));
+            Assert.AreEqual(130, VehicleView.BlockTop(font, 5, 130, 179));   // 50 rows of 10 do not fit
+        }
+
+        /// <summary>
+        /// The description comes from the view screen's own table, tag "CAR&lt;n&gt;" (0x46ab0, 0x46d26);
+        /// its ink is the font's own indices - 3..43, the DAC's grey ramp.
+        /// </summary>
+        [Test]
+        public void TheDescriptionIsTheTablesTextStampedInTheRampGreys()
+        {
+            var view = BuildView(7);
+
+            Assert.AreEqual(3, view.Lines.Length);
+            StringAssert.StartsWith("Cobra and the N.U.3 Series Viper.", view.Lines[0]);
+            Assert.AreEqual(320, view.Text.texture.width);
+            Assert.AreEqual(200, view.Text.texture.height);
+
+            // the ink's bounding box is the original's: rows 141..168 (168 is the descenders of the last line), columns 36..281
+            var pixels = view.Text.texture.GetPixels32();
+            int minX = 999, maxX = -1, minY = 999, maxY = -1;
+            for (int y = 0; y < 200; y++)
+            {
+                for (int x = 0; x < 320; x++)
+                {
+                    if (pixels[(199 - y) * 320 + x].a == 0) continue;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+
+            Assert.AreEqual(36, minX);
+            Assert.AreEqual(281, maxX);
+            Assert.AreEqual(141, minY);
+            Assert.AreEqual(168, maxY);
+
+            // 3, 29, 30, 32, 34, 41, 43 - the font's ink indices - are the ramp's greys, so every opaque
+            // pixel of the description is grey: it is drawn in the ramp, not in the picture's own block
+            int opaque = 0;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                if (pixels[i].a == 0) continue;
+                opaque++;
+                Assert.AreEqual(pixels[i].r, pixels[i].g);
+                Assert.AreEqual(pixels[i].g, pixels[i].b);
+            }
+            Assert.Greater(opaque, 2000);   // three lines of 6x9 glyphs: 2 153 ink pixels
+        }
+
+        // ---------------------------------------------------------------- the model
+
+        /// <summary>
+        /// 0x457f6's ten records and the voices of sound bank 2 (0x52470), craft by craft.  Craft 7 is
+        /// the one the harness measured: distance 17080, pitch -0xC00 and the -18 row shift.
+        /// </summary>
+        [Test]
+        public void TheModelTableIsTheOriginals()
+        {
+            var first = VehicleView.Model(1);
+            Assert.AreEqual(14640, first.Distance);
+            Assert.AreEqual(-0x1000, first.Pitch);
+            Assert.AreEqual(-17, first.RowOffset);
+            Assert.AreEqual("racer0.art", first.Assembly);
+            Assert.AreEqual("view0.mat", first.Materials);
+            Assert.AreEqual("ef01.smp", first.Voice);
+
+            var seventh = VehicleView.Model(7);
+            Assert.AreEqual(17080, seventh.Distance);
+            Assert.AreEqual(-0xC00, seventh.Pitch);
+            Assert.AreEqual(-18, seventh.RowOffset);
+            Assert.AreEqual("racer6.art", seventh.Assembly);
+            Assert.AreEqual("view6.mat", seventh.Materials);
+            Assert.AreEqual("ef02.smp", seventh.Voice);
+
+            var tenth = VehicleView.Model(10);
+            Assert.AreEqual(12200, tenth.Distance);
+            Assert.AreEqual("racer9.art", tenth.Assembly);
+            Assert.AreEqual("em25.smp", tenth.Voice);
+        }
+
+        /// <summary>
+        /// The pitch is an angle in the 3D library's units (0x10000 per turn): craft 7's -0xC00 is
+        /// 16.875 degrees, and the matrix FUN_00046e7e left at 0x46faa holds cos 0x3d3e and sin 0x1294 -
+        /// 0.9569 and 0.2903, the sine and cosine of exactly that.
+        /// </summary>
+        [Test]
+        public void ThePitchIsTheAngleTheOriginalsCameraHad()
+        {
+            float degrees = VehicleView.TiltDegrees(-0xC00);
+            Assert.AreEqual(16.875f, degrees, 0.001f);
+            Assert.AreEqual(0x3d3e / 16384f, Mathf.Cos(degrees * Mathf.Deg2Rad), 0.001f);
+            Assert.AreEqual(0x1294 / 16384f, Mathf.Sin(degrees * Mathf.Deg2Rad), 0.001f);
+
+            Assert.AreEqual(22.5f, VehicleView.TiltDegrees(-0x1000), 0.001f);
+        }
+
+        /// <summary>
+        /// 0x46eb9's tick is <c>(0x4000 * delta) >> 14</c>, one 0x4000-unit turn per 16 384 ms.
+        /// </summary>
+        [Test]
+        public void TheModelTurnsOnceInSixteenSeconds()
+        {
+            Assert.AreEqual(16.384f, VehicleView.TurnSeconds, 0.0005f);
+        }
+
+        /// <summary>
+        /// 0x1cb9b: the origin lands on the projection centre (159, 98 + the record's row shift) and one
+        /// world unit at the model's distance is 256 / distance pixels (the focal at 0x18108).
+        /// </summary>
+        [Test]
+        public void TheProjectionIsTheOriginalsFocalAndCentre()
+        {
+            var centre = VehicleView.Project(0, 0, 17080, 320, 200, 159, 80);
+            Assert.AreEqual(159f, centre.x, 0.0001f);
+            Assert.AreEqual(80f, centre.y, 0.0001f);
+
+            var right = VehicleView.Project(1708, 0, 17080, 320, 200, 159, 80);
+            Assert.AreEqual(159f + 25.6f, right.x, 0.0001f);      // 1708 * 256 / 17080
+
+            var up = VehicleView.Project(0, 1708, 17080, 320, 200, 159, 80);
+            Assert.AreEqual(80f - 25.6f, up.y, 0.0001f);           // the one negation in the chain
+        }
+
+        /// <summary>The model's window is FUN_00018b71's rectangle (0x46c42) and the focal is 0x100.</summary>
+        [Test]
+        public void TheViewWindowIsTheOriginals()
+        {
+            Assert.AreEqual(31, VehicleView.ViewLeft);
+            Assert.AreEqual(14, VehicleView.ViewTop);
+            Assert.AreEqual(287, VehicleView.ViewRight);
+            Assert.AreEqual(183, VehicleView.ViewBottom);
+            Assert.AreEqual(159, VehicleView.CentreX);
+            Assert.AreEqual(98, VehicleView.CentreY);
+            Assert.AreEqual(0x100, VehicleView.FocalPixels);
+            Assert.AreEqual(257, VehicleView.ViewWidth);
+            Assert.AreEqual(170, VehicleView.ViewHeight);
+        }
+    }
+}
+
+
+
+
+

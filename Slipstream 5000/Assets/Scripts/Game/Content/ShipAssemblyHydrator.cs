@@ -31,6 +31,13 @@ namespace Slipstream.Game
         public IReadOnlyList<string> Problems { get; private set; }
         public ContentProblem LastProblem { get; private set; }
 
+        /// <summary>
+        /// An already-decoded palette instead of <see cref="paletteId"/>.  The View panel sets this to
+        /// <c>viewcar&lt;n&gt;.spr</c>'s own block: FUN_00046a94 uploads that picture's palette as the DAC
+        /// (0x46b82) and the model's material ramps resolve through it.
+        /// </summary>
+        public PaletteFile PaletteOverride { get; set; }
+
         /// <summary>Forces the shipping path in the Editor - used by AssetPipelineTests and the viewer.</summary>
         public bool ForceRuntimePath
         {
@@ -164,6 +171,8 @@ namespace Slipstream.Game
 
         PaletteFile ReadPalette()
         {
+            if (PaletteOverride != null) return PaletteOverride;
+
             ContentId id;
             if (!ContentId.TryParse(paletteId, out id))
             {

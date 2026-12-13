@@ -131,6 +131,11 @@ namespace Slipstream.Content
                 return true;
             }
 
+            // a block need not start at entry 0: a driver or viewpanel picture carries 185 entries from
+            // 64 and its low indices are the grey ramp the DAC holds there (measured at 0x2b2b4, see
+            // docs/formats/spr.md and docs/formats/vehicle-select.md §5b)
+            if (TryBaseRamp(index, out r, out g, out b)) return true;
+
             int tail = index - TrackPaletteEntries;
             if (tail < 0 || (tail * 3) + 2 >= SystemTail.Length) return false;
             r = SystemTail[tail * 3];

@@ -31,6 +31,10 @@ namespace Slipstream.Game
 
         protected virtual void OnEnable()
         {
+            // a component added from code is configured right after AddComponent, and OnEnable runs
+            // before that - an empty id is "not configured yet", not a broken scene
+            if (string.IsNullOrEmpty(assetId)) return;
+
             var loading = LoadContentAsync();
         }
 

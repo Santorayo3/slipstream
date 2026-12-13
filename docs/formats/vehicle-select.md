@@ -209,7 +209,13 @@ The craft centre is `(x + w / 2, y + h / 2)` of the FR1 rectangle (`0x45ec6`).
   the panel in colour with the portrait and the lit pictures composed into it, the four-record hit
   list, Cancel (mouse or Escape) reversing it all;
 * `MenuController`: One Player → Race Type → **Single Race** now opens it (Practice and Championship
-  still only record the mode word, because their next screen is not read).
+  still only record the mode word, because their next screen is not read);
+* the **View panel** (§8b): `viewcar<n>.spr` in the portrait's place, the description stamped from
+  `viewdesc.fnt` / `viewcar.st0` by the three layout rules, the `.ART` assembly turning in the window
+  `(31,14)-(287,183)` through the original's off-centre projection (`VehicleModelView` writes the
+  projection matrix: focal 256, centre `(159, 98 + rowOffset)`), the material ramps resolved through the
+  picture's own palette (`ShipAssemblyHydrator.PaletteOverride`), and the voice line played from sound
+  bank 2.
 
 Verified: `VehicleTests` pins the `.ZON` format and two measured zones, the ten craft rectangles and
 their four frames, the one-ink title, the labels landing in the panel's slots and button pictures, the
@@ -219,14 +225,104 @@ drove the whole path: hover zone 1 → frames 1, 2, 4 (stopped), rewind to 3; co
 0x4000; zoom 0x400 → 0x4000 with the portrait growing `(16,11)` → `(265,178)` at `(27,-10)`; hovering
 Cancel and View lighting exactly those slots in colour; Cancel → zoom-out → level 0 in the showroom.
 
+`VehicleViewTests` pins the View panel the same way: the picture's 265x178 at `(27,10)` with its block at
+64, the three wrapped lines and their exact widths (186 / 246 / 146), the layout landing on the ink
+positions the original's framebuffer has (`x = 66, 36, 86`, `y = 140, 150, 160`, ink `141..168`), the
+per-craft table and the voices, craft 7's 16.875° tilt against the matrix measured at `0x46faa`, the
+one-turn-per-16.384-s tick and the projection's two end points.  `VehicleViewPlayModeTests` drives the
+panel to the view, checks that the ship reached the render texture (98 000 of its pixels), that it turns
+at the original's rate and that a click closes it again.
+
+## 8b. The View panel (`FUN_00046a94`)
+
+The panel's third record (View, `0x46101`) does not start a new screen: it *replaces* the panel for as
+long as the player looks at it.  Everything below was read from the code and measured in guest RAM and
+on the framebuffer, with craft 7 ("Cobra") up.
+
+| resource | what it is | site |
+|---|---|---|
+| `VIEWCAR` archive | opened first; the picture, the font and the text all come from it | `0x46ae1` |
+| `VIEWDESC.FNT` | the description's font, 6x9, ink indices **3..43** - the grey ramp | `0x46af2` |
+| `VIEWCAR<n>.SPR` | the panel's picture: 265x178 at **(27,10)**, own palette of 185 entries from **64** | `0x46b6b` |
+| `VIEW<n>.MAT` | the model's material library ("VIEW?.MAT" at `0x46f33`) | `0x46b87` |
+| `RACER<n>.ART` | the model, one object of it | `0x46be9` |
+| sound bank 2 | ten samples (`0x52470`); `FUN_000530b8` plays record `zone - 1` | `0x46be4`, `0x46c95` |
+
+The picture has the portrait's own rectangle and *already carries the driver's name*: the only string
+the screen draws is the description, so the name in the panel's header is part of the artwork.
+
+**The description's layout** is the front end's text engine (`FUN_00029df4`), and three of its rules
+are what the port reproduces:
+
+1. the box is `(left, right) = (0x21, 0x11d)` = `(33, 285)` with justify 2 (`0x2a631` at `0x46d02`);
+   the pen starts at `left` (`0x29e18`);
+2. a line breaks when the pen plus the next glyph's advance reaches `right` (`0x2a297`, the last word
+   moves down) - measured on craft 7: `186 + 4 + 60 + 4 = 254` past the box's 252 puts "intimidating"
+   on the second line even though the first line is only 186 wide; each line is then centred in the
+   box, `left + (right - left + 1 - width) / 2` (`0x2a4be`), and the pitch is the font's cell height
+   + 1 (`FUN_0002a66a`);
+3. `FUN_00029ea8`'s two arguments (`0x82`, `0xb3` at `0x46d2b`) are the **top and bottom of a band**,
+   not a pen position: the block is centred in it, `top + (bottom - top + 1 - lines * pitch) / 2`
+   (`0x29ec9`), which is row 140 for the three lines of 130..179.
+
+Measured on the original's framebuffer: the ink starts at **y = 141, 151, 161** and at
+**x = 66, 36, 86**, ending at `x = 281` and `y = 168` (the last line's descenders) - the same numbers
+`VehicleView.Layout` produces.
+
+**The DAC** with the panel up (measured at `0x2B2B4`) is the picture's own block over the 64-step ramp:
+entries 0..63 are `0,0,0`..`63,63,63`, 64..248 are `VIEWCAR<n>.SPR`'s 185 entries byte for byte,
+249..255 the system tail - the same arrangement §5b measured for the portrait, which is why the picture,
+the description's ramp greys and the model's material ramps all resolve through one image.
+
+**The model** is drawn into the window `(31,14)-(287,183)` (`FUN_00018b71` at `0x46c42`), whose centre is
+`(159, 98 + rowOffset)` - the record's `-17..-20` rows lift the ship above the window's own middle.  The
+projection is the library's hook `0x1cb9b`: `screen = centre ± v * focal / depth` with the focal at
+`[0x18108]` = **256** pixels (measured, `0x100`).  The per-craft numbers are ten 8-byte records at
+`0x457f6`, `{ i32 distance; i16 pitch; i16 rowOffset }`:
+
+| zone | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| distance | 14640 | 14152 | 15128 | 13664 | 15616 | 13176 | **17080** | 15616 | 17568 | 12200 |
+| pitch | -0x1000 | × | × | × | × | × | **-0xC00** | × | × | × |
+| row offset | -17 | × | × | × | × | × | **-18** | -20 | × | × |
+
+The pitch's unit is `0x10000` per turn (`FUN_000233ad` converts it to radians as
+`value * pi/2 / 0x4000`), so `-0x1000` is a 22.5° look-down and craft 7's `-0xC00` is 16.875° - and
+`FUN_00046e7e`'s matrix at `0x46faa` was measured at exactly that (cos `0x3d3e` = 0.9569,
+sin `0x1294` = 0.2903).
+
+**The rotation is the model's, not the camera's.**  The camera's matrix is set once per frame from the
+pitch (`0x46e7e`); the object then turns about its own Y: its tick (`FUN_00046eb9`, registered at
+`0x46c14`) adds `(0x4000 * delta) >> 14` on message `0x104`, i.e. one turn per **16 384 ms**.  Measured
+on the object's record (pool entry `0x00ae`, at `0x3f96426`): a pure Y rotation, cos `0x3edf` /
+sin `0x0bf4` at one frame and cos `0xc022` / sin `0x0416` at the next.  The engine's positive angle
+shows `m02 = -sin` and `m20 = +sin` - a negative yaw in Unity's convention.
+
+The panel is left by **any** key: scancodes `0x1c` (Enter), `0x80` (the posted mouse button) and `0x01`
+(Escape) are tested with `FUN_000204f5`, which *clears* the key - so the click that opened the panel
+cannot close it again.  The caller then re-uploads the portrait's and the background's palettes
+(`0x46117`, `0x46123`) and the panel draws again.
+
 ## 9. What is owed
 
-* **Accept and View.**  Accept returns the zone to the race set-up (the caller's write of
-  `[0x543F0]` and the vehicle word) and View opens `FUN_00046A94`, which is not read.
+* **Accept.**  Accept returns the zone to the race set-up (the caller's write of `[0x543F0]` and the
+  vehicle word), which is not read.
+* **The model's mesh chain.**  The View registers the object with the bank-1 draw body (`0x11E2F`,
+  `0x46c1e`) and the port draws bank 1 slot 0 from the `.ART` assembly, like the race.  The port's
+  silhouette in the window measures **135 x 89** at the 10.72° yaw the original was measured at, the
+  original's **142 x 79**; the size and the centre agree to a few pixels, so the distance, the focal and
+  the projection centre are right, but the 10 px height difference is not explained - art.md's remark
+  that the showroom uses the *second* chain (`FUN_00011EEC`, bank 2: `RACER<n>S/SS/SD`) is the thing to
+  settle first.
+* **The fans and the jet pods.**  `FUN_00046dd1` winds the nodes tagged `fan1..4` and `jet1..4` off the
+  ping-pong angle `[0x46f9e]` (0..0x4000, `[0x46fa2]` = twice the step, `[0x46fa0]` the direction) and
+  `FUN_00011e06` stores the node's own angle at `+0x10a`.  Which axis that angle turns the node about
+  is not read, so the port turns the hull only.
+* **The panel's own sample.**  `0x45842` names one `.SMP` per craft and the block at `0x460b3` plays it
+  while the portrait shows; the View's voice line (sound bank 2) *is* wired, the panel's is not
+  ([smp.md](./smp.md) has the format).
 * **The transition in.**  The tree's next-screen slot calls `FUN_000458C8` indirectly; the caller and
   its screen change are not read, so the port reuses the list widget's dissolve.
-* **The samples.**  `0x45842` names one `.SMP` per craft and the block at `0x460b3` plays it; audio is
-  not wired here yet ([smp.md](./smp.md) has the format).
 * **`CAR<n>P1.SPR` and `[0x457F4]`.**  The picture the screen is *entered* with (its position table is
   `0x47128`), and the "you already have that craft" exclusion built on the same word, are implemented
   as `VehicleScreen.ReservedZone` and left at 0: the caller that sets the word is not read.
@@ -236,12 +332,7 @@ Cancel and View lighting exactly those slots in colour; Cancel → zoom-out → 
   `(98,29)-(147,80)`, `(109,29)-(143,61)`, `(136,42)-(175,76)`, `(141,34)-(188,76)`; what draws them
   is not established - the port uses the craft's sprite rectangle instead, which is what the record
   answers (Accept) and never visible.
-* **The DAC order.**  The panel uploads the portrait's palette and then the background's (`0x45e9a`,
-  `0x45ea6`), and the same pair again after View (`0x46117`, `0x46123`).  Whatever the two uploads do
-  to entries they share, the *measured* content of the DAC at that moment is the table in §5b (ramp +
-  portrait block + tail), and the port draws exactly that - so the question no longer has to be
-  answered from the listing alone.
-* **Languages.**  `CH_TEAM.ST1` (French) and `CH_TEAM.ST2` (German) are the same tags; the port reads
-  `ST0` only, like the rest of the front end so far.
+* **Languages.**  `CH_TEAM.ST1`/`ST2` (French/German) and `VIEWCAR.ST1`/`ST2` are the same tags; the
+  port reads `ST0` only, like the rest of the front end so far.
 * **The idle timeout** (`0x3E8` ms at `[0x46A90]`, which walks the hit list with the pointer hidden,
   `0x45a8a`..`0x45acf`) is not implemented.

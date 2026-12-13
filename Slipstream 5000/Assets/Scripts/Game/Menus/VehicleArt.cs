@@ -407,6 +407,113 @@ namespace Slipstream.Game
             return true;
         }
 
+        /// <summary>
+        /// The View panel for <paramref name="zone"/> (FUN_00046a94): <c>viewcar&lt;n&gt;.spr</c> - the
+        /// panel's picture, the driver's name already printed in it - and the description stamped under
+        /// it in VIEWDESC.FNT, laid out by the front end's own three rules (see <see cref="VehicleView"/>).
+        /// </summary>
+        public bool TryBuildView(int zone, out VehicleViewArt view, out ContentProblem problem)
+        {
+            view = null;
+            if (!Built)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the vehicle art is not built");
+                return false;
+            }
+            if (zone < 1 || zone > CraftCount)
+            {
+                problem = new ContentProblem(ContentError.ValueOutOfRange,
+                    "zone " + zone + " is outside the " + CraftCount + " crafts", ZoneMapId);
+                return false;
+            }
+
+            string pictureId = VehicleView.PictureId(zone);
+            if (!Read(pictureId, out byte[] pictureBytes, out problem)) return false;
+
+            var picture = SpriteFile.Parse(pictureBytes, pictureId);
+            if (!picture.Ok)
+            {
+                problem = picture.Problem;
+                return false;
+            }
+            if (picture.Value.Palette == null)
+            {
+                problem = new ContentProblem(ContentError.MissingEntry,
+                    "the view picture carries no palette of its own", pictureId);
+                return false;
+            }
+
+            // the DAC with the view up (measured at 0x2b2b4): entries 0..63 are the grey ramp, 64..248
+            // this picture's own 185 entries, 249..255 the system tail.  The description's ink indices are
+            // 3..43, i.e. the ramp - which is the same image the ship's material ramps resolve through.
+            byte[] screenRgb = MenuArt.PaletteOverRamp(picture.Value.Palette);
+
+            if (!Read(VehicleView.FontId, out byte[] fontBytes, out problem)) return false;
+            var font = FontFile.Parse(fontBytes, VehicleView.FontId);
+            if (!font.Ok)
+            {
+                problem = font.Problem;
+                return false;
+            }
+
+            if (!Read(VehicleView.StringTableId, out byte[] stringBytes, out problem)) return false;
+            var strings = StringTableFile.Parse(stringBytes, VehicleView.StringTableId);
+            if (!strings.Ok)
+            {
+                problem = strings.Problem;
+                return false;
+            }
+
+            string tag = VehicleView.DescriptionTag(zone);
+            string description = strings.Value.Get(tag);
+            if (string.IsNullOrEmpty(description))
+            {
+                problem = new ContentProblem(ContentError.MissingEntry,
+                    "the view screen's table has no tag \"" + tag + "\"", VehicleView.StringTableId);
+                return false;
+            }
+
+            string[] lines = VehicleView.Layout(font.Value, description, out int[] lefts, out int[] tops);
+
+            var pixels = new Color32[ScreenWidth * ScreenHeight];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(0, 0, 0, 0);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                // 0x2a4be: justify 2 centres the line in the box, which BitmapText.StampPalette does
+                BitmapText.StampPalette(pixels, ScreenWidth, ScreenHeight, font.Value, screenRgb, lines[i],
+                                        tops[i], VehicleView.TextLeft, VehicleView.TextRight);
+            }
+
+            view = new VehicleViewArt
+            {
+                Zone = zone,
+                Picture = Own(SpriteTexture.ToSprite(
+                    BuildTexture(ToPixels(picture.Value, screenRgb), picture.Value.Width, picture.Value.Height,
+                                 pictureId), pictureId)),
+                X = picture.Value.DefaultX,
+                Y = picture.Value.DefaultY,
+                Width = picture.Value.Width,
+                Height = picture.Value.Height,
+                Text = Own(SpriteTexture.ToSprite(
+                    BuildTexture(pixels, ScreenWidth, ScreenHeight, "view description"), tag)),
+                Lines = lines,
+                LineX = lefts,
+                LineY = tops,
+                Model = VehicleView.Model(zone),
+            };
+
+            // the model's material ramps resolve through the same DAC
+            ViewPalette = picture.Value.Palette;
+            problem = null;
+            return true;
+        }
+
+        /// <summary>
+        /// The palette the last <see cref="TryBuildView"/> measured, for the 3D model's materials
+        /// (<see cref="ShipAssemblyHydrator.PaletteOverride"/>).
+        /// </summary>
+        public PaletteFile ViewPalette { get; private set; }
+
         /// <summary>Every texture and sprite this object made, so a screen can release them.</summary>
         public void Release()
         {

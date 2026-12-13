@@ -1718,8 +1718,24 @@ the DAC below the block is a 64-step grey ramp, so `PaletteFile.TryBaseRamp` /
 `ToDacImageOverRamp` and `SpriteFile.ToRgb` fill it and the 886 sprites were rebaked (baked
 `driver3.spr`: 57 black pixels, its index-0 ones, instead of ~7100).  The labels turned out to be
 `SMALL.FNT`, not the title's `TEAMFONT`: `FUN_0005B9A4` stamps with whatever font is current,
-`TEAMFONT` covers only 32..90 and cannot spell "Accept".  Accept, View, the `.SMP` the screen plays
-and the caller that enters it are still owed; they are listed at the end of the document.  The
+`TEAMFONT` covers only 32..90 and cannot spell "Accept".
+
+**Progress (2026-12-13, third pass): the View panel.**  `FUN_00046A94` replaces the panel: `viewcar<n>.spr`
+(265x178 at (27,10), the driver's name already in the picture) with the description stamped under it from
+`viewcar.st0`'s `CAR<n>` in `viewdesc.fnt` - the front end's own text engine, three measured rules: the
+box (33,285) with each line centred in it, a line breaking when the next glyph would reach the right edge,
+and the two arguments of `FUN_00029EA8` being the *band* (130,179) the block is centred in.  The model is
+the craft's `.ART` assembly turning in the window (31,14)-(287,183) about Y at one turn per 16 384 ms
+(`FUN_00046EB9`), through the library's projection (`screen = centre ± v * 256 / depth`, off centre by the
+record's -17..-20 rows), with the camera tilted by the record's pitch (an angle in 0x10000-per-turn units:
+22.5° on nine crafts, 16.875° on craft 7 - the angle of the matrix measured at `0x46FAA`) and the material
+ramps resolving through the panel picture's palette (measured DAC at `0x2B2B4`: the 64-step ramp, the
+picture's 185 entries, the tail).  `VIEW<n>.MAT` is the model's library and sound bank 2 (`0x52470`) the
+voice line.  `VehicleViewTests` and `VehicleViewPlayModeTests` pin the lot; which mesh chain the original's
+draw body picks (the port draws bank 1, as a race does) is the one open question, with the measured
+silhouettes (135x89 against 142x79) recorded in `docs/formats/vehicle-select.md` §8b.  Accept, the panel's
+own `.SMP` and the caller that enters the screen are still owed; they are listed at the end of the
+document.  The
 attract timeout, the `.ST1`/`.ST2` switch and the screens after this pair are still
 owed as well; they are listed at the end of `docs/formats/mainmenu.md`.
 
