@@ -135,6 +135,53 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheFlagStandsOnTheSurfaceWithItsPoleRadial()
+        {
+            // FUN_0002260a builds the site's basis with row 2 = the site direction and row 0 = the
+            // horizontal tangent (z, 0, -x) / |(x, z)|; FUN_00022b40 then turns it by 0xc000 so the flag's
+            // own +Y - FLAG.SHP's pole, y 0..580 against x -2..441 - is the outward radial.
+            foreach (int track in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 })
+            {
+                var site = TrackSelect.SiteDirection(track);
+                var stand = TrackGlobeView.SiteStand(site);
+
+                var pole = stand * Vector3.up;
+                Assert.AreEqual(site.x, pole.x, 1e-4f, "track " + track + " pole x");
+                Assert.AreEqual(site.y, pole.y, 1e-4f, "track " + track + " pole y");
+                Assert.AreEqual(site.z, pole.z, 1e-4f, "track " + track + " pole z");
+
+                // the cloth lies in the surface: perpendicular to the radial, along (z, 0, -x)
+                var cloth = stand * Vector3.right;
+                Assert.AreEqual(0f, Vector3.Dot(cloth, site), 1e-4f, "track " + track + " cloth is not tangent");
+                var tangent = new Vector3(site.z, 0f, -site.x).normalized;
+                Assert.AreEqual(1f, Vector3.Dot(cloth, tangent), 1e-4f, "track " + track + " cloth direction");
+
+                // and it is a rotation, not a mirror
+                Assert.AreEqual(1f, (stand * Vector3.forward).magnitude, 1e-4f);
+                Assert.AreEqual(1f, Quaternion.Dot(stand, stand), 1e-4f);
+            }
+        }
+
+        [Test]
+        public void TheFlagStandsUprightAtThePoleAndAtTheEquator()
+        {
+            // a site on the equator at the +Z meridian (yaw 90 degrees, pitch 90): the pole is +Z and the
+            // cloth runs along +X, the direction FUN_0002260a's row 0 gives there
+            var equator = TrackGlobeView.SiteDirection(new Vector2(90f, 90f));
+            Assert.AreEqual(1f, equator.z, 1e-4f, "the site is on the +Z meridian");
+            var stand = TrackGlobeView.SiteStand(equator);
+            Assert.AreEqual(1f, Vector3.Dot(stand * Vector3.up, Vector3.forward), 1e-4f);
+            Assert.AreEqual(1f, Vector3.Dot(stand * Vector3.right, Vector3.right), 1e-4f);
+
+            // and at the north pole the pole is +Y with the cloth still horizontal: the basis row 0 falls
+            // back to +X where (z, 0, -x) vanishes
+            var pole = TrackGlobeView.SiteDirection(new Vector2(0f, 0f));
+            var atPole = TrackGlobeView.SiteStand(pole);
+            Assert.AreEqual(1f, Vector3.Dot(atPole * Vector3.up, Vector3.up), 1e-4f);
+            Assert.AreEqual(0f, Vector3.Dot(atPole * Vector3.right, Vector3.up), 1e-4f);
+        }
+
+        [Test]
         public void AHoverTakesTheGlobeThroughItsWholeTurn()
         {
             // 0x5b0d9: (0x3000 * delta) >> 14 per frame, delta in milliseconds

@@ -86,8 +86,21 @@ hovered row is the `TRKBTH` picture even while it dissolves.
 
 ## 6. The globe
 
-`FUN_0005B4D2(track, level)` draws the flag, then the globe, then the flag again (`0x5b556`..`0x5b590`);
-the two flag passes are the far and near hemispheres (`[0x5b6ac]` = 0 and -1 XORed into the depth test).
+`FUN_0005B4D2(track, level)` is the screen's 3D pass: `EAX` = the hovered row's track id, `BX` =
+`[0x5b4d0]` (the level), `EDI` = `0x5b4be` (the identity matrix); `FUN_0005B29D` sets all three at
+`0x5b2c0`..`0x5b2d9`.  With no row hovered it draws one object at `(0, 0, 0x1964)`
+(`0x5b4d7`..`0x5b4f4`); with a row hovered it draws at the site, then the same object at
+`(0, 0, 0x1964)`, then at the site again (`0x5b556`..`0x5b590`).  The two site passes differ only in
+`[0x5b6ac]` (0, then -1), which is XORed into a sign test on the site's depth (`0x5b5c2`..`0x5b5ce`:
+continue only while `z - 0x157c` keeps the sign the mask expects), so exactly **one** of the two site
+draws happens per frame - the near hemisphere for the first, the far one for the second.
+
+Both draws go through the same three calls, which is worth knowing before reading any of the numbers
+below.  `FUN_00025D5C` *patches six dwords into the code* at `0x25c28`/`0x25c2c`/`0x25c30`/`0x25c34`/
+`0x25c38`/`0x25c3c` (the position `x, y, z` plus three more); `FUN_00025D80` reads them back and calls
+`FUN_00026216` = `FUN_000228A0` (**copy the 18-byte 2.14 matrix in `EDI`** into the view record
+`[0x181f8] + 0x24`) + `FUN_0001DC1A` (write the position to `+0x0c`/`+0x10`/`+0x14`), then the texture
+path (`0x265ef`).  So the matrix a draw uses is the one `EDI` holds at the `0x25d80` call, nothing else.
 
 The geometry, from the code:
 
@@ -103,8 +116,15 @@ The geometry, from the code:
   (records at `0x55008`): Chicago (-90,43), Hawaii (-160,25), Tokyo (152,44), Norway (14,66),
   France (5,54), Arizona (-105,39), Amazon (-59,1), London (0,59), Egypt (22,33), New York (-76,43).
   London's two words were measured in guest RAM: 0x4600 and 0x160b;
-* while the level ramps the flag is pushed toward the eye by `(0x4000 - level) * 0x280 >> 14` units
-  (`[0x5b6b0]`, used at `0x5b639`..`0x5b669`), so it settles onto the surface as the turn finishes.
+* while the level ramps the flag is pushed out of the surface by `level * 0x280 >> 14` units along
+  **row 1 of the composed matrix**: `[0x5b6b0] = (0x4000 - level) * 0x280 >> 14` (`0x5b4fa`..`0x5b50d`)
+  times the words at `0x5b6c4 + 6`, `+ 8`, `+ 0xa` (`0x5b62d`..`0x5b669`, at most `0x280` = 640),
+  subtracted from the position's x, y, z - so it settles onto the surface as the turn finishes;
+* the flag's own matrix is `0x5b6c4 = basis(site) x Rot(0xc000) x EDI`: `FUN_0002260A` builds the basis
+  at `0x5b6b2` from the site direction, `FUN_00022B40` rotates it by `0xc000` (`0x5b5ec`, -90 degrees) and
+  `FUN_000228E5` composes that with the caller's `EDI` (`0x5b5f8`..`0x5b5fd`).  With `EDI` = the identity
+  this is just the rotated basis, i.e. the flag stands in the site's own frame and rides the globe rather
+  than facing the camera - which is why the two angle words alone place and orient it.
 
 **The turn itself.**  The two angles are recomputed from the new row every frame, so the *angles* change
 at once; the *picture* does not.  Measured on the reference run (frames dumped every 40 000 polls, the
@@ -171,29 +191,57 @@ up-and-left of the centre, and the globe's own orientation is yaw ~201 degrees, 
 mesh's axes.  The port's current site-to-the-eye rotation (`TrackGlobeView.SiteRotation`) is therefore
 not the original's rule; see the owed list.
 
+### The orientation: what the listing says, and what it leaves open (2026-12-13, sixth pass)
+
+The globe is drawn with the **identity matrix**.  `FUN_0005B29D` loads `EDI = 0x5b4be` (`0x5b2ad`) and
+hands it to `FUN_0005B4D2`, which saves it, draws, restores it and passes it on as `EDI` to
+`FUN_00025D80` (`0x5b4ec`..`0x5b4ef`, again at `0x5b57a`..`0x5b57d`).  The 18 bytes at `0x5b4be` are
+`0x4000, 0, 0 | 0, 0x4000, 0 | 0, 0, 0x4000` - the identity in 2.14 - and nothing writes them: the only
+two references in the whole listing are those two `MOV EDI,0x5b4be` (the garage's 3D pass uses the same
+block, `0x5b13b`).  So the screen code does **not** rotate the globe's mesh.  Its position is fixed at
+`(0, 0, 6500)`, its matrix is the identity, and the only thing the site angles move is the flag.
+
+That cannot be the whole story, because the earth's picture *does* change with the hover.  The settled
+London and settled Arizona frames disagree in 99 % of the disc's pixels, in every quadrant of the disc
+(measured on the reference run's own framebuffers, not on a screenshot), and the fit above needs yaw
+~205 for London against ~128 for Arizona.  So the turn is applied **downstream of the object matrix** -
+in the projection or in the span fill - and the two angle words are recomputed on every hovered frame
+before the branch that needs them.  Reading order for the next pass:
+
+1. `FUN_00022734`, the first call inside `0x5b597`, taken before the basis is built - it may store the
+   site direction in a global the filler reads;
+2. the projection `FUN_0001A816` / the clip box `FUN_0001A732`, and the view record's remaining fields
+   (`FUN_0001DC1A` also writes `+0x18`/`+0x1c`/`+0x20` when `[0x1825b] != 0`);
+3. the span filler's use of the face u,v words (already read for the mapping, but not for a per-frame
+   rotation).
+
+Until one of those is read, `TrackGlobeView.SiteRotation` stays a labelled `Prototype` and is not tuned.
+
 ## 7. What is owed
 
-1. **The globe's orientation.**  Measured (see above): the settled London frame is not the site facing the
-   eye - the site (and the flag standing on it) sits about 69 degrees up-and-left of the disc's centre,
-   and the globe's own orientation is yaw ~201 degrees, pitch ~36 degrees in the mesh's axes.  The angles
-   at `0x5b77b/0x5b77d` are recomputed every frame and drive the *flag* (`0x5b6d6` -> `0x5b4d2`); what
-   orients the *mesh* is the object's own matrix (`0x25d80` reads it at +0x20..+0x34), written somewhere
-   not yet followed - the object's tick, or the basis `FUN_0002260A` builds at `0x5b6b2`.  The angles
-   *do* change the picture as the hover moves (the sweep measured under item 2), so the globe is
-   site-dependent; the transform is what is missing.  `TrackGlobeView.SiteRotation` must be replaced by
-   that rule (or carry a `Prototype` note until it is read).
+1. **The globe's orientation.**  The draw path is now read (see the subsection above): the globe's
+   matrix is the identity at `0x5b4be`, never written, and its position is `(0, 0, 6500)`, so the *mesh*
+   is not rotated by the screen code at all - while the earth's picture demonstrably turns with the
+   hover (99 % of the disc's pixels differ between the settled London and Arizona frames, in every
+   quadrant).  The turn therefore lives in the projection or the span fill, and the measured orientation
+   of the settled London frame (site ~69 degrees up-and-left of the centre, mesh yaw ~205, pitch ~36) is
+   what the missing rule has to reproduce.  `FUN_00022734`, `FUN_0001A816`/`FUN_0001A732` and the view
+   record's other fields are the unread sites.  `TrackGlobeView.SiteRotation` carries a `Prototype` note
+   and must not be tuned.
 2. **The turn's interpolation law.**  The two angles are recomputed from the new row every frame, so the
    *angles* change at once while the *picture* turns over the level.  Measured on the reference run
    (frames every 40 000 polls, the pointer moved from row 8 to row 4): the land's centre of mass sweeps
    from (124, 94) to (93, 112) and back to (106, 114), still moving at level 0x3709, settling exactly at
    0x4000.  The port reproduces that with a slerp whose per-frame fraction is the level's own step
    `(0x4000 - level) * 0x280 >> 14` over 0x4000; which accumulator the original interpolates is not yet
-   identified.
-3. **The flag's stand.**  The checkered flag is `eartflag.spr` on `FLAG.SHP`'s Flag slot and it rides the
-   site, rising out of the surface as the level runs (measured: the object is pushed by
-   `(0x4000 - level) * 0x280 >> 14` units).  Its pole (`FLAGPOLE`, a flat ramp) is built but the flag
-   lies against the sphere instead of standing on the pole, so the mesh's own orientation is not right
-   yet.
+   identified (and if item 1 turns out not to be a matrix rotation, it may not be an interpolation of an
+   orientation at all).
+3. **The flag's stand.**  Read: the flag is its own object (`FLAG.SHP`, handle 0x1b: `handles.bin` at
+   `0x800020`), drawn at `site x 2000` with `z + 6500`, in the *site's* frame - `0x5b6c4 = basis(site) x
+   Rot(0xc000) x EDI` - and lifted along row 1 of that frame by `level * 0x280 >> 14` (at most 640).  The
+   port builds the mesh but stands it in the wrong frame, so the checkered flag lies against the sphere
+   instead of on its pole; the frame the code describes above is what it has to use.  The `0x18cf4` call
+   between the composed matrix and the lift (`0x5b621`) is not read yet.
 4. **The `CHTRACKB.SPR` setup pass.**  `0x5af4c`..`0x5afa0` blits the 132x15 `CHTRACKB.SPR` at (0,0)
    nine times while the gate answers 1; it never survives a frame, so it is not drawn here and what it is
    for is not read.
@@ -217,3 +265,10 @@ pen, every row's stamped name at the measured place (36..95 x 3..12 for "Arizona
 (`word * size * 4 - 1`, the last texel at 0x4000, V flipped for the upload), the four quarters of
 `GLOBE.SHP` (one whole picture each, u and v spanning the whole range, the x/y sign per material) and the
 seam meridian (EARTH1's last word at +Z against EARTH2's first).
+
+Also read out of the listing (2026-12-13): the 3D pass's call chain `FUN_0005B29D` -> `FUN_0005B4D2` ->
+`FUN_00025D5C` (the six patched dwords) -> `FUN_00025D80` -> `FUN_00026216` = `0x228A0` + `0x1DC1A`; the
+globe's fixed position `(0, 0, 6500)` and its **identity** matrix at `0x5b4be` (referenced twice, never
+written); the two complementary site draws and their depth gate on `z - 0x157c` XOR `[0x5b6ac]`; the
+flag's frame `0x5b6c4 = basis(site) x Rot(0xc000) x EDI` and its lift along row 1 of that frame; and the
+`(0x4000 - level) * 0x280 >> 14` step that drives both the level and the lift.

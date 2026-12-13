@@ -1754,8 +1754,9 @@ faces (`ShipMeshHydrator.BuildMaterials` builds a `PaletteTexturedLit` surface f
 names a picture) and the 3D pass carries its own directional light, without which that shader renders
 black.  The checkered flag rides the site and rises out of the surface as the level runs.  Still owed: the
 globe's **orientation** - the settled frame measured against the original puts the site (and the flag)
-~69 degrees up-and-left of the disc's centre, so `TrackGlobeView.SiteRotation` is a *prototype* pending
-the object matrix that orients the mesh - the flag's stand on its pole, the margins outside the 4:3 frame
+~69 degrees up-and-left of the disc's centre; the draw path is read and shows an *identity* object matrix,
+so `TrackGlobeView.SiteRotation` is a *prototype* pending the stage that actually turns the picture - the
+flag's stand on its pole, the margins outside the 4:3 frame
 and the confirm gate `[0x54008]` - listed at the end of `docs/formats/track-select.md` §7.
 
 **Progress (2026-12-13, fifth pass): the earth's texture mapping.**  The seam is closed from the code,
@@ -1770,6 +1771,20 @@ between the +X and -X halves, so `EARTH1`/`EARTH2` are the northern strip and `E
 southern, joining at the +/-Z meridians.  The mapping was checked against the oracle's framebuffer: the
 best-fitting orientation reproduces the frame's mean colour to 3/255 and its texel indices up to a
 one-to-three-texel scatter - and that fit is what showed the globe's orientation to be a prototype.
+
+**Progress (2026-12-13, sixth pass): the 3D pass read out of the listing.**  The globe/flag draw is now
+known in full detail: `FUN_0005B29D` calls `FUN_0005B4D2` with the hovered track id, the level and
+`EDI = 0x5b4be`, the matrix a draw uses (`FUN_00025D5C` patches it and the position into six dwords inside
+`FUN_00025D80`, which hands the matrix to `FUN_00026216` = `0x228A0` + `0x1DC1A`).  The globe is drawn at
+`(0, 0, 6500)` with that **identity** matrix, which nothing ever writes - so the screen code does not
+rotate the mesh at all - while the flag is drawn twice with complementary depth gates (`z - 0x157c` XOR
+`[0x5b6ac]`), at `site x 2000` with `z + 6500`, in the site's own frame (`0x5b6c4 = basis(site) x
+Rot(0xc000) x EDI`) and lifted along that frame's row 1 by `level * 0x280 >> 14`.  The earth's picture
+nevertheless turns with the hover (99 % of the disc's pixels differ between the settled London and
+Arizona frames, in every quadrant), so the turn is applied downstream of the object matrix; the unread
+sites are `FUN_00022734`, `FUN_0001A816`/`FUN_0001A732` and the view record's other fields.
+`TrackGlobeView.SiteRotation` therefore stays a labelled prototype, and the flag's stand is owed the frame
+derived above.
 
 ### Step 6 â€” Presentation pass
 

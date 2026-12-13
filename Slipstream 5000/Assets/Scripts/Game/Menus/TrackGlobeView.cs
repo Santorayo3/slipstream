@@ -16,9 +16,14 @@
 // sweeps from (124, 94) to (93, 112) and back to (106, 114) over the ramp's ~33 frames and is still
 // moving at level 0x3709 - so the turn is spread over the level, not applied at once.
 //
-// The flag stands on the surface at the same site (radius 0x7d0) and is pushed toward the eye by
-// (0x4000 - level) * 0x280 >> 14 distance units while the level ramps (0x5b4d2's DAT_0005b6b0, used
-// by 0x5b639..0x5b669), so it settles onto the globe as the turn finishes.
+// The flag stands on the surface at the same site (radius 0x7d0) and is pushed into the sphere by
+// (0x4000 - level) * 0x280 >> 14 distance units while the level ramps (DAT_0005b6b0, used by
+// 0x5b62d..0x5b669), so it rises out of the globe as the turn finishes.  Its frame is the code's own:
+// FUN_0002260a builds the site's basis there - row 2 is the outward radial (x, y, z), row 0 the
+// horizontal tangent (z, 0, -x)/|(x, z)| and row 1 their cross product - and FUN_00022b40 rotates it by
+// 0xc000 (-90 degrees, 0x5b5ec) so the flag's own +Y - its pole, FLAG.SHP's bounds are y 0..580 against
+// x -2..441 - stands along the radial and the lift the code subtracts runs along row 1, i.e. up the
+// pole.  That is why it is a 3D object standing on the sphere and turning with it, not a billboard.
 using System;
 using System.Collections.Generic;
 using Slipstream.Content;
@@ -179,7 +184,7 @@ namespace Slipstream.Game
                 float outward = radius - step * MeshUnitsPerDistanceUnit;
 
                 _flag.localPosition = site * outward;
-                _flag.localRotation = Quaternion.LookRotation(site, Vector3.up);
+                _flag.localRotation = SiteStand(site);
             }
         }
 
@@ -225,13 +230,32 @@ namespace Slipstream.Game
         /// framebuffer at a settled London hover, the site (where the flag stands) is about 69 degrees
         /// up-and-left of the disc's centre, and the globe's own orientation is yaw ~201 degrees, pitch
         /// ~36 degrees in the mesh's axes (docs/formats/track-select.md section 6 and its owed list, item
-        /// 1).  What orients the mesh is the object matrix at +0x20..+0x34 that 0x25d80 reads, not yet
-        /// followed; until it is, this rule stands in so the screen turns with the hover.</para>
+        /// 1).  The draw path itself is now read: FUN_0005b4d2 is handed EDI = 0x5b4be, the identity
+        /// matrix, which nothing ever writes, so the screen code does not rotate the mesh at all - the
+        /// turn is applied further down, in the projection or the span fill, and that stage is not read
+        /// yet; until it is, this rule stands in so the screen turns with the hover.</para>
         /// </summary>
         public static Quaternion SiteRotation(int track)
         {
             var site = SiteDirection(OrientationFor(track));
             return Quaternion.Inverse(Quaternion.LookRotation(-site, Vector3.up));
+        }
+
+        /// <summary>
+        /// The frame the flag stands in at a site: its own +Y (the pole) along the outward radial, its +X
+        /// (the cloth) along FUN_0002260a's row 0, the horizontal tangent (z, 0, -x) / |(x, z)|.
+        ///
+        /// <para>Read from the original: FUN_0002260a builds that basis at 0x5b6b2 with row 2 = the site
+        /// direction, and FUN_00022b40 then rotates it by 0xc000 (-90 degrees, 0x5b5ec) so the mesh's +Y -
+        /// FLAG.SHP's pole runs from y = 0 up to y = 580 - is the radial, which is also why the level's
+        /// lift (0x5b62d..0x5b669) moves the flag along row 1 of the composed matrix, i.e. up the pole.</para>
+        /// </summary>
+        public static Quaternion SiteStand(Vector3 site)
+        {
+            var up = site.normalized;
+            var cloth = new Vector3(up.z, 0f, -up.x);
+            cloth = cloth.sqrMagnitude > 1e-12f ? cloth.normalized : Vector3.right;
+            return Quaternion.LookRotation(Vector3.Cross(cloth, up), up);
         }
 
         /// <summary>The mesh-space direction of an (yaw, pitch) pair - the same spherical form 0x5b6d6 builds.</summary>
