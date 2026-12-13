@@ -133,5 +133,16 @@ namespace Slipstream.Game
                 if (Turbos[i].Name == name) return i;
             return -1;
         }
+
+        /// <summary>
+        /// The three systems' prices, the dwords at image 0x4C46A that the systems body indexes by the
+        /// hovered cell (`MOV EBX,[EAX*4 + 0x4C46A]`, 0x4C337): charger 300, targetter 500, loader 700.
+        /// A system you have already fitted is skipped by the price draw (`BT [0x4C466],EAX`), the
+        /// fitted set being one bit per system in that word, which leaves the screen as driver record
+        /// +0x46 together with the cash (+0x04).
+        /// </summary>
+        public const uint SystemPriceTable = 0x4C46A;
+
+        public static readonly int[] SystemPrices = { 300, 500, 700 };
     }
 }

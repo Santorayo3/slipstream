@@ -257,6 +257,31 @@ earlier version did) cropped the top and bottom.
 5. The race set-up the original runs between this screen and the race itself: the port publishes the
    picked track and the loadout and loads `20_Race`.
 
+### 7.8 How a button is actually drawn (FUN_0005609F, read line by line)
+
+The four rows are **not filled boxes**.  The routine takes the rectangle in `EAX, EBX, ECX, EDX`
+(left, top, right, bottom), the label's tag in `EDI`, the string table in `EBP` and a *sprite* in `SI`,
+and does exactly this:
+
+| at | what |
+|---|---|
+| `0x560AD` | line `(left,top)-(right,top)`, colour **0x25** (194,194,194) |
+| `0x560BC` | line `(left,top)-(left,bottom)`, colour **0x2B** (222,222,222) |
+| `0x560CA` | line `(left,bottom)-(right,bottom)`, colour **0x0A** (48,48,48) |
+| `0x560D8` | line `(right,top)-(right,bottom)`, colour **0x0A** |
+| `0x560E6` | clip to `(left+1, top+1)-(right-1, bottom-1)`, then blit `SI` at `(0,0)` |
+| `0x56117` | label: centred between `left` and `right`, pen row **top + 5**, CNFFONT |
+
+The blit at `(0,0)` clipped to the inside is what makes a button look transparent: it redraws the
+*screen's own picture* inside the rectangle.  The caller decides which picture: `FUN_0004FB…`'s menu
+loop sets `SI` to **GARAGE?B** for an ordinary row and to **GARAGE?A** for the row under the pointer
+(`0x4BD66..0x4BD70`), so the hovered button is the one *without* the second layer - it looks lighter,
+and that is the whole of the "highlight".  The port composes the four lines in `GarageArt.ComposeRows`
+and puts a `Hover patch` RawImage (the GARAGE?A texture, cropped by `uvRect` to the row) over the
+overlay for the hovered row.
+
+`CNFBLOCK.SPR` is not part of this routine; it stays unread.
+
 ### 7.7 The cells and the text inside them (read out of the drawing loops)
 
 The tiles are **data**, not arithmetic: each grid's loop walks a table of eight-byte entries

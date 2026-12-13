@@ -60,6 +60,13 @@ namespace Slipstream.Game
         /// not MENUFONT.FNT, whose 11-pixel pitch would be nearly twice as wide).
         /// </summary>
         public const string PanelFontId = "garweap.fnt";
+
+        /// <summary>
+        /// The prices' font: the grid loops select the handle at 0x4BA72 before the price draw, and that
+        /// handle is loaded from the record at 0x4BA13 = RESULTS.FNT (12x11) - about twice the item names,
+        /// which is what the reference frame shows.
+        /// </summary>
+        public const string PriceFontId = "results.fnt";
         /// <summary>The screen's own string table - the archive entry the loader at 0x4723c reads with the other
         /// four: REP3 "Ok", BUT1..BUT4 the menu rows, WEP0 "Load...", WEP1/WEP2 the pods, CANC "Cancel".
         /// The English table is garage.st0; .st1 and .st2 are the French and German ones.
@@ -167,6 +174,9 @@ namespace Slipstream.Game
         public Sprite Overlay;
         public PaletteFile Palette;
         public FontFile LabelFont;
+
+        /// <summary>The price font: RESULTS.FNT, the handle at 0x4BA72 the price draws select (12x11).</summary>
+        public FontFile PriceFont;
         public FontFile PanelFont;
 
         StringTableFile _strings;
@@ -174,8 +184,13 @@ namespace Slipstream.Game
         int _hoverWidth;
         int _hoverHeight;
 
-        /// <summary>The half-tone block, once loaded.  Nothing draws it yet - see HoverPatternId.</summary>
-        public bool HasHoverBlock => _hover != null;
+        /// <summary>
+        /// The window the button's interior is refilled from: the caller hands FUN_0005609F GARAGE?A for
+        /// the hovered row and GARAGE?B for the others (0x4BD66..0x4BD70), and the routine blits it at
+        /// (0,0) clipped to the button's inside - so the hovered row shows the picture without the
+        /// overlay layer.  The screen keeps one RawImage over the hangar for exactly that.
+        /// </summary>
+        public Texture BackdropTexture => Backdrop != null ? Backdrop.texture : null;
 
         /// <summary>One of the screen's strings by its tag, or null when the table has no such tag.</summary>
         public string Label(string tag)
@@ -235,6 +250,7 @@ namespace Slipstream.Game
 
             if (!TryFont(LabelFontId, out LabelFont, out problem)) return false;
             if (!TryFont(PanelFontId, out PanelFont, out problem)) return false;
+            if (!TryFont(PriceFontId, out PriceFont, out problem)) return false;
 
             if (!MenuArt.TryRead(StringsId, out byte[] stringBytes, out problem)) return false;
             var strings = StringTableFile.Parse(stringBytes, StringsId);
@@ -410,7 +426,7 @@ namespace Slipstream.Game
             {
                 GridCell(kind, hovered, out int x, out int y, out int cellWidth, out int cellHeight);
                 Color32 ink = Garage.CanAfford(cash, price) ? PaletteColour(0xFC) : PaletteColour(0xFD);
-                BitmapText.StampSolid(colour, width, height, PanelFont, ink, PriceText(price),
+                BitmapText.StampSolid(colour, width, height, PriceFont, ink, PriceText(price),
                                       y + PriceOffset, x, x + cellWidth - 1);
             }
 
@@ -431,11 +447,17 @@ namespace Slipstream.Game
         /// with CNFFONT into the palette GARAGEA carries.  A null label leaves its row empty - the pod
         /// chooser replaces the four buttons with a header and three rows.
         ///
-        /// Each row is a filled box with a one-pixel outline, and the hovered row is filled bright with
-        /// its label relaid in the dark - the appearance of the original's frames.  The fills, the
-        /// outline and its colours are the port's own: the routine that draws the chrome (the four
-        /// FUN_0002cdbe calls inside FUN_0005609f) is not decoded yet, so only the rows, the rectangles
-        /// and the labels are read out of the original.
+        /// A button is four one-pixel lines and nothing else (FUN_0005609F, 0x560A1..0x560D8):
+        /// <code>
+        ///   top    (left,top)   -(right,top)    colour 0x25
+        ///   left   (left,top)   -(left,bottom)  colour 0x2B
+        ///   bottom (left,bottom)-(right,bottom) colour 0x0A
+        ///   right  (right,top)  -(right,bottom) colour 0x0A
+        /// </code>
+        /// then the interior is filled by re-blitting the screen's own picture there - the caller hands
+        /// the routine GARAGE?B for an ordinary row and GARAGE?A for the hovered one (0x4BD66..0x4BD70),
+        /// which is why a button is transparent and why the hovered one loses the second layer.  Finally
+        /// the label is drawn centred between left and right at row = top + 5 (0x56117).
         /// </summary>
         public Sprite ComposeRows(string[] labels, int hovered)
         {
@@ -443,61 +465,52 @@ namespace Slipstream.Game
             int height = LabelBandHeight;
             var colour = new Color32[width * height];
 
-            var restFill = new Color32(34, 44, 62, 255);
-            var restEdge = new Color32(150, 162, 184, 255);
-            var pickFill = new Color32(214, 224, 240, 255);
-            var pickEdge = new Color32(24, 28, 38, 255);
-            int penOffset = Mathf.Max(2, (RowHeight - LabelFont.Height) / 2);
+            var topEdge = PaletteColour(RowEdgeTop);
+            var leftEdge = PaletteColour(RowEdgeLeft);
+            var darkEdge = PaletteColour(RowEdgeBottomRight);
 
             for (int i = 0; i < labels.Length && i < RowCount; i++)
             {
                 if (string.IsNullOrEmpty(labels[i])) continue;
 
                 int top = RowStep * i;
-                bool hot = hovered == i + 1;
+                HLine(colour, width, height, top, topEdge);
+                HLine(colour, width, height, top + RowHeight - 1, darkEdge);
+                VLine(colour, width, height, top, 0, leftEdge);
+                VLine(colour, width, height, top, width - 1, darkEdge);
 
-                Fill(colour, width, height, top, RowHeight, hot ? pickFill : restFill);
-                Outline(colour, width, height, top, RowHeight, hot ? pickEdge : restEdge);
-
-                if (hot)
-                    BitmapText.StampSolid(colour, width, height, LabelFont, new Color32(8, 8, 16, 255),
-                                          labels[i], top + penOffset, 0, width - 1);
-                else
-                    BitmapText.StampPalette(colour, width, height, LabelFont, _rgb, labels[i],
-                                            top + penOffset, 0, width - 1);
+                BitmapText.StampPalette(colour, width, height, LabelFont, _rgb, labels[i],
+                                        top + LabelOffset, 0, width - 1);
             }
 
             return Own(SpriteTexture.ToSprite(ToTexture(colour, width, height, "garage rows"),
                                               StringsId + ".rows"));
         }
 
-        static void Fill(Color32[] colour, int width, int height, int top, int rowHeight, Color32 ink)
+        /// <summary>The palette indices the button's four lines use, as FUN_0005609F loads them into BP.</summary>
+        public const int RowEdgeTop = 0x25;
+
+        public const int RowEdgeLeft = 0x2B;
+
+        public const int RowEdgeBottomRight = 0x0A;
+
+        /// <summary>The label's pen row inside a button: the routine adds 5 to the top edge (0x56117).</summary>
+        public const int LabelOffset = 5;
+
+        static void HLine(Color32[] colour, int width, int height, int y, Color32 ink)
         {
-            for (int y = 0; y < rowHeight; y++)
-            {
-                int row = top + y;
-                if (row < 0 || row >= height) continue;
-                int at = (height - 1 - row) * width;
-                for (int x = 0; x < width; x++) colour[at + x] = ink;
-            }
+            if (y < 0 || y >= height) return;
+            int at = (height - 1 - y) * width;
+            for (int x = 0; x < width; x++) colour[at + x] = ink;
         }
 
-        static void Outline(Color32[] colour, int width, int height, int top, int rowHeight, Color32 ink)
+        static void VLine(Color32[] colour, int width, int height, int top, int x, Color32 ink)
         {
-            for (int x = 0; x < width; x++)
-            {
-                if (top >= 0 && top < height) colour[(height - 1 - top) * width + x] = ink;
-                int bottom = top + rowHeight - 1;
-                if (bottom >= 0 && bottom < height) colour[(height - 1 - bottom) * width + x] = ink;
-            }
-
-            for (int y = 0; y < rowHeight; y++)
+            for (int y = 0; y < RowHeight; y++)
             {
                 int row = top + y;
                 if (row < 0 || row >= height) continue;
-                int at = (height - 1 - row) * width;
-                colour[at] = ink;
-                colour[at + width - 1] = ink;
+                colour[(height - 1 - row) * width + x] = ink;
             }
         }
 

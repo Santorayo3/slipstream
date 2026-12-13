@@ -76,6 +76,8 @@ namespace Slipstream.Game
         [SerializeField] RawImage grid;
         [Tooltip("The row labels, at (13,83).")]
         [SerializeField] RawImage labels;
+        [Tooltip("The window the hovered button's interior is refilled from (GARAGE?A at the row's rect).")]
+        [SerializeField] RawImage hoverPatch;
 
         GarageArt _art;
         Stage _stage = Stage.Menu;
@@ -85,6 +87,7 @@ namespace Slipstream.Game
         int _pod;
         int[] _weapons = { -1, -1 };
         int _turbo;
+        readonly bool[] _fitted = new bool[3];
         int _hoveredRow;
         int _hoveredTile = -1;
         float _repeat;
@@ -132,6 +135,7 @@ namespace Slipstream.Game
 
             backdrop.texture = _art.Backdrop.texture;
             overlay.texture = _art.Overlay.texture;
+            if (hoverPatch != null) hoverPatch.texture = _art.BackdropTexture;
 
             Ready = true;
             Reset();
@@ -168,6 +172,7 @@ namespace Slipstream.Game
             _weapons[0] = -1;
             _weapons[1] = -1;
             _turbo = 0;
+            _fitted[0] = _fitted[1] = _fitted[2] = false;
             _hoveredRow = 0;
             _hoveredTile = -1;
             _repeat = 0f;
@@ -306,13 +311,7 @@ namespace Slipstream.Game
 
             if (_stage == Stage.Weapons) BuyWeapon();
             else if (_stage == Stage.Turbos) BuyTurbo();
-            else if (_stage == Stage.Systems)
-            {
-                // the systems' prices are not in the port yet: the cell is not a purchase
-                Debug.Log("VehicleLoadoutScreen: the systems' item tables are not decoded yet (cell " +
-                          _hoveredTile + ")");
-                _stage = Stage.Menu;
-            }
+            else if (_stage == Stage.Systems) BuySystem();
 
             Refresh();
         }
@@ -379,6 +378,25 @@ namespace Slipstream.Game
             _stage = Stage.Menu;
         }
 
+        /// <summary>
+        /// A system, as the systems body buys one (0x4C390): the exit cell leaves the screen, a cell
+        /// already fitted is skipped, and otherwise the price is taken from 0x4C46A when the cash covers
+        /// it, the cash is reduced and the fitted bit set.
+        /// </summary>
+        void BuySystem()
+        {
+            int tile = _hoveredTile;
+            if (tile < 0 || tile >= Systems.Length) { _stage = Stage.Menu; return; }
+            if (_fitted[tile]) return;
+
+            int price = Garage.SystemPrices[tile];
+            if (!Garage.CanAfford(_cash, price)) return;
+
+            _cash -= price;
+            _fitted[tile] = true;
+            _stage = Stage.Menu;
+        }
+
         /// <summary>The price the hovered weapon tile would charge in the open pod.</summary>
         public int HoveredPrice()
         {
@@ -386,6 +404,8 @@ namespace Slipstream.Game
                 return Garage.Weapons[_hoveredTile + 1].PriceForSlot(_pod);
             if (_stage == Stage.Turbos && _hoveredTile >= 0 && _hoveredTile < Garage.Turbos.Length)
                 return Garage.Turbos[_hoveredTile].Price;
+            if (_stage == Stage.Systems && _hoveredTile >= 0 && _hoveredTile < Systems.Length)
+                return _fitted[_hoveredTile] ? 0 : Garage.SystemPrices[_hoveredTile];
             return 0;
         }
 
@@ -396,11 +416,11 @@ namespace Slipstream.Game
 
             string left = _weapons[0] >= 0 ? Garage.WeaponName(_weapons[0]) : "Empty";
             string right = _weapons[1] >= 0 ? Garage.WeaponName(_weapons[1]) : "Empty";
-            string fitted = "Not Fitted";
 
-            panel.texture = _art.ComposePanel("Cash: $" + _cash, left, right, "Charger: " + fitted,
-                                              "Targetter: " + fitted, "Loader: " + fitted,
-                                              "Turbo: " + Garage.Turbos[_turbo].Name).texture;
+            panel.texture = _art.ComposePanel("Cash: $" + _cash, left, right,
+                                               "Charger: " + Fitted(0), "Targetter: " + Fitted(1),
+                                               "Loader: " + Fitted(2),
+                                               "Turbo: " + Garage.Turbos[_turbo].Name).texture;
             panel.gameObject.SetActive(_stage == Stage.Menu || _stage == Stage.Pods);
 
             bool showsGrid = _stage == Stage.Weapons || _stage == Stage.Turbos || _stage == Stage.Systems;
@@ -431,6 +451,34 @@ namespace Slipstream.Game
                               Label("WEP2", "Right Pod"), Label("REP3", "Ok") };
                 labels.texture = _art.ComposeRows(rowText, _hoveredRow).texture;
             }
+
+            PlaceHoverPatch(showsRows);
+        }
+
+        /// <summary>
+        /// The hovered button's interior: the original refills it from GARAGE?A inside the row's own
+        /// rectangle (0x4BD66..0x4BD70 hand that sprite to the button routine), so the row is the same
+        /// picture without the overlay layer that the rest of the screen has.
+        /// </summary>
+        void PlaceHoverPatch(bool rowsShowing)
+        {
+            if (hoverPatch == null) return;
+
+            bool hot = rowsShowing && _hoveredRow >= 1 && _hoveredRow <= GarageArt.RowCount;
+            hoverPatch.gameObject.SetActive(hot);
+            if (!hot) return;
+
+            int top = GarageArt.RowTop + GarageArt.RowStep * (_hoveredRow - 1);
+            var rect = (RectTransform)hoverPatch.transform;
+            rect.anchoredPosition = new Vector2(GarageArt.RowX, -top);
+            rect.sizeDelta = new Vector2(GarageArt.RowWidth, GarageArt.RowHeight);
+
+            const float pictureWidth = 320f;
+            const float pictureHeight = 200f;
+            hoverPatch.uvRect = new Rect(GarageArt.RowX / pictureWidth,
+                                         (pictureHeight - top - GarageArt.RowHeight) / pictureHeight,
+                                         GarageArt.RowWidth / pictureWidth,
+                                         GarageArt.RowHeight / pictureHeight);
         }
 
         string Label(string tag, string fallback)
@@ -438,6 +486,12 @@ namespace Slipstream.Game
             string text = _art.Label(tag);
             return string.IsNullOrEmpty(text) ? fallback : text;
         }
+
+        /// <summary>The panel's word for a system slot: the "Fitted"/"Not Fitted" the image's strings hold (0x4CD0B, 0x4CD16).</summary>
+        string Fitted(int system) => _fitted[system] ? "Fitted" : "Not Fitted";
+
+        /// <summary>Whether a system slot has been bought (a bit in the record's +0x46 word).</summary>
+        public bool IsFitted(int system) => system >= 0 && system < _fitted.Length && _fitted[system];
 
         /// <summary>The labels the grid draws: the weapons for sale, then Cancel; the turbos, then Cancel.</summary>
         public static string[] TileLabelsForTest(GarageGrid kind) => TileLabels(kind);

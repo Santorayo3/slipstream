@@ -185,6 +185,37 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheButtonsAreFourLinesInTheCodesOwnColours()
+        {
+            // FUN_0005609F: top 0x25, left 0x2B, bottom and right 0x0A, label at top + 5
+            Assert.AreEqual(0x25, GarageArt.RowEdgeTop);
+            Assert.AreEqual(0x2B, GarageArt.RowEdgeLeft);
+            Assert.AreEqual(0x0A, GarageArt.RowEdgeBottomRight);
+            Assert.AreEqual(5, GarageArt.LabelOffset);
+        }
+
+        [Test]
+        public void TheSystemsCostThreeFiveAndSevenHundred()
+        {
+            // the dwords the systems body indexes by cell: MOV EBX,[EAX*4 + 0x4C46A]
+            Assert.AreEqual(0x4C46Au, Garage.SystemPriceTable);
+            CollectionAssert.AreEqual(new[] { 300, 500, 700 }, Garage.SystemPrices);
+
+            Assert.IsTrue(Garage.CanAfford(VehicleLoadoutScreen.StartCash, Garage.SystemPrices[1]));
+            Assert.IsFalse(Garage.CanAfford(400, Garage.SystemPrices[1]));
+        }
+
+        [Test]
+        public void ThePricesUseResultsFontAndThePanelsUseGarweap()
+        {
+            // the grid loops select 0x4BA72 (RESULTS.FNT) for the price and 0x4BA74 (GARWEAP.FNT)
+            // for the names; the panel body's text is GARWEAP too (measured: 5 rows tall, 38 px wide)
+            Assert.AreEqual("results.fnt", GarageArt.PriceFontId);
+            Assert.AreEqual("garweap.fnt", GarageArt.PanelFontId);
+            Assert.AreEqual("cnffont.fnt", GarageArt.LabelFontId);
+        }
+
+        [Test]
         public void EachCraftHasItsOwnHangarPair()
         {
             Assert.AreEqual("garage0a.spr", GarageArt.BackdropIdFor(0));
