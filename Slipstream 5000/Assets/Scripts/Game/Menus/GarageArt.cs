@@ -78,14 +78,68 @@ namespace Slipstream.Game
         public const string TurboGridId = "garbox3.spr";
         public const string SystemGridId = "garbox4.spr";
 
-        /// <summary>Where the original puts each panel on the 320x200 frame (measured on its own frames).</summary>
-        public const int PanelX = 137;        public const int PanelY = 83;
+        /// <summary>Where the original puts each panel on the 320x200 frame, from the code's own blits.</summary>
+        public const int PanelX = 137;
+
+        public const int PanelY = 83;
+
+        /// <summary>`MOV ECX,0xc; MOV EDX,0x52` before the weapons grid (0x4C4BE).</summary>
         public const int WeaponGridX = 12;
-        public const int WeaponGridY = 82;
+
+        public const int WeaponGridY = 0x52;
+
+        /// <summary>`MOV ECX,0xd; MOV EDX,0x53` before the turbo grid (0x4C74C).</summary>
         public const int TurboGridX = 13;
-        public const int TurboGridY = 83;
+
+        public const int TurboGridY = 0x53;
+
+        /// <summary>`MOV ECX,0xc; MOV EDX,0x65` before the systems grid (0x4C1F3).</summary>
         public const int SystemGridX = 12;
-        public const int SystemGridY = 82;
+
+        public const int SystemGridY = 0x65;
+
+        /// <summary>
+        /// The cells are data, not arithmetic: each grid's drawing loop walks a table of eight-byte
+        /// entries, <c>left, top, right, bottom</c>, in screen coordinates.  Weapons 0x4BA8E (twelve:
+        /// eleven weapons and cancel), turbos 0x4C920 (six), systems 0x4C400 three plus the exit cell at
+        /// 0x4C418.
+        /// </summary>
+        public static readonly int[][] WeaponCells =
+        {
+            new[] { 24, 99, 84, 122 }, new[] { 92, 99, 152, 122 },
+            new[] { 160, 99, 220, 122 }, new[] { 228, 99, 288, 122 },
+            new[] { 24, 129, 84, 152 }, new[] { 92, 129, 152, 152 },
+            new[] { 160, 129, 220, 152 }, new[] { 228, 129, 288, 152 },
+            new[] { 24, 159, 84, 182 }, new[] { 92, 159, 152, 182 },
+            new[] { 160, 159, 220, 182 }, new[] { 228, 159, 288, 182 },
+        };
+
+        public static readonly int[][] TurboCells =
+        {
+            new[] { 23, 101, 105, 138 }, new[] { 113, 101, 195, 138 }, new[] { 203, 101, 285, 138 },
+            new[] { 23, 144, 105, 181 }, new[] { 113, 144, 195, 181 }, new[] { 203, 144, 285, 181 },
+        };
+
+        public static readonly int[][] SystemCells =
+        {
+            new[] { 24, 112, 84, 165 }, new[] { 92, 112, 152, 165 },
+            new[] { 160, 112, 220, 165 }, new[] { 228, 112, 288, 165 },
+        };
+
+        /// <summary>The pen row inside a cell: the loops add 1 for weapons and 2 for turbos and systems.</summary>
+        public static int NameOffset(GarageGrid kind) => kind == GarageGrid.Weapons ? 1 : 2;
+
+        /// <summary>The price is drawn ten rows under the cell's top edge (0x4C5B4 and 0x4C86C).</summary>
+        public const int PriceOffset = 10;
+
+        /// <summary>The two pod boxes in the panel's picture, measured on GARBOX1 (dark cells at x 16..79 and 85..148).</summary>
+        public const int LeftPodLeft = 16;
+
+        public const int LeftPodRight = 79;
+
+        public const int RightPodLeft = 85;
+
+        public const int RightPodRight = 148;
 
         /// <summary>
         /// The four rows the labels are stamped into: x 13..113, y 83/111/139/167, 23 tall (measured on
@@ -237,7 +291,7 @@ namespace Slipstream.Game
             return true;
         }
 
-        /// <summary>The grid's cell count as the original lays it out: 4x3 weapons, 3x2 turbos, 4x1 systems.</summary>
+        /// <summary>The grid's cell count: 4x3 weapons, 3x2 turbos, 4x1 systems.</summary>
         public static void GridShape(GarageGrid kind, out int columns, out int rows)
         {
             switch (kind)
@@ -247,8 +301,6 @@ namespace Slipstream.Game
                     rows = 2;
                     break;
                 case GarageGrid.Systems:
-                    // GARBOX4 is one row of four cells: the three upgrades and the cancel cell (measured
-                    // on the picture itself - 289x76 with four boxes side by side).
                     columns = 4;
                     rows = 1;
                     break;
@@ -258,6 +310,12 @@ namespace Slipstream.Game
                     break;
             }
         }
+
+        /// <summary>The kind's own cell table (screen coordinates).</summary>
+        public static int[][] Cells(GarageGrid kind) =>
+            kind == GarageGrid.Turbos ? TurboCells
+            : kind == GarageGrid.Systems ? SystemCells
+            : WeaponCells;
 
         /// <summary>The panel's own position on the frame.</summary>
         public static void PanelOrigin(GarageGrid kind, out int x, out int y)
@@ -279,23 +337,25 @@ namespace Slipstream.Game
             }
         }
 
-        /// <summary>A cell's rectangle in panel-local coordinates: the panel's inner area split evenly.</summary>
+        /// <summary>
+        /// A cell's rectangle in panel-local coordinates: the table entry minus the picture's own origin,
+        /// which is how the original's words (absolute) become the composed picture's own pixels.
+        /// </summary>
         public void GridCell(GarageGrid kind, int index, out int x, out int y, out int width, out int height)
         {
-            GridShape(kind, out int columns, out int rows);
-            int panelWidth = _gridWidths.TryGetValue(kind, out int w) ? w : 289;
-            int panelHeight = _gridHeights.TryGetValue(kind, out int h) ? h : 112;
+            var cells = Cells(kind);
+            if (index < 0 || index >= cells.Length)
+            {
+                x = y = width = height = 0;
+                return;
+            }
 
-            const int inset = 5;
-            int innerWidth = panelWidth - 2 * inset;
-            int innerHeight = panelHeight - 2 * inset;
-            int column = index % columns;
-            int row = index / columns;
-
-            width = innerWidth / columns;
-            height = innerHeight / rows;
-            x = inset + column * width;
-            y = inset + row * height;
+            PanelOrigin(kind, out int originX, out int originY);
+            var cell = cells[index];
+            x = cell[0] - originX;
+            y = cell[1] - originY;
+            width = cell[2] - cell[0] + 1;
+            height = cell[3] - cell[1] + 1;
         }
 
         /// <summary>
@@ -312,8 +372,8 @@ namespace Slipstream.Game
             int height = _panelHeight;
 
             Stamp(colour, width, height, cash, CashRow, 4, width - 5);
-            Stamp(colour, width, height, leftPod, PodRow, 8, width / 2 - 6);
-            Stamp(colour, width, height, rightPod, PodRow, width / 2 + 4, width - 8);
+            Stamp(colour, width, height, leftPod, PodRow, LeftPodLeft, LeftPodRight);
+            Stamp(colour, width, height, rightPod, PodRow, RightPodLeft, RightPodRight);
             Stamp(colour, width, height, charger, SystemRow, 4, width - 5);
             Stamp(colour, width, height, targetter, SystemRow + SystemRowStep, 4, width - 5);
             Stamp(colour, width, height, loader, SystemRow + 2 * SystemRowStep, 4, width - 5);
@@ -323,9 +383,11 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// A grid with every tile's name stamped and, when a tile is hovered, its price over that tile -
-        /// green when the cash covers it, red when it does not (measured: `$550` green against
-        /// `CASH: $750`, `$480` red once the run's cash had been spent).
+        /// A grid with every tile's name stamped and, when a tile is hovered, its price over that tile.
+        /// The names are centred in the cell's own box and the pen row is the cell's top edge plus the
+        /// loop's own offset (1 for weapons, 2 for the others); the price sits ten rows lower, in the
+        /// palette's green 0xFC when the cash covers it and its red 0xFD when it does not - the two
+        /// indices the code puts in AX before the price draw.
         /// </summary>
         public Sprite ComposeGrid(GarageGrid kind, string[] labels, int hovered, int price, int cash)
         {
@@ -334,25 +396,34 @@ namespace Slipstream.Game
             var colour = (Color32[])source.Clone();
             int width = _gridWidths[kind];
             int height = _gridHeights[kind];
+            int nameOffset = NameOffset(kind);
 
             for (int i = 0; i < labels.Length; i++)
             {
                 if (labels[i] == null) continue;
                 GridCell(kind, i, out int x, out int y, out int cellWidth, out int cellHeight);
-                BitmapText.StampPaletteAt(colour, width, height, PanelFont, _rgb, labels[i], y + 2, x + 2);
+                BitmapText.StampPalette(colour, width, height, PanelFont, _rgb, labels[i],
+                                        y + nameOffset, x, x + cellWidth - 1);
             }
 
             if (hovered >= 0 && hovered < labels.Length && price > 0)
             {
                 GridCell(kind, hovered, out int x, out int y, out int cellWidth, out int cellHeight);
-                Color32 ink = Garage.CanAfford(cash, price)
-                    ? new Color32(0, 255, 0, 255)
-                    : new Color32(255, 0, 0, 255);
-                BitmapText.StampSolid(colour, width, height, PanelFont, ink, "$" + price,
-                                      y + cellHeight - 12, x + 1, x + cellWidth - 2);
+                Color32 ink = Garage.CanAfford(cash, price) ? PaletteColour(0xFC) : PaletteColour(0xFD);
+                BitmapText.StampSolid(colour, width, height, PanelFont, ink, PriceText(price),
+                                      y + PriceOffset, x, x + cellWidth - 1);
             }
 
             return Own(SpriteTexture.ToSprite(ToTexture(colour, width, height, "garage grid"), PanelId));
+        }
+
+        /// <summary>The price as the template holds it: a dollar sign and the number.</summary>
+        static string PriceText(int price) => "$" + price;
+
+        Color32 PaletteColour(int index)
+        {
+            int at = index * 3;
+            return new Color32(_rgb[at], _rgb[at + 1], _rgb[at + 2], 255);
         }
 
         /// <summary>

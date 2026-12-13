@@ -245,10 +245,9 @@ earlier version did) cropped the top and bottom.
    calls).  The rectangles, the labels and the hover behaviour are the original's.
 2. **`CNFBLOCK.SPR`** (119x19, a 50 % checkerboard whose first and last rows are empty) is loaded -
    what the screen blits it for is not read.  The port loads it and nothing draws it yet.
-3. **The grid's own drawing loop** (`FUN_0004C476`): the port places the names and the price from the
-   cell rectangle it computes; the original computes its tile rectangles in the loop.  The names land
-   at the cell's top-left corner in both, and the port's placements are within a pixel on the panel,
-   but the tiles have not been verified the same way.
+3. **The grid's own drawing loop** (`FUN_0004C476`, `FUN_0004C6FE`): the cells, the pen rows and the
+   two price colours are now read out of those loops and their tables (§7.7), so the remaining gap is
+   only the *fitted* marks the systems grid blits (`0x4C444`) and whatever the purchase sub-panels draw.
 4. **The systems' items.**  `GARBOX4` is a single row of four cells - charger, targetter, loader and
    cancel - with the three upgrades' pictures already in the bitmap, so the port draws that panel and
    labels the cells with the panel's own names.  What each upgrade costs and which words a purchase
@@ -257,6 +256,27 @@ earlier version did) cropped the top and bottom.
    bought: a click on those cells returns to the menu and logs it.
 5. The race set-up the original runs between this screen and the race itself: the port publishes the
    picked track and the loadout and loads `20_Race`.
+
+### 7.7 The cells and the text inside them (read out of the drawing loops)
+
+The tiles are **data**, not arithmetic: each grid's loop walks a table of eight-byte entries
+`left, top, right, bottom` in *screen* coordinates, and the text inside a cell is centred in that box.
+
+| grid | picture at | table | cells | name pen | price pen |
+|---|---|---|---|---|---|
+| weapons | (12, 0x52) `0x4C4BE` | `0x4BA8E` | 12: `24..84 / 92..152 / 160..220 / 228..288` by `99..122 / 129..152 / 159..182` | top + 1 | top + 10 |
+| turbo | (13, 0x53) `0x4C74C` | `0x4C920` | 6: `23..105 / 113..195 / 203..285` by `101..138 / 144..181` | top + 2 | top + 10 |
+| systems | (12, 0x65) `0x4C1F3` | `0x4C400` + exit `0x4C418` | 4: `24..84 / 92..152 / 160..220 / 228..288` by `112..165` | top + 2 | - |
+
+The price is drawn with palette index **0xFC** when the cash covers it and **0xFD** when it does not
+(`MOV EAX,0xfc` / `0xfd` before the colour call), so the port takes the two colours out of GARAGEA's own
+palette instead of inventing green and red.  The systems grid's fourth cell is the `EXIT` tag ("Exit"),
+not `CANC` - which is why the port labels it *Exit* - and its three upgrade cells are the panel's own
+names, with a fitted mark blitted 24 px left and 18 px up from the points at `0x4C444`
+(`(54,138)`, `(122,138)`, `(190,138)`).
+
+The panel's two pod boxes are the picture's own dark cells, `x 16..79` and `x 85..148` (measured on
+`GARBOX1`); the port centres "Empty" in those, which is where the previous version was six pixels out.
 
 ### 7.6 The race hand-off
 

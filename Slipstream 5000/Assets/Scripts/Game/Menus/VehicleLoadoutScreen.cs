@@ -446,9 +446,10 @@ namespace Slipstream.Game
         {
             if (kind == GarageGrid.Systems)
             {
+                // the systems grid's fourth cell is the EXIT tag, not CANC
                 var systems = new string[Systems.Length + 1];
                 for (int i = 0; i < Systems.Length; i++) systems[i] = Systems[i];
-                systems[Systems.Length] = "Cancel";
+                systems[Systems.Length] = "Exit";
                 return systems;
             }
 

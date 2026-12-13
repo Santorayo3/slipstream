@@ -132,6 +132,46 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheCellsAreTheOriginalsOwnTables()
+        {
+            // the boxes are data: eight-byte entries (left, top, right, bottom) in the grids' own tables
+            Assert.AreEqual(12, GarageArt.WeaponCells.Length);
+            CollectionAssert.AreEqual(new[] { 24, 99, 84, 122 }, GarageArt.WeaponCells[0]);
+            CollectionAssert.AreEqual(new[] { 228, 159, 288, 182 }, GarageArt.WeaponCells[11]);
+
+            Assert.AreEqual(6, GarageArt.TurboCells.Length);
+            CollectionAssert.AreEqual(new[] { 23, 101, 105, 138 }, GarageArt.TurboCells[0]);
+            CollectionAssert.AreEqual(new[] { 203, 144, 285, 181 }, GarageArt.TurboCells[5]);
+
+            Assert.AreEqual(4, GarageArt.SystemCells.Length);
+            CollectionAssert.AreEqual(new[] { 24, 112, 84, 165 }, GarageArt.SystemCells[0]);
+            CollectionAssert.AreEqual(new[] { 228, 112, 288, 165 }, GarageArt.SystemCells[3]);
+
+            // the pen inside a cell, and where the price goes: 1 for weapons, 2 for the others, +10 for the price
+            Assert.AreEqual(1, GarageArt.NameOffset(GarageGrid.Weapons));
+            Assert.AreEqual(2, GarageArt.NameOffset(GarageGrid.Turbos));
+            Assert.AreEqual(2, GarageArt.NameOffset(GarageGrid.Systems));
+            Assert.AreEqual(10, GarageArt.PriceOffset);
+
+            // the panel's two pod boxes, measured on GARBOX1
+            Assert.AreEqual(16, GarageArt.LeftPodLeft);
+            Assert.AreEqual(79, GarageArt.LeftPodRight);
+            Assert.AreEqual(85, GarageArt.RightPodLeft);
+            Assert.AreEqual(148, GarageArt.RightPodRight);
+        }
+
+        [Test]
+        public void TheGridsSitWhereTheOriginalsBlitsPutThem()
+        {
+            Assert.AreEqual(12, GarageArt.WeaponGridX);
+            Assert.AreEqual(0x52, GarageArt.WeaponGridY);
+            Assert.AreEqual(13, GarageArt.TurboGridX);
+            Assert.AreEqual(0x53, GarageArt.TurboGridY);
+            Assert.AreEqual(12, GarageArt.SystemGridX);
+            Assert.AreEqual(0x65, GarageArt.SystemGridY);   // GARBOX4 is at y 101, not with the others
+        }
+
+        [Test]
         public void TheSystemGridIsOneRowOfThreeUpgradesAndCancel()
         {
             // GARBOX4 is 289x76 with four cells side by side: the three upgrades and cancel
@@ -140,7 +180,7 @@ namespace Slipstream.Tests
             Assert.AreEqual(1, rows);
 
             string[] labels = VehicleLoadoutScreen.TileLabelsForTest(GarageGrid.Systems);
-            CollectionAssert.AreEqual(new[] { "Charger", "Targetter", "Loader", "Cancel" }, labels);
+            CollectionAssert.AreEqual(new[] { "Charger", "Targetter", "Loader", "Exit" }, labels);
             Assert.AreEqual(3, VehicleLoadoutScreen.Systems.Length);
         }
 
