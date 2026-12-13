@@ -79,6 +79,39 @@ namespace Slipstream.Content
         public static byte ToEightBit(byte sixBit) => (byte)((sixBit << 2) | (sixBit >> 4));
 
         /// <summary>
+        /// Entries 0..63 as the game's colour model has them: a 64-step grey ramp.  A picture's palette
+        /// block need not start at 0 - a driver picture's starts at 64 - and the DAC below the block is
+        /// this ramp, measured in guest RAM at 0x2B2B4 while the vehicle screen's panel is up
+        /// (0,0,0 .. 63,63,63) and the same shape every `.PAL` file begins with.
+        /// </summary>
+        public const int BaseRampEntries = 64;
+
+        /// <summary>One entry of the base grey ramp (six-bit), or false above it.</summary>
+        public static bool TryBaseRamp(int index, out byte r, out byte g, out byte b)
+        {
+            r = g = b = 0;
+            if (index < 0 || index >= BaseRampEntries) return false;
+            r = g = b = (byte)index;
+            return true;
+        }
+
+        /// <summary>
+        /// The DAC image a screen ends up with when this palette is a picture's own block: the block at
+        /// its own entries, the <see cref="BaseRampEntries"/> grey ramp below it, and the eight
+        /// <see cref="SystemTail"/> colours above it.  Six-bit values, the shape
+        /// <see cref="ToDacImage"/> has.
+        /// </summary>
+        public byte[] ToDacImageOverRamp()
+        {
+            var dac = new byte[MaximumEntries * 3];
+            for (int i = 0; i < BaseRampEntries; i++) dac[i * 3] = dac[i * 3 + 1] = dac[i * 3 + 2] = (byte)i;
+
+            Array.Copy(_rgb, 0, dac, FirstIndex * 3, Count * 3);
+            Array.Copy(SystemTail, 0, dac, TrackPaletteEntries * 3, SystemTail.Length);
+            return dac;
+        }
+
+        /// <summary>
         /// One entry's raw six-bit DAC components, as the game's DAC holds it at race time: the
         /// file's entries at their own index and the eight <see cref="SystemTail"/> colours from
         /// entry 248 up.  This is why the HUD's ink indices (0xFC speed, 0xFE clock) and the rank

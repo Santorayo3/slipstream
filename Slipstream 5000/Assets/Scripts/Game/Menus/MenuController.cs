@@ -1,0 +1,307 @@
+// The front end's screen flow, as the original runs it.
+//
+// FUN_0004CD6B is the menu tree: it calls the list widget FUN_0004CF09 with a tag prefix and a row
+// count ("OPT1", 5) for the main menu, then with "OP11", 3 for Practice / Single Race / Championship
+// (0x4CEAC), "OP21", 2 for the two-player submenu (0x4CE42) and "LNK1", 4 for Split Screen / Serial /
+// Modem / Network (0x4CE06).  Picking a race-type row writes the mode word [0x543F0] from the table at
+// 0x4CEFD: Practice 0x11, Single Race 0x12, Championship 0x13, and [0x54440] = 10 driver records.
+//
+// The screen change is the widget's dissolve: every row is blitted through FUN_0003259e at level
+// [0x4D434], which FUN_00029BA8 tweens from 0 to 0xFFFF over 0x46 = 70 frames when the screen opens
+// (0x4D13E-0x4D166) and back to 0 over the same 70 frames when a row is confirmed (0x4D1CA).  The
+// confirmed row keeps level 0xFFFF, so it stays whole while the rest go (FUN_0004D2C5).
+using Slipstream.Sim;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace Slipstream.Game
+{
+    [AddComponentMenu("Slipstream/Menu controller")]
+    [DefaultExecutionOrder(50)]
+    public sealed class MenuController : MonoBehaviour
+    {
+        /// <summary>The tween's frame count (0x4D15F: ECX = 0x46).</summary>
+        public const int DissolveFrames = 0x46;
+
+        /// <summary>The menu loop's clock: the display retrace the widget waits on is 70 Hz.</summary>
+        public const float ScreenHz = 70f;
+
+        [Tooltip("The main menu: One Player / Two Players / Saved Game / Configuration / Best Drivers.")]
+        [SerializeField] MenuScreen startMenu;
+
+        [Tooltip("The race-type menu: Practice / Single Race / Championship.")]
+        [SerializeField] MenuScreen raceTypeMenu;
+
+        [Tooltip("The vehicle selection screen the Single Race row opens.")]
+        [SerializeField] VehicleScreen vehicleScreen;
+
+        [Tooltip("The row of the main menu that opens the race-type menu (0 = One Player).")]
+        [SerializeField] int onePlayerRow = 0;
+
+        [Tooltip("The race-type row that opens the vehicle screen (1 = Single Race).")]
+        [SerializeField] int singleRaceRow = 1;
+
+        enum Phase
+        {
+            Idle,
+            Out,
+            In,
+        }
+
+        Phase _phase = Phase.Idle;
+        MenuScreen _current;
+        MenuScreen _pending;
+        bool _pendingVehicle;
+        int _pinnedRow = -1;
+
+        int _from;
+        int _to;
+        int _step;
+        float _clock;
+
+        /// <summary>
+        /// Which of the two kinds of screen is up: the list widget's menus (MenuScreen) or the vehicle
+        /// selection, which is not a list at all - the showroom is a picture the pointer is mapped into
+        /// (docs/formats/vehicle-select.md).
+        /// </summary>
+        public enum Stage
+        {
+            Menu,
+            Vehicle,
+        }
+
+        Stage _stage = Stage.Menu;
+
+        /// <summary>The mode the race-type menu last selected ([0x543F0]), or null.</summary>
+        public RaceBootMode? SelectedMode { get; private set; }
+
+        /// <summary>The driver-record count the race-type menu writes ([0x54440]).</summary>
+        public int SelectedField { get; private set; }
+
+        public bool Transitioning => _phase != Phase.Idle;
+        public MenuScreen CurrentMenu => _current;
+        public VehicleScreen CurrentVehicle => _stage == Stage.Vehicle ? vehicleScreen : null;
+        public Stage CurrentStage => _stage;
+
+        /// <summary>The running front end, so a probe or a test can drive it.</summary>
+        public static MenuController Instance { get; private set; }
+
+        /// <summary>Confirm a row of the current screen - the click the mouse/key handler makes.</summary>
+        public void ConfirmRow(int row) => Confirm(row);
+
+        /// <summary>For the scene builder and the tests.</summary>
+        public void Configure(MenuScreen start, MenuScreen raceType, int onePlayer = 0,
+                              VehicleScreen vehicle = null, int singleRace = 1)
+        {
+            startMenu = start;
+            raceTypeMenu = raceType;
+            onePlayerRow = onePlayer;
+            vehicleScreen = vehicle;
+            singleRaceRow = singleRace;
+        }
+
+        void Awake()
+        {
+            Instance = this;
+
+            if (startMenu == null || raceTypeMenu == null)
+            {
+                Debug.LogError("MenuController: both menu screens have to be assigned", this);
+                enabled = false;
+                return;
+            }
+
+            startMenu.SetUp();
+            raceTypeMenu.SetUp();
+            startMenu.SetLevel(0);
+            raceTypeMenu.SetLevel(0);
+            startMenu.SetVisible(true);
+            raceTypeMenu.SetVisible(false);
+
+            if (vehicleScreen != null)
+            {
+                if (!vehicleScreen.SetUp(out var problem))
+                    Debug.LogError("MenuController: the vehicle screen could not be built: " + problem, vehicleScreen);
+                vehicleScreen.SetVisible(false);
+            }
+
+            _current = startMenu;
+            BeginIn();
+        }
+
+        void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        void Update()
+        {
+            if (_stage == Stage.Vehicle)
+            {
+                TickVehicle();
+                return;
+            }
+
+            if (_current == null) return;
+
+            if (_phase != Phase.Idle)
+            {
+                Advance(Time.unscaledDeltaTime);
+                return;
+            }
+
+            if (!TryCursor(out float x, out float y)) return;
+
+            int hovered = _current.IndexAt(x, y);
+            _current.SetHover(hovered);
+
+            if (hovered >= 0 && ConfirmPressed()) Confirm(hovered);
+        }
+
+        void TickVehicle()
+        {
+            var vehicle = vehicleScreen;
+            if (vehicle == null) return;
+
+            var mouse = Mouse.current;
+            if (mouse != null && vehicle.TryPoint(mouse.position.ReadValue(), out float x, out float y))
+                vehicle.Point(x, y);
+
+            vehicle.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
+        }
+
+        /// <summary>Escape (scancode 0x01) leaves a screen; in the vehicle panel it is Cancel.</summary>
+        static bool CancelPressed()
+        {
+            var keyboard = Keyboard.current;
+            return keyboard != null && keyboard.escapeKey.wasPressedThisFrame;
+        }
+
+        /// <summary>
+        /// The pointer, in the current screen's top-left coordinates, or false when there is no
+        /// mouse (the original's menus are pointer-driven: FUN_0002011E returns the driver's CX/DX
+        /// and FUN_0005B84E tests the row rectangles against it).
+        /// </summary>
+        bool TryCursor(out float x, out float y)
+        {
+            x = y = 0f;
+            var mouse = Mouse.current;
+            if (mouse == null) return false;
+            return _current.TryPoint(mouse.position.ReadValue(), out x, out y);
+        }
+
+        /// <summary>
+        /// Enter (scancode 0x1C) and the mouse's left button (the handler at 0x1FED6 posts it as
+        /// key 0x80) both confirm the hovered row - FUN_0004CF09 treats 0x1C and 0x80 alike.
+        /// </summary>
+        static bool ConfirmPressed()
+        {
+            var mouse = Mouse.current;
+            if (mouse != null && mouse.leftButton.wasPressedThisFrame) return true;
+
+            var keyboard = Keyboard.current;
+            if (keyboard == null) return false;
+            return keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame;
+        }
+
+        void Confirm(int row)
+        {
+            if (_current == startMenu)
+            {
+                if (row != onePlayerRow)
+                {
+                    // Two Players / Saved Game / Configuration / Best Drivers open their own screens in
+                    // the original (0x4CDDC branches 2..4); they are not built yet, and the menu stays put.
+                    Debug.Log("MenuController: \"" + _current.name + "\" row " + row +
+                              " has no screen yet - the row is inert");
+                    return;
+                }
+
+                _pending = raceTypeMenu;
+                BeginOut(row);
+                return;
+            }
+
+            if (_current == raceTypeMenu && row < 3)
+            {
+                SelectedMode = (RaceBootMode)(0x11 + row);
+                SelectedField = 10; // 0x4CED6: the race-type menu always writes ten driver records
+                Debug.Log("MenuController: mode " + SelectedMode + " (" + (int)SelectedMode +
+                          "), " + SelectedField + " driver records");
+
+                if (row == singleRaceRow && vehicleScreen != null)
+                {
+                    // 0x4CEAC's Single Race row is the one whose next screen is the vehicle selection
+                    _pendingVehicle = true;
+                    BeginOut(row);
+                }
+                return;
+            }
+        }
+
+        void BeginIn()
+        {
+            _from = 0;
+            _to = 0xFFFF;
+            _step = 0;
+            _clock = 0f;
+            _pinnedRow = -1;
+            _phase = Phase.In;
+            _current.SetLevel(0);
+        }
+
+        void BeginOut(int row)
+        {
+            _from = 0xFFFF;
+            _to = 0;
+            _step = 0;
+            _clock = 0f;
+            _pinnedRow = row;
+            _phase = Phase.Out;
+        }
+
+        void Advance(float deltaTime)
+        {
+            float seconds = 1f / ScreenHz;
+            _clock += deltaTime;
+            int steps = Mathf.FloorToInt(_clock / seconds);
+            if (steps <= 0) return;
+
+            _clock -= steps * seconds;
+            _step = Mathf.Min(_step + steps, DissolveFrames);
+
+            int level = _from + (int)((long)(_to - _from) * _step / DissolveFrames);
+            _current.SetLevel((ushort)level, _phase == Phase.Out ? _pinnedRow : -1);
+
+            if (_step < DissolveFrames) return;
+
+            if (_phase == Phase.Out)
+            {
+                _current.SetHover(-1);
+                _current.SetLevel(0);
+                _current.SetVisible(false);
+
+                if (_pendingVehicle)
+                {
+                    _pendingVehicle = false;
+                    _current = null;
+                    _stage = Stage.Vehicle;
+                    vehicleScreen.Reset();
+                    vehicleScreen.SetVisible(true);
+                    _phase = Phase.Idle;
+                    _pinnedRow = -1;
+                    return;
+                }
+
+                _current = _pending;
+                _pending = null;
+                _current.SetVisible(true);
+                BeginIn();
+                return;
+            }
+
+            _phase = Phase.Idle;
+            _pinnedRow = -1;
+        }
+    }
+}

@@ -1684,6 +1684,45 @@ the oracle; a new player can go from first launch to a race and back without a c
 **Risk.** Medium.  The garage and configuration screens are broad; the oracle coverage from step 0
 is the safety net.
 
+**Progress (2026-12-13): the menu widget and the first two screens are decoded and built.**
+`docs/formats/mainmenu.md` is the design of record: the list widget `FUN_0004CF09` and its tree
+`FUN_0004CD6B`, the row rectangles out of each `MAINBT_<n>.SPR` header (`FUN_0005B87F`), the label
+stamped *into* the button bitmap with `MENUFONT` (`FUN_0005B9A4`, centred, `y = 2` - measured in guest
+RAM at `0x3FA5CE4`), the hover swap to `MAINBTH<n>`, and the screen change: not a fade but
+`FUN_0003259E`'s 16-bit dissolve (`0x5A4A`, `v ^= 0xB400`) at a level tweened 0 → 0xFFFF over 70
+frames on entry (`0x4D13E`) and back on confirm (`0x4D1CA`).  `11_Menus.unity` holds one uGUI Canvas
+per menu - `Start Menu` (`OPT1`..`OPT5`) and `Race Type` (`OP11`..`OP13`) - over `MAINMENU.SPR`, with
+`MenuArt` compositing the rows from the user's archive, `MenuDissolve.shader` running the original's
+sequence, and `MenuController` walking One Player into the race-type screen (the other four rows show
+and highlight, and a race type records the measured `0x11`/`0x12`/`0x13` word and the ten-record
+field).  The frame is 4:3 with the CRT's pixel aspect - 320x200 stretched to 320x240 design units, one
+column 5/6 of a row, the rule `RaceHud.PixelAspect` already states - so the menu is not shown as an
+8:5 box of square pixels.
+
+**Progress (2026-12-13, second pass): the vehicle selection screen.**  `docs/formats/vehicle-select.md`
+is the design of record for `FUN_000458C8`: `CH_TEAM.SPR` as the whole showroom, ten `CAR<n>_FR1..4`
+sprites at the positions their own headers carry (`FUN_0005B87F`), the pointer hit-tested against
+`CH_TEAMZ.ZON` (a per-row run-length map, `FUN_0005B801`) rather than rectangles, the 100 ms frame
+cycle of `FUN_00047150` (the hovered craft forward to frame 4, the rest rewinding), the fade of the
+*showroom's* palette to its own grey ramp (`grey = (r*0x55 >> 8) + (g*0x55 >> 8) + (b*0x55 >> 8)`,
+blended at a level that triples from 0 to 0x4000 - the panel itself stays in colour, because its
+pictures are drawn after the palette is re-uploaded), the sixteen-frame zoom of `FUN_0005BA9C` (the
+panel's rectangle interpolated out of the selected craft's centre) and the panel itself -
+`DRIVER<n>.SPR` at (27,10) with `Accept` / `Cancel` / `View` stamped into its slots in ink `0xFF`, the
+three lit pictures drawn at their own header places (`0x4605a`, `(235,148)`, `(235,160)`, `(235,172)`)
+and the four-record hit list at `0x4699C`.  `11_Menus.unity` gained a third Canvas (`Vehicle Select`,
+one per menu), `MenuGrey.shader` does the showroom's palette fade per pixel, and `MenuController` now
+walks One Player → Race Type → Single Race into it.  The *exported* driver pictures had black holes
+because their palette block starts at entry 64: measured in guest RAM at `0x2B2B4` with the panel up,
+the DAC below the block is a 64-step grey ramp, so `PaletteFile.TryBaseRamp` /
+`ToDacImageOverRamp` and `SpriteFile.ToRgb` fill it and the 886 sprites were rebaked (baked
+`driver3.spr`: 57 black pixels, its index-0 ones, instead of ~7100).  The labels turned out to be
+`SMALL.FNT`, not the title's `TEAMFONT`: `FUN_0005B9A4` stamps with whatever font is current,
+`TEAMFONT` covers only 32..90 and cannot spell "Accept".  Accept, View, the `.SMP` the screen plays
+and the caller that enters it are still owed; they are listed at the end of the document.  The
+attract timeout, the `.ST1`/`.ST2` switch and the screens after this pair are still
+owed as well; they are listed at the end of `docs/formats/mainmenu.md`.
+
 ### Step 6 â€” Presentation pass
 
 **Work.**

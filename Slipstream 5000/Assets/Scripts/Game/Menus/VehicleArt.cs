@@ -1,0 +1,511 @@
+// The vehicle selection screen's pictures, composed the way FUN_000458c8 composes them.
+//
+// The screen is a showroom, not a grid of buttons: CH_TEAM.SPR is the whole 320x200 background, and
+// the ten crafts are small sprites drawn *over* their own place in it.  Every number below is a
+// literal from the code (docs/formats/vehicle-select.md keeps the addresses):
+//
+//   CH_TEAM.SPR       background, own palette                           0x459b4
+//   CH_TEAMZ.ZON      the hover map, one zone per screen row section    0x4596b
+//   CAR<n>_FR1..4.SPR the four animation frames of craft n+1            0x45926 (name at 0x46A4E)
+//   CH_TEAM.ST0       TITL / PLY1 / PLY2 / OPT1..OPT3                   0x46FE4 (with TEAMFONT.FNT)
+//   TEAMFONT.FNT      the title and every label on the screen           0x4700e
+//   DRIVER<n>.SPR     the panel's portrait, at (27,10)                  0x45d61
+//   DRIVER<n>A/B/C.SPR  Accept / Cancel / View, lit                     0x45dad (name at 0x46A67)
+//
+// The craft's rectangle, its default position included, is read out of every FR1 header by FUN_0005b87f
+// (0x45949), which is why the frames are drawn with the blitter's "use the sprite's own position" code
+// (CX = 0x7FFF at 0x45b30) and why frame 0 means "erase back to the background" - the background
+// picture already shows the craft.
+//
+// The three labels are stamped twice, exactly as the original does: into the lit button pictures at
+// (0, 1) in ink 0xFF (0x45df8) and into the portrait inside the button slots at y + 1 (0x45e40).  The
+// title is the string table's TITL, centred across the full width in ink 0x90 at y = 10 (0x47095-0x470d0).
+using System.Collections.Generic;
+using Slipstream.Content;
+using UnityEngine;
+
+namespace Slipstream.Game
+{
+    /// <summary>One craft of the showroom: its rectangle and its four animation frames.</summary>
+    public struct VehicleCraftArt
+    {
+        /// <summary>The zone the hover map returns for this craft, 1..10.</summary>
+        public int Zone;
+
+        /// <summary>The FR1 header's rectangle, which every frame of this craft shares.</summary>
+        public int X, Y, Width, Height;
+
+        /// <summary>FR1..FR4.  Index 0 is the state the background picture already shows.</summary>
+        public Sprite[] Frames;
+
+        public bool IsValid => Frames != null && Frames.Length == 4 && Width > 0 && Height > 0;
+    }
+
+    /// <summary>The panel a selected craft opens: the portrait and the three button pictures.</summary>
+    public sealed class VehiclePanelArt
+    {
+        public int Zone;
+        public Sprite Portrait;
+        public int X, Y, Width, Height;
+
+        /// <summary>The three lit pictures, in the hit list's order: Accept, Cancel, View.</summary>
+        public Sprite[] Buttons;
+
+        /// <summary>
+        /// The panel as the original composes it: index 0 has no button lit, 1..3 have that button's
+        /// picture blitted in at its own place.  0x46032 draws the picture over the finished panel, so
+        /// one picture per guess is exactly the frame the screen shows.
+        /// </summary>
+        public Sprite[] Panels;
+
+        /// <summary>
+        /// The lit pictures' own places - FUN_00032748 is called with CX = 0x7FFF (0x4605a), the
+        /// blitter's "use the sprite's own header" case: 50x10 at (235,148), (235,160), (235,172).
+        /// They are not the slot rectangles: those are panel-relative and 10 high, the pictures are
+        /// screen-placed and 1 pixel taller.
+        /// </summary>
+        public int[] ButtonX;
+        public int[] ButtonY;
+    }
+
+    public sealed class VehicleArt
+    {
+        public const int ScreenWidth = 320;
+        public const int ScreenHeight = 200;
+        public const int CraftCount = 10;
+        public const int ButtonCount = 3;
+
+        /// <summary>CH_TEAM.SPR's own palette names the screen's colours (0x45a1a).</summary>
+        public const string BackgroundId = "ch_team.spr";
+        public const string ZoneMapId = "ch_teamz.zon";
+        public const string StringTableId = "ch_team.st0";
+
+        /// <summary>
+        /// The title's font: FUN_0004706e selects TEAMFONT.FNT before drawing TITL (0x47089), and its
+        /// characters are all upper case because that font covers only 32..90.
+        /// </summary>
+        public const string TitleFontId = "teamfont.fnt";
+
+        /// <summary>
+        /// The labels' font: FUN_0005b9a4 stamps with whatever font is current and never selects one, so
+        /// the panel's Accept / Cancel / View use SMALL.FNT - the font FUN_0004706e leaves selected at
+        /// 0x470db (the handle at [0x54382], loaded once at start-up, 0x55751).  It has lower case;
+        /// TEAMFONT does not, and the strings in CH_TEAM.ST0 are "Accept", "Cancel", "View".
+        /// </summary>
+        public const string LabelFontId = "small.fnt";
+
+        public const string TitleTag = "TITL";
+        public const string PlayerOneTag = "PLY1";
+        public const string PlayerTwoTag = "PLY2";
+
+        /// <summary>OPT1 / OPT2 / OPT3 = Accept / Cancel / View, in that order (0x4699e).</summary>
+        public static readonly string[] ButtonTags = { "OPT1", "OPT2", "OPT3" };
+
+        /// <summary>The title's pen row and ink (0x470b6: EDX = 0x0A, 0x470ab: AX = 0x90).</summary>
+        public const int TitleY = 10;
+        public const byte TitleInk = 0x90;
+
+        /// <summary>The button labels' ink (0x45df8: AX = 0xFF).</summary>
+        public const byte LabelInk = 0xFF;
+
+        /// <summary>The panel's own origin: DRIVER&lt;n&gt;.SPR's header, and the hit test's offset.</summary>
+        public const int PanelX = 27;
+        public const int PanelY = 10;
+
+        /// <summary>
+        /// The three button rectangles, panel-relative, as the hit list at 0x4699c holds them
+        /// (records 1..3; record 0 is the craft's own area, filled in at 0x45ef4 and answered "Accept").
+        /// </summary>
+        public static readonly RectInt[] PanelSlots =
+        {
+            new RectInt(208, 138, 50, 10),
+            new RectInt(208, 150, 50, 10),
+            new RectInt(208, 162, 50, 10),
+        };
+
+        /// <summary>The archive id of craft <paramref name="zone"/>'s frame: CAR&lt;zone-1&gt;_FR&lt;f&gt;.SPR.</summary>
+        public static string FrameId(int zone, int frame) => "car" + (zone - 1) + "_fr" + frame + ".spr";
+
+        /// <summary>DRIVER&lt;zone-1&gt;.SPR - the portrait.</summary>
+        public static string PortraitId(int zone) => "driver" + (zone - 1) + ".spr";
+
+        /// <summary>DRIVER&lt;zone-1&gt;A/B/C.SPR - the lit Accept / Cancel / View pictures.</summary>
+        public static string ButtonId(int zone, int index) =>
+            "driver" + (zone - 1) + (char)('a' + index) + ".spr";
+
+        readonly List<Object> _owned = new List<Object>();
+
+        public Sprite Background { get; private set; }
+        public PaletteFile Palette { get; private set; }
+        public ZoneMap Zones { get; private set; }
+        public VehicleCraftArt[] Crafts { get; private set; }
+
+        /// <summary>TEAMFONT.FNT, the title's font.</summary>
+        public FontFile TitleFont { get; private set; }
+
+        /// <summary>SMALL.FNT, the labels' font.</summary>
+        public FontFile LabelFont { get; private set; }
+
+        public StringTableFile Strings { get; private set; }
+
+        /// <summary>Every craft loaded and the map decoded.</summary>
+        public bool Built { get; private set; }
+
+        public bool TryBuild(out ContentProblem problem)
+        {
+            Built = false;
+
+            if (!Read(BackgroundId, out byte[] backgroundBytes, out problem)) return false;
+            var background = SpriteFile.Parse(backgroundBytes, BackgroundId);
+            if (!background.Ok)
+            {
+                problem = background.Problem;
+                return false;
+            }
+
+            if (!Read(ZoneMapId, out byte[] zoneBytes, out problem)) return false;
+            var zones = ZoneMap.Parse(zoneBytes, ZoneMapId);
+            if (!zones.Ok)
+            {
+                problem = zones.Problem;
+                return false;
+            }
+
+            if (!Read(StringTableId, out byte[] tableBytes, out problem)) return false;
+            var strings = StringTableFile.Parse(tableBytes, StringTableId);
+            if (!strings.Ok)
+            {
+                problem = strings.Problem;
+                return false;
+            }
+
+            if (!Read(TitleFontId, out byte[] fontBytes, out problem)) return false;
+            var font = FontFile.Parse(fontBytes, TitleFontId);
+            if (!font.Ok)
+            {
+                problem = font.Problem;
+                return false;
+            }
+
+            if (!Read(LabelFontId, out byte[] labelBytes, out problem)) return false;
+            var labelFont = FontFile.Parse(labelBytes, LabelFontId);
+            if (!labelFont.Ok)
+            {
+                problem = labelFont.Problem;
+                return false;
+            }
+
+            Palette = background.Value.Palette;
+            if (Palette == null)
+            {
+                problem = new ContentProblem(ContentError.MissingEntry,
+                    "the showroom picture carries no palette of its own", BackgroundId);
+                return false;
+            }
+
+            Background = Own(SpriteTexture.ToSprite(
+                SpriteTexture.Build(background.Value, Palette, BackgroundId), BackgroundId));
+            Zones = zones.Value;
+            Strings = strings.Value;
+            TitleFont = font.Value;
+            LabelFont = labelFont.Value;
+
+            Crafts = new VehicleCraftArt[CraftCount];
+            for (int zone = 1; zone <= CraftCount; zone++)
+            {
+                if (!TryBuildCraft(zone, out Crafts[zone - 1], out problem)) return false;
+            }
+
+            Built = true;
+            problem = null;
+            return true;
+        }
+
+        bool TryBuildCraft(int zone, out VehicleCraftArt craft, out ContentProblem problem)
+        {
+            craft = default;
+
+            var frames = new Sprite[4];
+            for (int frame = 1; frame <= 4; frame++)
+            {
+                string id = FrameId(zone, frame);
+                if (!Read(id, out byte[] bytes, out problem)) return false;
+
+                var parsed = SpriteFile.Parse(bytes, id);
+                if (!parsed.Ok)
+                {
+                    problem = parsed.Problem;
+                    return false;
+                }
+
+                frames[frame - 1] = Own(SpriteTexture.ToSprite(
+                    SpriteTexture.Build(parsed.Value, Palette, id), id));
+            }
+
+            // every frame of a craft shares the rectangle its FR1 header carries
+            var first = ReadSprite(FrameId(zone, 1));
+            craft = new VehicleCraftArt
+            {
+                Zone = zone,
+                X = first.DefaultX,
+                Y = first.DefaultY,
+                Width = first.Width,
+                Height = first.Height,
+                Frames = frames,
+            };
+            problem = null;
+            return true;
+        }
+
+        /// <summary>
+        /// The title: the string table's TITL (or PLY1 / PLY2 when the showroom is alternating, see
+        /// VehicleScreen) centred across the whole 320-pixel width at y = 10, drawn with TEAMFONT in
+        /// ink 0x90.  It is a texture like every other picture, so the fade shader reaches it too.
+        /// </summary>
+        public bool TryBuildTitle(string tag, out Sprite sprite, out ContentProblem problem)
+        {
+            sprite = null;
+            if (!Built)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the vehicle art is not built");
+                return false;
+            }
+
+            string text = Strings.Get(tag);
+            if (string.IsNullOrEmpty(text))
+            {
+                problem = new ContentProblem(ContentError.MissingEntry,
+                    "the string table has no tag \"" + tag + "\"", StringTableId);
+                return false;
+            }
+
+            byte[] rgb = MenuArt.PaletteToRgb(Palette);
+            int at = TitleInk * 3;
+            int height = Mathf.Max(TitleFont.Height, 1);
+
+            var pixels = new Color32[ScreenWidth * height];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(0, 0, 0, 0);
+
+            var solid = new Color32(rgb[at], rgb[at + 1], rgb[at + 2], 255);
+            BitmapText.StampSolid(pixels, ScreenWidth, height, TitleFont, solid, text, 0, 0, ScreenWidth - 1);
+
+            sprite = Own(SpriteTexture.ToSprite(BuildTexture(pixels, ScreenWidth, height, "vehicle title"), tag));
+            problem = null;
+            return true;
+        }
+
+        /// <summary>
+        /// The panel for <paramref name="zone"/>: DRIVER&lt;n&gt;.SPR with Accept / Cancel / View stamped
+        /// into its slots, and the three lit button pictures with the same labels stamped at (0, 1).
+        /// </summary>
+        public bool TryBuildPanel(int zone, out VehiclePanelArt panel, out ContentProblem problem)
+        {
+            panel = null;
+            if (!Built)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the vehicle art is not built");
+                return false;
+            }
+            if (zone < 1 || zone > CraftCount)
+            {
+                problem = new ContentProblem(ContentError.ValueOutOfRange,
+                    "zone " + zone + " is outside the " + CraftCount + " crafts", ZoneMapId);
+                return false;
+            }
+
+            string portraitId = PortraitId(zone);
+            if (!Read(portraitId, out byte[] portraitBytes, out problem)) return false;
+
+            var portrait = SpriteFile.Parse(portraitBytes, portraitId);
+            if (!portrait.Ok)
+            {
+                problem = portrait.Problem;
+                return false;
+            }
+
+            // the panel's DAC is the portrait's own block over the 64-step grey ramp (measured in guest
+            // RAM at 0x2B2B4 with the panel up: 0..63 = 0,0,0 .. 63,63,63, 64..248 = DRIVER<n>.SPR's
+            // block, 249..255 = the system tail) - so the portrait, the button frames and the ink all
+            // resolve through that one image
+            byte[] screenRgb = MenuArt.PaletteOverRamp(portrait.Value.Palette);
+            byte[] portraitRgb = screenRgb;
+
+            // the labels are ink 0xFF, the tail's white
+            int inkAt = LabelInk * 3;
+            var ink = new Color32(screenRgb[inkAt], screenRgb[inkAt + 1], screenRgb[inkAt + 2], 255);
+
+            var result = new VehiclePanelArt
+            {
+                Zone = zone,
+                X = portrait.Value.DefaultX,
+                Y = portrait.Value.DefaultY,
+                Width = portrait.Value.Width,
+                Height = portrait.Value.Height,
+                Buttons = new Sprite[ButtonCount],
+                ButtonX = new int[ButtonCount],
+                ButtonY = new int[ButtonCount],
+                Panels = new Sprite[ButtonCount + 1],
+            };
+
+            var pixels = ToPixels(portrait.Value, portraitRgb);
+            for (int i = 0; i < ButtonCount; i++)
+            {
+                // 0x45e52: the label is centred in the slot's own box, one row below its top
+                var slot = PanelSlots[i];
+                string text = Strings.Get(ButtonTags[i]);
+                BitmapText.StampSolid(pixels, result.Width, result.Height, LabelFont, ink, text,
+                                      slot.y + 1, slot.x, slot.xMax - 1);
+            }
+
+            result.Portrait = Own(SpriteTexture.ToSprite(
+                BuildTexture(pixels, result.Width, result.Height, portraitId), portraitId));
+
+            for (int i = 0; i < ButtonCount; i++)
+            {
+                string id = ButtonId(zone, i);
+                if (!Read(id, out byte[] bytes, out problem)) return false;
+
+                var button = SpriteFile.Parse(bytes, id);
+                if (!button.Ok)
+                {
+                    problem = button.Problem;
+                    return false;
+                }
+
+                byte[] rgb = screenRgb;
+
+                var buttonPixels = ToPixels(button.Value, rgb);
+                // 0x45df8: ink 0xFF, pen row 1, box = the picture's own width
+                BitmapText.StampSolid(buttonPixels, button.Value.Width, button.Value.Height, LabelFont, ink,
+                                      Strings.Get(ButtonTags[i]), 1, 0, button.Value.Width - 1);
+                result.Buttons[i] = Own(SpriteTexture.ToSprite(
+                    BuildTexture(buttonPixels, button.Value.Width, button.Value.Height, id), id));
+
+                // 0x4605a blits it with CX = 0x7FFF: the picture's own header decides where it lands
+                result.ButtonX[i] = button.Value.DefaultX;
+                result.ButtonY[i] = button.Value.DefaultY;
+            }
+
+            // the frame the screen shows: the portrait with the picture under the pointer blitted over
+            // it in the panel's own coordinates (0x46052 draws it after the panel, every frame)
+            result.Panels[0] = result.Portrait;
+            for (int i = 0; i < ButtonCount; i++)
+            {
+                var composed = (Color32[])pixels.Clone();
+                Blit(composed, result.Width, result.Height,
+                     result.Buttons[i].texture.GetPixels32(), result.Buttons[i].texture.width,
+                     result.Buttons[i].texture.height,
+                     result.ButtonX[i] - PanelX, result.ButtonY[i] - PanelY);
+
+                result.Panels[i + 1] = Own(SpriteTexture.ToSprite(
+                    BuildTexture(composed, result.Width, result.Height, portraitId + " + " + ButtonTags[i]),
+                    ButtonTags[i]));
+            }
+
+            panel = result;
+            problem = null;
+            return true;
+        }
+
+        /// <summary>Every texture and sprite this object made, so a screen can release them.</summary>
+        public void Release()
+        {
+            for (int i = _owned.Count - 1; i >= 0; i--)
+            {
+                var owned = _owned[i];
+                if (owned == null) continue;
+
+                if (owned is Sprite sprite && sprite.texture != null) Discard(sprite.texture);
+                Discard(owned);
+            }
+            _owned.Clear();
+
+            Background = null;
+            Zones = null;
+            Crafts = null;
+            Built = false;
+        }
+
+        /// <summary>Edit-mode tests build the same art, where Destroy is not allowed.</summary>
+        static void Discard(Object value)
+        {
+            if (Application.isPlaying) Object.Destroy(value);
+            else Object.DestroyImmediate(value);
+        }
+
+        SpriteFile ReadSprite(string id)
+        {
+            Read(id, out byte[] bytes, out _);
+            return SpriteFile.Parse(bytes, id).Value;
+        }
+
+        T Own<T>(T value) where T : Object
+        {
+            if (value != null) _owned.Add(value);
+            return value;
+        }
+
+        static Color32[] ToPixels(SpriteFile sprite, byte[] rgb)
+        {
+            var pixels = new Color32[sprite.Width * sprite.Height];
+            for (int y = 0; y < sprite.Height; y++)
+            {
+                int sourceRow = y * sprite.Width;
+                int targetRow = (sprite.Height - 1 - y) * sprite.Width;
+                for (int x = 0; x < sprite.Width; x++)
+                {
+                    int index = sprite.Indices[sourceRow + x];
+                    int at = index * 3;
+                    bool clear = sprite.TransparentIndex >= 0 && index == sprite.TransparentIndex;
+                    pixels[targetRow + x] = new Color32(rgb[at], rgb[at + 1], rgb[at + 2],
+                                                        clear ? (byte)0 : (byte)255);
+                }
+            }
+            return pixels;
+        }
+
+        /// <summary>
+        /// Copies one picture into another at a top-down pixel offset, treating colour 0 alpha as
+        /// transparent - the blitter's own rule (FUN_000328e8 skips the transparent index).  Both
+        /// buffers are in texture space (bottom-up rows), the offset is in the file's space.
+        /// </summary>
+        static void Blit(Color32[] destination, int width, int height,
+                         Color32[] source, int sourceWidth, int sourceHeight, int dx, int dy)
+        {
+            for (int sy = 0; sy < sourceHeight; sy++)
+            {
+                int y = dy + sy;
+                if (y < 0 || y >= height) continue;
+
+                int sourceRow = (sourceHeight - 1 - sy) * sourceWidth;
+                int targetRow = (height - 1 - y) * width;
+
+                for (int sx = 0; sx < sourceWidth; sx++)
+                {
+                    int x = dx + sx;
+                    if (x < 0 || x >= width) continue;
+
+                    var pixel = source[sourceRow + sx];
+                    if (pixel.a == 0) continue;
+                    destination[targetRow + x] = pixel;
+                }
+            }
+        }
+
+        static Texture2D BuildTexture(Color32[] pixels, int width, int height, string name)
+        {
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = name,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, false);
+            return texture;
+        }
+
+        static bool Read(string id, out byte[] bytes, out ContentProblem problem) =>
+            MenuArt.TryRead(id, out bytes, out problem);
+    }
+}

@@ -1,0 +1,620 @@
+// The vehicle selection screen (docs/formats/vehicle-select.md), as FUN_000458c8 runs it.
+//
+// One canvas, four states:
+//
+//   Showroom   CH_TEAM.SPR, the title, and the ten crafts drawn over their own places in it.  The
+//              pointer is hit-tested against CH_TEAMZ.ZON (FUN_0005b801), not against rectangles, and
+//              the hovered craft cycles its four frames every 100 ticks while the others rewind
+//              (FUN_00047150 at 0x471b4).
+//   Fading     a craft was confirmed: the palette dissolves toward its own grey ramp, level [0x462E0]
+//              running 0 -> 0x4000, each frame adding twice the level it already has (0x45c4a).
+//   Zooming    the panel's portrait picture is blitted with an interpolated destination rectangle
+//              (FUN_0005ba9c): level 0 collapses it onto the selected craft's centre, 0x4000 is the
+//              portrait's own place at (27,10); the count at 0x45faf steps it by 0x400.
+//   Panel      the grey copy of the background, the portrait with Accept / Cancel / View stamped in,
+//              and the lit picture of the button under the pointer (0x46032).
+//
+// Cancelling (the pointer on Cancel, or Escape) reverses the zoom and lets the palette come back to
+// colour by setting the target back to 0 (0x45a36).  Accept and View are recorded but lead nowhere yet:
+// the code that consumes them is FUN_00046a94 and the race set-up behind it, which is not read yet.
+using Slipstream.Content;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Slipstream.Game
+{
+    [AddComponentMenu("Slipstream/Vehicle screen")]
+    public sealed class VehicleScreen : MonoBehaviour
+    {
+        /// <summary>0x4000: the level at which the palette is fully grey (FUN_0005b9ed's divisor).</summary>
+        public const int GreyTarget = 0x4000;
+
+        /// <summary>0x45faf: the zoom adds 0x400 per frame, so the grow takes 16 frames.</summary>
+        public const int ZoomStep = 0x400;
+
+        /// <summary>FUN_00047150 advances or rewinds one frame per 100 milliseconds ([0x457ea]).</summary>
+        public const float AnimationSeconds = 0.1f;
+
+        /// <summary>The screen's own frame loop: the display retrace the original waits on is 70 Hz.</summary>
+        public const float ScreenHz = 70f;
+
+        /// <summary>0x457d0 = 0x5DC: 1500 ms, how long the title stays before alternating.</summary>
+        public const float TitleSeconds = 1.5f;
+
+        public enum Stage
+        {
+            Showroom,
+            Fading,
+            ZoomingIn,
+            Panel,
+            ZoomingOut,
+        }
+
+        [Tooltip("The 320x200 rect the showroom lives in.")]
+        [SerializeField] RectTransform screen;
+
+        Canvas _canvas;
+        VehicleArt _art;
+        VehiclePanelArt _panel;
+        Image _background;
+        Image _title;
+        Image _portrait;
+        Image[] _crafts;
+        Material _grey;
+        Sprite _titleNormal;
+        Sprite _titleAlternate;
+
+        readonly int[] _frames = new int[VehicleArt.CraftCount];
+        float _animationClock;
+        float _titleClock;
+        float _frameClock;
+        int _titleSide;
+
+        public Stage Phase { get; private set; }
+        public int Level { get; private set; }
+        public int ZoomLevel { get; private set; }
+        public int HoverZone { get; private set; }
+        public int SelectedZone { get; private set; }
+        public int HoverSlot { get; private set; }
+
+        /// <summary>
+        /// The craft the showroom refuses to hover: the original compares the zone with the vehicle the
+        /// screen was entered with ([0x457F4], 0x45add) and answers zone 0 - "you already have that one".
+        /// </summary>
+        public int ReservedZone { get; set; }
+
+        /// <summary>
+        /// Which player's name the title alternates to.  The screen is entered with the player number in
+        /// [0x457F4]; the title alternation at 0x4717e picks PLY1 when it is 0 and PLY2 when it is set.
+        /// </summary>
+        public bool PlayerTwo { get; set; }
+
+        /// <summary>The fade level the palette is heading for: 0x4000 grey, 0 colour.</summary>
+        public int RampTarget { get; private set; }
+
+        /// <summary>True once every picture came out of the content source.</summary>
+        public bool Ready { get; private set; }
+
+        public bool Visible { get; private set; }
+        public VehicleArt Art => _art;
+        public RectTransform Screen => screen;
+
+        /// <summary>0..4 per craft: the animation frame the showroom is showing (0 = the background).</summary>
+        public int FrameAt(int index) => _frames[index];
+
+        /// <summary>For the scene builder and the tests.</summary>
+        public void Configure(RectTransform screenRect) => screen = screenRect;
+
+        void Awake()
+        {
+            _canvas = GetComponent<Canvas>();
+            if (screen == null) screen = transform as RectTransform;
+        }
+
+        void OnDestroy()
+        {
+            if (_grey != null) Destroy(_grey);
+            _art?.Release();
+            if (_titleNormal != null && _titleNormal.texture != null) Destroy(_titleNormal.texture);
+            if (_titleAlternate != null && _titleAlternate.texture != null) Destroy(_titleAlternate.texture);
+            if (_titleNormal != null) Destroy(_titleNormal);
+            if (_titleAlternate != null) Destroy(_titleAlternate);
+        }
+
+        /// <summary>Builds the screen's children from the user's archive.  Safe to call once per scene.</summary>
+        public bool SetUp(out ContentProblem problem)
+        {
+            Ready = false;
+            if (screen == null) screen = transform as RectTransform;
+            if (screen == null)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the vehicle screen has no 320x200 rect");
+                return false;
+            }
+
+            _art = new VehicleArt();
+            if (!_art.TryBuild(out problem)) return false;
+
+            _grey = CreateGreyMaterial();
+            BuildChildren();
+
+            _background.sprite = _art.Background;
+            Place(_background, 0, 0, VehicleArt.ScreenWidth, VehicleArt.ScreenHeight);
+
+            if (_art.TryBuildTitle(VehicleArt.TitleTag, out _titleNormal, out problem))
+            {
+                _title.sprite = _titleNormal;
+                Place(_title, 0, VehicleArt.TitleY, VehicleArt.ScreenWidth, _titleNormal.texture.height);
+            }
+            else
+            {
+                Debug.LogWarning("VehicleScreen: the title could not be built: " + problem, this);
+            }
+
+            _art.TryBuildTitle(PlayerTwo ? VehicleArt.PlayerTwoTag : VehicleArt.PlayerOneTag,
+                               out _titleAlternate, out _);
+
+            for (int i = 0; i < _crafts.Length; i++)
+            {
+                var craft = _art.Crafts[i];
+                Place(_crafts[i], craft.X, craft.Y, craft.Width, craft.Height);
+                SetCraftFrame(i, 0);
+            }
+
+            _portrait.gameObject.SetActive(false);
+            _panel = null;
+
+            Ready = true;
+            Reset();
+            problem = null;
+            return true;
+        }
+
+        /// <summary>Back to the showroom in colour, with every craft at its background frame.</summary>
+        public void Reset()
+        {
+            SelectedZone = 0;
+            HoverZone = 0;
+            HoverSlot = 0;
+            Level = 0;
+            ZoomLevel = 0;
+            Phase = Stage.Showroom;
+            _animationClock = 0f;
+            _titleClock = 0f;
+            _frameClock = 0f;
+
+            for (int i = 0; i < _frames.Length; i++) _frames[i] = 0;
+            if (_crafts != null)
+                for (int i = 0; i < _crafts.Length; i++) SetCraftFrame(i, 0);
+
+            ReleasePanel();
+            ApplyLevel();
+        }
+
+        public void SetVisible(bool visible)
+        {
+            if (_canvas == null) _canvas = GetComponent<Canvas>();
+            if (_canvas != null) _canvas.enabled = visible;
+            Visible = visible;
+        }
+
+        /// <summary>
+        /// One frame of the screen's own clock.  <paramref name="confirm"/> is the mouse button or Enter
+        /// (the handler at 0x1FED6 posts the button as key 0x80) and <paramref name="cancel"/> is Escape.
+        /// </summary>
+        public void Tick(float deltaTime, bool confirm, bool cancel)
+        {
+            if (!Ready) return;
+
+            switch (Phase)
+            {
+                case Stage.Showroom:
+                    TickShowroom(deltaTime, confirm, cancel);
+                    break;
+
+                case Stage.Fading:
+                    RampLevel(deltaTime);
+                    if (Level >= GreyTarget) BeginZoomIn();
+                    break;
+
+                case Stage.ZoomingIn:
+                    StepZoom(deltaTime, 1);
+                    if (ZoomLevel >= GreyTarget)
+                    {
+                        ZoomLevel = GreyTarget;
+                        ApplyZoom();
+                        Phase = Stage.Panel;
+                        SetHoverSlot(-1);
+                    }
+                    break;
+
+                case Stage.Panel:
+                    TickPanel(confirm, cancel);
+                    break;
+
+                case Stage.ZoomingOut:
+                    StepZoom(deltaTime, -1);
+                    if (ZoomLevel <= 0)
+                    {
+                        ZoomLevel = 0;
+                        ApplyZoom();
+                        ReleasePanel();
+                        Phase = Stage.Showroom;
+                        RampTarget = 0;
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>Where the pointer is: the showroom's zone, or the panel's slot (0 = none).</summary>
+        public void Point(float x, float y)
+        {
+            if (!Ready) return;
+
+            if (Phase == Stage.Showroom)
+            {
+                int zone = _art.Zones.ZoneAt(Mathf.FloorToInt(x), Mathf.FloorToInt(y));
+                if (zone == ReservedZone) zone = 0;
+                if (zone >= 1 && zone <= VehicleArt.CraftCount) SetHoverZone(zone);
+                else SetHoverZone(0);
+                return;
+            }
+
+            if (Phase != Stage.Panel) return;
+
+            // 0x4603c: the panel's hit list is tested with the pointer moved by the panel's own origin
+            int panelX = Mathf.FloorToInt(x) - VehicleArt.PanelX;
+            int panelY = Mathf.FloorToInt(y) - VehicleArt.PanelY;
+
+            // record 0 of the list (0x469b6, filled at 0x45ef4) is the craft's own area, and the
+            // handler's "else" branch answers it Accept (AX = 1 falls through to the accept path)
+            var craft = _art.Crafts[SelectedZone - 1];
+            if (panelX >= craft.X - VehicleArt.PanelX &&
+                panelX < craft.X - VehicleArt.PanelX + craft.Width &&
+                panelY >= craft.Y - VehicleArt.PanelY &&
+                panelY < craft.Y - VehicleArt.PanelY + craft.Height)
+            {
+                SetHoverSlot(0);
+                return;
+            }
+
+            // records 1..3 are Accept / Cancel / View, in that order (0x4699e; FUN_0005b84e returns 1 + index)
+            for (int i = 0; i < VehicleArt.PanelSlots.Length; i++)
+            {
+                var slot = VehicleArt.PanelSlots[i];
+                if (panelX < slot.x || panelX >= slot.xMax) continue;
+                if (panelY < slot.y || panelY >= slot.yMax) continue;
+                SetHoverSlot(i);
+                return;
+            }
+
+            SetHoverSlot(-1);
+        }
+
+        /// <summary>The name of the panel's slot <paramref name="slot"/>: 0 Accept, 1 Cancel, 2 View.</summary>
+        public static string SlotName(int slot) =>
+            slot == 1 ? "Cancel" : slot == 2 ? "View" : slot == 0 ? "Accept" : "none";
+
+
+        /// <summary>
+        /// FUN_0005ba9c: the destination rectangle at <paramref name="level"/>, interpolated from the
+        /// selected craft's centre (level 0, a single pixel) to the portrait's own place (0x4000).
+        /// The original interpolates the rectangle's two corners:
+        /// <c>result = to + (from - to) * level / 16384</c> with <c>from</c> the panel's rect and
+        /// <c>to</c> the craft's centre, so level 0 collapses onto the craft and 0x4000 is the panel.
+        /// </summary>
+        public static RectInt ZoomRect(int level, int craftX, int craftY, int craftWidth, int craftHeight,
+                                       int panelX, int panelY, int width, int height)
+        {
+            int centreX = craftX + craftWidth / 2;
+            int centreY = craftY + craftHeight / 2;
+
+            int x1 = Interpolate(panelX, centreX, level);
+            int y1 = Interpolate(panelY, centreY, level);
+            int x2 = Interpolate(panelX + width - 1, centreX, level);
+            int y2 = Interpolate(panelY + height - 1, centreY, level);
+
+            return new RectInt(x1, y1, x2 - x1 + 1, y2 - y1 + 1);
+        }
+
+        /// <summary>The original's <c>to + (from - to) * level / 16384</c>.</summary>
+        static int Interpolate(int from, int to, int level) =>
+            to + (from - to) * level / GreyTarget;
+
+        void TickShowroom(float deltaTime, bool confirm, bool cancel)
+        {
+            RampLevel(deltaTime);
+            AnimateCrafts(deltaTime);
+            AlternateTitle(deltaTime);
+
+            if (confirm && HoverZone != 0)
+            {
+                SelectedZone = HoverZone;
+                SetHoverZone(0);
+                RampTarget = GreyTarget; // 0x45d09
+                Phase = Stage.Fading;
+            }
+        }
+
+        void TickPanel(bool confirm, bool cancel)
+        {
+            if (cancel)
+            {
+                BeginCancel();
+                return;
+            }
+
+            if (!confirm) return;
+
+            switch (HoverSlot)
+            {
+                case 1:
+                    BeginCancel();
+                    break;
+
+                case 2:
+                    Debug.Log("VehicleScreen: View on craft zone " + SelectedZone +
+                              " - the view screen (FUN_00046a94) is not built yet");
+                    break;
+
+                case 0:
+                    Debug.Log("VehicleScreen: Accept on craft zone " + SelectedZone +
+                              " - the race set-up behind it is not built yet");
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// The click that opens the panel: the target becomes 0x4000 and the level ramps.  The step is
+        /// twice the level (0x45c4a: AX = (0x8000 * level) >> 14), which triples it every frame; the
+        /// original's level starts at 0, where that step is 0, so the first step here is one unit.
+        /// </summary>
+        void RampLevel(float deltaTime)
+        {
+            if (Level == RampTarget) return;
+
+            _frameClock += deltaTime;
+            float frame = 1f / ScreenHz;
+            int steps = Mathf.FloorToInt(_frameClock / frame);
+            if (steps <= 0) return;
+            _frameClock -= steps * frame;
+
+            for (int i = 0; i < steps && Level != RampTarget; i++) Level = Ramp(Level, RampTarget);
+            ApplyLevel();
+        }
+
+        /// <summary>
+        /// One frame of the palette ramp: the level moves by twice itself toward the target, so it
+        /// triples (0x45c4a: <c>AX = (0x8000 * level) >> 14</c>).  The original's level is 0 in the
+        /// showroom, where that step is 0, so a step of at least one is taken here instead.
+        /// </summary>
+        public static int Ramp(int level, int target)
+        {
+            if (level == target) return level;
+
+            int step = 2 * level;
+            if (step <= 0) step = 1;
+
+            return target > level ? Mathf.Min(level + step, target) : Mathf.Max(level - step, target);
+        }
+
+        /// <summary>
+        /// FUN_00047150's 100-tick step: the craft under the pointer advances one of its four frames
+        /// (and stops at the fourth, 0x471cf compares with 4), every other craft rewinds toward its
+        /// background state.  <paramref name="frames"/> is indexed by craft, zone = index + 1.
+        /// </summary>
+        public static void StepFrames(int[] frames, int hoverZone)
+        {
+            if (frames == null) return;
+
+            for (int i = 0; i < frames.Length; i++)
+            {
+                if (i + 1 == hoverZone)
+                {
+                    if (frames[i] != 4) frames[i]++;
+                }
+                else if (frames[i] != 0)
+                {
+                    frames[i]--;
+                }
+            }
+        }
+
+        /// <summary>FUN_00047150: one step per 100 ticks, the hovered craft forward, the rest back.</summary>
+        void AnimateCrafts(float deltaTime)
+        {
+            _animationClock += deltaTime;
+
+            while (_animationClock >= AnimationSeconds)
+            {
+                _animationClock -= AnimationSeconds;
+                StepFrames(_frames, HoverZone);
+                for (int i = 0; i < _frames.Length; i++) SetCraftFrame(i, _frames[i]);
+            }
+        }
+
+        /// <summary>
+        /// 0x47150: every 1500 ms the title swaps between TITL and PLY1 / PLY2 - the player's own name on
+        /// the two-player path (0x47176 compares [0x457F4] with 0 and takes "PLY2" when set).
+        /// </summary>
+        void AlternateTitle(float deltaTime)
+        {
+            if (_titleAlternate == null) return;
+
+            _titleClock += deltaTime;
+            if (_titleClock < TitleSeconds) return;
+
+            _titleClock -= TitleSeconds;
+            _titleSide ^= 1;
+            _title.sprite = _titleSide == 0 ? _titleNormal : _titleAlternate;
+        }
+
+        void SetHoverZone(int zone)
+        {
+            HoverZone = zone;
+        }
+
+        void SetHoverSlot(int slot)
+        {
+            HoverSlot = slot;
+            if (_portrait == null || _panel == null) return;
+
+            // 0x46032/0x46052: the panel is redrawn with the picture under the pointer blitted over it
+            int index = slot >= 0 && slot < _panel.Panels.Length - 1 ? slot + 1 : 0;
+            _portrait.sprite = _panel.Panels[index];
+        }
+
+        void SetCraftFrame(int index, int frame)
+        {
+            _frames[index] = frame;
+            var image = _crafts[index];
+            if (image == null) return;
+
+            bool show = frame >= 1 && _art.Crafts[index].IsValid;
+            image.enabled = show;
+            if (show) image.sprite = _art.Crafts[index].Frames[frame - 1];
+        }
+
+        void BeginZoomIn()
+        {
+            Level = GreyTarget;
+            ApplyLevel();
+
+            if (!_art.TryBuildPanel(SelectedZone, out _panel, out var problem))
+            {
+                Debug.LogError("VehicleScreen: the panel for zone " + SelectedZone + " failed: " + problem, this);
+                _panel = null;
+                Phase = Stage.Showroom;
+                RampTarget = 0;
+                return;
+            }
+
+            _portrait.sprite = _panel.Portrait;
+            _portrait.gameObject.SetActive(true);
+            HoverSlot = -1;
+
+            ZoomLevel = 0;
+            ApplyZoom();
+            Phase = Stage.ZoomingIn;
+        }
+
+        void BeginCancel()
+        {
+            HoverSlot = -1;
+            ZoomLevel = GreyTarget;
+            ApplyZoom();
+            Phase = Stage.ZoomingOut;
+        }
+
+        void StepZoom(float deltaTime, int direction)
+        {
+            _frameClock += deltaTime;
+            float frame = 1f / ScreenHz;
+            int steps = Mathf.FloorToInt(_frameClock / frame);
+            if (steps <= 0) return;
+            _frameClock -= steps * frame;
+
+            ZoomLevel += direction * ZoomStep * steps;
+            if (ZoomLevel < 0) ZoomLevel = 0;
+            if (ZoomLevel > GreyTarget) ZoomLevel = GreyTarget;
+            ApplyZoom();
+        }
+
+        void ApplyZoom()
+        {
+            if (_panel == null || _portrait == null) return;
+
+            var craft = _art.Crafts[SelectedZone - 1];
+            var rect = ZoomRect(ZoomLevel, craft.X, craft.Y, craft.Width, craft.Height,
+                                VehicleArt.PanelX, VehicleArt.PanelY, _panel.Width, _panel.Height);
+            Place(_portrait, rect.x, rect.y, rect.width, rect.height);
+        }
+
+        void ReleasePanel()
+        {
+            if (_portrait != null) _portrait.gameObject.SetActive(false);
+            _panel = null;
+            HoverSlot = -1;
+        }
+
+        void ApplyLevel()
+        {
+            if (_grey == null) return;
+            _grey.SetFloat("_Grey", Mathf.Clamp01(Level / (float)GreyTarget));
+        }
+
+        void BuildChildren()
+        {
+            // the fade is the *showroom's* palette (docs/formats/vehicle-select.md §6): the panel's art
+            // is drawn after the DAC has been re-uploaded from the raw palettes, so it stays in colour
+            _background = NewImage("Background", true);
+            _title = NewImage("Title", true);
+            _crafts = new Image[VehicleArt.CraftCount];
+            for (int i = 0; i < _crafts.Length; i++) _crafts[i] = NewImage("Craft " + (i + 1), true);
+
+            _portrait = NewImage("Portrait", false);
+        }
+
+        Image NewImage(string name, bool greyed)
+        {
+            // the scene authors the showroom's background for the Editor's sake; reuse it
+            var existing = screen.Find(name);
+            Image image;
+            if (existing != null && existing.TryGetComponent(out image))
+            {
+            }
+            else
+            {
+                var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+                go.transform.SetParent(screen, false);
+                image = go.GetComponent<Image>();
+
+                var rect = (RectTransform)go.transform;
+                rect.anchorMin = new Vector2(0f, 1f);
+                rect.anchorMax = new Vector2(0f, 1f);
+                rect.pivot = new Vector2(0f, 1f);
+            }
+
+            image.raycastTarget = false;
+            image.preserveAspect = false;
+            if (greyed && _grey != null) image.material = _grey;
+            return image;
+        }
+
+        static void Place(Image image, int x, int y, int width, int height)
+        {
+            var rect = (RectTransform)image.transform;
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
+        }
+
+        static Material CreateGreyMaterial()
+        {
+            var shader = Shader.Find("Slipstream/Menu Grey");
+            if (shader == null)
+            {
+                Debug.LogWarning("VehicleScreen: the grey shader is missing - the fade will not show");
+                return null;
+            }
+
+            return new Material(shader) { name = "vehicle screen (grey)", hideFlags = HideFlags.DontSave };
+        }
+
+        /// <summary>
+        /// Maps a screen point into the 320x200 rect's top-left coordinates, the space CH_TEAMZ.ZON and
+        /// the panel's rectangles are in.
+        /// </summary>
+        public bool TryPoint(Vector2 screenPosition, out float x, out float y)
+        {
+            x = y = 0f;
+            if (screen == null) return false;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(screen, screenPosition, null, out var local))
+                return false;
+
+            var rect = screen.rect;
+            x = local.x + rect.width * screen.pivot.x;
+            y = rect.height - (local.y + rect.height * screen.pivot.y);
+            return true;
+        }
+    }
+}

@@ -22,6 +22,7 @@ namespace Slipstream.Editor
         public const string Folder = "Assets/Scenes";
         public const string BootScene = Folder + "/00_Boot.unity";
         public const string FrontEndScene = Folder + "/10_FrontEnd.unity";
+        public const string MenusScene = Folder + "/11_Menus.unity";
         public const string RaceScene = Folder + "/20_Race.unity";
         public const string ShipPreviewScene = Folder + "/30_ShipPreview.unity";
         public const string UiPreviewScene = Folder + "/31_UiPreview.unity";
@@ -56,6 +57,7 @@ namespace Slipstream.Editor
 
             Build(BootScene, "Boot", withBootstrap: true);
             Build(FrontEndScene, "FrontEnd", withBootstrap: true);
+            BuildMenus();
             BuildRace();
             BuildShipPreview();
             BuildUiPreview();
@@ -69,6 +71,7 @@ namespace Slipstream.Editor
             {
                 new EditorBuildSettingsScene(BootScene, true),
                 new EditorBuildSettingsScene(FrontEndScene, true),
+                new EditorBuildSettingsScene(MenusScene, true),
                 new EditorBuildSettingsScene(RaceScene, true),
                 new EditorBuildSettingsScene(ShipPreviewScene, true),
                 new EditorBuildSettingsScene(UiPreviewScene, true),
@@ -1000,10 +1003,214 @@ namespace Slipstream.Editor
             return bar;
         }
 
-        static void Build(string path, string rootName, bool withBootstrap)
+        /// <summary>
+        /// The front-end menus (docs/unity-plan.md Step 5, docs/formats/mainmenu.md): one uGUI Canvas
+        /// per menu, because that is what the original's screens are - the same MAINMENU.SPR background
+        /// and the same MAINBT_<n> bitmaps, with only the .ST0 tags changing.  The rows' rectangles
+        /// come from the button sprites' own headers at run time (FUN_0005b87f); the values authored
+        /// here are the archive's own (19, 28 + 19(n-1), 120x15) so the scene previews before Play.
+        /// </summary>
+        [MenuItem("Slipstream/Rebuild menu scene")]
+        public static void BuildMenus()
         {
+            Directory.CreateDirectory(Folder);
             UnityEngine.SceneManagement.Scene scene =
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            var camera = new GameObject("Main Camera");
+            var cam = camera.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Color.black;
+            cam.orthographic = true;
+            camera.tag = "MainCamera";
+
+            var root = new GameObject("Menus");
+            root.AddComponent<GameBootstrap>();
+
+            // ---- the main menu: OPT1..OPT5, five rows (FUN_0004CDB0: EAX = "OPT1", ECX = 5)
+            var start = BuildMenuCanvas("Start Menu", 0, new[] { "OPT1", "OPT2", "OPT3", "OPT4", "OPT5" },
+                                        rowCount: 5);
+            // ---- the race type: OP11..OP13, three rows (FUN_0004CEAC: EAX = "OP11", ECX = 3)
+            var raceType = BuildMenuCanvas("Race Type", 1, new[] { "OP11", "OP12", "OP13" }, rowCount: 3);
+
+            // the two canvases share MAINMENU.SPR, so the race-type screen sits on the same picture;
+            // only its three rows exist until the controller dissolves over to it.  Its canvas is off
+            // in the authored scene so the Editor shows the menu the game starts on, not both at once.
+            raceType.SetLevel(0);
+            raceType.SetVisible(false);
+
+            var flow = new GameObject("Menu Flow");
+            var controller = flow.AddComponent<MenuController>();
+
+            // ---- the vehicle selection: the showroom and the panel, one canvas (FUN_000458c8)
+            var vehicle = BuildVehicleCanvas("Vehicle Select", 2);
+            controller.Configure(start, raceType, 0, vehicle, 1);
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, MenusScene);
+            Debug.Log("Slipstream: menu scene written to " + MenusScene);
+        }
+
+        /// <summary>
+        /// The vehicle selection screen (docs/formats/vehicle-select.md).  Only the showroom's own
+        /// background is authored - everything else (the ten crafts, the title, the panel) is composed
+        /// at run time from the sprite headers and the string table, because that is what the original
+        /// does; the authored picture keeps the scene readable in the Editor.
+        /// </summary>
+        static VehicleScreen BuildVehicleCanvas(string name, int order)
+        {
+            var canvasObject = new GameObject(name, typeof(Canvas), typeof(CanvasScaler),
+                                              typeof(GraphicRaycaster));
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = order;
+
+            var scaler = canvasObject.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(MenuScreen.FrameWidth, MenuScreen.FrameHeight);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+
+            var screen = new GameObject("Screen", typeof(RectTransform));
+            screen.transform.SetParent(canvasObject.transform, false);
+            var screenRect = (RectTransform)screen.transform;
+            screenRect.anchorMin = new Vector2(0.5f, 0.5f);
+            screenRect.anchorMax = new Vector2(0.5f, 0.5f);
+            screenRect.pivot = new Vector2(0.5f, 0.5f);
+            screenRect.anchoredPosition = Vector2.zero;
+            screenRect.sizeDelta = new Vector2(MenuScreen.ScreenWidth, MenuScreen.ScreenHeight);
+            screenRect.localScale = new Vector3(1f, 1f / MenuScreen.PixelAspect, 1f);
+
+            var background = new GameObject("Background", typeof(RectTransform), typeof(CanvasRenderer),
+                                            typeof(Image), typeof(SpriteHydrator));
+            background.transform.SetParent(screenRect, false);
+            var backgroundRect = (RectTransform)background.transform;
+            backgroundRect.anchorMin = new Vector2(0f, 1f);
+            backgroundRect.anchorMax = new Vector2(0f, 1f);
+            backgroundRect.pivot = new Vector2(0f, 1f);
+            backgroundRect.anchoredPosition = Vector2.zero;
+            backgroundRect.sizeDelta = new Vector2(VehicleArt.ScreenWidth, VehicleArt.ScreenHeight);
+            var backgroundImage = background.GetComponent<Image>();
+            backgroundImage.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(
+                SpriteFolder + "ch_team.spr.asset");
+            backgroundImage.color = Color.white;
+            backgroundImage.raycastTarget = false;
+            background.GetComponent<SpriteHydrator>().Configure("ch_team.spr");
+
+            var vehicle = canvasObject.AddComponent<VehicleScreen>();
+            vehicle.Configure(screenRect);
+            canvas.enabled = false;
+            return vehicle;
+        }
+
+        static MenuScreen BuildMenuCanvas(string name, int order, string[] tags, int rowCount)
+        {
+            var canvasObject = new GameObject(name, typeof(Canvas), typeof(CanvasScaler),
+                                              typeof(GraphicRaycaster));
+            var canvas = canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = order;
+            var scaler = canvasObject.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            // the frame, not the pixel grid: 320x240 design units is 4:3, which is how a 320x200
+            // mode-13h screen was shown on a CRT (one column is 5/6 of a row)
+            scaler.referenceResolution = new Vector2(MenuScreen.FrameWidth, MenuScreen.FrameHeight);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+
+            // the original's 320x200 design screen, centred and pillarboxed in a wider window
+            var screen = new GameObject("Screen", typeof(RectTransform));
+            screen.transform.SetParent(canvasObject.transform, false);
+            var screenRect = (RectTransform)screen.transform;
+            screenRect.anchorMin = new Vector2(0.5f, 0.5f);
+            screenRect.anchorMax = new Vector2(0.5f, 0.5f);
+            screenRect.pivot = new Vector2(0.5f, 0.5f);
+            screenRect.anchoredPosition = Vector2.zero;
+            screenRect.sizeDelta = new Vector2(MenuScreen.ScreenWidth, MenuScreen.ScreenHeight);
+            // 320 columns by 200 rows in original pixels; the vertical stretch gives each pixel the
+            // CRT's aspect, so the picture is 320x240 design units = 4:3
+            screenRect.localScale = new Vector3(1f, 1f / MenuScreen.PixelAspect, 1f);
+
+            // MAINMENU.SPR: the cockpit the original loads before any row (0x4CF70)
+            var background = new GameObject("Background", typeof(RectTransform), typeof(CanvasRenderer),
+                                            typeof(Image), typeof(SpriteHydrator));
+            background.transform.SetParent(screenRect, false);
+            var backgroundRect = (RectTransform)background.transform;
+            backgroundRect.anchorMin = Vector2.zero;
+            backgroundRect.anchorMax = Vector2.one;
+            backgroundRect.offsetMin = Vector2.zero;
+            backgroundRect.offsetMax = Vector2.zero;
+            var backgroundImage = background.GetComponent<Image>();
+            backgroundImage.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(
+                SpriteFolder + "mainmenu.spr.asset");
+            backgroundImage.color = Color.white;
+            backgroundImage.raycastTarget = false;
+            background.GetComponent<SpriteHydrator>().Configure("mainmenu.spr");
+
+            var bakedFont = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(
+                ContentPaths.BakedPath("Fonts", "menufont.fnt.asset"));
+
+            for (int i = 0; i < rowCount; i++)
+            {
+                var row = new GameObject("Row " + (i + 1), typeof(RectTransform), typeof(CanvasRenderer),
+                                         typeof(Image));
+                row.transform.SetParent(screenRect, false);
+                var rowRect = (RectTransform)row.transform;
+                rowRect.anchorMin = new Vector2(0f, 1f);
+                rowRect.anchorMax = new Vector2(0f, 1f);
+                rowRect.pivot = new Vector2(0f, 1f);
+                rowRect.anchoredPosition = new Vector2(19f, -(28f + 19f * i));
+                rowRect.sizeDelta = new Vector2(120f, 15f);
+
+                var image = row.GetComponent<Image>();
+                image.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(
+                    SpriteFolder + "mainbt_" + (i + 1) + ".spr.asset");
+                image.color = Color.white;
+                image.raycastTarget = false;
+
+                // the authored label, at the box the original stamps it into: y = 2, centred
+                var label = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer),
+                                           typeof(TextMeshProUGUI), typeof(TmpFontHydrator));
+                label.transform.SetParent(rowRect, false);
+                var labelRect = (RectTransform)label.transform;
+                labelRect.anchorMin = new Vector2(0f, 1f);
+                labelRect.anchorMax = new Vector2(1f, 1f);
+                labelRect.pivot = new Vector2(0.5f, 1f);
+                labelRect.offsetMin = new Vector2(0f, -15f);
+                labelRect.offsetMax = new Vector2(0f, -2f);
+
+                var tmp = label.GetComponent<TextMeshProUGUI>();
+                tmp.font = bakedFont;
+                tmp.fontSize = bakedFont != null ? bakedFont.faceInfo.pointSize : 13f;
+                tmp.enableAutoSizing = false;
+                tmp.alignment = TextAlignmentOptions.Top;
+                tmp.overflowMode = TextOverflowModes.Overflow;
+                tmp.textWrappingMode = TextWrappingModes.NoWrap;
+                tmp.raycastTarget = false;
+                tmp.color = Color.white;
+                tmp.text = ReadPreviewString("mainmenu.st0", tags[i]);
+                tmp.ForceMeshUpdate();
+
+                var hydrator = label.GetComponent<TmpFontHydrator>();
+                hydrator.Configure("menufont.fnt", tmp.text);
+                hydrator.ConfigurePalette(FontPaletteTable.ScreenFor("menufont.fnt") ?? "");
+                hydrator.ConfigureStringTable("mainmenu.st0", tags[i]);
+
+                var view = row.AddComponent<MenuRow>();
+                view.Configure(i + 1, tags[i], tmp);
+            }
+
+            var menu = canvasObject.AddComponent<MenuScreen>();
+            menu.Configure(screenRect, tags);
+            return menu;
+        }
+
+        /// <summary>Opens the menu scene - the CLI's entry point, since a string path cannot be passed through an eval.</summary>
+        public static void OpenMenusScene()
+        {
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene(MenusScene);
+        }
+
+        static void Build(string path, string rootName, bool withBootstrap)
+        {            UnityEngine.SceneManagement.Scene scene =                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var camera = new GameObject("Main Camera");
             var cam = camera.AddComponent<Camera>();

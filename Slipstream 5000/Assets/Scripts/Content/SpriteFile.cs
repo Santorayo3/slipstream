@@ -76,7 +76,10 @@ namespace Slipstream.Content
 
         /// <summary>
         /// The pixels as 8-bit RGB, through the sprite's own palette when it has one and
-        /// <paramref name="fallback"/> otherwise.  Indices the palette does not cover stay black.
+        /// <paramref name="fallback"/> otherwise.  An index the palette does not cover takes the base
+        /// grey ramp when it is one of the DAC's 64 low entries - a driver picture's block starts at
+        /// 64, and measured in guest RAM the entries below it are the ramp (docs/formats/spr.md,
+        /// "a picture's block need not start at 0") - and stays black above it.
         /// </summary>
         public byte[] ToRgb(PaletteFile fallback)
         {
@@ -90,7 +93,8 @@ namespace Slipstream.Content
                 byte r, g, b;
                 // the .PAL stores 6-bit VGA components and stops at entry 247; the system colour tail
                 // (248..255) is where a HUD sprite's red and white live, so both resolve here
-                if (!palette.TryComponent(index, out r, out g, out b)) continue;
+                if (!palette.TryComponent(index, out r, out g, out b) &&
+                    !PaletteFile.TryBaseRamp(index, out r, out g, out b)) continue;
                 // 0..63 -> 0..255 as the DAC does
                 rgb[i * 3 + 0] = (byte)(r * 255 / 63);
                 rgb[i * 3 + 1] = (byte)(g * 255 / 63);

@@ -43,6 +43,16 @@ The palette block is an ordinary palette in the same shape as a `.PAL` (`Palette
 directly): the 38 full-screen 320×200 images carry 248 entries (`0x2EC` bytes, `BESTBACK`, `CONNECT`,
 `TITLE`, …), and 20 driver pictures carry 185 (`DRIVER0`, spare = 559 = 4 + 185 × 3).
 
+**A block need not start at entry 0.**  The driver pictures' blocks begin at **64** and run to 248, so
+their picture indices 0..63 are *not* in the file.  Measured in guest RAM at `0x2B2B4` (the current
+palette the DAC is programmed from, `docs/formats/pal.md`) with the vehicle screen's panel up: entries
+0..63 read `0,0,0`, `1,1,1`, … `63,63,63` - a **64-step grey ramp** - entries 64..248 are the portrait's
+own block, and 249..255 the system tail.  The artists painted with those entries (the highlights and
+the wet-look shading of a portrait are low indices), so resolving them as black - which is what a
+`TryComponent` miss used to do - puts black holes in the picture.  `PaletteFile.TryBaseRamp` +
+`ToDacImageOverRamp` and `SpriteFile.ToRgb` now fill that range with the ramp, which is why the baked
+`driver3.spr` has 57 black pixels (its index-0 ones) instead of ~7100.
+
 ```
 GREMLOGO.SPR 0xFC9C:
   40 01 c8 00 | 00 00 00 00 | ff ff 00 00 | 00 00 10 fa     w=320 h=200, six more words

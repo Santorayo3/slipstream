@@ -1,0 +1,162 @@
+# The front-end menus — the list widget, its bitmaps and the dissolve
+
+Status: **decoded and measured 2026-12-13**; the main menu and the race-type menu are implemented in
+[`11_Menus.unity`](../../Slipstream%205000/Assets/Scenes/11_Menus.unity).  This is the first slice of
+Step 5 and it names what is built and what is still owed.
+
+## The flow
+
+`FUN_000557B6` is the front-end loop.  When the "skip the menus" flag `[0x54004]` is clear it calls
+`FUN_0004CD6B`, which is the menu tree; its return value picks the branch at `0x55912`:
+
+| return | row clicked | branch |
+|---|---|---|
+| 0 | *(nothing / Escape)* | `0x5592F`, back to the loop |
+| 1 | One Player | `0x559D8`, dispatch on the mode word `[0x543F0]` |
+| 2 | Two Players | `0x55943` |
+| 3 | Saved Game | `0x5596E` |
+| 4 | Configuration | `0x5594F` |
+| — | Best Drivers | reaches the same table through the fifth row |
+
+`FUN_0004CD6B` itself only chooses *which* list to run.  Each `FUN_0004CF09(tag, rows)` call is one
+screen:
+
+| site | tag | rows | rows' labels (MAINMENU.ST0) |
+|---|---|---|---|
+| `0x4CDB0` | `OPT1` | 5 | One Player, Two Players, Saved Game, Configuration, Best Drivers |
+| `0x4CEAC` | `OP11` | 3 | Practice, Single Race, Championship |
+| `0x4CE42` | `OP21` | 2 | Head to Head, Single Race |
+| `0x4CE06` | `LNK1` | 4 | Split Screen, Serial, Modem, Network |
+
+The tag is passed as an immediate in reverse byte order (`MOV EAX,0x4F505431` is `"1TPO"` in memory,
+i.e. `OPT1`), and `FUN_00028685` walks the `.ST` chunk chain for it (tag `u32`, length `u16`, text,
+closed by `FF FF FF FF`).  Selecting a row writes the mode word `[0x543F0]` from the table at
+`0x4CEFD` (`0x11`, `0x12`, `0x13` for `OP11`'s three rows) and `[0x54440] = 10` driver records
+(`0x4CED6`); the two-player rows map through `0x4CF03` and pick 2 or 10 records.
+
+## The resources
+
+| what | entry | how it is used |
+|---|---|---|
+| background | `MAINMENU.SPR` | `0x4CF70` loads it, `FUN_00032748` blits it solid at (0,0) every frame |
+| font | `MENUFONT.FNT` | `0x4CF4A` loads it; the glyph bytes are palette indices resolved through MAINMENU's palette |
+| strings | `MAINMENU.ST0` | `0x4CF34`; the tag is the screen prefix + row number |
+| buttons | `MAINBT_1..6.SPR`, `MAINBTH1..6.SPR` | one pair per row: normal and hovered |
+
+The widget loads `MAINBT_<n>` with `0x4D045` (the `_` that is already in the name) and `MAINBTH<n>` with
+`0x4D072` (the same name with `H` written over that byte), so the two families differ by one character.
+The archive has six of each; the largest screen uses five.
+
+## The row rectangle is in the sprite
+
+`FUN_0005B87F(spriteHandle)` returns `AX/BX = +0x04/+0x06` and `CX/DX = x + width - 1, y + height - 1`,
+i.e. the destination rectangle from the bitmap's own header (docs/formats/spr.md).  The six buttons
+carry:
+
+| row | sprite | rect |
+|---|---|---|
+| 1 | `MAINBT_1` | (19, 28) 120×15 |
+| 2 | `MAINBT_2` | (19, 47) |
+| 3 | `MAINBT_3` | (19, 66) |
+| 4 | `MAINBT_4` | (19, 85) |
+| 5 | `MAINBT_5` | (19, 104) |
+| 6 | `MAINBT_6` | (19, 123) |
+
+The measured click script's coordinates `(60,33)`, `(60,55)`, `(60,73)`, `(60,92)`, `(60,109)` fall
+inside those rectangles, which is the independent check that the header really is the destination.
+
+## The label is stamped into the button bitmap
+
+`FUN_0005B9A4(buttonHandle, string, 0xFFFF, 2)` is called once with the normal handle and once with
+the highlighted one (`ROR ESI,16` swaps the packed pair, `0x4D0DD..0x4D0ED`).  It:
+
+1. selects `MENUFONT` (`0x2A5FD`), sets the colour to "as stored" (`0x2A62A`, `0xFFFF`);
+2. points the text renderer at the *button's own data* (`0x2C7B7`, row table built by `0x2C786`);
+3. sets a text box `0 .. width-1` (`0x2A631`, `AX = 2`, `BX = 0xFFFF` = measure the font);
+4. draws the string at `x = 0, y = 2` (`0x29DF4`).
+
+Measured in guest RAM at poll 14 000 000, the "One Player" button (data at `0x3FA5CE4`) holds 417 text
+pixels at **x = 15..104, y = 2..13**; `15 = (120 - 90) / 2` and 90 is `FontFile.Measure("One Player")`.
+So the text is centred in the bitmap, the pen starts at y = 2, and the picture - not a separate text
+layer - is what gets blitted.  The hovered pair carries the identical text (the other bitmap at
+`0x3FA55AC`).
+
+`MENUFONT` is 18×13 with proportional advances (docs/formats/fnt.md); its ink indices `0xA5`, `0x69`,
+`0x68`, `0x66`, `0x65`, `0x62` and `0x88`, `0x5B`, `0x5D`, `0x47` resolve through `MAINMENU.SPR`'s
+palette (`FontPaletteTable` names that screen).
+
+## Hover
+
+Every frame that has no confirmed selection, the widget reads the mouse position (`FUN_0002011E`
+returns the driver's `CX/DX`) and hit-tests the row rectangles (`FUN_0005B84E`: a count followed by
+`x1, y1, x2, y2` rects; it returns the 1-based row or 0).  The result is stored at `[0x4D432]`, and
+`FUN_0004D2C5` draws row `k` with `MAINBTH<k>` when `k` is the hovered one, `MAINBT_<k>` otherwise.
+Hover changes the bitmap only; it does not change the level.
+
+## The screen change is a dissolve, not a fade
+
+`FUN_0003259E(sprite, x, y, level)` blits a sprite through a fixed 16-bit sequence:
+
+```
+v = 0x5A4A                       ; reset at the start of every call (0x325BE)
+for each pixel, left to right, top to bottom:
+    n = v + 1
+    v = n >> 1
+    if (n & 1) v ^= 0xB400
+    if (v < level) store the pixel
+```
+
+`level = 0xFFFF` is special-cased to the plain blit at `0x325A2`, so a finished screen is exact.  The
+level is the widget's `[0x4D434]`, tweened by `FUN_00029BA8`:
+
+| moment | site | tween |
+|---|---|---|
+| screen opens | `0x4D13E..0x4D166` | `[0x4D434]` 0 → `0xFFFF` over `ECX = 0x46` = 70 frames |
+| row confirmed | `0x4D1C9..0x4D1F0` | back to 0 over the same 70 frames |
+| while it runs | `0x4D237`, `0x4D245` | the loop keeps drawing until the level is 0 |
+
+The tween is linear (`FUN_00029C29` builds a 32.32 step, `0x29C58` adds it and snaps to the target on
+the last frame).  At the display's 70 Hz that is one second each way.  The background does **not**
+dissolve: `FUN_0004D2C5` blits `MAINMENU.SPR` solid first and only the rows go through `0x3259E`, so
+the effect is the labels and their button pictures crystallising in (and out) on a steady cockpit.
+
+The confirmed row keeps level `0xFFFF` while the others leave (`FUN_0004D2C5` forces it when
+`[0x4D430] != 0`), which is why the chosen entry stays whole through the out-dissolve.
+
+## Input
+
+* **Enter** is scancode `0x1C`, read by `FUN_0002029B` from the game's key table; **the mouse's left
+  button is posted into the same table as key `0x80`** by the program's own INT 33h handler at
+  `0x1FED6` (`ADD EBX,0x80; OR byte [EBX],3` on press, `AND byte [EBX],0xFC` on release).  The widget
+  treats `0x1C` and `0x80` alike: confirm the hovered row.
+* **Escape** is scancode `0x01`; `0x4D1A8` exits at once with `[0x4D430]`, i.e. `-1` unless a row was
+  already chosen - the way out of the front end.
+* The widget also arms a **30 000 ms** idle timer (`[0x4D376] = 0x7530`, decremented by the frame
+  delta at `0x4D224`); when it underflows the menu returns `-1` and the front end idles into the
+  attract race.  That is the attract-mode path and is **not** implemented yet.
+
+## What the port implements (2026-12-13)
+
+`11_Menus.unity` holds **one Canvas per menu**: `Start Menu` (`OPT1`..`OPT5`) and `Race Type`
+(`OP11`..`OP13`), both over `MAINMENU.SPR`.  The frame is the original's: 320x200 mode 13h shown on a
+4:3 CRT, so one column is 5/6 of a row (the same `RaceHud.PixelAspect` the race screen uses).  The
+rows keep the original's own pixel numbers and the 320x200 rect is stretched vertically to the 320x240
+design frame the CanvasScaler declares, which makes the picture 4:3 and each pixel 5/6 as wide as it
+is tall.  `MenuArt` builds each row exactly as the widget does - the rectangle from the sprite header,
+the label stamped into both `MAINBT_`/`MAINBTH` bitmaps with `MENUFONT` - and `MenuDissolve.shader`
+runs `FUN_0003259E`'s sequence, with `MenuController` tweening the level 0 → 0xFFFF and back over 70
+steps.  `MenuTests` pins the three measurable parts against the original: the sequence's first values,
+the level's "draw when below" rule, and the stamped label's box and 417 pixels (compared with the same
+button built without a label, in `MenuArt`).
+
+One Player opens the race-type screen; the other four main-menu rows show and highlight but lead
+nowhere yet, and confirming a race type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record
+field instead of opening the vehicle screen.
+
+One Player opens the race-type screen; the other four main-menu rows show and highlight but lead
+nowhere yet, and confirming a race type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record
+field instead of opening the vehicle screen.
+
+Still owed, in the order the original takes them: the Two Players / Saved Game / Configuration / Best
+Drivers screens, Select Vehicle (`0x4D4BB`), the garage (`0x4DB5F`, `0x4E4A8`), Choose Track
+(`0x59E90`), the driver profile, the attract timeout, and the `.ST1`/`.ST2` language switch.

@@ -1,4 +1,4 @@
-# Addresses the running program proved to be code and the analysis left without an
+﻿# Addresses the running program proved to be code and the analysis left without an
 # instruction: one hex address per line, read by EmitC32.java.  Each one clears whatever
 # the analysis put there and decodes from that address, so the translation is total over
 # the code the program actually runs.  A gap shows itself as
@@ -236,3 +236,10 @@
 5c3bf
 5c741
 5cb03
+
+# 0x4ADFA: the front end's "SELECT.SMP" data field was decoded over this entry, so the linear sweep
+# read 00 60 80 at 0x4ADF9 and every caller of the menu widget failed to decompile ("instruction at
+# 0x4adf6 overlaps 0x4adf5").  The entry is real code (60 = PUSHAD) and 85 bytes long; naming it
+# here keeps the repair (tools/ghidra/scripts/RepairEntry.java 0x4adde 0x4adfa 0x4ae4e) from being
+# needed again after a re-import.
+4adfa
