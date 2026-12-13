@@ -17,20 +17,28 @@ namespace Slipstream.Editor
         [MenuItem("Slipstream/Open ship preview")]
         public static void Open()
         {
-            if (!File.Exists(SceneBuilder.ShipPreviewScene)) SceneBuilder.BuildShipPreview();
+            if (!File.Exists(SceneBuilder.ShipPreviewScene))
+            {
+                Debug.LogError("ShipPreview: " + SceneBuilder.ShipPreviewScene +
+                               " is not in the project - it is committed, so re-import it");
+                return;
+            }
+
             EditorSceneManager.OpenScene(SceneBuilder.ShipPreviewScene);
         }
 
         /// <summary>
-        /// Builds (if needed) and opens the preview scene, points the content layer at
-        /// <paramref name="sourcePath"/>, loads racer0.shp and renders a PNG.
+        /// Opens the preview scene, points the content layer at <paramref name="sourcePath"/>, loads
+        /// racer0.shp and renders a PNG.
         /// </summary>
         public static string Render(string sourcePath, string screenshotPath = null)
         {
             if (string.IsNullOrEmpty(sourcePath) || !Directory.Exists(sourcePath))
                 return "ShipPreview: '" + sourcePath + "' is not a folder";
 
-            if (!File.Exists(SceneBuilder.ShipPreviewScene)) SceneBuilder.BuildShipPreview();
+            if (!File.Exists(SceneBuilder.ShipPreviewScene))
+                return "ShipPreview: " + SceneBuilder.ShipPreviewScene + " is not in the project";
+
             var scene = EditorSceneManager.OpenScene(SceneBuilder.ShipPreviewScene);
 
             var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(ContentSetup.SettingsPath);

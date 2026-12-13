@@ -18,20 +18,28 @@ namespace Slipstream.Editor
         [MenuItem("Slipstream/Open track preview")]
         public static void Open()
         {
-            if (!File.Exists(SceneBuilder.TrackPreviewScene)) SceneBuilder.BuildTrackPreview();
+            if (!File.Exists(SceneBuilder.TrackPreviewScene))
+            {
+                Debug.LogError("TrackPreview: " + SceneBuilder.TrackPreviewScene +
+                               " is not in the project - it is committed, so re-import it");
+                return;
+            }
+
             EditorSceneManager.OpenScene(SceneBuilder.TrackPreviewScene);
         }
 
         /// <summary>
-        /// Builds (if needed) and opens the preview scene, points the content layer at
-        /// <paramref name="sourcePath"/>, loads the track and renders a PNG.
+        /// Opens the preview scene, points the content layer at <paramref name="sourcePath"/>, loads the
+        /// track and renders a PNG.
         /// </summary>
         public static string Render(string sourcePath, string screenshotPath = null, string track = null)
         {
             if (string.IsNullOrEmpty(sourcePath) || !Directory.Exists(sourcePath))
                 return "TrackPreview: '" + sourcePath + "' is not a folder";
 
-            if (!File.Exists(SceneBuilder.TrackPreviewScene)) SceneBuilder.BuildTrackPreview();
+            if (!File.Exists(SceneBuilder.TrackPreviewScene))
+                return "TrackPreview: " + SceneBuilder.TrackPreviewScene + " is not in the project";
+
             var scene = EditorSceneManager.OpenScene(SceneBuilder.TrackPreviewScene);
 
             var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(ContentSetup.SettingsPath);

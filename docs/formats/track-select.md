@@ -298,8 +298,8 @@ the fits' scatter, not a rule: the rule that produces the direction is still owe
    drawing the sphere behind the overlay canvas - invisible inside the frame, visible in the letterbox
    strip.  The `Track Select` canvas now carries a full-canvas black `Image` (`BlackBackground`, the
    canvas's first child, added in the scene) under the frame, which is the original's own black surround
-   and hides anything the camera puts there.  It is a scene object, so `SceneBuilder.BuildAll()` has to
-   keep it - a rebuild drops it and the strip shows the globe again.
+   and hides anything the camera puts there.  It is an ordinary scene object, edited and committed with
+   `11_Menus.unity` - no generation step is involved.
 
 ## 8. What is verified
 
