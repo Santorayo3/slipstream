@@ -33,8 +33,24 @@ namespace Slipstream.Game
     /// <summary>The garage's pictures and fonts, and the composers that stamp text into copies of them.</summary>
     public sealed class GarageArt
     {
+        /// <summary>
+        /// The hangar the screen opens with, per craft: `GARAGE&lt;n&gt;A.SPR` / `GARAGE&lt;n&gt;B.SPR`, where n is
+        /// the accepted vehicle (0..9).  Only the craft in the picture changes between them - measured:
+        /// each pair differs from the plain `GARAGEA`/`GARAGEB` by about 4000 of 64000 pixels, which is
+        /// the suspended craft and its shadow, and vehicle 0's own pair shows a different craft hanging
+        /// from the crane.
+        /// </summary>
+        public static string BackdropIdFor(int vehicle) => "garage" + vehicle + "a.spr";
+
+        /// <inheritdoc cref="BackdropIdFor"/>
+        public static string OverlayIdFor(int vehicle) => "garage" + vehicle + "b.spr";
+
+        /// <summary>The pair with no craft number, used only when a vehicle's own pair is missing.</summary>
         public const string BackdropId = "garagea.spr";
+
+        /// <inheritdoc cref="BackdropId"/>
         public const string OverlayId = "garageb.spr";
+
         public const string LabelFontId = "cnffont.fnt";
 
         /// <summary>
@@ -126,15 +142,27 @@ namespace Slipstream.Game
 
         public bool Built { get; private set; }
 
+        /// <summary>The craft the pictures were built for, or -1 before the first build.</summary>
+        public int Vehicle { get; private set; } = -1;
+
         public int PanelWidth => _panelWidth;
         public int PanelHeight => _panelHeight;
 
-        public bool TryBuild(out ContentProblem problem)
+        /// <summary>Loads the screen for one craft: 0..9, the value the showroom accepted.</summary>
+        public bool TryBuild(int vehicle, out ContentProblem problem)
         {
             Built = false;
+            Vehicle = vehicle;
 
-            if (!MenuArt.TryRead(BackdropId, out byte[] backdropBytes, out problem)) return false;
-            var backdrop = SpriteFile.Parse(backdropBytes, BackdropId);
+            string backdropId = BackdropIdFor(vehicle);
+            string overlayId = OverlayIdFor(vehicle);
+            if (!MenuArt.TryRead(backdropId, out byte[] backdropBytes, out problem))
+            {
+                backdropId = BackdropId;
+                if (!MenuArt.TryRead(backdropId, out backdropBytes, out problem)) return false;
+            }
+
+            var backdrop = SpriteFile.Parse(backdropBytes, backdropId);
             if (!backdrop.Ok)
             {
                 problem = backdrop.Problem;
@@ -145,7 +173,7 @@ namespace Slipstream.Game
             if (Palette == null)
             {
                 problem = new ContentProblem(ContentError.MissingEntry,
-                    BackdropId + " carries no embedded palette", BackdropId);
+                    backdropId + " carries no embedded palette", backdropId);
                 return false;
             }
 
@@ -169,18 +197,22 @@ namespace Slipstream.Game
             _hoverWidth = hover.Width;
             _hoverHeight = hover.Height;
 
-            Backdrop = Own(SpriteTexture.ToSprite(ToTexture(backdrop.Value, null, 0), BackdropId));
+            Backdrop = Own(SpriteTexture.ToSprite(ToTexture(backdrop.Value, null, 0), backdropId));
             if (Backdrop == null)
             {
-                problem = new ContentProblem(ContentError.BadHeader, "the hangar has no size", BackdropId);
+                problem = new ContentProblem(ContentError.BadHeader, "the hangar has no size", backdropId);
                 return false;
             }
 
-            if (!TryPicture(OverlayId, out SpriteFile overlayPicture, out problem)) return false;
-            Overlay = Own(SpriteTexture.ToSprite(ToTexture(overlayPicture, null, 0), OverlayId));
+            if (!TryPicture(overlayId, out SpriteFile overlayPicture, out problem))
+            {
+                overlayId = OverlayId;
+                if (!TryPicture(overlayId, out overlayPicture, out problem)) return false;
+            }
+            Overlay = Own(SpriteTexture.ToSprite(ToTexture(overlayPicture, null, 0), overlayId));
             if (Overlay == null)
             {
-                problem = new ContentProblem(ContentError.BadHeader, "the overlay has no size", OverlayId);
+                problem = new ContentProblem(ContentError.BadHeader, "the overlay has no size", overlayId);
                 return false;
             }
 
@@ -205,7 +237,7 @@ namespace Slipstream.Game
             return true;
         }
 
-        /// <summary>The grid's cell count as the original lays it out: 4x3 weapons, 3x2 turbos.</summary>
+        /// <summary>The grid's cell count as the original lays it out: 4x3 weapons, 3x2 turbos, 4x1 systems.</summary>
         public static void GridShape(GarageGrid kind, out int columns, out int rows)
         {
             switch (kind)
@@ -213,6 +245,12 @@ namespace Slipstream.Game
                 case GarageGrid.Turbos:
                     columns = 3;
                     rows = 2;
+                    break;
+                case GarageGrid.Systems:
+                    // GARBOX4 is one row of four cells: the three upgrades and the cancel cell (measured
+                    // on the picture itself - 289x76 with four boxes side by side).
+                    columns = 4;
+                    rows = 1;
                     break;
                 default:
                     columns = 4;
@@ -304,7 +342,7 @@ namespace Slipstream.Game
                 BitmapText.StampPaletteAt(colour, width, height, PanelFont, _rgb, labels[i], y + 2, x + 2);
             }
 
-            if (hovered >= 0 && hovered < labels.Length)
+            if (hovered >= 0 && hovered < labels.Length && price > 0)
             {
                 GridCell(kind, hovered, out int x, out int y, out int cellWidth, out int cellHeight);
                 Color32 ink = Garage.CanAfford(cash, price)

@@ -17,9 +17,16 @@ Choose Track confirm (0x5B1AD, [0x5B358] = the row)
        -> FUN_0004CD6B                   the category screens' picker
             -> FUN_0004CF09              weapons   (grid of eleven + Cancel)
             -> FUN_0004D4BB              turbo     (FUN_0004D485 dispatches)
-            -> FUN_0004DB5F              systems
+            -> FUN_0004DB5F              **not** systems - see below
             -> FUN_0004E4A8              the fourth category screen
 ```
+
+**Correction (measured):** `FUN_0004DB5F` is not the systems shop.  It loads three sprites and
+`MENUFONT.FNT`, then reads the keyboard and accepts only `0-9`, `A-F` (in one state), `A-Z`, space and
+return, with a `LINKSET` table and a `CNACLLACWSNA` template - a text-entry screen for the
+serial/modem link, not an item grid.  The systems screen is `FUN_0004E4A8` or a body reached from
+`FUN_000472FB`; its picture is `GARBOX4` (289x76, one row of four cells: the three upgrades and the
+cancel cell), loaded at `0x4BB7E` together with the other three grids.
 
 Measured on the reference run: the **Weapons** row does not open the weapon grid directly - it opens a
 pod chooser (`Left Pod` / `Right Pod`, the two slots the panel shows as `EMPTY`), and the grid follows
@@ -145,6 +152,11 @@ items' names must be reached through a table rather than a string match.
 
 * `GARAGEA.SPR` (`0x471F0`) - the hangar picture, loaded at `0x4726C`.
 * `GARAGEB.SPR` (`0x471FC`) - the second layer (the ship and the foreground), loaded at `0x47288`.
+* `GARAGE<n>A.SPR` / `GARAGE<n>B.SPR`, n = 0..9 - the same two layers with the **accepted craft**
+  hanging in the picture.  Measured: each pair differs from the plain `GARAGEA`/`GARAGEB` by about 4000
+  of 64000 pixels (the craft and its shadow), and vehicle 0's pair shows a different craft than the plain
+  pair, so the plain two are not "vehicle 0" - they are the pair with no craft.  The port draws
+  `garage<vehicle>a/b` and falls back to the plain pair only when a craft's own pair is missing.
 * `MENUFONT.FNT`, `SELECT.SPR` (in the data before `0x4DA90` and `0x4E390`), and the weapons' own tile
   pictures, whose family names are not yet read.
 * Cash is driver record `+0x04` (`docs/formats/records.md`: 750 on a fresh profile).
@@ -237,6 +249,24 @@ earlier version did) cropped the top and bottom.
    cell rectangle it computes; the original computes its tile rectangles in the loop.  The names land
    at the cell's top-left corner in both, and the port's placements are within a pixel on the panel,
    but the tiles have not been verified the same way.
-4. The systems' item tables (section 6, item 2), so the Systems row has something to sell.
-5. The race set-up the original runs between this screen and the race itself.
+4. **The systems' items.**  `GARBOX4` is a single row of four cells - charger, targetter, loader and
+   cancel - with the three upgrades' pictures already in the bitmap, so the port draws that panel and
+   labels the cells with the panel's own names.  What each upgrade costs and which words a purchase
+   writes is still unread (the systems body is `FUN_0004E4A8` or a body reached from `FUN_000472FB`;
+   `FUN_0004DB5F`, which this document used to name, is a serial/modem text-entry screen).  Nothing is
+   bought: a click on those cells returns to the menu and logs it.
+5. The race set-up the original runs between this screen and the race itself: the port publishes the
+   picked track and the loadout and loads `20_Race`.
+
+### 7.6 The race hand-off
+
+`MenuController.OnStartRace` publishes `SelectedTrack`, `SelectedVehicle`, `SelectedWeaponLeft/Right` and
+`SelectedTurbo` and loads `20_Race`.  The race scene boots the original machine from its fixture
+(`MachineHost.FixturePath`) and adopts it as soon as it reaches the race (about 3.7 s, 10 driver records
+at poll 37 223 520 on a Single Race).  The scene's bootstrap (`GameBootstrap` + `SimulationRunner` +
+`InputRouter`) used to sit **on the race's content root**, so `GameBootstrap.Awake`'s duplicate-instance
+`Destroy(gameObject)` - which fires whenever the front end's persistent bootstrap is already alive - took
+the whole race hierarchy with it and the scene rendered black.  It now lives on its own `Bootstrap`
+object in `20_Race`, like `Menus` in `11_Menus`.
+
 

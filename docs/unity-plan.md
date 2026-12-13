@@ -1814,6 +1814,18 @@ references - and nothing about it is built at run time.  Still owed: the button 
 `CNFBLOCK.SPR` is blitted for, the systems' item tables, and the race set-up after Start Race (the port
 goes straight to `20_Race`).
 
+**Progress (2026-12-13, ninth pass): the garage in the scene, the craft and the race hand-off.**
+`20_Race` was arriving black because the scene's `GameBootstrap` sat on the race's content root and
+destroyed it as a duplicate instance whenever the front end's persistent bootstrap was alive; the
+bootstrap now has its own `Bootstrap` object there and Start Race reaches "PREPARE TO RACE" with the
+machine's 10 driver records.  The garage's hangar is the craft's own pair of pictures,
+`GARAGE<n>A`/`GARAGE<n>B` for the zone the showroom accepted (each pair differs from the plain
+`GARAGEA`/`GARAGEB` by the ~4000 pixels of the suspended craft, and vehicle 0's pair shows a different
+craft), so `SelectedVehicle` is carried from Accept into the garage.  The systems row now opens
+`GARBOX4` - one row of four cells, three upgrades and cancel - with the panel's own names; its prices are
+still unread, and `FUN_0004DB5F`, which the garage notes used to call the systems screen, turns out to be
+the serial/modem text-entry screen.
+
 ### Step 6 â€” Presentation pass
 
 **Work.**

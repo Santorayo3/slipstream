@@ -132,6 +132,44 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheSystemGridIsOneRowOfThreeUpgradesAndCancel()
+        {
+            // GARBOX4 is 289x76 with four cells side by side: the three upgrades and cancel
+            GarageArt.GridShape(GarageGrid.Systems, out int columns, out int rows);
+            Assert.AreEqual(4, columns);
+            Assert.AreEqual(1, rows);
+
+            string[] labels = VehicleLoadoutScreen.TileLabelsForTest(GarageGrid.Systems);
+            CollectionAssert.AreEqual(new[] { "Charger", "Targetter", "Loader", "Cancel" }, labels);
+            Assert.AreEqual(3, VehicleLoadoutScreen.Systems.Length);
+        }
+
+        [Test]
+        public void EachCraftHasItsOwnHangarPair()
+        {
+            Assert.AreEqual("garage0a.spr", GarageArt.BackdropIdFor(0));
+            Assert.AreEqual("garage0b.spr", GarageArt.OverlayIdFor(0));
+            Assert.AreEqual("garage9a.spr", GarageArt.BackdropIdFor(9));
+            Assert.AreEqual("garage9b.spr", GarageArt.OverlayIdFor(9));
+
+            var settings = OpenContent();
+            try
+            {
+                for (int vehicle = 0; vehicle < 10; vehicle++)
+                {
+                    Assert.IsTrue(MenuArt.TryRead(GarageArt.BackdropIdFor(vehicle), out _, out var problem),
+                                  GarageArt.BackdropIdFor(vehicle) + ": " + problem?.ToString());
+                    Assert.IsTrue(MenuArt.TryRead(GarageArt.OverlayIdFor(vehicle), out _, out problem),
+                                  GarageArt.OverlayIdFor(vehicle) + ": " + problem?.ToString());
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        [Test]
         public void TheScreensStringsAreTheArchivesGarageBlock()
         {
             // the loader at 0x4723c reads this block with CNFFONT, GARAGEA, GARAGEB and CNFBLOCK; the

@@ -90,7 +90,6 @@ namespace Slipstream.Game
 
         /// <summary>The mode the race-type menu last selected ([0x543F0]), or null.</summary>
         public RaceBootMode? SelectedMode { get; private set; }
-
         /// <summary>The driver-record count the race-type menu writes ([0x54440]).</summary>
         public int SelectedField { get; private set; }
 
@@ -105,6 +104,9 @@ namespace Slipstream.Game
 
         /// <summary>The track id the last confirmed row answered with (0 while none is).</summary>
         public int SelectedTrack { get; private set; }
+
+        /// <summary>The zone the showroom accepted - the craft the garage hangs in its picture (0..9).</summary>
+        public int SelectedVehicle { get; private set; }
 
         /// <summary>The running front end, so a probe or a test can drive it.</summary>
         public static MenuController Instance { get; private set; }
@@ -220,6 +222,7 @@ namespace Slipstream.Game
             if (vehicle.AcceptRequested)
             {
                 vehicle.AcceptRequested = false;
+                SelectedVehicle = vehicle.AcceptedZone;
                 OpenTrack();
             }
         }
@@ -280,6 +283,7 @@ namespace Slipstream.Game
 
             trackScreen?.SetVisible(false);
             _stage = Stage.Loadout;
+            loadout.SetVehicle(SelectedVehicle);
             loadout.Reset();
             loadout.SetVisible(true);
         }

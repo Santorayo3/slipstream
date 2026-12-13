@@ -56,6 +56,14 @@ namespace Slipstream.Game
         /// <summary>The click has to be released and pressed again before it counts, as on the picker.</summary>
         public const float RepeatSeconds = 0.25f;
 
+        /// <summary>
+        /// The three systems the panel lists (the image's name table at 0x4B9C8: Charger, Targetter,
+        /// Loader).  GARBOX4 draws one cell for each of them plus a cancel cell, and the pictures of the
+        /// three upgrades are already in that bitmap.  What each costs and which words a purchase writes
+        /// is still unread, so the screen shows the panel and buys nothing (docs/formats/garage.md 7.5).
+        /// </summary>
+        public static readonly string[] Systems = { "Charger", "Targetter", "Loader" };
+
         [Tooltip("The 320x200 rect the screen lives in.")]
         [SerializeField] RectTransform screen;
         [Tooltip("GARAGEA - the hangar.")]
@@ -91,6 +99,10 @@ namespace Slipstream.Game
         public int Turbo => _turbo;
         public int HoveredRow => _hoveredRow;
         public int HoveredTile => _hoveredTile;
+
+        /// <summary>The craft whose pictures the garage shows (0..9).</summary>
+        public int Vehicle { get; private set; }
+
         public bool Visible { get; private set; }
         public bool Ready { get; private set; }
         public string Problem { get; private set; }
@@ -109,7 +121,7 @@ namespace Slipstream.Game
             }
 
             _art = new GarageArt();
-            if (!_art.TryBuild(out ContentProblem problem))
+            if (!_art.TryBuild(Vehicle, out ContentProblem problem))
             {
                 Problem = problem.ToString();
                 return false;
@@ -124,6 +136,22 @@ namespace Slipstream.Game
             Ready = true;
             Reset();
             return true;
+        }
+
+        /// <summary>
+        /// The craft the garage shows - the zone the showroom accepted.  A different craft means its own
+        /// pair of pictures (`GARAGE&lt;n&gt;A`/`B`), so they are reloaded.
+        /// </summary>
+        public void SetVehicle(int vehicle)
+        {
+            vehicle = Mathf.Clamp(vehicle, 0, 9);
+            if (Ready && _art != null && _art.Vehicle == vehicle) return;
+
+            Vehicle = vehicle;
+            _art?.Release();
+            _art = null;
+            Ready = false;
+            SetUp();
         }
 
         void OnDestroy()
@@ -278,7 +306,13 @@ namespace Slipstream.Game
 
             if (_stage == Stage.Weapons) BuyWeapon();
             else if (_stage == Stage.Turbos) BuyTurbo();
-            else if (_stage == Stage.Systems) _stage = Stage.Menu;
+            else if (_stage == Stage.Systems)
+            {
+                // the systems' prices are not in the port yet: the cell is not a purchase
+                Debug.Log("VehicleLoadoutScreen: the systems' item tables are not decoded yet (cell " +
+                          _hoveredTile + ")");
+                _stage = Stage.Menu;
+            }
 
             Refresh();
         }
@@ -296,11 +330,15 @@ namespace Slipstream.Game
         /// <summary>The weapon tile under the pointer, or -1 (the last tile is Cancel).</summary>
         int TileAt(float x, float y)
         {
-            if (_stage != Stage.Weapons && _stage != Stage.Turbos) return -1;
+            if (_stage != Stage.Weapons && _stage != Stage.Turbos && _stage != Stage.Systems) return -1;
 
-            var kind = _stage == Stage.Weapons ? GarageGrid.Weapons : GarageGrid.Turbos;
+            var kind = _stage == Stage.Weapons ? GarageGrid.Weapons
+                     : _stage == Stage.Turbos ? GarageGrid.Turbos
+                     : GarageGrid.Systems;
             GarageArt.PanelOrigin(kind, out int originX, out int originY);
-            int count = kind == GarageGrid.Weapons ? Garage.Weapons.Length - 1 : Garage.Turbos.Length + 1;
+            int count = kind == GarageGrid.Weapons ? Garage.Weapons.Length - 1
+                      : kind == GarageGrid.Turbos ? Garage.Turbos.Length + 1
+                      : Systems.Length + 1;
 
             for (int i = 0; i < count; i++)
             {
@@ -365,11 +403,13 @@ namespace Slipstream.Game
                                               "Turbo: " + Garage.Turbos[_turbo].Name).texture;
             panel.gameObject.SetActive(_stage == Stage.Menu || _stage == Stage.Pods);
 
-            bool showsGrid = _stage == Stage.Weapons || _stage == Stage.Turbos;
+            bool showsGrid = _stage == Stage.Weapons || _stage == Stage.Turbos || _stage == Stage.Systems;
             grid.gameObject.SetActive(showsGrid);
             if (showsGrid)
             {
-                var kind = _stage == Stage.Weapons ? GarageGrid.Weapons : GarageGrid.Turbos;
+                var kind = _stage == Stage.Weapons ? GarageGrid.Weapons
+                         : _stage == Stage.Turbos ? GarageGrid.Turbos
+                         : GarageGrid.Systems;
                 var sprites = TileLabels(kind);
                 int price = HoveredPrice();
                 var composed = _art.ComposeGrid(kind, sprites, _hoveredTile, price, _cash);
@@ -404,6 +444,14 @@ namespace Slipstream.Game
 
         static string[] TileLabels(GarageGrid kind)
         {
+            if (kind == GarageGrid.Systems)
+            {
+                var systems = new string[Systems.Length + 1];
+                for (int i = 0; i < Systems.Length; i++) systems[i] = Systems[i];
+                systems[Systems.Length] = "Cancel";
+                return systems;
+            }
+
             if (kind == GarageGrid.Turbos)
             {
                 var labels = new string[Garage.Turbos.Length + 1];
