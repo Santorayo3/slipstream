@@ -364,8 +364,8 @@ drawn at all.
   stays one group (`TrackMeshBuilder.Build` keys the groups by the resolved picture, not the raw family).
 
 Measured on NORWAY: 82 slots, 976 panels, 3 852 corners, 40 material slots, bounds
-`(63.16, 7.33, 79.62)` world units.  The scene is `Assets/Scenes/35_TrackPreview.unity` (built by
-`SceneBuilder.BuildTrackPreview`, rendered by `Slipstream.Editor.TrackPreview.Render`), the bake writes
+`(63.16, 7.33, 79.62)` world units.  The scene is `Assets/Scenes/35_TrackPreview.unity` (opened by
+`Slipstream.Editor.TrackPreview.Render`), the bake writes
 `Assets/Generated/Meshes/norway.trd.asset` and `Assets/Generated/Tracks/norway.trd.prefab`, and the
 player rebuilds the same mesh from the archive through `TrackMeshHydrator` - which
 `AssetPipelineTests.TheBakedTrackEqualsTheRuntimeBuild` compares field by field.

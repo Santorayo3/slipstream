@@ -1,5 +1,5 @@
-// The ship viewer (docs/unity-plan.md, Step 2 "a track/ship viewer Editor window"): opens the
-// generated preview scene, starts the content source and renders the ship to a PNG so the decoders
+// The ship viewer (docs/unity-plan.md, Step 2 "a track/ship viewer Editor window"): opens the committed
+// preview scene, starts the content source and renders the ship to a PNG so the decoders
 // can be looked at.  The *evidence* is the mesh the hydrator builds (vertex and submesh counts, the
 // per-material palette entries) - the picture only says "this is the ship".
 //
@@ -14,17 +14,20 @@ namespace Slipstream.Editor
 {
     public static class ShipPreview
     {
+        /// <summary>The preview scene, committed under Assets/Scenes.</summary>
+        const string ScenePath = "Assets/Scenes/30_ShipPreview.unity";
+
         [MenuItem("Slipstream/Open ship preview")]
         public static void Open()
         {
-            if (!File.Exists(SceneBuilder.ShipPreviewScene))
+            if (!File.Exists(ScenePath))
             {
-                Debug.LogError("ShipPreview: " + SceneBuilder.ShipPreviewScene +
+                Debug.LogError("ShipPreview: " + ScenePath +
                                " is not in the project - it is committed, so re-import it");
                 return;
             }
 
-            EditorSceneManager.OpenScene(SceneBuilder.ShipPreviewScene);
+            EditorSceneManager.OpenScene(ScenePath);
         }
 
         /// <summary>
@@ -36,10 +39,10 @@ namespace Slipstream.Editor
             if (string.IsNullOrEmpty(sourcePath) || !Directory.Exists(sourcePath))
                 return "ShipPreview: '" + sourcePath + "' is not a folder";
 
-            if (!File.Exists(SceneBuilder.ShipPreviewScene))
-                return "ShipPreview: " + SceneBuilder.ShipPreviewScene + " is not in the project";
+            if (!File.Exists(ScenePath))
+                return "ShipPreview: " + ScenePath + " is not in the project";
 
-            var scene = EditorSceneManager.OpenScene(SceneBuilder.ShipPreviewScene);
+            var scene = EditorSceneManager.OpenScene(ScenePath);
 
             var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(ContentSetup.SettingsPath);
             if (settings == null) settings = ContentSetup.GetOrCreateSettings();

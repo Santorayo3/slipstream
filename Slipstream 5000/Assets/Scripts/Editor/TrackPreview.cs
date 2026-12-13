@@ -1,4 +1,4 @@
-// The track viewer (docs/unity-plan.md, Step 2 "a track/ship viewer Editor window"): opens the generated
+// The track viewer (docs/unity-plan.md, Step 2 "a track/ship viewer Editor window"): opens the committed
 // preview scene, starts the content source and renders the track to a PNG so the geometry can be looked
 // at.  The *evidence* is the mesh the hydrator builds (slot, panel, corner and material counts, the
 // bounds) - the picture only says "this is the track".
@@ -15,17 +15,20 @@ namespace Slipstream.Editor
 {
     public static class TrackPreview
     {
+        /// <summary>The preview scene, committed under Assets/Scenes.</summary>
+        const string ScenePath = "Assets/Scenes/35_TrackPreview.unity";
+
         [MenuItem("Slipstream/Open track preview")]
         public static void Open()
         {
-            if (!File.Exists(SceneBuilder.TrackPreviewScene))
+            if (!File.Exists(ScenePath))
             {
-                Debug.LogError("TrackPreview: " + SceneBuilder.TrackPreviewScene +
+                Debug.LogError("TrackPreview: " + ScenePath +
                                " is not in the project - it is committed, so re-import it");
                 return;
             }
 
-            EditorSceneManager.OpenScene(SceneBuilder.TrackPreviewScene);
+            EditorSceneManager.OpenScene(ScenePath);
         }
 
         /// <summary>
@@ -37,10 +40,10 @@ namespace Slipstream.Editor
             if (string.IsNullOrEmpty(sourcePath) || !Directory.Exists(sourcePath))
                 return "TrackPreview: '" + sourcePath + "' is not a folder";
 
-            if (!File.Exists(SceneBuilder.TrackPreviewScene))
-                return "TrackPreview: " + SceneBuilder.TrackPreviewScene + " is not in the project";
+            if (!File.Exists(ScenePath))
+                return "TrackPreview: " + ScenePath + " is not in the project";
 
-            var scene = EditorSceneManager.OpenScene(SceneBuilder.TrackPreviewScene);
+            var scene = EditorSceneManager.OpenScene(ScenePath);
 
             var settings = AssetDatabase.LoadAssetAtPath<ContentSettings>(ContentSetup.SettingsPath);
             if (settings == null) settings = ContentSetup.GetOrCreateSettings();

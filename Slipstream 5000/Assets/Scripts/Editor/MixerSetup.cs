@@ -1,5 +1,5 @@
 // The mixer's two exposed volumes, so a settings screen can drive them later without the Mixer
-// window: `Sound` and `Music` are the groups `SceneBuilder` routes the game's sources into, and a
+// window: `Sound` and `Music` are the groups the game's sources are routed into, and a
 // group's volume parameter is only addressable by name once it is exposed.
 //
 // The exposure list is edited in the asset's own text: its `guid` is a hash-typed serialised field
@@ -16,7 +16,7 @@ namespace Slipstream.Editor
     public static class MixerSetup
     {
         /// <summary>The mixer every scene's sources play into (`Assets/Audio/MainMixer.mixer`).</summary>
-        public const string MixerAssetPath = SceneBuilder.MixerAssetPath;
+        public const string MixerAssetPath = "Assets/Audio/MainMixer.mixer";
 
         /// <summary>The exposed parameter names: each is the name of a group plus "Volume".</summary>
         public static readonly string[] Parameters = { "MusicVolume", "SoundVolume" };

@@ -99,13 +99,12 @@ when a clip cannot be played.
 ```
 Assets/Scenes/32_CutscenePreview.unity    open it and press Play: the intro, with sound
 Slipstream/Play cutscene                  the menu item: the same player, added to the open scene
-Slipstream/Rebuild cutscene preview scene regenerates the scene
 Slipstream.Editor.CutscenePreview.Frame(clip, frame, png)    one frame straight to a PNG, no Play Mode
 ```
 
 The inspector lists the clips as a `GdvClip` enum (`Intro`, `Logo`, `Other` with a file name for anything
-else), so a scene stores *which* cutscene it wants and never a byte of it; `Slipstream/Rebuild cutscene
-preview scene` writes the scene from code like the other preview scenes, so it is never hand-edited.
+else), so a scene stores *which* cutscene it wants and never a byte of it; `32_CutscenePreview.unity` is
+committed with the other scenes.
 
 The scene also carries an **`AudioListener`** on its camera, and that is not incidental: a Camera created
 from code does not come with one, and with no listener in the scene an `AudioSource` still reports

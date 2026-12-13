@@ -198,7 +198,7 @@ namespace Slipstream.Tests
         public void TheImpactPlateKeepsOneRowOfTheOriginalView()
         {
             const float plate = 0x281 / 64f;                 // 10.0 local units, R3FRG50.SHP
-            const float fov = 68f;                           // the race camera (SceneBuilder)
+            const float fov = 68f;                           // the race camera (20_Race.unity)
             float craftScale = RaceSession.CraftScale;       // 1/1024: the plate's measured world size
 
             // one row at two world units: 2 * 2 * tan(34 deg) / 200

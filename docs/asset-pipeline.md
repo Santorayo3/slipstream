@@ -170,7 +170,7 @@ Two consequences that the first stripped player build made concrete:
   (`Resources.Load` finds none) until the first-run setup exists, so `ContentPreview` falls back to an
   in-memory settings object when `SLIP_CONTENT_SOURCE` is set.  That is how the player probe (section
   7) opens the user's folder.
-* **UI is the same machinery.**  `SceneBuilder.BuildUiPreview` writes `31_UiPreview.unity`: a plain
+* **UI is the same machinery.**  `31_UiPreview.unity` is a plain
   `Canvas` (Screen Space Overlay, 320×200 reference) with an `Image` whose sprite is the baked
   `Sprites/gremlogo.spr.asset`, plus a `SpriteHydrator` carrying the id.  In the Editor that is an
   ordinary Canvas you can move and resize; the strip nulls the sprite and the hydrator rebuilds it.
@@ -216,7 +216,7 @@ The pipeline is meant to disappear while you work:
 * `Slipstream > Bake original content` re-runs the decoders if the source data changes; nothing else
   needs regenerating.
 
-The string is the only part that comes from the archive.  `SceneBuilder` writes the English caption
+The string is the only part that comes from the archive.  The scene carries the English caption
 into the component as **preview text** (read from the extracted cache at scene-build time) so the scene
 is never blank, and the `.ST` lookup at load replaces it — that is how the localised build ends up with
 the user's language while the Editor still shows a correct layout.

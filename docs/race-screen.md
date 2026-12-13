@@ -622,7 +622,7 @@ correction was caught.
 | chase camera, `d = 0x5000 + speed>>4`, `offset = d/2 >> 14` | implemented (mode 4) |
 | view keys `;` `<` and the chase â‡„ dropped cycle | implemented |
 | rear / TV / external cameras | **not implemented** â€” mode 5's rule is read (`0x44F64`: the `head` node, the matrix's right and forward rows negated, the whole screen); TV (6, `0x45196`), External (7, `0x44FB4`) and Dropped (8, `0x45356`) are not |
-| viewport rectangle, HUD anchors | implemented (Â§4) â€” the elements are **scene content**: `SceneBuilder` authors them on the `HUD` canvas in `20_Race.unity`, anchored to the screen's top-left (speed), top-right (rank, clock, lap, best lap) and bottom centre (console + bars), each text's `localScale.x` set to the original column aspect (5/6) so the glyphs keep the shape they had on the 4:3 screen; `RaceHud` only feeds them values and never builds one |
+| viewport rectangle, HUD anchors | implemented (Â§4) â€” the elements are **scene content**: they live on the `HUD` canvas in `20_Race.unity`, anchored to the screen's top-left (speed), top-right (rank, clock, lap, best lap) and bottom centre (console + bars), each text's `localScale.x` set to the original column aspect (5/6) so the glyphs keep the shape they had on the 4:3 screen; `RaceHud` only feeds them values and never builds one |
 | clock, speed, lap number, rank, countdown, damage bars | implemented (Â§6) â€” the ink comes from the palette's system tail and is scaled six-bit â†’ eight-bit |
 | turbo lamp, weapon name, READY/LOADING, weapon charge bar | implemented (Â§7) â€” the lamp's flags come from the entity's vehicle block, the names/READY/LOADING strings are read from the user's image (`0x5D612`, `0x5BF29`, `0x5C221`/`0x5C229`), and the bar is `FUN_0005733B`'s two three-row pieces |
 | console sprites `CON<n>_TN1` / `CON<n>_BN1` / `CONS_EXT` | implemented (Â§5) |
@@ -631,7 +631,7 @@ correction was caught.
 | the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a **stripe of world geometry** per shot from the position its body stored last frame to its live position: three rows of the original's 200-row view - red above and below a yellow core (both bytes of the ink word `0xFD00FE`) - at the render's own resolution, two-sided and depth-tested by `Slipstream/Tracer`, so the track hides a shot behind it and a shot crossing the view is never edge-on; both ends are blended between the two original frames around the render moment (`RaceSession.PresentedFrames`, `FrameTimeline`), so the bolt slides at the render's frame rate instead of stepping at the machine's; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices.  Still owed: the distance-scaled streak (the queue entry's size field, applied at flush) |
 | the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the filled turned quad the vanish bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
-| rear-view mirror box | implemented (§14) — `RaceMirror` renders the scene into a 90×47 `RenderTexture` from the main view's eye turned 180° about its up axis with the original's fixed focal (64 px), and `SceneBuilder` authors the box, its one-pixel frame and the centred `Rear` label at (210,99)-(301,147) anchored bottom-right |
+| rear-view mirror box | implemented (§14) — `RaceMirror` renders the scene into a 90×47 `RenderTexture` from the main view's eye turned 180° about its up axis with the original's fixed focal (64 px), and the scene carries the box, its one-pixel frame and the centred `Rear` label at (210,99)-(301,147) anchored bottom-right |
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
 
@@ -855,7 +855,7 @@ from the track palette once `RaceSession` has loaded the track (the palette is c
 a scene asset) and hands it to `RenderSettings`.  Verified in Play Mode: with the camera level the
 first level boundary lands one pixel above the screen's centre line and the last one 82 px above it in
 a 790-line Game view - the analytic positions for 68 degrees' field of view - and with the camera
-rolled 28 degrees the bands roll with the world horizon.  SceneBuilder no longer creates a
+rolled 28 degrees the bands roll with the world horizon.  The race scene no longer carries a
 `Skybox/Procedural` sky; a Tier B sky is the wrong colour depth behind these pictures.
 
 Still open: the other nine tracks' `Sky` records and callbacks (their material entry and `EBP` are not
@@ -1139,8 +1139,8 @@ with `rotation * Quaternion.Euler(0, 180, 0)` and renders the scene into it.  Th
 port's native-resolution policy: the box is `InteriorHeight * screenHeight / 200` rows on screen, so at
 1080p it is 254 rows tall and 486 texels wide (the width keeps the 90:47 grid the projection assumes,
 i.e. 1.2 texels per screen pixel because the original's columns are 5:6); `OriginalResolution = true`
-renders the original's own 90x47 and is the hook the display configuration will use.  `SceneBuilder`
-authors the box on the `HUD` canvas anchored to the screen's bottom-right (18 columns from the right
+renders the original's own 90x47 and is the hook the display configuration will use.  The scene carries
+the box on the `HUD` canvas anchored to the screen's bottom-right (18 columns from the right
 edge, 52 rows from the bottom, 92x49 columns/rows), with a black `Image` as the one-pixel frame, the
 `RawImage` inset by one column/row, and the `Rear` label in `TIME.FNT` at row 102 centred over the
 interior.  The projection is the original's fixed one independent of the view camera's field of view
@@ -1294,7 +1294,7 @@ and:
 The original's card is **mono at 11 025 Hz** (`docs/formats/smp.md`), so there is no panning to
 reproduce; the distance rule above *is* the stereo image the game had.  Every source plays into the
 **Sound** group of `Assets/Audio/MainMixer` (Master > Sound, Music), so the two halves of the mix can
-be balanced independently; `SceneBuilder` assigns the group when it writes the scene.
+be balanced independently; each source's group is set in the scene.
 
 **What is still unknown, and therefore not implemented.**  Whether the SOS play service *restarts* a
 sample that is re-issued every frame or continues it (the port takes the continuing reading: one

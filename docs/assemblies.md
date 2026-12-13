@@ -96,7 +96,7 @@ it) survives; only the data is rebuilt.
 then the local positions of every transform, then the mirrored `lasl`/`lasr` pair.  A change to the
 builder that broke one side would fail it.
 
-`34_AssemblyPreview.unity` shows the result: `SceneBuilder.BuildAssemblyObject` instantiates the baked
+`34_AssemblyPreview.unity` shows the result: the scene instantiates the baked
 prefab when it exists and a bare hydrator otherwise, so the scene opens either way.
 
 ## What is still open

@@ -14,7 +14,7 @@
 // top ones off y0.  The clock format, the speed divisor, the bar percentages and the console sprite
 // family are all the original's own.
 //
-// The elements themselves live in the scene (SceneBuilder authors them; the port never builds a HUD
+// The elements themselves live in the scene (the scene carries them; the port never builds a HUD
 // at run time), anchored to the screen's top-left, top-right and bottom-centre, so the layout survives
 // any aspect ratio.  This component only feeds them the values: text, sprites, fills, visibility.
 //
