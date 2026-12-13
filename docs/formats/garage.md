@@ -21,6 +21,10 @@ Choose Track confirm (0x5B1AD, [0x5B358] = the row)
             -> FUN_0004E4A8              the fourth category screen
 ```
 
+Measured on the reference run: the **Weapons** row does not open the weapon grid directly - it opens a
+pod chooser (`Left Pod` / `Right Pod`, the two slots the panel shows as `EMPTY`), and the grid follows
+the pod.  The **Turbo** row opens a 3 x 2 grid directly (five turbos and `CANCEL`).
+
 `FUN_000472FB`, `FUN_0004CF09`, `FUN_0004D4BB`, `FUN_0004DB5F` and `FUN_0004E4A8` **all fail to
 decompile**: each builds its text frame by *patching call arguments into its own code stream* (the
 `_DAT_0004CD2C = *puVar4` idiom in `FUN_0004C9B2`: a label pointer and a state pointer are written into
@@ -72,8 +76,20 @@ rows `y = 0x3B + 7i` (`0x4C9xx`: `iVar3 = 0x3B`, `+= 7`).
 
 The panel itself is the framed box the reference frame shows: a dark interior with a dashed
 black/yellow border, the cash line at the top, two weapon slots side by side, the three system lines,
-and the turbo line at the bottom.  Its exact geometry is in the `FUN_0004C9B2` text block and is not
-yet transcribed (section 6).
+and the turbo line at the bottom.  Its rows are `FUN_00029DF4` calls (that routine takes `ESI` = the
+format string, `EDI` = the block its arguments were patched into, and **`EDX` = the row**), all in
+panel-local coordinates:
+
+| row | what | site |
+|-----|------|------|
+| `0x0E` | `Cash: $%ld` | `0x4CA23`..`0x4CA32` |
+| (the two pod labels, patched into `0x4CCBA` and `0x4CCD2`) | `Empty` or the weapon's name | `0x4CB8C`..`0x4CBC8` |
+| `0x3B`, `0x42`, `0x49` | the three systems, `%s: %s` | `0x4CAEF` with `iVar3 = 0x3B`, `+ 7` |
+| `0x58` | `Turbo: %s` | `0x4CAA5`..`0x4CAB9` |
+
+The panel's origin (the box's top-left, which those rows are relative to) is set before the block and
+the box itself is drawn by the same template; the origin and the box's size are the last numbers
+missing from this section.
 
 ## 4. The item tables (decoded)
 
@@ -95,11 +111,21 @@ Measured against the reference frame: `Frag` carries 500 / **550** / 600 and the
 weapons grid showed `$550` - the price of the slot being filled.  `Blaster`'s three prices are 0, which
 is why it is the free starting weapon.
 
-**Turbos - `0x5BD46`, records of `0x20` bytes**: name (16) then `price`, a 16.16 factor (`0x4666`,
-`0x4999`, `0x4CCC`), and a duration/thrust word (`0x1000`, `0xC00`, `0xA00`).  The first four names are
-`Delphine Injection` (480), `Corolis Dynamic` (720), `Dual Derwent` (960), `Cleric Quinn` (prices
-continue past the dump read so far).  The reference frame's
-`TURBO: DELPHINE INJECTION` is the first record - the cheapest one.
+**Turbos - `0x5BD46`, records of a name then three dwords** (the name field is padded to a multiple of
+four, so the stride varies: `0x20`, `0x1C`, `0x2A`, ...).  Read in table order - which is the order the
+turbo grid draws them in:
+
+| # | name | price | factor | duration |
+|---|------|-------|--------|----------|
+| 0 | `Delphine Injection` | 480 | `0x4666` | `0x1000` |
+| 1 | `Corolis Dynamic` | 720 | `0x4999` | `0xC00` |
+| 2 | `Dual Derwent` | 960 | `0x4CCC` | `0xA00` |
+| 3 | `Cleric Quinn` | 1450 | `0x5000` | `0x800` |
+| 4 | `Tech Tech 301` | 2010 | `0x5333` | `0x400` |
+
+The thrust rises with the price and the duration falls - the dearest turbo is the strongest and the
+shortest-lived.  The reference frame's `TURBO: DELPHINE INJECTION` is record 0, the cheapest, which is
+what a fresh profile carries.
 
 The **systems** tables (the buyable chargers / targetters / loaders) have not been found yet: the three
 pointer names above are the *panel's labels*, and the image carries no other `Charger` string, so the
@@ -134,7 +160,14 @@ items' names must be reached through a table rather than a string match.
 
 ## 7. What the port has today
 
-Nothing of this screen: after a confirmed track the port logs the id and re-shows the picker
-(`docs/formats/track-select.md` section 7, item 7).  The race scene exists and runs from a captured
-state, so the last step of the chain - Start Race into `20_Race.unity` with the chosen track and
-loadout - is the piece this screen has to feed.
+* `Slipstream.Game.Garage` - the two item tables transcribed with their addresses (twelve weapons with
+  their three pod prices and sight angles, five turbos with price/factor/duration) plus the
+  affordability rule the hover overlay uses (`CanAfford`).  Pinned by `GarageTests`.
+* A reference run through the whole screen, captured with the existing garage input script
+  (`build32/parity_extra.ps1`): the Choose Track frame, the garage idle (the panel showing
+  `CASH: $750`, `EMPTY`/`EMPTY`, the three `NOT FITTED` lines and `TURBO: DELPHINE INJECTION`), the pod
+  chooser the Weapons row opens (`Left Pod` / `Right Pod`), the turbo grid (3 x 2: five turbos and
+  `CANCEL`) and the same grid with a hover cost (`$480` in red once the run's cash had been spent).
+
+No screen code yet: the garage, its panel and the four category grids are the next step, and the four
+category bodies (section 6, item 1) are what they are waiting on.
