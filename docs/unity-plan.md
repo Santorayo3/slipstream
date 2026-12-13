@@ -1772,6 +1772,18 @@ southern, joining at the +/-Z meridians.  The mapping was checked against the or
 best-fitting orientation reproduces the frame's mean colour to 3/255 and its texel indices up to a
 one-to-three-texel scatter - and that fit is what showed the globe's orientation to be a prototype.
 
+**Progress (2026-12-13, seventh pass): the turn's speed and where the site goes.**  Two things the eye
+gets immediately were wrong and are now measured off the original rather than taken from the raw step:
+the level ramp `[0x5b4d0]` 0 -> 0x4000 takes **~1.33 s**, not 21.8 s (53 samples of 25 ms across a hover
+change, beside the dissolve's 70 frames), so the turn and the flag's rise are no longer 16x too slow; and
+the hovered site is **not** centred on the disc - ten settled row frames, one per row, fitted with the
+same rasterizer as the texture work, put the site at `(-0.16, 0.36, -0.86)` in view space (about 21
+degrees above the centre, 9 left) with meridian north at `(0.17, 0.94, 0.31)`, so the original looks at
+the globe from above-left and the flag is always seen standing.  `TrackGlobeView.SiteRotation` now aims
+the site and the meridian there, which reproduces the ten fitted rotations to a mean of 23.6 degrees; the
+rule that produces those directions is still unread (the object matrix is the identity), and the flag
+stands with its pole radial along the site (`SiteStand`), as `FUN_0002260a`/`0x22b40` compose it.
+
 **Progress (2026-12-13, sixth pass): the 3D pass read out of the listing.**  The globe/flag draw is now
 known in full detail: `FUN_0005B29D` calls `FUN_0005B4D2` with the hovered track id, the level and
 `EDI = 0x5b4be`, the matrix a draw uses (`FUN_00025D5C` patches it and the position into six dwords inside

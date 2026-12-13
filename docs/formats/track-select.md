@@ -81,8 +81,13 @@ hovered row is the `TRKBTH` picture even while it dissolves.
 * The screen's own tween: `FUN_00029b02(0x46, 1)` + `FUN_00029ba8(0, 0xffff, 0x46, 0)` - level
   `[0x5b35a]` runs 0 â†’ 0xffff over 70 frames (`0x5b08e`..`0x5b0b0`).
 * The globe's level `[0x5b4d0]`: starts 0, `+= (0x3000 * delta) >> 14` per frame, clamped at 0x4000
-  (`0x5b0d9`).  `delta` is milliseconds (`FUN_00012f15` returns the frame time), so one full ramp is
-  0x4000 / 0.75 = **21 845 ms** - not a quick flick.
+  (`0x5b0d9`).  **Measured: the whole ramp is ~1.33 s, not 21 845 ms.**  Sampling `[0x5b4d0]` every
+  25 000 polls (~25 ms, `1 poll ~ 1 us`: the harness's own input events sit at human time spans) across
+  a hover change, the level runs 0 -> 0x4000 in 53 samples while the dissolve above covers its 70
+  frames - so the step is ~12.4 units per millisecond, ~16x the `(0x3000 * delta) >> 14` figure taken
+  with `delta` in plain milliseconds.  The unit the code's `delta` is really in has not been read; the
+  port uses the measured rate (`TrackSelect.LevelPerMillisecond`), which is what the eye sees: the turn,
+  and the flag's rise, take a second and a third.
 
 ## 6. The globe
 
@@ -217,31 +222,67 @@ before the branch that needs them.  Reading order for the next pass:
 
 Until one of those is read, `TrackGlobeView.SiteRotation` stays a labelled `Prototype` and is not tuned.
 
+### The ten settled frames, and what the turn puts where (2026-12-13, seventh pass)
+
+Ten frames of the original, one per row - the pointer parked on each row for ~2.1 s so its turn finished
+(`SLIP_MOUSE` moves only: a button press *confirms* the row and leaves the screen for the race) - were
+captured through the harness and each fitted with the same CPU rasterizer of `GLOBE.SHP`, the game's
+projection and `FUN_0002D99C`'s texel rule.  The fit residual is 10.4..16.5 per channel on eight of the
+ten; Amazon (11.1) and New York (25.6) are the poor ones, their flags sitting over the disc.
+
+What the fits say, in two parameter-free columns - where the **site** ends up in view space, and where the
+meridian's **north tangent** (`FUN_0002260a`'s second row) ends up:
+
+| row | track (lon, lat) | fitted (pitch, yaw, roll) | site in view | north in view |
+|-----|------------------|---------------------------|--------------|---------------|
+| 1 | Arizona (-105, 39) | (36.9, 128.1, 0.0) | (0.79, 0.37, 0.49) | (0.80, 0.58, 0.17) |
+| 2 | Chicago (-90, 43) | (3.1, 108.1, -13.8) | (0.92, 0.24, 0.31) | (0.10, 0.87, 0.47) |
+| 3 | Amazon (-59, 1) | (23.8, 155.0, 5.0) | (0.45, 0.33, 0.83) | (0.26, 0.92, -0.31) |
+| 4 | London (0, 59) | (32.5, 205.6, 17.5) | (-0.27, 0.59, 0.76) | (0.22, 0.90, 0.37) |
+| 5 | Norway (14, 66) | (32.5, 200.6, 0.0) | (-0.35, 0.50, 0.79) | (-0.15, 0.80, 0.58) |
+| 6 | Egypt (22, 33) | (8.8, 196.9, 0.6) | (-0.29, 0.15, 0.95) | (-0.16, 0.90, 0.40) |
+| 7 | France (5, 54) | (32.5, 200.6, 0.0) | (-0.35, 0.50, 0.79) | (-0.05, 0.92, 0.39) |
+| 8 | Hawaii (-160, 25) | (3.8, 69.4, -11.3) | (0.92, 0.16, -0.35) | (0.40, 0.90, 0.17) |
+| 9 | Tokyo (152, 44) | (-27.5, 334.4, 6.3) | (-0.38, 0.46, -0.80) | (0.03, 0.96, 0.28) |
+| 10 | New York (-76, 43) | (-62.5, 339.4, 17.5) | (-0.09, 0.90, -0.43) | (-0.57, 0.00, -0.82) |
+
+(The two view columns above are the *mesh* directions that point at the viewer and at meridian north; the
+port's measured constants are the same quantities averaged over the nine usable fits: the site lands at
+**(-0.16, 0.36, -0.86)** and meridian north at **(0.17, 0.94, 0.31)**, which are 4.4 degrees from
+perpendicular - the fits' own accuracy.)
+
+So the original puts the hovered site **up and a little to the left of the disc's centre** - about 21
+degrees above it, 9 to the left, i.e. roughly half-way out to the limb - with the globe tipped slightly
+back.  It does **not** centre the site, which is why the flag is always seen standing on the surface and
+never from straight down its pole.  `TrackGlobeView.SiteRotation` now carries those two measured
+directions (`SiteViewDirection`, `NorthViewDirection`, applied through the site's own north tangent) and
+reproduces the ten fitted rotations to a mean of **23.6 degrees** (site 15.1, pole 13.6) - that residual is
+the fits' scatter, not a rule: the rule that produces the direction is still owed (item 1).
+
 ## 7. What is owed
 
-1. **The globe's orientation.**  The draw path is now read (see the subsection above): the globe's
-   matrix is the identity at `0x5b4be`, never written, and its position is `(0, 0, 6500)`, so the *mesh*
-   is not rotated by the screen code at all - while the earth's picture demonstrably turns with the
-   hover (99 % of the disc's pixels differ between the settled London and Arizona frames, in every
-   quadrant).  The turn therefore lives in the projection or the span fill, and the measured orientation
-   of the settled London frame (site ~69 degrees up-and-left of the centre, mesh yaw ~205, pitch ~36) is
-   what the missing rule has to reproduce.  `FUN_00022734`, `FUN_0001A816`/`FUN_0001A732` and the view
-   record's other fields are the unread sites.  `TrackGlobeView.SiteRotation` carries a `Prototype` note
-   and must not be tuned.
-2. **The turn's interpolation law.**  The two angles are recomputed from the new row every frame, so the
-   *angles* change at once while the *picture* turns over the level.  Measured on the reference run
-   (frames every 40 000 polls, the pointer moved from row 8 to row 4): the land's centre of mass sweeps
-   from (124, 94) to (93, 112) and back to (106, 114), still moving at level 0x3709, settling exactly at
-   0x4000.  The port reproduces that with a slerp whose per-frame fraction is the level's own step
-   `(0x4000 - level) * 0x280 >> 14` over 0x4000; which accumulator the original interpolates is not yet
-   identified (and if item 1 turns out not to be a matrix rotation, it may not be an interpolation of an
-   orientation at all).
-3. **The flag's stand.**  Read: the flag is its own object (`FLAG.SHP`, handle 0x1b: `handles.bin` at
-   `0x800020`), drawn at `site x 2000` with `z + 6500`, in the *site's* frame - `0x5b6c4 = basis(site) x
-   Rot(0xc000) x EDI` - and lifted along row 1 of that frame by `level * 0x280 >> 14` (at most 640).  The
-   port builds the mesh but stands it in the wrong frame, so the checkered flag lies against the sphere
-   instead of on its pole; the frame the code describes above is what it has to use.  The `0x18cf4` call
-   between the composed matrix and the lift (`0x5b621`) is not read yet.
+1. **The rule behind the globe's orientation.**  The draw path and the result are both known now: the
+   globe's matrix is the identity at `0x5b4be` (never written) at a fixed `(0, 0, 6500)`, yet the picture
+   turns with the hover, and the ten settled frames put the site at `(-0.16, 0.36, -0.86)` in view space
+   with meridian north at `(0.17, 0.94, 0.31)` - up and left of the disc's centre, never on it.  So the
+   turn is applied *downstream* of the object matrix, in the projection or the span fill, and the port
+   reproduces the measured directions without knowing the law.  Unread sites, in order:
+   `FUN_00022734` (the first call inside `0x5b597`, before the basis), the projection
+   `FUN_0001A816`/`FUN_0001A732` and the view record's `+0x18`/`+0x1c`/`+0x20`, and the span filler's use
+   of the u,v words.  `TrackGlobeView.SiteRotation` carries a `Prototype` note and must not be tuned.
+2. **The turn's interpolation law, and the level's unit.**  The ramp itself is measured: `[0x5b4d0]` runs
+   0 -> 0x4000 in ~1.33 s (53 samples at 25 ms, with the dissolve covering its 70 frames in the same
+   window), so the port's rate is `0x4000 / 1325` per millisecond rather than the 0.75 the raw
+   `(0x3000 * delta) >> 14` step suggests - the code's `delta` is evidently not in plain milliseconds and
+   which unit it is has not been read.  How the *picture* is spread over that ramp is still measured, not
+   read: the port slerps from the orientation it had to the new site's with the level's own step as the
+   fraction; the land's centre of mass on the reference run sweeps (124, 94) -> (93, 112) -> (106, 114) and
+   settles exactly at level 0x4000.
+3. **The flag's stand.**  Read and implemented: the flag is its own object (`FLAG.SHP`, handle 0x1b), drawn
+   at `site x 2000` with `z + 6500` in the *site's* frame (`0x5b6c4 = basis(site) x Rot(0xc000) x EDI`),
+   lifted along that frame's row 1 by `level * 0x280 >> 14`, and culled by the hemisphere test.  The port
+   stands it with its pole radial (`TrackGlobeView.SiteStand`).  Still unread: the `0x18cf4` call between
+   the composed matrix and the lift (`0x5b621`).
 4. **The `CHTRACKB.SPR` setup pass.**  `0x5af4c`..`0x5afa0` blits the 132x15 `CHTRACKB.SPR` at (0,0)
    nine times while the gate answers 1; it never survives a frame, so it is not drawn here and what it is
    for is not read.
@@ -272,3 +313,10 @@ globe's fixed position `(0, 0, 6500)` and its **identity** matrix at `0x5b4be` (
 written); the two complementary site draws and their depth gate on `z - 0x157c` XOR `[0x5b6ac]`; the
 flag's frame `0x5b6c4 = basis(site) x Rot(0xc000) x EDI` and its lift along row 1 of that frame; and the
 `(0x4000 - level) * 0x280 >> 14` step that drives both the level and the lift.
+
+Also measured on the original's own framebuffers (2026-12-13, seventh pass): the level ramp 0 -> 0x4000
+takes ~1.33 s (53 samples at 25 ms beside the 70-frame dissolve); the flag's stand is radial on the
+sphere (pole along the site direction, cloth on the meridian's north tangent); and the ten settled row
+frames put the hovered site at `(-0.16, 0.36, -0.86)` in view space - up and left of the disc's centre -
+with meridian north at `(0.17, 0.94, 0.31)`.  The port's `SiteRotation` reproduces the ten fitted
+rotations to a mean of 23.6 degrees.

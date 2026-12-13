@@ -236,10 +236,15 @@ namespace Slipstream.Game
         public const int LevelTarget = 0x4000;
 
         /// <summary>
-        /// 0x5b0d9: <c>[0x5b4d0] += (0x3000 * delta) &gt;&gt; 14</c> per frame, delta in milliseconds -
-        /// three quarters of a unit per millisecond, so a whole ramp is 0x4000 / 0.75 = 21845 ms.
+        /// 0x5b0d9: <c>[0x5b4d0] += (0x3000 * delta) &gt;&gt; 14</c> per frame.  The *rate* is measured, not
+        /// assumed: dumping [0x5b4d0] every 25 000 polls (~25 ms) across a hover change, the level runs
+        /// 0 -> 0x4000 in 53 samples while the screen's dissolve (0x5b35a) runs 0 -> 0xffff over the
+        /// same window at its known 0x46 = 70 frames, so the whole ramp is ~1.33 s - about 12.4 units per
+        /// millisecond, not the 0.75 the raw per-frame step suggests (the code's <c>delta</c> is evidently
+        /// not in plain milliseconds; which unit it is has not been read).  The earlier 21 845 ms figure
+        /// came from taking it as milliseconds and made the turn, and the flag's rise, 16x too slow.
         /// </summary>
-        public const float LevelPerMillisecond = 0x3000 / 16384f;
+        public const float LevelPerMillisecond = 0x4000 / 1325f;
 
         /// <summary>0x29b02/0x29ba8: the screen's own dissolve runs 0..0xffff over 0x46 = 70 frames.</summary>
         public const int DissolveFrames = 0x46;
@@ -257,7 +262,7 @@ namespace Slipstream.Game
         public static int AdvanceLevel(int level, float deltaMilliseconds)
         {
             if (level >= LevelTarget) return LevelTarget;
-            int step = (int)(0x3000 * deltaMilliseconds / 16384f);
+            int step = (int)(LevelPerMillisecond * deltaMilliseconds);
             int next = level + step;
             return next > LevelTarget ? LevelTarget : next;
         }

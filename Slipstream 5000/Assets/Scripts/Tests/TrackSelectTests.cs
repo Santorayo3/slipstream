@@ -184,12 +184,47 @@ namespace Slipstream.Tests
         [Test]
         public void AHoverTakesTheGlobeThroughItsWholeTurn()
         {
-            // 0x5b0d9: (0x3000 * delta) >> 14 per frame, delta in milliseconds
-            Assert.AreEqual(750, TrackSelect.AdvanceLevel(0, 1000f));
-            Assert.AreEqual(16383, TrackSelect.AdvanceLevel(0, 21845f));
-            Assert.AreEqual(0x4000, TrackSelect.AdvanceLevel(0, 21846f), "0x4000 / 0.75 = 21845.3 ms");
+            // measured on the reference run: [0x5b4d0] runs 0 -> 0x4000 in 53 samples of 25 000 polls
+            // (~25 ms) while the dissolve covers its 70 frames, so the ramp is ~1.33 s
+            Assert.AreEqual(12365, TrackSelect.AdvanceLevel(0, 1000f));
+            Assert.Less(TrackSelect.AdvanceLevel(0, 1300f), 0x4000);
+            Assert.AreEqual(0x4000, TrackSelect.AdvanceLevel(0, 1330f), "the ramp is ~1325 ms");
             Assert.AreEqual(0x4000, TrackSelect.AdvanceLevel(0x4000, 1000f), "the clamp at 0x5b0e5");
-            Assert.AreEqual(0f, TrackSelect.LevelPerMillisecond - 0.75f, 1e-5f);
+            Assert.AreEqual(0f, TrackSelect.LevelPerMillisecond - 0x4000 / 1325f, 1e-4f);
+        }
+
+        [Test]
+        public void TheSiteIsAboveAndLeftOfTheDiscCentre()
+        {
+            // the ten settled frames of the original put the hovered site up and to the left of the disc's
+            // centre - never on it, which is why the flag is seen standing on the surface
+            foreach (int track in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 })
+            {
+                var site = TrackSelect.SiteDirection(track);
+                var view = TrackGlobeView.SiteRotation(track) * site;
+
+                Assert.AreEqual(1f, Vector3.Dot(view, TrackGlobeView.SiteViewDirection.normalized), 1e-3f,
+                                "track " + track + " does not reach the measured direction");
+
+                // the meridian's north tangent is the second measured constraint, so the roll is fixed too
+                var north = TrackGlobeView.SiteRotation(track) * TrackGlobeView.NorthTangent(track);
+                Assert.Greater(Vector3.Dot(north, TrackGlobeView.NorthViewDirection.normalized), 0.99f,
+                               "track " + track + " does not reach the measured north");
+
+                // and the pole follows from the site's latitude: it stays upright on screen
+                Assert.Greater((TrackGlobeView.SiteRotation(track) * Vector3.up).y, 0.6f,
+                               "track " + track + " is not upright");
+
+                // project it the way the 3D pass does: centre + 256 * v / (6500 + vz)
+                float depth = TrackSelect.GlobeDistance + TrackSelect.GlobeRadius * view.z;
+                float px = TrackSelect.WindowCentreX + TrackSelect.FocalPixels * TrackSelect.GlobeRadius * view.x / depth;
+                float py = TrackSelect.WindowCentreY - TrackSelect.FocalPixels * TrackSelect.GlobeRadius * view.y / depth;
+
+                Assert.Less(px, TrackSelect.WindowCentreX, "track " + track + " is not left of the centre");
+                Assert.Less(py, TrackSelect.WindowCentreY, "track " + track + " is not above the centre");
+                Assert.Greater(px, 60f, "track " + track + " ran off the disc");
+                Assert.Less(py, 85f, "track " + track + " sits too high");
+            }
         }
 
         [Test]

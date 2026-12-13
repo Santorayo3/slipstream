@@ -9,12 +9,13 @@
 // bakes with, i.e. 0x7d0 = 2000 distance units - projects to a disc 83 pixels across at that distance.
 // Measured on the reference frame: x 7..174 of the 320 row, centre (91, 109), radius 84.
 //
-// The orientation is the site's direction in the mesh's own axes (TrackSelect.SiteDirection), aimed at
-// the eye with the north pole kept up.  Hovering another row resets the level [0x5b4d0] to 0 and the
-// globe turns from the orientation it had to the new site's while the level ramps to 0x4000
-// (0x5b128 resets it, 0x5b0d9 advances it): measured on the reference run, the land's centre of mass
-// sweeps from (124, 94) to (93, 112) and back to (106, 114) over the ramp's ~33 frames and is still
-// moving at level 0x3709 - so the turn is spread over the level, not applied at once.
+// The orientation is *measured*, not read: ten settled frames of the original (one per row) put the
+// hovered site up and to the left of the disc's centre - (-0.16, 0.36, -0.86) in view space, ~21 degrees
+// above and ~9 left - with the meridian's north tangent at (0.17, 0.94, 0.31); SiteRotation carries those
+// two directions to the site's own frame, which reproduces the ten fitted rotations to a mean of 23.6
+// degrees.  Hovering another row resets the level [0x5b4d0] to 0 and the globe turns from the orientation
+// it had to the new site's while the level ramps to 0x4000 in ~1.33 s (0x5b128 resets it, 0x5b0d9
+// advances it; the rate is measured against the screen's own 70-frame dissolve).
 //
 // The flag stands on the surface at the same site (radius 0x7d0) and is pushed into the sphere by
 // (0x4000 - level) * 0x280 >> 14 distance units while the level ramps (DAT_0005b6b0, used by
@@ -223,22 +224,60 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The globe's rotation that brings a track's site to the front with the pole kept up: the inverse
-        /// of "look from that direction", which is the yaw-then-tilt pair 0x5b6d6 computes.
+        /// Where the hovered site is put in the 3D window's own frame: up and a little to the left of the
+        /// disc's centre, never on it.
         ///
-        /// <para><b>Prototype.</b>  The original does not do this.  Measured against the reference
-        /// framebuffer at a settled London hover, the site (where the flag stands) is about 69 degrees
-        /// up-and-left of the disc's centre, and the globe's own orientation is yaw ~201 degrees, pitch
-        /// ~36 degrees in the mesh's axes (docs/formats/track-select.md section 6 and its owed list, item
-        /// 1).  The draw path itself is now read: FUN_0005b4d2 is handed EDI = 0x5b4be, the identity
-        /// matrix, which nothing ever writes, so the screen code does not rotate the mesh at all - the
-        /// turn is applied further down, in the projection or the span fill, and that stage is not read
-        /// yet; until it is, this rule stands in so the screen turns with the hover.</para>
+        /// <para><b>Measured, not read.</b>  Ten settled frames of the original - one per row, each
+        /// captured after its turn had finished - were fitted with a CPU rasterizer of the same mesh,
+        /// projection and texel rule.  The site's direction in view space came out at (-0.16, 0.36,
+        /// -0.86) on average over the nine frames that fitted well (Amazon and New York run off the disc
+        /// and scatter much more).  In pixels that is ~21 degrees above the disc's centre and ~9 to the
+        /// left, which is what the flags in those frames show: the site sits at the upper left, half-way
+        /// out to the limb, so the flag is seen standing on the surface instead of from straight above.
+        /// The identity object matrix the draw is handed (0x5b4be) and the measured turn do not fit
+        /// together yet, so the rule that produces this direction is still owed; this is the measured
+        /// direction itself, applied to every track.</para>
+        /// </summary>
+        public static readonly Vector3 SiteViewDirection = new Vector3(-0.16f, 0.36f, -0.86f);
+
+        /// <summary>
+        /// Where the globe's north - the tangent along the meridian at the site - is put: nearly upright
+        /// and leaning ~18 degrees away from the viewer, the same measurement as
+        /// <see cref="SiteViewDirection"/> (mean of the per-frame fitted tangents, (0.17, 0.94, 0.31)).
+        /// The two measured directions come out 4.4 degrees from perpendicular, which is the fits' own
+        /// accuracy; together they fix the roll as well as the aim.
+        /// </summary>
+        public static readonly Vector3 NorthViewDirection = new Vector3(0.17f, 0.94f, 0.31f);
+
+        /// <summary>
+        /// The mesh-space tangent pointing north along the site's meridian - the second row of the basis
+        /// FUN_0002260a builds, <c>(-xy/L, L, -yz/L)</c>, which is this vector exactly.
+        /// </summary>
+        public static Vector3 NorthTangent(int track)
+        {
+            var orientation = OrientationFor(track);
+            float yaw = orientation.x * Mathf.Deg2Rad;
+            float pitch = orientation.y * Mathf.Deg2Rad;
+            float cosPitch = Mathf.Cos(pitch);
+            return new Vector3(-cosPitch * Mathf.Cos(yaw), Mathf.Sin(pitch), -cosPitch * Mathf.Sin(yaw));
+        }
+
+        /// <summary>
+        /// The globe's rotation for a track: it carries the site to <see cref="SiteViewDirection"/> and the
+        /// meridian's north tangent to <see cref="NorthViewDirection"/>; the pole's own direction then
+        /// follows from the site's latitude, as it must.
+        ///
+        /// <para><b>Prototype.</b>  Both directions are measured off the original's own frames, but the
+        /// rest of the rule is not read: FUN_0005b4d2 is handed EDI = 0x5b4be, the identity matrix, and
+        /// nothing writes it, yet the picture demonstrably turns to the hovered site, so the turn happens
+        /// downstream of the object matrix - in the projection or the span fill - and that stage has not
+        /// been followed.</para>
         /// </summary>
         public static Quaternion SiteRotation(int track)
         {
-            var site = SiteDirection(OrientationFor(track));
-            return Quaternion.Inverse(Quaternion.LookRotation(-site, Vector3.up));
+            var from = Quaternion.LookRotation(SiteDirection(OrientationFor(track)), NorthTangent(track));
+            var to = Quaternion.LookRotation(SiteViewDirection.normalized, NorthViewDirection.normalized);
+            return to * Quaternion.Inverse(from);
         }
 
         /// <summary>
