@@ -292,10 +292,14 @@ the fits' scatter, not a rule: the rule that produces the direction is still owe
    set-up that writes `[0x543f4]` is translated.
 6. **The screen after.**  The race set-up behind the answer is not built, so a confirmed pick logs the
    track id and returns to the picker.
-7. **The margins outside the 4:3 frame.**  The 320x200 frame matches the original, but the letterboxed
-   strip either side of it shows earth-texture blocks, so one of the screen's images is drawn wider than
-   the frame.  The screen rect's own size is right (`MenuScreen.ScreenWidth`, stretched by 1/PixelAspect);
-   which element escapes it is not yet found.
+7. ~~**The margins outside the 4:3 frame.**~~ - **done (2026-12-13).**  Not one of the screen's images:
+   the globe's 3D pass lives at the scene root (the overlay canvas carries the CanvasScaler's 3.3 and the
+   globe is 101.5 units from the eye, so it cannot hang off the canvas), which leaves the **main camera**
+   drawing the sphere behind the overlay canvas - invisible inside the frame, visible in the letterbox
+   strip.  The `Track Select` canvas now carries a full-canvas black `Image` (`BlackBackground`, the
+   canvas's first child, added in the scene) under the frame, which is the original's own black surround
+   and hides anything the camera puts there.  It is a scene object, so `SceneBuilder.BuildAll()` has to
+   keep it - a rebuild drops it and the strip shows the globe again.
 
 ## 8. What is verified
 
