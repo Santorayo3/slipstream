@@ -118,17 +118,31 @@ is measured, not read**: which accumulator the original interpolates is not yet 
 same `(0x4000 * delta) >> 14` step the View panel's model uses.  Hovering a row takes over from wherever
 the idle turn had got to.
 
+### The materials, and the light
+
+`GLOBE.SHP`'s four slots name `GLOBE.MAT`'s Earth1..4 records, and those records carry a *picture*
+(`EARTH1..4.SPR`); `FLAG.SHP`'s Flag slot carries `eartflag.spr`.  A `.SHP` face carries the texture
+coordinates for exactly that case (bit 15 of the flags word, `docs/formats/shp.md`), so
+`ShipMeshHydrator.BuildMaterials` now gives a slot whose record names a picture a
+`Slipstream/PaletteTexturedLit` surface and leaves the rest as flat shade ramps - the path every ship
+material takes, unchanged.
+
+That shader is a **ForwardBase** pass reading `_WorldSpaceLightPos0`, so the 3D pass has to light itself:
+`TrackGlobeView` puts a directional light in its own hierarchy (it is detached from the canvas, so the
+light reaches nothing else).  Without it the earth's materials render black - the whole sphere
+disappears, which is what "the globe is missing" looked like before the light was added.
+
 ## 7. What is owed
 
-1. **The earth's textures on the globe.**  The mesh builds with real texture coordinates (`u,v` 0..1,
-   480 vertices) and `GLOBE.MAT`'s Earth1..4 records name `EARTH1..4.SPR`, but the globe renders as one
-   flat colour: the material replacement in `TrackGlobeView.ApplyTextures` (which builds a
-   `Slipstream/PaletteTexturedLit` material for every group whose record names a picture) applied on one
-   run and not on a later one, so it is not reliable yet - the hydrator's own `PaletteLit` materials win
-   and every face is a shade of the ramp.  The fix belongs in `ShipMeshHydrator.BuildMaterials`, which is
-   where the materials are made.
-2. **The flag.**  `FLAG.SHP` is on the site and rises out of the surface as the level runs, but the flag
-   quad also comes out flat (its `eartflag.spr` record is not being textured for the same reason).
+1. **The vertical seam on the globe.**  The earth is four textures on four quadrants of the sphere
+   (`GLOBE.MAT`'s Earth1..4, each 200Ã—200), and where two of them meet a one-texel column of the picture
+   shows through (visible on the reference render as a line through the Atlantic).  The quadrant UV
+   ranges the original's renderer uses - whether each picture covers a half of the map, whether the second
+   half is mirrored - are not read yet.
+2. **The margins outside the 4:3 frame.**  The 320Ã—200 frame matches the original, but the letterboxed
+   strip either side of it shows earth-texture blocks, so one of the screen's images is drawn wider than
+   the frame.  The screen rect's own size is right (`MenuScreen.ScreenWidth`, stretched by 1/PixelAspect);
+   which element escapes it is not yet found.
 3. **The turn's law.**  The two angles are recomputed from the new row every frame, so the *angles*
    change at once while the *picture* turns over the level.  Measured on the reference run (frames every
    40 000 polls, the pointer moved from row 8 to row 4): the land's centre of mass sweeps from (124, 94)
@@ -136,14 +150,19 @@ the idle turn had got to.
    port reproduces that with a slerp whose per-frame fraction is the level's own step
    `(0x4000 - level) * 0x280 >> 14` over 0x4000; which accumulator the original interpolates is not yet
    identified.
-4. **The `CHTRACKB.SPR` setup pass.**  `0x5af4c`..`0x5afa0` blits the 132Ã—15 `CHTRACKB.SPR` at (0,0)
+4. **The flag's stand.**  The checkered flag is `eartflag.spr` on `FLAG.SHP`'s Flag slot and it rides the
+   site, rising out of the surface as the level runs (measured: the object is pushed by
+   `(0x4000 - level) * 0x280 >> 14` units).  Its pole (`FLAGPOLE`, a flat ramp) is built but the flag
+   lies against the sphere instead of standing on the pole, so the mesh's own orientation is not right
+   yet.
+5. **The `CHTRACKB.SPR` setup pass.**  `0x5af4c`..`0x5afa0` blits the 132Ã—15 `CHTRACKB.SPR` at (0,0)
    nine times while the gate answers 1; it never survives a frame, so it is not drawn here and what it is
    for is not read.
-5. **The confirm gate.**  `0x5b1ad` asks `FUN_0005b339` (`[0x543f4] ? 10 : FUN_00049a23()`) and only
+6. **The confirm gate.**  `0x5b1ad` asks `FUN_0005b339` (`[0x543f4] ? 10 : FUN_00049a23()`) and only
    confirms the *hovered* row; `FUN_00049a23` answers `[0x54008]`, which the front end leaves at 1, so
    from the menus only row 1 can be confirmed.  The port takes any row (`AllowedRow` = 0) until the race
    set-up that writes `[0x543f4]` is translated.
-6. **The screen after.**  The race set-up behind the answer is not built, so a confirmed pick logs the
+7. **The screen after.**  The race set-up behind the answer is not built, so a confirmed pick logs the
    track id and returns to the picker.
 
 ## 8. What is verified

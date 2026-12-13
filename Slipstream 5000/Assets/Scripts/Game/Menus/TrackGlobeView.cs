@@ -96,6 +96,19 @@ namespace Slipstream.Game
             // the flag rides the globe, so the site's place is a local coordinate of the sphere
             _flag.SetParent(_globe, false);
 
+            // The 3D pass has to light itself: Slipstream/PaletteTexturedLit is a ForwardBase pass, so
+            // without a directional light the earth's materials render black.  The light is a child of the
+            // globe's own hierarchy and comes from the upper left, which is the shading the reference
+            // frames show; its direction is a Tier B choice like the track scenery's own constant light.
+            var lightObject = new GameObject("Globe light");
+            lightObject.transform.SetParent(_root.transform, false);
+            lightObject.transform.rotation = Quaternion.Euler(40f, 150f, 0f);
+            var light = lightObject.AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.color = Color.white;
+            light.intensity = 1.15f;
+            light.shadows = LightShadows.None;
+
             Visible = true;
             Ready = true;
             return true;
@@ -120,77 +133,7 @@ namespace Slipstream.Game
                 return null;
             }
 
-            ApplyTextures(go, hydrator, materialId, palette);
             return go.transform;
-        }
-
-        /// <summary>
-        /// The .MAT records' textures.  A .SHP's groups are normally flat palette ramps (every ship
-        /// material is), but the globe's four Earth records and the flag's record name a picture
-        /// (EARTH1..4.SPR, eartflag.spr in GLOBE.MAT), and the mesh carries the texture coordinates for
-        /// them (ShpMeshBuilder writes the face's own u,v).  A group whose record has no texture keeps the
-        /// hydrator's shaded material.
-        /// </summary>
-        void ApplyTextures(GameObject go, ShipMeshHydrator hydrator, string materialId, PaletteFile palette)
-        {
-            var renderer = go.GetComponent<MeshRenderer>();
-            if (renderer == null) renderer = go.GetComponentInChildren<MeshRenderer>();
-            if (renderer == null) return;
-
-            var records = ReadMaterials(materialId);
-            if (records == null) return;
-
-            var shader = Shader.Find("Slipstream/PaletteTexturedLit");
-            if (shader == null) return;
-
-            var materials = renderer.sharedMaterials;
-            var groups = hydrator.Groups;
-            for (int i = 0; i < groups.Count && i < materials.Length; i++)
-            {
-                if (!records.TryGetValue(groups[i].Name, out var record)) continue;
-                if (string.IsNullOrEmpty(record.TextureName)) continue;
-
-                var texture = ReadTexture(record.TextureName, palette);
-                if (texture == null) continue;
-
-                var material = new Material(shader)
-                {
-                    name = materialId + " " + record.Name,
-                    hideFlags = HideFlags.DontSave,
-                };
-                material.SetTexture("_MainTex", texture);
-                material.SetFloat("_Ambient", 1f);     // the .SPR already carries the palette's shading
-                material.SetFloat("_Cutoff", -1f);
-                materials[i] = material;
-            }
-
-            renderer.sharedMaterials = materials;
-        }
-
-        static Dictionary<string, MaterialRecord> ReadMaterials(string materialId)
-        {
-            if (!ContentId.TryParse(materialId, out var id)) return null;
-            if (!ContentRuntime.Store.TryRead(id, out byte[] bytes, out _)) return null;
-
-            var parsed = MaterialFile.Parse(bytes, id.FileName);
-            if (!parsed.Ok) return null;
-
-            var map = new Dictionary<string, MaterialRecord>(StringComparer.OrdinalIgnoreCase);
-            foreach (var record in parsed.Value.Materials) map[record.RuntimeName] = record;
-            return map;
-        }
-
-        static Texture2D ReadTexture(string textureName, PaletteFile palette)
-        {
-            if (!ContentId.TryParse(textureName, out var id)) return null;
-            if (!ContentRuntime.Store.TryRead(id, out byte[] bytes, out _)) return null;
-
-            var parsed = SpriteFile.Parse(bytes, id.FileName);
-            if (!parsed.Ok) return null;
-
-            var texture = SpriteTexture.Build(parsed.Value, palette, id.FileName);
-            if (texture != null) texture.wrapMode = TextureWrapMode.Repeat;
-            return texture;
         }
 
         /// <summary>

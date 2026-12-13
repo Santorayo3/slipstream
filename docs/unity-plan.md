@@ -1749,10 +1749,12 @@ solid all follow the code, and `TrackSelectTests` pins them.  The globe is assem
 `GLOBE.MAT` (four Earth materials with their `EARTH1..4.SPR` textures, plus `FLAG.SHP` on the site) at
 6500 distance units, radius 2000, focal 0x100, window centre (91,109), turned to the hovered track's
 (longitude, latitude) by `0x5B6D6`'s two angles and blended over the level, which is measured to spread the
-visible turn across the whole 21 845 ms ramp.  **The globe does not yet render correctly**: `GLOBE.SHP`
-carries no texture coordinates (so every triangle samples one texel and the sphere is flat blue), and its
-place in the render texture is off and inside-out.  Both, and the confirm gate `[0x54008]`, are the owed
-list at the end of `docs/formats/track-select.md` §7.
+visible turn across the whole 21 845 ms ramp.  The earth's four `EARTH1..4.SPR` quadrants now reach the
+faces (`ShipMeshHydrator.BuildMaterials` builds a `PaletteTexturedLit` surface for any `.MAT` record that
+names a picture) and the 3D pass carries its own directional light, without which that shader renders
+black.  The checkered flag rides the site and rises out of the surface as the level runs.  Still owed: the
+one-texel seam where two quadrants meet, the flag's stand on its pole, the margins outside the 4:3 frame
+and the confirm gate `[0x54008]` - listed at the end of `docs/formats/track-select.md` §7.
 
 ### Step 6 â€” Presentation pass
 
