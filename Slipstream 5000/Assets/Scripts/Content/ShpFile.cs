@@ -5,9 +5,10 @@
 //     little-endian 16-bit coordinates in 1/64 world units - the unit the track boxes use;
 //   * the header's +0x20..+0x34 words (six i32) are exactly the minimum and maximum of those
 //     vertices, on all 280 entries (tools/contenttests asserts it for every one);
-//   * a face record is a 12-byte header followed by `n` vertex records: `n` = flags & 0x3FFF, each
-//     record is a u16 index into the pool, then a 1/16384 normal (+6 bytes, bit 14) and a 1/16384
-//     texture coordinate (+4 bytes, bit 15);
+//   * a face record is a 12-byte header followed by the face's vertex data: `n` = flags & 0x3FFF,
+//     then n u16 pool indices, then n 1/16384 normals (+6 bytes each, bit 14) and n 1/16384
+//     texture coordinates (+4 bytes each, bit 15) - three arrays in that order, not interleaved
+//     (FUN_0001C753 adds n*2, or n*8 when bit 14 is set, before reading the coordinates);
 //   * walking every face ends exactly on the +0x10 word on all ten race ships;
 //   * the renderer reads the pool count at +0x10 (pc 0x26242) and then every vertex two bytes at a time
 //     with the six-byte stride (pc 0x1DD7C, a `rep movsw` of three words) - measured with

@@ -130,44 +130,90 @@ material takes, unchanged.
 That shader is a **ForwardBase** pass reading `_WorldSpaceLightPos0`, so the 3D pass has to light itself:
 `TrackGlobeView` puts a directional light in its own hierarchy (it is detached from the canvas, so the
 light reaches nothing else).  Without it the earth's materials render black - the whole sphere
-disappears, which is what "the globe is missing" looked like before the light was added.
+disappears, which is what "the globe is missing" looked like before the light was added.  A textured
+face takes no shade of its own: the picture's own palette indices are what the original writes into the
+framebuffer (measured below), so the globe's textured materials run with `_Ambient` = 1.
+
+### What the four pictures cover, and how a word becomes a texel (2026-12-13)
+
+`GLOBE.SHP`'s four material slots are not four quarters of one image: each carries a **whole** 200x200
+picture, stretched over one quarter of the sphere.  The mesh's own words say which quarter and in which
+direction (measured over all 128 faces):
+
+* material 1 = the quarter with x >= 0 and y >= 0, 2 = x <= 0 y >= 0, 3 = x >= 0 y <= 0, 4 = x <= 0
+  y <= 0 (every vertex of every face a material names lies in that sign quadrant);
+* every quarter uses the **whole** u range 0..0x4000 and the whole v range, but the *longitude* is
+  mirrored between the +X and -X halves: on +X, u runs 0x4000 at the +Z meridian down to 0 at -Z (through
+  +X); on -X it runs 0 at +Z up to 0x4000 at -Z (through -X).  So each hemisphere carries a continuous
+  360-degree strip of two pictures that meet at both meridians, and the two strips are the north
+  (`EARTH1` = America's half, `EARTH2` = Europe/Asia's) and the south (`EARTH3`, `EARTH4`);
+* v = 0 is the quarter's pole and 0x4000 its equator, on both hemispheres.
+
+The original's filler turns a word into a texel in `FUN_0002D99C`: it multiplies the word by
+`((size - 1) << 16) | 0xFFFF` and shifts the 64-bit product right by 14, i.e. for a nonzero word
+`word * size * 4 - 1`, a 16.16 coordinate whose integer part the span routine samples.  `FUN_0002D91A`
+builds the row table from the picture's own rows, first row first, so row 0 is the top of the file and
+the last word lands on the last texel - never one past it.  The port implements exactly that
+(`ShpMeshBuilder.TexelCoordinate16` / `PictureCoordinate`, applied per group by
+`ShipMeshHydrator.ProjectPicture`), with V flipped for `SpriteTexture`'s bottom-up upload and the picture
+**clamped**, not repeated: sampling the word as a plain 0..1 UV with Repeat put the picture's *first*
+column where its last one belongs, which is the one-texel line the earth showed at the +Z meridian.
+
+The mapping is confirmed against machine state: run the reference harness to a settled London hover
+(`[0x5b4d0] = 0x4000`, `[0x5b77b] = 0x4600`, `[0x5b77d] = 0x160b`), then ray-cast the framebuffer's
+globe disc through the known geometry with this mapping.  The best-fitting orientation reproduces the
+frame's own mean colour to within 3/255 (100,123,112 against 101,123,109) and its texel indices agree
+apart from a one-to-three-texel scatter over the cloud detail.
+
+**What that fit also shows** is that the globe is *not* turned to put the hovered site at the centre of
+the disc: at the settled London hover the site (and the flag that stands on it) is about 69 degrees
+up-and-left of the centre, and the globe's own orientation is yaw ~201 degrees, pitch ~36 degrees in the
+mesh's axes.  The port's current site-to-the-eye rotation (`TrackGlobeView.SiteRotation`) is therefore
+not the original's rule; see the owed list.
 
 ## 7. What is owed
 
-1. **The vertical seam on the globe.**  The earth is four textures on four quadrants of the sphere
-   (`GLOBE.MAT`'s Earth1..4, each 200Ã—200), and where two of them meet a one-texel column of the picture
-   shows through (visible on the reference render as a line through the Atlantic).  The quadrant UV
-   ranges the original's renderer uses - whether each picture covers a half of the map, whether the second
-   half is mirrored - are not read yet.
-2. **The margins outside the 4:3 frame.**  The 320Ã—200 frame matches the original, but the letterboxed
-   strip either side of it shows earth-texture blocks, so one of the screen's images is drawn wider than
-   the frame.  The screen rect's own size is right (`MenuScreen.ScreenWidth`, stretched by 1/PixelAspect);
-   which element escapes it is not yet found.
-3. **The turn's law.**  The two angles are recomputed from the new row every frame, so the *angles*
-   change at once while the *picture* turns over the level.  Measured on the reference run (frames every
-   40 000 polls, the pointer moved from row 8 to row 4): the land's centre of mass sweeps from (124, 94)
-   to (93, 112) and back to (106, 114), still moving at level 0x3709, settling exactly at 0x4000.  The
-   port reproduces that with a slerp whose per-frame fraction is the level's own step
+1. **The globe's orientation.**  Measured (see above): the settled London frame is not the site facing the
+   eye - the site (and the flag standing on it) sits about 69 degrees up-and-left of the disc's centre,
+   and the globe's own orientation is yaw ~201 degrees, pitch ~36 degrees in the mesh's axes.  The angles
+   at `0x5b77b/0x5b77d` are recomputed every frame and drive the *flag* (`0x5b6d6` -> `0x5b4d2`); what
+   orients the *mesh* is the object's own matrix (`0x25d80` reads it at +0x20..+0x34), written somewhere
+   not yet followed - the object's tick, or the basis `FUN_0002260A` builds at `0x5b6b2`.  The angles
+   *do* change the picture as the hover moves (the sweep measured under item 2), so the globe is
+   site-dependent; the transform is what is missing.  `TrackGlobeView.SiteRotation` must be replaced by
+   that rule (or carry a `Prototype` note until it is read).
+2. **The turn's interpolation law.**  The two angles are recomputed from the new row every frame, so the
+   *angles* change at once while the *picture* turns over the level.  Measured on the reference run
+   (frames every 40 000 polls, the pointer moved from row 8 to row 4): the land's centre of mass sweeps
+   from (124, 94) to (93, 112) and back to (106, 114), still moving at level 0x3709, settling exactly at
+   0x4000.  The port reproduces that with a slerp whose per-frame fraction is the level's own step
    `(0x4000 - level) * 0x280 >> 14` over 0x4000; which accumulator the original interpolates is not yet
    identified.
-4. **The flag's stand.**  The checkered flag is `eartflag.spr` on `FLAG.SHP`'s Flag slot and it rides the
+3. **The flag's stand.**  The checkered flag is `eartflag.spr` on `FLAG.SHP`'s Flag slot and it rides the
    site, rising out of the surface as the level runs (measured: the object is pushed by
    `(0x4000 - level) * 0x280 >> 14` units).  Its pole (`FLAGPOLE`, a flat ramp) is built but the flag
    lies against the sphere instead of standing on the pole, so the mesh's own orientation is not right
    yet.
-5. **The `CHTRACKB.SPR` setup pass.**  `0x5af4c`..`0x5afa0` blits the 132Ã—15 `CHTRACKB.SPR` at (0,0)
+4. **The `CHTRACKB.SPR` setup pass.**  `0x5af4c`..`0x5afa0` blits the 132x15 `CHTRACKB.SPR` at (0,0)
    nine times while the gate answers 1; it never survives a frame, so it is not drawn here and what it is
    for is not read.
-6. **The confirm gate.**  `0x5b1ad` asks `FUN_0005b339` (`[0x543f4] ? 10 : FUN_00049a23()`) and only
+5. **The confirm gate.**  `0x5b1ad` asks `FUN_0005b339` (`[0x543f4] ? 10 : FUN_00049a23()`) and only
    confirms the *hovered* row; `FUN_00049a23` answers `[0x54008]`, which the front end leaves at 1, so
    from the menus only row 1 can be confirmed.  The port takes any row (`AllowedRow` = 0) until the race
    set-up that writes `[0x543f4]` is translated.
-7. **The screen after.**  The race set-up behind the answer is not built, so a confirmed pick logs the
+6. **The screen after.**  The race set-up behind the answer is not built, so a confirmed pick logs the
    track id and returns to the picker.
+7. **The margins outside the 4:3 frame.**  The 320x200 frame matches the original, but the letterboxed
+   strip either side of it shows earth-texture blocks, so one of the screen's images is drawn wider than
+   the frame.  The screen rect's own size is right (`MenuScreen.ScreenWidth`, stretched by 1/PixelAspect);
+   which element escapes it is not yet found.
 
 ## 8. What is verified
 
 `TrackSelectTests` pins the ten rectangles and their inclusivity, the row-to-track permutation, the ten
 labels, London's measured angles, the angle formula for all ten tracks, the site riding the unit sphere,
 the level's rate and clamp, the window centre, the palette's 248 entries at index 0, the title's text and
-pen, and every row's stamped name at the measured place (36..95 Ã— 3..12 for "Arizona").
+pen, every row's stamped name at the measured place (36..95 x 3..12 for "Arizona"), the texture mapping
+(`word * size * 4 - 1`, the last texel at 0x4000, V flipped for the upload), the four quarters of
+`GLOBE.SHP` (one whole picture each, u and v spanning the whole range, the x/y sign per material) and the
+seam meridian (EARTH1's last word at +Z against EARTH2's first).

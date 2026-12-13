@@ -1753,8 +1753,23 @@ visible turn across the whole 21 845 ms ramp.  The earth's four `EARTH1..4.SPR` 
 faces (`ShipMeshHydrator.BuildMaterials` builds a `PaletteTexturedLit` surface for any `.MAT` record that
 names a picture) and the 3D pass carries its own directional light, without which that shader renders
 black.  The checkered flag rides the site and rises out of the surface as the level runs.  Still owed: the
-one-texel seam where two quadrants meet, the flag's stand on its pole, the margins outside the 4:3 frame
+globe's **orientation** - the settled frame measured against the original puts the site (and the flag)
+~69 degrees up-and-left of the disc's centre, so `TrackGlobeView.SiteRotation` is a *prototype* pending
+the object matrix that orients the mesh - the flag's stand on its pole, the margins outside the 4:3 frame
 and the confirm gate `[0x54008]` - listed at the end of `docs/formats/track-select.md` §7.
+
+**Progress (2026-12-13, fifth pass): the earth's texture mapping.**  The seam is closed from the code,
+not by eye: the original turns a face's 16-bit texture word into a texel in `FUN_0002D99C`
+(`(word * ((size-1)<<16 | 0xFFFF)) >> 14`, i.e. `word * size * 4 - 1`) and builds its row table from the
+picture's first row in `FUN_0002D91A`, so a word of 0x4000 is the picture's last texel and row 0 is its
+top.  `ShpMeshBuilder.TexelCoordinate16`/`PictureCoordinate` and `ShipMeshHydrator.ProjectPicture`
+implement it per material slot with V flipped for the sprite upload and the picture clamped instead of
+repeated (`TrackSelectTests`).  The four pictures were read out of `GLOBE.SHP`'s own words: each material
+quarter (x sign, y sign) carries one whole 200x200 picture over the full u and v range, with u mirrored
+between the +X and -X halves, so `EARTH1`/`EARTH2` are the northern strip and `EARTH3`/`EARTH4` the
+southern, joining at the +/-Z meridians.  The mapping was checked against the oracle's framebuffer: the
+best-fitting orientation reproduces the frame's mean colour to 3/255 and its texel indices up to a
+one-to-three-texel scatter - and that fit is what showed the globe's orientation to be a prototype.
 
 ### Step 6 â€” Presentation pass
 

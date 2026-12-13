@@ -155,6 +155,179 @@ namespace Slipstream.Tests
             Assert.AreEqual(0x7d0, TrackSelect.GlobeRadius);
         }
 
+        // ---------------------------------------------------------------- the earth's texture
+
+        /// <summary>
+        /// The original's own texture coordinate: FUN_0002D99C multiplies the face's word by
+        /// <c>((size - 1) &lt;&lt; 16) | 0xFFFF</c> and shifts right 14, which reduces to
+        /// <c>word * size * 4 - 1</c> - so word 0x4000 is the picture's last texel and an exact multiple of
+        /// the word falls back into the texel below it.  Sampling the word as a plain 0..1 UV (and
+        /// repeating at 1) is what put a one-texel column of the wrong edge of the picture on the globe.
+        /// </summary>
+        [Test]
+        public void ThePictureStretchesOverItsQuadrant()
+        {
+            Assert.AreEqual(0, ShpMeshBuilder.TexelCoordinate16(0, 200));
+            Assert.AreEqual(4 * 2048 * 200 - 1, ShpMeshBuilder.TexelCoordinate16(2048, 200));
+            Assert.AreEqual(4 * 8192 * 200 - 1, ShpMeshBuilder.TexelCoordinate16(8192, 200));
+            Assert.AreEqual(4 * 16384 * 200 - 1, ShpMeshBuilder.TexelCoordinate16(16384, 200));
+
+            // the integer part is the sampled texel: 0..199 for a 200-wide picture, and 0x4000 is 199 not 0
+            Assert.AreEqual(0, ShpMeshBuilder.TexelCoordinate16(0, 200) >> 16);
+            Assert.AreEqual(24, ShpMeshBuilder.TexelCoordinate16(2048, 200) >> 16);
+            Assert.AreEqual(99, ShpMeshBuilder.TexelCoordinate16(8192, 200) >> 16);
+            Assert.AreEqual(199, ShpMeshBuilder.TexelCoordinate16(16384, 200) >> 16);
+
+            // a coordinate is a Unity UV: word 0 is the picture's first column, 0x4000 its last one
+            var first = ShpMeshBuilder.PictureCoordinate(0, 0, 200, 200);
+            var last = ShpMeshBuilder.PictureCoordinate(16384, 16384, 200, 200);
+            Assert.AreEqual(0f, first.x, 1e-6f);
+            Assert.AreEqual(1f, first.y, 1e-6f, "V = 1 is the picture's first (top) row");
+            Assert.AreEqual(1f, last.x, 1e-5f, "U just below 1 is the picture's last column");
+            Assert.AreEqual(0f, last.y, 0.01f, "V = 0 is the picture's last (bottom) row");
+
+            // and the point sampler lands on those texels rather than on a wrapped neighbour
+            Assert.AreEqual(199, Mathf.FloorToInt(last.x * 200f));
+            Assert.AreEqual(99, Mathf.FloorToInt(ShpMeshBuilder.PictureCoordinate(8192, 0, 200, 200).x * 200f));
+        }
+
+        /// <summary>
+        /// `GLOBE.MAT`'s Earth1..4 are not four halves of one picture each: every quarter of the sphere
+        /// carries one whole picture.  The mesh's own words say so - a material's faces all lie in one
+        /// sign quadrant of the sphere, and their u spans the whole 0..0x4000 over that quarter's 180
+        /// degrees while v spans the whole range too, from the quarter's pole (word 0, the picture's top
+        /// row) to the equator (0x4000).  The two longitudes are mirrored: u runs one way on +X and the
+        /// other way on -X, which is why the pictures join at both ends of the seam (EARTH1's last column
+        /// meets EARTH2's first).
+        /// </summary>
+        [Test]
+        public void EachGlobeQuarterCarriesOneWholePicture()
+        {
+            var globe = ReadGlobe();
+
+            // material index -> (+x?, +y?) for every vertex of every face that names it
+            var quarters = new[] { (1, true, true), (2, false, true), (3, true, false), (4, false, false) };
+            foreach (var (material, positiveX, positiveY) in quarters)
+            {
+                int minU = int.MaxValue, maxU = int.MinValue, minV = int.MaxValue, maxV = int.MinValue;
+                int faces = 0;
+                foreach (var face in globe.Faces)
+                {
+                    if (face.MaterialIndex != material) continue;
+                    faces++;
+                    for (int v = 0; v < face.VertexCount; v++)
+                    {
+                        var vertex = globe.Vertices[face.Indices[v]];
+                        if (positiveX) Assert.GreaterOrEqual(vertex.X, 0, "material " + material + " x");
+                        else Assert.LessOrEqual(vertex.X, 0, "material " + material + " x");
+                        if (positiveY) Assert.GreaterOrEqual(vertex.Y, 0, "material " + material + " y");
+                        else Assert.LessOrEqual(vertex.Y, 0, "material " + material + " y");
+
+                        var uv = face.TextureCoordinates[v];
+                        minU = Mathf.Min(minU, uv.U); maxU = Mathf.Max(maxU, uv.U);
+                        minV = Mathf.Min(minV, uv.V); maxV = Mathf.Max(maxV, uv.V);
+                    }
+                }
+
+                Assert.Greater(faces, 0, "material " + material + " draws faces");
+                Assert.AreEqual(0, minU, "material " + material + " starts its picture at u = 0");
+                Assert.AreEqual(0x4000, maxU, "material " + material + " ends its picture at u = 0x4000");
+                Assert.AreEqual(0, minV, "material " + material + " starts its picture at v = 0");
+                Assert.AreEqual(0x4000, maxV, "material " + material + " ends its picture at v = 0x4000");
+            }
+        }
+
+        /// <summary>
+        /// The two pictures on one hemisphere join where the mesh's u ends: at the +Z vertex material 1's
+        /// word is 0x4000 and material 2's is 0, so the original's picture table puts EARTH1's last column
+        /// against EARTH2's first.  The files agree - measured on the four pictures, those columns differ
+        /// by 3.7 palette steps, the same order as neighbouring columns inside one picture (4.4).
+        /// </summary>
+        [Test]
+        public void TheQuarterPicturesMeetAtTheSeamMeridian()
+        {
+            var globe = ReadGlobe();
+            int mat1AtPlusZ = -1, mat2AtPlusZ = -1;
+            foreach (var face in globe.Faces)
+            {
+                for (int v = 0; v < face.VertexCount; v++)
+                {
+                    var vertex = globe.Vertices[face.Indices[v]];
+                    if (vertex.X != 0 || vertex.Z <= 0) continue;   // the +Z meridian only
+                    int u = face.TextureCoordinates[v].U;
+                    if (face.MaterialIndex == 1) mat1AtPlusZ = Mathf.Max(mat1AtPlusZ, u);
+                    if (face.MaterialIndex == 2) mat2AtPlusZ = mat2AtPlusZ < 0 ? u : Mathf.Min(mat2AtPlusZ, u);
+                }
+            }
+
+            Assert.AreEqual(0x4000, mat1AtPlusZ, "EARTH1 ends at the +Z meridian");
+            Assert.AreEqual(0, mat2AtPlusZ, "EARTH2 starts at the +Z meridian");
+
+            // the north pole's word is v = 0, so the picture's first (top) row is the pole and the port
+            // has to flip V for SpriteTexture's bottom-up upload
+            var pole = ShpMeshBuilder.PictureCoordinate(0x4000, 0, 200, 200);
+            Assert.AreEqual(1f, pole.y, 1e-6f);
+        }
+
+        static ShpFile ReadGlobe()
+        {
+            OpenContent();
+            Assert.IsTrue(ContentId.TryParse("globe.shp", out ContentId id), "globe.shp");
+            Assert.IsTrue(ContentRuntime.Store.TryRead(id, out byte[] bytes, out var problem), problem?.ToString());
+            var parsed = ShpFile.Parse(bytes, "GLOBE.SHP");
+            Assert.IsTrue(parsed.Ok, parsed.Problem?.ToString());
+            return parsed.Value;
+        }
+
+        /// <summary>
+        /// The port's own wiring, end to end: the globe's four groups get their corners projected against a
+        /// 200x200 picture, so the +Z meridian's corners sample the picture's last column (not a wrapped
+        /// first one) and the pole's corners sample its top row.  Corners whose face carries no texture
+        /// coordinates are left alone (the flag's pole is the shipped example).
+        /// </summary>
+        [Test]
+        public void TheGlobeMeshIsProjectedOntoItsOwnPictures()
+        {
+            OpenContent();
+            Assert.IsTrue(ContentId.TryParse("globe.mat", out ContentId id), "globe.mat");
+            Assert.IsTrue(ContentRuntime.Store.TryRead(id, out byte[] bytes, out var problem), problem?.ToString());
+            var materials = MaterialFile.Parse(bytes, "GLOBE.MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+
+            var built = ShpMeshBuilder.Build(ReadGlobe(), materials.Value, "GLOBE.SHP");
+            var texture = new Texture2D(200, 200, TextureFormat.RGBA32, false);
+            try
+            {
+                // every globe corner carries coordinates, and material 1 is the +X/+Y quarter
+                for (int at = 0; at < built.CornerGroups.Length; at++)
+                    Assert.That(built.CornerGroups[at], Is.InRange(0, 3));
+
+                for (int group = 0; group < built.Groups.Count; group++)
+                    ShipMeshHydrator.ProjectPicture(built, group, texture);
+
+                var uvs = built.Mesh.uv;
+                float maxU = 0f, maxV = 0f;
+                for (int at = 0; at < uvs.Length; at++)
+                {
+                    Assert.That(uvs[at].x, Is.InRange(-1e-5f, 1f), "U stays inside the picture");
+                    Assert.That(uvs[at].y, Is.InRange(-1e-5f, 1f), "V stays inside the picture");
+                    if (built.CornerGroups[at] != 0) continue;
+                    maxU = Mathf.Max(maxU, uvs[at].x);
+                    maxV = Mathf.Max(maxV, uvs[at].y);
+                }
+
+                // EARTH1's +Z corners are the last texel column; its pole corners are the top row
+                Assert.AreEqual(199, Mathf.Min(199, Mathf.FloorToInt(maxU * 200f)),
+                                "the +Z meridian of EARTH1 is its last column");
+                Assert.AreEqual(1f, maxV, 1e-5f, "the pole is the picture's top row (V = 1, clamped)");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+                UnityEngine.Object.DestroyImmediate(texture);
+            }
+        }
+
         // ---------------------------------------------------------------- the pictures
 
         [Test]

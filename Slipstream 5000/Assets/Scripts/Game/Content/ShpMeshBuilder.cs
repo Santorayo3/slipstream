@@ -68,16 +68,28 @@ namespace Slipstream.Game
 
     public sealed class ShpMeshResult
     {
-        public ShpMeshResult(Mesh mesh, IReadOnlyList<ShpMeshGroup> groups, int coincidentFaces, int recessedFaces)
+        public ShpMeshResult(Mesh mesh, IReadOnlyList<ShpMeshGroup> groups, int[] cornerGroups,
+                             int coincidentFaces, int recessedFaces)
         {
             Mesh = mesh;
             Groups = groups;
+            CornerGroups = cornerGroups;
             CoincidentFaces = coincidentFaces;
             RecessedFaces = recessedFaces;
         }
 
         public Mesh Mesh { get; }
         public IReadOnlyList<ShpMeshGroup> Groups { get; }
+
+        /// <summary>
+        /// The material group of each vertex of <see cref="Mesh"/>, in the same order as its positions, or
+        /// -1 for a corner whose face carries no texture coordinates (there is nothing to project on it).
+        /// The mesh's texture coordinates are the face's raw words (0..0x4000 over 0..1), which are
+        /// stretched over the picture only once the picture is known - a caller that resolves a group's
+        /// picture rewrites exactly that group's corners with
+        /// <see cref="ShpMeshBuilder.PictureCoordinate"/>.
+        /// </summary>
+        public int[] CornerGroups { get; }
 
         /// <summary>
         /// How many faces were not drawn because their vertex set repeats an earlier face's - a surface the
@@ -102,7 +114,11 @@ namespace Slipstream.Game
         /// <see cref="TrackMeshBuilder.VertexScale"/> applies to the track's own pool).
         /// </summary>
         public const float VertexScale = 1f / 64f;
-        /// <summary>Normals and texture coordinates are in 1/16384.</summary>
+        /// <summary>
+        /// Normals and texture coordinates are in 1/16384.  The mesh carries a face's texture *word*
+        /// through this scale, i.e. the quadrant's own 0..1 range; the picture's texels only enter once the
+        /// picture is known (<see cref="PictureCoordinate"/>).
+        /// </summary>
         public const float DirectionScale = 1f / 16384f;
 
         /// <summary>
@@ -283,6 +299,7 @@ namespace Slipstream.Game
             var positions = new Vector3[corners];
             var normals = new Vector3[corners];
             var uvs = new Vector2[corners];
+            var cornerGroups = new int[corners];
             var triangles = new List<int>[order.Count];
             for (int g = 0; g < triangles.Length; g++) triangles[g] = new List<int>(64);
 
@@ -313,6 +330,7 @@ namespace Slipstream.Game
                     }
                     else uvs[at] = Vector2.zero;
 
+                    cornerGroups[at] = face.TextureCoordinates != null ? groupOfFace[f] : -1;
                     at++;
                 }
 
@@ -342,8 +360,34 @@ namespace Slipstream.Game
             }
             if (submeshes == 0) mesh.SetTriangles(new int[0], 0);
             mesh.RecalculateBounds();
-            return new ShpMeshResult(mesh, groups, coincident, recessed);
+            return new ShpMeshResult(mesh, groups, cornerGroups, coincident, recessed);
         }
+
+        /// <summary>
+        /// A face's texture word as the original's filler turns it into a texel coordinate.  FUN_0002D99C
+        /// multiplies the word by <c>((size - 1) &lt;&lt; 16) | 0xFFFF</c> and shifts the 64-bit product right
+        /// by 14, which leaves a 16.16 coordinate whose integer part names the sample's texel;
+        /// FUN_0002D91A builds the row pointers from the picture's own rows, first row first.  With
+        /// <c>a = size - 1</c> the product is <c>word * a * 4 + ((word * 65535) &gt;&gt; 14)</c>, i.e.
+        /// <c>word * size * 4 - 1</c> for a nonzero word: the picture stretches over the whole quadrant and
+        /// word 0x4000 lands exactly on the last texel, never past it.
+        /// </summary>
+        public static int TexelCoordinate16(int word, int size)
+        {
+            if (size < 2) return 0;
+            return (int)(((long)(ushort)word * ((((long)size - 1) << 16) | 0xFFFF)) >> 14);
+        }
+
+        /// <summary>
+        /// The Unity texture coordinate a face corner takes on a picture of the given size:
+        /// <see cref="TexelCoordinate16"/> over the picture, with V flipped because the picture's first row
+        /// is its top one and <see cref="SpriteTexture"/> uploads row 0 at V = 1.  A point-filtered,
+        /// clamped picture then samples the same texel the original's span filler does, including the last
+        /// texel at word 0x4000 (Repeat would wrap that to the first one - the seam the earth showed).
+        /// </summary>
+        public static Vector2 PictureCoordinate(int u, int v, int width, int height) =>
+            new Vector2(TexelCoordinate16(u, width) / (65536f * width),
+                        1f - TexelCoordinate16(v, height) / (65536f * height));
 
         /// <summary>A 256×1 palette LUT texture: point filtered, no mips, clamped.</summary>
         public static Texture2D PaletteTexture(PaletteFile palette, string textureName)

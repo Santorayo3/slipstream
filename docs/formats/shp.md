@@ -52,12 +52,19 @@ count * record:
   +0x06  i16  normalZ
   +0x08  u16  material index          0xFF = none, 0 = none; the renderer adds 0x2F or 0x30 while drawing
   +0x0A  u16  0 on 7 310 of 7 611 faces
-  +0x0C  n * w bytes:
-           u16 index          into the vertex pool (always present)
-           [i16 x; i16 y; i16 z]   the per-vertex normal, only when bit 14 is set
-           [i16 u; i16 v]          the texture coordinate, only when bit 15 is set
+  +0x0C  the face's vertex data, n * w bytes, **grouped by attribute**:
+           n * u16 index             into the vertex pool (always present)
+           n * [i16 x; i16 y; i16 z] the per-vertex normal, only when bit 14 is set
+           n * [i16 u; i16 v]        the texture coordinate, only when bit 15 is set
   record size = 12 + n * w,  w = 2 (+6 when bit 14) (+4 when bit 15)
 ```
+
+The three arrays are **not** interleaved.  `FUN_0001C753` proves it for the texture coordinates: it
+points at the vertex records, adds `n*2` (or `n*8` when bit 14 is set) and reads the u,v pairs from
+there, i.e. after *all* the indices and *all* the normals; `ShpFile` reads them the same way.  Reading
+the record per vertex instead gives u,v the value of a normal of the next vertex (the globe's faces
+show `word 0xC000` where a coordinate belongs), which is how the first attempt at the earth's picture
+went wrong.
 
 The stride formula is the drawer `FUN_0001E240`'s: `w = 2` unconditionally, `+6` for `0x4000`, `+4`
 for `0x8000`; walking every face of the ten race ships with it ends **exactly** on each file's `+0x10`

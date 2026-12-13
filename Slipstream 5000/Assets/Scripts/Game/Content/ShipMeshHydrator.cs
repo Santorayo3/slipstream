@@ -97,7 +97,7 @@ namespace Slipstream.Game
 
             var renderer = GetComponent<MeshRenderer>();
             if (renderer == null) renderer = gameObject.AddComponent<MeshRenderer>();
-            renderer.sharedMaterials = BuildMaterials(built.Groups, materials, palette, id.FileName);
+            renderer.sharedMaterials = BuildMaterials(built, materials, palette, id.FileName);
 
             transform.localScale = Vector3.one * meshScale;
             Debug.Log("ShipMeshHydrator: " + id.FileName + " -> " + built.Mesh.vertexCount + " vertices, " +
@@ -123,9 +123,10 @@ namespace Slipstream.Game
         /// coordinates for them (docs/formats/shp.md, bit 15).  So a slot whose record names a picture
         /// becomes a textured surface and the rest stay flat ramps.
         /// </summary>
-        Material[] BuildMaterials(IReadOnlyList<ShpMeshGroup> groups, MaterialFile materials,
-                                  PaletteFile palette, string meshName)
+        Material[] BuildMaterials(ShpMeshResult result, MaterialFile materials, PaletteFile palette,
+                                  string meshName)
         {
+            var groups = result.Groups;
             var shader = Shader.Find("Slipstream/PaletteLit");
             if (shader == null)
             {
@@ -154,6 +155,7 @@ namespace Slipstream.Game
 
                 if (texture != null && texturedShader != null)
                 {
+                    ProjectPicture(result, i, texture);
                     var textured = new Material(texturedShader)
                     {
                         name = meshName + " " + group.Name,
@@ -173,6 +175,34 @@ namespace Slipstream.Game
                 built[i] = material;
             }
             return built;
+        }
+
+        /// <summary>
+        /// Gives one group's corners their picture's own texture coordinates.  The mesh carries the face's
+        /// raw word over the quadrant's 0..1 (ShpMeshBuilder.DirectionScale); the original's filler turns
+        /// that word into a texel coordinate against the picture's size (FUN_0002D99C, see
+        /// <see cref="ShpMeshBuilder.PictureCoordinate"/>), so the stretch is applied here, where the
+        /// picture is known and only that group's corners are touched.  Public so a test can hold the
+        /// result against the formula without a live ContentRuntime.
+        /// </summary>
+        public static void ProjectPicture(ShpMeshResult result, int group, Texture2D texture)
+        {
+            var mesh = result.Mesh;
+            var corners = result.CornerGroups;
+            if (mesh == null || corners == null) return;
+
+            var uvs = mesh.uv;
+            bool changed = false;
+            int count = Mathf.Min(corners.Length, uvs.Length);
+            for (int at = 0; at < count; at++)
+            {
+                if (corners[at] != group) continue;
+                int u = Mathf.RoundToInt(uvs[at].x * 16384f);
+                int v = Mathf.RoundToInt(uvs[at].y * 16384f);
+                uvs[at] = ShpMeshBuilder.PictureCoordinate(u, v, texture.width, texture.height);
+                changed = true;
+            }
+            if (changed) mesh.uv = uvs;
         }
 
         static Dictionary<string, MaterialRecord> Records(MaterialFile materials)
@@ -199,7 +229,11 @@ namespace Slipstream.Game
             if (!parsed.Ok) return null;
 
             var texture = SpriteTexture.Build(parsed.Value, palette, label + " " + id.FileName);
-            if (texture != null) texture.wrapMode = TextureWrapMode.Repeat;
+            // Clamped, never repeated: the original's filler reads the picture's own rows through a table
+            // it builds from the first row to the last (FUN_0002d91a), so a coordinate at 0x4000 is the
+            // last texel and one at 0 is the first - Repeat would wrap the former to the latter, which was
+            // the one-texel seam on the earth.
+            if (texture != null) texture.wrapMode = TextureWrapMode.Clamp;
             return texture;
         }
 

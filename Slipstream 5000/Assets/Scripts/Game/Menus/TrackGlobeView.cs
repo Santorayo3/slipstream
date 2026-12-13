@@ -220,6 +220,13 @@ namespace Slipstream.Game
         /// <summary>
         /// The globe's rotation that brings a track's site to the front with the pole kept up: the inverse
         /// of "look from that direction", which is the yaw-then-tilt pair 0x5b6d6 computes.
+        ///
+        /// <para><b>Prototype.</b>  The original does not do this.  Measured against the reference
+        /// framebuffer at a settled London hover, the site (where the flag stands) is about 69 degrees
+        /// up-and-left of the disc's centre, and the globe's own orientation is yaw ~201 degrees, pitch
+        /// ~36 degrees in the mesh's axes (docs/formats/track-select.md section 6 and its owed list, item
+        /// 1).  What orients the mesh is the object matrix at +0x20..+0x34 that 0x25d80 reads, not yet
+        /// followed; until it is, this rule stands in so the screen turns with the hover.</para>
         /// </summary>
         public static Quaternion SiteRotation(int track)
         {
