@@ -1808,8 +1808,11 @@ panel/grid font is the 6x6 `GARWEAP`, not `MENUFONT.FNT` - the original's `Cash:
 and the port now lands on the same 38 within one pixel, where `MENUFONT` would have been 86 wide.  The
 canvas scales with `ScreenMatchMode.Expand` against the 320x240 reference like the scene's other menu
 canvases, so the 4:3 frame keeps its size and the surplus width is the black surround (matching by width
-cropped the top and bottom).  Still owed: the button chrome routine, what `CNFBLOCK.SPR` is blitted for,
-the systems' item tables, and the race set-up after Start Race (the port goes straight to `20_Race`).
+cropped the top and bottom).  The garage is a canvas in the scene like the rest of the front end - a
+`BlackBackground` image that stretches with the canvas plus the five layer objects the screen component
+references - and nothing about it is built at run time.  Still owed: the button chrome routine, what
+`CNFBLOCK.SPR` is blitted for, the systems' item tables, and the race set-up after Start Race (the port
+goes straight to `20_Race`).
 
 ### Step 6 â€” Presentation pass
 

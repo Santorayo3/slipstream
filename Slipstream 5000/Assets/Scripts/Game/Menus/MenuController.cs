@@ -324,57 +324,18 @@ namespace Slipstream.Game
         public const string RaceSceneName = "20_Race";
 
         /// <summary>
-        /// The garage: the one in the scene when it was put there by hand, otherwise a canvas built here
-        /// the way the menus' canvases are - a centred 320x200 rect with the CRT pixel aspect, and the
-        /// black surround that keeps the 3D pass out of the letterbox.
+        /// The garage, as the other screens: a canvas in the scene whose layers are assigned to
+        /// <see cref="loadoutScreen"/>.  Nothing here builds or hides its graphics.
         /// </summary>
         VehicleLoadoutScreen EnsureLoadout()
         {
-            if (loadoutScreen != null && loadoutScreen.Ready) return loadoutScreen;
-
             if (loadoutScreen == null)
             {
-                var canvasObject = new GameObject("Vehicle Loadout", typeof(Canvas), typeof(CanvasScaler),
-                                                  typeof(GraphicRaycaster));
-                canvasObject.transform.SetParent(null, false);
-
-                var canvas = canvasObject.GetComponent<Canvas>();
-                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                canvas.sortingOrder = 4;
-
-                var scaler = canvasObject.GetComponent<CanvasScaler>();
-                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-                scaler.referenceResolution = new Vector2(MenuScreen.FrameWidth, MenuScreen.FrameHeight);
-                // Expand, like the scene's other menu canvases: the 4:3 frame keeps its size on any
-                // window and the extra width becomes the black surround, instead of the picture being
-                // cropped when the window is wider than 4:3.
-                scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
-
-                var marginsObject = new GameObject("Frame margins", typeof(RectTransform), typeof(CanvasRenderer),
-                                                   typeof(Image));
-                marginsObject.transform.SetParent(canvasObject.transform, false);
-                var margins = (RectTransform)marginsObject.transform;
-                margins.anchorMin = Vector2.zero;
-                margins.anchorMax = Vector2.one;
-                margins.offsetMin = Vector2.zero;
-                margins.offsetMax = Vector2.zero;
-                var marginsImage = marginsObject.GetComponent<Image>();
-                marginsImage.color = Color.black;
-                marginsImage.raycastTarget = false;
-
-                var screenObject = new GameObject("Screen", typeof(RectTransform));
-                screenObject.transform.SetParent(canvasObject.transform, false);
-                var rect = (RectTransform)screenObject.transform;
-                rect.anchorMin = new Vector2(0.5f, 0.5f);
-                rect.anchorMax = new Vector2(0.5f, 0.5f);
-                rect.pivot = new Vector2(0.5f, 0.5f);
-                rect.anchoredPosition = Vector2.zero;
-                rect.sizeDelta = new Vector2(MenuScreen.ScreenWidth, MenuScreen.ScreenHeight);
-                rect.localScale = new Vector3(1f, 1f / MenuScreen.PixelAspect, 1f);
-
-                loadoutScreen = canvasObject.AddComponent<VehicleLoadoutScreen>();
-                loadoutScreen.Configure(rect);
+                Debug.LogError("MenuController: the garage canvas is not assigned", this);
+                return null;
             }
+
+            if (loadoutScreen.Ready) return loadoutScreen;
 
             if (!loadoutScreen.SetUp())
             {

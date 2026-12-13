@@ -58,14 +58,20 @@ namespace Slipstream.Game
 
         [Tooltip("The 320x200 rect the screen lives in.")]
         [SerializeField] RectTransform screen;
+        [Tooltip("GARAGEA - the hangar.")]
+        [SerializeField] RawImage backdrop;
+        [Tooltip("GARAGEB - the ship in front of it.")]
+        [SerializeField] RawImage overlay;
+        [Tooltip("The loadout panel (GARBOX1 at 137,83).")]
+        [SerializeField] RawImage panel;
+        [Tooltip("One of the three grid panels, at its own origin.")]
+        [SerializeField] RawImage grid;
+        [Tooltip("The row labels, at (13,83).")]
+        [SerializeField] RawImage labels;
 
         GarageArt _art;
         Stage _stage = Stage.Menu;
-        RawImage _backdrop;
-        RawImage _overlay;
-        RawImage _panel;
-        RawImage _grid;
-        RawImage _labels;
+        GameObject _root;
 
         int _cash = StartCash;
         int _pod;
@@ -89,17 +95,16 @@ namespace Slipstream.Game
         public bool Ready { get; private set; }
         public string Problem { get; private set; }
 
-        public void Configure(RectTransform screenRect) => screen = screenRect;
-
-        /// <summary>Builds the screen from the user's archive.</summary>
+        /// <summary>Loads the screen's pictures and fonts from the user's archive.</summary>
         public bool SetUp()
         {
             Ready = false;
             Problem = null;
-            if (screen == null) screen = transform as RectTransform;
-            if (screen == null)
+
+            if (screen == null || backdrop == null || overlay == null || panel == null || grid == null ||
+                labels == null)
             {
-                Problem = "the loadout screen has no 320x200 rect";
+                Problem = "the loadout screen's layers are not all assigned";
                 return false;
             }
 
@@ -110,21 +115,15 @@ namespace Slipstream.Game
                 return false;
             }
 
-            BuildChildren();
+            var canvas = GetComponentInParent<Canvas>();
+            _root = canvas != null ? canvas.gameObject : gameObject;
+
+            backdrop.texture = _art.Backdrop.texture;
+            overlay.texture = _art.Overlay.texture;
+
             Ready = true;
             Reset();
             return true;
-        }
-
-        void BuildChildren()
-        {
-            _backdrop = NewRaw("Hangar", _art.Backdrop, 0, 0, 320, 200);
-            _overlay = NewRaw("Hangar overlay", _art.Overlay, 0, 0, 320, 200);
-            _grid = NewRaw("Grid", null, GarageArt.WeaponGridX, GarageArt.WeaponGridY, 289, 112);
-            _panel = NewRaw("Loadout panel", null, GarageArt.PanelX, GarageArt.PanelY,
-                            _art.PanelWidth, _art.PanelHeight);
-            _labels = NewRaw("Row labels", null, GarageArt.RowX, GarageArt.RowTop,
-                             GarageArt.LabelBandWidth, GarageArt.LabelBandHeight);
         }
 
         void OnDestroy()
@@ -150,7 +149,10 @@ namespace Slipstream.Game
         public void SetVisible(bool visible)
         {
             Visible = visible;
-            if (screen != null) screen.gameObject.SetActive(visible);
+            // The black surround sits beside the 320x200 rect, not inside it: hiding only the rect left a
+            // full-screen black image on top of the menus, which is a black screen on Play.
+            var target = _root != null ? _root : screen != null ? screen.gameObject : gameObject;
+            if (target != null) target.SetActive(visible);
         }
 
         /// <summary>A mouse position on the canvas, converted to the screen's own 320x200 pixels.</summary>
@@ -287,7 +289,7 @@ namespace Slipstream.Game
             _hoveredTile = -1;
             _repeat = RepeatSeconds;
             GarageArt.PanelOrigin(kind, out int x, out int y);
-            var rect = (RectTransform)_grid.transform;
+            var rect = (RectTransform)grid.transform;
             rect.anchoredPosition = new Vector2(x, -y);
         }
 
@@ -358,34 +360,36 @@ namespace Slipstream.Game
             string right = _weapons[1] >= 0 ? Garage.WeaponName(_weapons[1]) : "Empty";
             string fitted = "Not Fitted";
 
-            _panel.texture = _art.ComposePanel("Cash: $" + _cash, left, right, "Charger: " + fitted,
-                                               "Targetter: " + fitted, "Loader: " + fitted,
-                                               "Turbo: " + Garage.Turbos[_turbo].Name).texture;
-            _panel.gameObject.SetActive(_stage == Stage.Menu || _stage == Stage.Pods);
+            panel.texture = _art.ComposePanel("Cash: $" + _cash, left, right, "Charger: " + fitted,
+                                              "Targetter: " + fitted, "Loader: " + fitted,
+                                              "Turbo: " + Garage.Turbos[_turbo].Name).texture;
+            panel.gameObject.SetActive(_stage == Stage.Menu || _stage == Stage.Pods);
 
-            bool grid = _stage == Stage.Weapons || _stage == Stage.Turbos;
-            _grid.gameObject.SetActive(grid);
-            if (grid)
+            bool showsGrid = _stage == Stage.Weapons || _stage == Stage.Turbos;
+            grid.gameObject.SetActive(showsGrid);
+            if (showsGrid)
             {
                 var kind = _stage == Stage.Weapons ? GarageGrid.Weapons : GarageGrid.Turbos;
                 var sprites = TileLabels(kind);
                 int price = HoveredPrice();
                 var composed = _art.ComposeGrid(kind, sprites, _hoveredTile, price, _cash);
-                _grid.texture = composed.texture;
-                var rect = (RectTransform)_grid.transform;
+                grid.texture = composed.texture;
+                GarageArt.PanelOrigin(kind, out int originX, out int originY);
+                var rect = (RectTransform)grid.transform;
+                rect.anchoredPosition = new Vector2(originX, -originY);
                 rect.sizeDelta = new Vector2(composed.rect.width, composed.rect.height);
             }
 
-            bool rows = _stage == Stage.Menu || _stage == Stage.Pods;
-            _labels.gameObject.SetActive(rows);
-            if (rows)
+            bool showsRows = _stage == Stage.Menu || _stage == Stage.Pods;
+            labels.gameObject.SetActive(showsRows);
+            if (showsRows)
             {
-                var labels = _stage == Stage.Menu
+                var rowText = _stage == Stage.Menu
                     ? new[] { Label("BUT1", RowLabel(1)), Label("BUT2", RowLabel(2)),
                               Label("BUT3", RowLabel(3)), Label("BUT4", RowLabel(StartRow)) }
                     : new[] { Label("WEP0", "Load..."), Label("WEP1", "Left Pod"),
                               Label("WEP2", "Right Pod"), Label("REP3", "Ok") };
-                _labels.texture = _art.ComposeRows(labels, _hoveredRow).texture;
+                labels.texture = _art.ComposeRows(rowText, _hoveredRow).texture;
             }
         }
 
@@ -417,22 +421,5 @@ namespace Slipstream.Game
         /// <summary>The label the menu row shows: the four rows of the reference frame.</summary>
         public static string RowLabel(int row) =>
             row == 1 ? "Weapons" : row == 2 ? "Turbo" : row == 3 ? "Systems" : row == StartRow ? "Start Race" : null;
-
-        RawImage NewRaw(string name, Sprite sprite, int x, int y, int width, int height)
-        {
-            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
-            go.transform.SetParent(screen, false);
-            var rect = (RectTransform)go.transform;
-            rect.anchorMin = new Vector2(0f, 1f);
-            rect.anchorMax = new Vector2(0f, 1f);
-            rect.pivot = new Vector2(0f, 1f);
-            rect.anchoredPosition = new Vector2(x, -y);
-            rect.sizeDelta = new Vector2(width, height);
-
-            var image = go.GetComponent<RawImage>();
-            image.raycastTarget = false;
-            image.texture = sprite != null ? sprite.texture : null;
-            return image;
-        }
     }
 }

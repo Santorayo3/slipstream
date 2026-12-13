@@ -177,9 +177,11 @@ items' names must be reached through a table rather than a string match.
   affordability rule the hover overlay uses (`CanAfford`).  Pinned by `GarageTests`.
 * `Slipstream.Game.GarageArt` - the pictures, the fonts, the string table and the text composers; the
   measured layout constants live here.
-* `Slipstream.Game.VehicleLoadoutScreen` - the screen: `Stage.Menu` (Weapons / Turbo / Systems /
-  Start Race), `Stage.Pods` (the pod chooser), the three grids, the purchases and the panel; Start Race
-  raises `StartRaceRequested`, which `MenuController` answers by loading `20_Race`.
+* `Slipstream.Game.VehicleLoadoutScreen` - the screen, a component on the `Vehicle Loadout` canvas in
+  `11_Menus.unity` (sorting order 4, `CanvasScaler` `Expand`, `BlackBackground` + `Screen`, the five
+  layers as scene objects): `Stage.Menu` (Weapons / Turbo / Systems / Start Race), `Stage.Pods` (the pod
+  chooser), the three grids, the purchases and the panel; Start Race raises `StartRaceRequested`, which
+  `MenuController` answers by loading `20_Race`.
 * `Slipstream.Tests.VehicleLoadoutTests` - the row rectangles and their hit tests, the row and tile
   labels, the panel's row constants, the grid shapes, the pod pricing, and the archive's own string
   block (read from `SLIPCD.RES`).
@@ -216,10 +218,13 @@ green/red price.
 
 ### 7.4 The 4:3 frame
 
-The garage's canvas is scaled with `CanvasScaler.ScreenMatchMode.Expand` against a 320x240 reference
-(the 320x200 screen stretched by 1/PixelAspect), the same as the scene's other menu canvases: the 4:3
-frame keeps its size at any window aspect and the surplus width becomes the black surround.  Matching
-by width instead crops the top and bottom - which is what it did before it was measured.
+The garage is a canvas in `11_Menus.unity` like every other menu (`Vehicle Loadout`, sorting order 4,
+`CanvasScaler` on `Expand` against the 320x240 reference), with a `BlackBackground` image that stretches
+with the canvas and a `Screen` rect of 320x200 stretched by 1/PixelAspect.  Nothing is built at run time:
+the two hangar layers, the panel, the grid and the row band are scene objects referenced by the screen
+component, so they can be edited in the Editor.  `Expand` is what keeps the 4:3 frame at its own size at
+any window aspect, the surplus width becoming the black surround - matching by width (which is what an
+earlier version did) cropped the top and bottom.
 
 ### 7.5 Still owed
 
