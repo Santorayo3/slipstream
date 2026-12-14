@@ -1,4 +1,4 @@
-﻿# Addresses the running program proved to be code and the analysis left without an
+# Addresses the running program proved to be code and the analysis left without an
 # instruction: one hex address per line, read by EmitC32.java.  Each one clears whatever
 # the analysis put there and decodes from that address, so the translation is total over
 # the code the program actually runs.  A gap shows itself as
@@ -243,3 +243,19 @@
 # here keeps the repair (tools/ghidra/scripts/RepairEntry.java 0x4adde 0x4adfa 0x4ae4e) from being
 # needed again after a re-import.
 4adfa
+
+# 0x3FF2C / 0x40522 / 0x40AB8 / 0x3FA5C / 0x41756: five of the command bodies behind the
+# dispatcher FUN_0003F2C8 (PUSHAD; the command byte arrives in BL and goes through the two
+# pointer tables at 0x3F080 - codes 0..0x7F, `CALL [EBX*4 + 0x3F080]` - and at 0x3F10C -
+# codes 0x80.., `AND BL,0x7F; CALL [EBX*4 + 0x3F10C]`).  Every other table entry already has
+# a body; these five were the ones the analysis left as data, and the running machine named
+# the first of them: a Single Race on EGYPT (track id 9) stopped at poll 40 484 410 with
+# "call to 0x0003ff2c, which is not inside any translated function" - AMAZON (id 7) never
+# issues command 4, EGYPT does.  All five start on real code: four on `3D imm32`
+# (CMP EAX,<constant>, the same range test the sibling 0x40074 opens with) and 0x40522 on
+# `C3` (RET - a command that does nothing; 0x40523 right behind it is the next command).
+3ff2c
+40522
+40ab8
+3fa5c
+41756

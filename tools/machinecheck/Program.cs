@@ -280,6 +280,11 @@ namespace MachineCheck
         static bool CheckRace(byte[][] reference)
         {
             using var machine = new OriginalMachine();
+            // The plugin sends its own diagnoses (the guest's fault, the setup's faults) to a log
+            // file, or to NUL when none is named - a run that stops has to say why somewhere.
+            string log = Path.Combine(_out, "machine.log");
+            Directory.CreateDirectory(_out);
+            OriginalMachine.SetLog(log);
             Console.WriteLine("plugin: opening the machine" + (_fixture.Length > 0 ? " from " + Path.GetFileName(_fixture) : ""));
             var sw = Stopwatch.StartNew();
             bool opened = _fixture.Length > 0 ? machine.OpenState(_exe, _res, _fixture) : machine.Open(_exe, _res);
@@ -392,7 +397,8 @@ namespace MachineCheck
                     ? ", heading " + (along / measured).ToString("0.00", CultureInfo.InvariantCulture) + " along travel"
                     : "";
                 Console.WriteLine($"  record {r}: vehicle {first.Drivers.VehicleType(r)} -> racer{first.Drivers.VehicleType(r) - 1}.art, " +
-                                  $"entity {entity}, {d} unit(s) of travel over {mine.Count} frame(s){heading}");
+                                  $"entity {entity}, slot 0x{first.Drivers.Slot(r):x}, " +
+                                  $"{d} unit(s) of travel over {mine.Count} frame(s){heading}");
             }
             Console.WriteLine($"race: {opponents} opponent(s), {moving} of {drivers} craft moved");
             // The end of a race is the standings: who finished, in what order, with what time.

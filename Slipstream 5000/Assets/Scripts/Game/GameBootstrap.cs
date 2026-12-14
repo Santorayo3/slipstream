@@ -1,3 +1,4 @@
+using Slipstream.Sim;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -16,6 +17,27 @@ namespace Slipstream.Game
 
         public SimulationRunner Runner { get; private set; }
         public InputRouter Input { get; private set; }
+
+        /// <summary>
+        /// The race the front end asked for, in the original's own words
+        /// (<see cref="RaceConfig"/> / docs/formats/race-config.md): the track it picked and the
+        /// mode it is.  The menus and the race are separate scenes and this is the object that
+        /// survives the load, so it is where the garage publishes them and where the race scene
+        /// reads them (docs/formats/garage.md section 7.6).  Null when the front end has not asked
+        /// for a race - a `20_Race` opened on its own keeps the words its inspector carries.
+        /// </summary>
+        public RaceConfig? PendingRace { get; private set; }
+
+        /// <summary>
+        /// Takes the published words, leaving none: a race is started once, and a scene reloaded
+        /// without the front end (Play Mode's restart, a presentation test) then keeps its own.
+        /// </summary>
+        public RaceConfig? TakePendingRace()
+        {
+            var race = PendingRace;
+            PendingRace = null;
+            return race;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void EnsureExists()
@@ -52,5 +74,16 @@ namespace Slipstream.Game
 
         /// <summary>Load a scene by name, keeping the runner and the clock.</summary>
         public void GoTo(string sceneName) => SceneManager.LoadScene(sceneName);
+
+        /// <summary>
+        /// Publishes the race the front end asked for and loads the scene that races it.  The
+        /// words are the ones the original's own setup reads from its globals, so the race scene
+        /// builds the chosen race instead of whatever track its inspector happens to name.
+        /// </summary>
+        public void StartRace(string sceneName, RaceConfig race)
+        {
+            PendingRace = race;
+            GoTo(sceneName);
+        }
     }
 }

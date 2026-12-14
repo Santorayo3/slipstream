@@ -247,6 +247,7 @@ MonoBehaviour:
   stringTableId: mainmenu.st0
   stringKey: OP13
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &62724470
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -403,6 +404,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &68830141
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -433,8 +435,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: 
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 24b4a7a0fa0a3557adcfa45e3947659a, type: 2}
-  m_sharedMaterial: {fileID: -6678599088651042549, guid: 24b4a7a0fa0a3557adcfa45e3947659a, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 8f4b2e90ae1e9854862a47ed934c8def, type: 2}
+  m_sharedMaterial: {fileID: 6901113153109015265, guid: 8f4b2e90ae1e9854862a47ed934c8def, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -453,7 +455,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -536,6 +538,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.TrackSelectScreen
   screen: {fileID: 201703096}
+  titleText: {fileID: 0}
+  rowTexts:
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
 --- !u!114 &111732448
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -763,6 +777,7 @@ MonoBehaviour:
   stringTableId: mainmenu.st0
   stringKey: OPT3
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &206386301
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -919,6 +934,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &212074838
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -1075,6 +1091,7 @@ MonoBehaviour:
   stringTableId: mainmenu.st0
   stringKey: OPT2
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &240840333
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1231,6 +1248,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &264271140
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -1261,8 +1279,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: 
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 24b4a7a0fa0a3557adcfa45e3947659a, type: 2}
-  m_sharedMaterial: {fileID: -6678599088651042549, guid: 24b4a7a0fa0a3557adcfa45e3947659a, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 8f4b2e90ae1e9854862a47ed934c8def, type: 2}
+  m_sharedMaterial: {fileID: 6901113153109015265, guid: 8f4b2e90ae1e9854862a47ed934c8def, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1281,7 +1299,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -1790,6 +1808,7 @@ MonoBehaviour:
   stringTableId: mainmenu.st0
   stringKey: OPT4
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &505942354
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1946,6 +1965,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &510106594
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -2102,6 +2122,7 @@ MonoBehaviour:
   stringTableId: mainmenu.st0
   stringKey: OP12
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &580286809
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2258,6 +2279,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &594949828
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -2809,6 +2831,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &730632536
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -2965,6 +2988,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &731362186
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -3269,6 +3293,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &736296066
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -3352,6 +3377,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &746128091
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -3644,6 +3670,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &854031454
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -3933,6 +3960,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1024525355
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -4254,6 +4282,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1087456691
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -4496,6 +4525,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1233964581
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -4678,8 +4708,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: 
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 24b4a7a0fa0a3557adcfa45e3947659a, type: 2}
-  m_sharedMaterial: {fileID: -6678599088651042549, guid: 24b4a7a0fa0a3557adcfa45e3947659a, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 8f4b2e90ae1e9854862a47ed934c8def, type: 2}
+  m_sharedMaterial: {fileID: 6901113153109015265, guid: 8f4b2e90ae1e9854862a47ed934c8def, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -4698,7 +4728,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -4766,6 +4796,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1275965938
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -4849,6 +4880,7 @@ MonoBehaviour:
   stringTableId: mainmenu.st0
   stringKey: OPT1
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &1279890865
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5005,6 +5037,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1332302876
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -5253,6 +5286,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1345857581
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -5409,6 +5443,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1370402441
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -5565,6 +5600,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1416321475
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -5595,8 +5631,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: 
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 24b4a7a0fa0a3557adcfa45e3947659a, type: 2}
-  m_sharedMaterial: {fileID: -6678599088651042549, guid: 24b4a7a0fa0a3557adcfa45e3947659a, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 8f4b2e90ae1e9854862a47ed934c8def, type: 2}
+  m_sharedMaterial: {fileID: 6901113153109015265, guid: 8f4b2e90ae1e9854862a47ed934c8def, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -5615,7 +5651,7 @@ MonoBehaviour:
   m_spriteAsset: {fileID: 0}
   m_tintAllSprites: 0
   m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: 0
+  m_TextStyleHashCode: -1183493901
   m_overrideHtmlColors: 0
   m_faceColor:
     serializedVersion: 2
@@ -5721,6 +5757,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1480876568
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -5953,6 +5990,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1496617941
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -6109,6 +6147,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1560400536
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -6265,6 +6304,7 @@ MonoBehaviour:
   stringTableId: mainmenu.st0
   stringKey: OPT5
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &1665321513
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -6607,6 +6647,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1805060591
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -6763,6 +6804,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1895668062
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -7000,6 +7042,7 @@ MonoBehaviour:
   stringTableId: mainmenu.st0
   stringKey: OP11
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &1941646044
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -7249,6 +7292,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &1974583915
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -7590,6 +7634,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &2013081648
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -7746,6 +7791,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!222 &2026980213
 CanvasRenderer:
   m_ObjectHideFlags: 0

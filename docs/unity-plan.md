@@ -1832,6 +1832,36 @@ craft), so `SelectedVehicle` is carried from Accept into the garage.  The system
 still unread, and `FUN_0004DB5F`, which the garage notes used to call the systems screen, turns out to be
 the serial/modem text-entry screen.
 
+**Progress (2026-12-14, tenth pass): the race is started on the track the front end picked.**
+Start Race published nothing, so `20_Race` always booted the words its inspector carries - track 6
+(Arizona, `CAN`) - whatever the Choose Track row had answered with, in the machine *and* in the picture.
+The hand-off is now the original's own words: `MenuController` publishes the mode `[0x543F0]` and the
+track id `[0x543FC]` as a `RaceConfig` on the persistent `GameBootstrap` and loads the scene, and
+`RaceSession.Awake` takes them before it loads anything (`RaceConfig.Track`, the same struct the fixture
+boot writes into the guest).  The scene stays **one scene**: its authored track object (the baked
+`can.trd` prefab) is re-pointed at the chosen track by `TrackMeshHydrator.ShowTrack`, which rebuilds it
+from that track's own `.TRD`/`.TRC`/`.MAT`/`.PAL` on the runtime path - which is how every other content
+object in the scene already works ([asset-pipeline.md](./asset-pipeline.md)).  Ten per-track scenes
+would be ten copies of the same camera, HUD and mirror to keep in step, and the track is data, not
+layout ([formats/garage.md](./formats/garage.md) section 7.6).  Still owed and named there: the vehicle
+and the loadout are published but not carried into the machine, and the no-fixture measured walk has no
+route to another Choose Track row (it now says so instead of silently racing Arizona).
+
+**The machine needed two corrections to follow the track** (both measured, both in
+[formats/race-config.md](./formats/race-config.md) "The id lives in two places").  The setup does not
+read `[0x543FC]` for everything: `FUN_000586F2` takes the id in **AX** and saves it to `[0x592D6]`, and
+the globe loader, the per-track tables and the start grid read that copy while only the asset loader
+reads the word - so the first port switched the `.TRD/.TRC` the scene drew and left the grid and the
+gameplay on the fixture's track (record 0's slot `0x1EB2`, CAN's last slot, with Amazon asked for).
+`slip_race_config_set` now writes both and patches `AX` when the fixture is entered at `0x586F2`.  The
+second was a real translation gap the choice exposed: Egypt issues command 4 of the dispatcher
+`FUN_0003F2C8` and `0x3FF2C` had no body, so the machine stopped on
+`call to 0x0003ff2c, which is not inside any translated function` at poll 40 484 410 - five
+pointer-table entries are in `tools/ghidra/extra32.txt` now.  Measured after both: all ten track ids
+boot in `machinecheck` (200 frames each, ten records, each track's own start slot), Egypt runs to
+34.9 s of racing with 9 of 10 craft travelling, and the fixture's own race is still byte-identical to
+the harness reference (`parity: identical`, 60 frames).
+
 ### Step 6 â€” Presentation pass
 
 **Work.**

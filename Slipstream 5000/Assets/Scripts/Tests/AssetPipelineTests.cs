@@ -547,6 +547,52 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// A race is one scene with the track as content (docs/formats/garage.md section 7.6): the
+        /// authored track object is re-pointed at the track the front end picked and rebuilds itself
+        /// from that track's own .TRD/.TRC/.MAT/.PAL - a different mesh, not the one that was baked.
+        /// </summary>
+        [Test]
+        public void TheTrackObjectFollowsTheChosenTrack()
+        {
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            var host = new GameObject("track switch probe");
+            try
+            {
+                host.AddComponent<MeshFilter>();
+                var hydrator = host.AddComponent<TrackMeshHydrator>();
+
+                // EditMode does not run OnEnable, so each pick is loaded the way the shipping path
+                // does it once (the race scene's show happens before the hydrator wakes)
+                hydrator.ShowTrack("can.trd");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+                var first = hydrator.BuiltMesh;
+                Assert.That(first, Is.Not.Null, "the authored track did not build: " + hydrator.LastProblem);
+                Assert.That(hydrator.AssetId, Is.EqualTo("can.trd"));
+                Assert.That(hydrator.ForceRuntimePath, "the race's track is built from the archive");
+
+                hydrator.ShowTrack("amazon.trd");
+                Assert.That(hydrator.AssetId, Is.EqualTo("amazon.trd"),
+                            "every later read names the chosen track");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+                Assert.That(hydrator.BuiltMesh, Is.Not.Null,
+                            "the chosen track did not build: " + hydrator.LastProblem);
+                Assert.That(hydrator.BuiltMesh, Is.Not.SameAs(first), "the mesh is the chosen track's");
+
+                var renderer = host.GetComponent<MeshRenderer>();
+                Assert.That(renderer, Is.Not.Null);
+                Assert.That(renderer.sharedMaterials.Length,
+                            Is.EqualTo(hydrator.BuiltMesh.subMeshCount), "one material slot per submesh");
+                Assert.That(host.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(hydrator.BuiltMesh));
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
+        }
+
         /// <summary>The bake writes one track per .TRD, each with a mesh and a prefab under Tracks/.</summary>
         [Test]
         public void TheBakeExportsEveryTrack()

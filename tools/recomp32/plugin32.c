@@ -37,6 +37,10 @@
 #define SCAN_LEFT     0x4b
 #define SCAN_RIGHT    0x4d
 
+/* FUN_000586F2, the race setup a fixture is captured at (docs/formats/race-config.md): it
+ * takes the track id in AX and saves it to [0x592D6] in its first instructions. */
+#define RACE_SETUP_ENTRY 0x000586f2u
+
 static HANDLE g_go;                 /* caller -> guest: run one frame */
 static HANDLE g_parked;             /* guest -> caller: at a frame boundary */
 static HANDLE g_closed;             /* guest -> caller: parked for good (the host is closing) */
@@ -489,9 +493,22 @@ int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
         mem_write16(0x5b358u, (uint16_t)row);
     }
     if (id) {
+        uint16_t before = (uint16_t)R16(0x000);
         mem_write16(0x543fcu, (uint16_t)id);
-        fprintf(stderr, "plugin: race config: row %u -> track id %u (mode 0x%x, vehicle %u)\n",
-                row, id, mode, vehicle);
+        /* The setup does not read [0x543FC] for everything: FUN_000586F2 takes the track in
+         * **AX** and stores it to [0x592D6] at 0x586F8, and the globe loader (0x587BE), the
+         * per-track tables (0x58940, 0x58A9C) and the spawn's start slot (0x591DF) all read
+         * that copy.  Only the geometry loader FUN_0004B298 reads the word itself (0x4B2C3).
+         * A fixture is resumed at the setup's first instruction with the registers the walk
+         * had - AX = 6 on the Arizona fixture - so the word alone switched the .TRD/.TRC the
+         * machine builds and left the grid, the globe and the per-track tables on the
+         * fixture's track.  Measured 2026-12-14: [0x543FC] 7, [0x592D6] 6, record 0's slot
+         * 0x1EB2 (CAN's last slot) with AMAZON.TRD loaded.  The argument (and the copy, for a
+         * fixture captured after 0x586F8) therefore moves with the word. */
+        mem_write16(0x592d6u, (uint16_t)id);
+        if (g_guest_entry == RACE_SETUP_ENTRY) R16(0x000) = (uint16_t)id;
+        fprintf(stderr, "plugin: race config: row %u -> track id %u (mode 0x%x, vehicle %u, AX %u -> %u)\n",
+                row, id, mode, vehicle, (unsigned)before, (unsigned)id);
     }
     g_error[0] = 0;                              /* the last call did not fail */
     return 1;

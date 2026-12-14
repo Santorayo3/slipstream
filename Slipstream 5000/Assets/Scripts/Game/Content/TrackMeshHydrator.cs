@@ -29,6 +29,8 @@ namespace Slipstream.Game
         [Tooltip("Rehydrate from the archive even when a baked asset is present, i.e. the shipping path.")]
         [SerializeField] bool runtimePath;
 
+        bool _enabled;
+
         public Mesh BuiltMesh { get; private set; }
         public IReadOnlyList<TrackMeshGroup> Groups { get; private set; }
         public TrackMeshResult Built { get; private set; }
@@ -48,6 +50,7 @@ namespace Slipstream.Game
 
         protected override void OnEnable()
         {
+            _enabled = true;
 #if UNITY_EDITOR
             // A baked mesh means the Editor is authoring a real asset (docs/asset-pipeline.md section 6).
             // The player has none - the build strip nulls it - so it always takes the runtime path.
@@ -70,6 +73,38 @@ namespace Slipstream.Game
             if (contentSettings != null) settings = contentSettings;
             SetAssetId(track);
         }
+
+        /// <summary>
+        /// Points the object at one of the ten tracks, named by its <c>.TRD</c> entry ("amazon.trd"),
+        /// and rebuilds it from that track's own <c>.TRC</c>, <c>.MAT</c> and <c>.PAL</c>.  A race is
+        /// one scene with the track as content, so the object a scene was authored with (one baked
+        /// track) follows whichever track the front end picked (docs/formats/garage.md section 7.6).
+        /// A track other than the authored one takes the runtime path even in the Editor, because the
+        /// baked mesh belongs to the other track.
+        /// </summary>
+        public void ShowTrack(string track)
+        {
+            ContentId id;
+            if (!ContentId.TryParse(track, out id))
+            {
+                Debug.LogError("TrackMeshHydrator: '" + track + "' is not a content id on " + name, this);
+                return;
+            }
+
+            string baseName = id.Name.ToLowerInvariant();
+            string trd = baseName + ".trd", mat = baseName + ".mat", pal = baseName + ".pal";
+            bool same = SameId(trackId, trd) && SameId(materialId, mat) && SameId(paletteId, pal);
+            Configure(trd, mat, pal);
+            if (same) return;
+
+            runtimePath = true;
+            // the component may already have run - a scene can add the session before this object's
+            // OnEnable, but not always - so a rebuilt id set has to ask for its own load
+            if (_enabled) { var loading = LoadContentAsync(); }
+        }
+
+        static bool SameId(string a, string b) =>
+            string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
         protected override void OnContent(ContentId id, byte[] bytes)
         {

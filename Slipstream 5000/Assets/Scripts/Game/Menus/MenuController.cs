@@ -321,7 +321,16 @@ namespace Slipstream.Game
                 return;
             }
 
-            bootstrap.GoTo(RaceSceneName);
+            if (SelectedTrack < 1)
+            {
+                Debug.LogWarning("MenuController: Start Race without a confirmed track - staying here", this);
+                return;
+            }
+
+            // the words the original's setup reads: the mode [0x543F0] the race-type row wrote and the
+            // track id [0x543FC] the confirmed row answered with (docs/formats/race-config.md)
+            var race = RaceConfig.Track(SelectedMode ?? RaceBootMode.SingleRace, SelectedTrack);
+            bootstrap.StartRace(RaceSceneName, race);
         }
 
         /// <summary>The race scene, committed under Assets/Scenes.</summary>

@@ -362,13 +362,40 @@ The panel's two pod boxes are the picture's own dark cells, `x 16..79` and `x 85
 
 ### 7.6 The race hand-off
 
-`MenuController.OnStartRace` publishes `SelectedTrack`, `SelectedVehicle`, `SelectedWeaponLeft/Right` and
-`SelectedTurbo` and loads `20_Race`.  The race scene boots the original machine from its fixture
-(`MachineHost.FixturePath`) and adopts it as soon as it reaches the race (about 3.7 s, 10 driver records
-at poll 37 223 520 on a Single Race).  The scene's bootstrap (`GameBootstrap` + `SimulationRunner` +
-`InputRouter`) used to sit **on the race's content root**, so `GameBootstrap.Awake`'s duplicate-instance
-`Destroy(gameObject)` - which fires whenever the front end's persistent bootstrap is already alive - took
-the whole race hierarchy with it and the scene rendered black.  It now lives on its own `Bootstrap`
-object in `20_Race`, like `Menus` in `11_Menus`.
+`MenuController.OnStartRace` publishes the words the original's own setup reads - the mode `[0x543F0]`
+the race-type row wrote and the track id `[0x543FC]` the confirmed row answered with - as a
+`Slipstream.Sim.RaceConfig` on `GameBootstrap`, the one object that survives a scene load
+(`GameBootstrap.StartRace`), and loads `20_Race`.  It also keeps `SelectedVehicle`,
+`SelectedWeaponLeft/Right` and `SelectedTurbo`; those are *not* carried into the machine yet, because
+the words they would write are consumed before the fixture's entry (see the open questions in
+[race-config.md](./race-config.md)).  The race scene takes the published words before it does anything
+else (`RaceSession.Awake`): `trackId` and `bootMode` become the chosen track and mode, so the machine's
+fixture boot writes the same track into the guest (`MachineHost.StartFromFixture` ->
+`RaceConfig.Track`), and the scene's own content - the track model, the sky, the minimap, the palette
+ids it resolves - is the chosen track's.  The guest needs **both** copies of the id: `[0x543FC]` is
+what the asset loader reads, `[0x592D6]` (and the `AX` the setup saves into it) is what the globe,
+the per-track tables and the start grid read - writing only the word draws the chosen track's mesh
+over the fixture's grid (measured 2026-12-14, [race-config.md](./race-config.md) "The id lives in two
+places").  A `20_Race` opened on its own (Play Mode from the scene, the
+presentation tests) has no published race and keeps the words its inspector carries (track 6, Arizona /
+`CAN`); the words are taken once, so a scene reload cannot replay a stale choice.
+
+**One scene, not ten.**  The scene carries one authored track object - the baked `can.trd` prefab - and
+`RaceSession` points it at the chosen track (`TrackMeshHydrator.ShowTrack`), which rebuilds it from that
+track's own `.TRD`/`.TRC`/`.MAT`/`.PAL`.  That is the content layer's own rule
+([asset-pipeline.md](../asset-pipeline.md)): a scene stores ids and the bytes come from the user's copy,
+so a per-track scene would be ten copies of the same hierarchy to keep in step (and the camera, HUD and
+mirror with them).  A track other than the baked one takes the runtime path even in the Editor, because
+the baked mesh belongs to the other track; the chosen track's palette then also replaces its baked
+materials.  The HUD's *own* pictures keep the track palette they were baked with - the console's grey
+ramp is identical in all ten (`SpritePaletteTable.TrackPalette`), which is why one baked track can serve
+them all.
+
+The scene's bootstrap (`GameBootstrap` + `SimulationRunner` + `InputRouter`) used to sit **on the race's
+content root**, so `GameBootstrap.Awake`'s duplicate-instance `Destroy(gameObject)` - which fires
+whenever the front end's persistent bootstrap is already alive - took the whole race hierarchy with it
+and the scene rendered black.  It now lives on its own `Bootstrap` object in `20_Race`, like `Menus` in
+`11_Menus`.  The race scene boots the machine from its fixture (`MachineHost.FixturePath`) and adopts it
+as soon as it reaches the race (about 3.7 s, 10 driver records at poll 37 223 520 on a Single Race).
 
 

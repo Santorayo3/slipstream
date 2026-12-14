@@ -54,6 +54,10 @@ namespace Slipstream.Game
         [Tooltip("Which one-player mode the machine's own front end is walked into.")]
         [SerializeField] RaceBootMode bootMode = RaceBootMode.SingleRace;
 
+        [Tooltip("The scene's track object; empty finds the scene's TrackMeshHydrator.  A race on " +
+                 "another track rehydrates this object from that track's own data.")]
+        [SerializeField] TrackMeshHydrator trackObject;
+
         [Tooltip("Run the original program in the native machine (Assets/Plugins/x86_64).  " +
                  "When it cannot start, the scene falls back to the trace.")]
         [SerializeField] bool useOriginalMachine = true;
@@ -219,6 +223,17 @@ namespace Slipstream.Game
         {
             for (int i = 0; i < _frames.Length; i++) _frames[i] = new RaceState();
 
+            // The race the front end published on the object that survives the scene load: the mode
+            // and the track id its own setup reads (docs/formats/race-config.md).  A scene opened
+            // without one keeps the words its inspector carries, which is how 20_Race is authored.
+            var launch = GameBootstrap.Instance != null ? GameBootstrap.Instance : FindFirstObjectByType<GameBootstrap>();
+            var race = launch != null ? launch.TakePendingRace() : null;
+            if (race.HasValue)
+            {
+                trackId = race.Value.TrackId;
+                bootMode = race.Value.Mode;
+            }
+
             _runner = GetComponent<SimulationRunner>();
             if (_runner == null)
             {
@@ -281,12 +296,32 @@ namespace Slipstream.Game
 
                 _track = TrackModel.Parse(name.ToLowerInvariant(), trd, trc);
                 _sky = TrackSky.ForTrack(name);
+                ShowTrackObject(name);
             }
             catch (Exception e)
             {
                 Status = e.Message;
                 Debug.LogError("RaceSession: " + e.Message, this);
             }
+        }
+
+        /// <summary>
+        /// Points the scene's track object at this race's track.  The scene carries one authored
+        /// track - the baked CAN prefab - and a race on another track rehydrates the same object
+        /// from that track's own .TRD/.TRC/.MAT/.PAL: the track is content, not a scene
+        /// (docs/asset-pipeline.md; docs/formats/race-config.md, the track word [0x543FC]).
+        /// </summary>
+        void ShowTrackObject(string name)
+        {
+            if (trackObject == null)
+                trackObject = FindFirstObjectByType<TrackMeshHydrator>(FindObjectsInactive.Include);
+            if (trackObject == null)
+            {
+                Debug.Log("RaceSession: the scene has no TrackMeshHydrator, so the track is not drawn", this);
+                return;
+            }
+
+            trackObject.ShowTrack(name.ToLowerInvariant() + ".trd");
         }
 
         // ---------------------------------------------------------------- the original machine
@@ -327,6 +362,12 @@ namespace Slipstream.Game
             }
             _hostStarted = true;
             Status = "booting the original machine";
+            // The measured walk clicks the first Choose Track row (Arizona, track 6) and has no
+            // measured route to another row, so it cannot carry a choice - say so rather than
+            // present a race on a track the player did not pick.
+            if (trackId != DefaultTrackId)
+                Debug.LogWarning("RaceSession: no fixture for " + bootMode + " - the measured walk starts " +
+                                 "track " + DefaultTrackId + ", not " + trackId, this);
             return true;
         }
 

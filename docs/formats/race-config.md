@@ -69,6 +69,7 @@ Arizona, player record 0 unless stated).
 | `0x543F8` | word | driver/vehicle `1..10` (record 0's first word becomes the `.ART` index) | `7` in all three fixtures | `0x5588E` (attract), `0x55A30` (practice), `0x55AF9` (single), `0x55C23` (championship), from `[0x53FDC]` or `FUN_000458C8`'s return | `0x55B5B` -> `FUN_00058448` (builds record 0; **before** the fixture); `0x5A841` -> `0x5842C`; `0x5A17B`; console `0x43CF8` |
 | `0x5B358` | word | chosen track **row** `1..10` - menu state, **not read by the race** | `1` (row 1), `2` (row 2) | confirm gate `0x5B1BB` (the row under the pointer, gated by `[0x54008]`) | only the track list itself (`0x5B284`, `0x5B313`); the setup reads `[0x543FC]` instead |
 | `0x543FC` | word | track **id** `1..10` | `6` (row 1), `1` (row 2) | from the row: `byte[0x54E0F+row]` at `0x55B3D`/`0x55C94`; menu write at `0x55874` | **`FUN_0004B298` at `0x4B2C3`** (the track loader, called by `FUN_000586F2` and `FUN_00057A79`); per-track physics `0x51950`, `0x51C1C`, `0x51C55` (`FUN_00051B0A`); passed as `AX` at `0x55BBE` |
+| `0x592D6` | word | the setup's **own copy** of the track id - `FUN_000586F2`'s `AX` argument, saved at its entry | `6` (the Arizona fixture's) | `0x586F8` (`MOV [0x592D6],AX`; the caller loads `AX = [0x543FC]` at `0x55BBE`, Single Race, and `0x55AD0`, Practice); the plugin writes it too (2026-12-14) | the globe loader `0x587BE`, the per-track tables `0x58940`/`0x58A9C`, the spawn's start slot `0x591DF` |
 | `0x54008` | dword | the track list's **confirm gate** (`FUN_00049A23` returns it, or `[0x493E6]` when zero) | `0` normally; `2` when the harness pokes it | nothing in the program - a shared scratch word (the boot path also validates it as `AllowedTrack`) | confirm gate `0x5A862` -> `0x5A867` (`CMP EAX,0xA`) |
 
 `0x54444` was previously listed as "written by the loader": **that is wrong** and the measurement
@@ -160,6 +161,10 @@ slip_run_to_race(20000);
 
 * `track_row` writes `[0x5B358]`, `track_id` writes `[0x543FC]`; with the id left 0 it is read from
   the guest's own `byte[0x54E0F + row]`, and a row/id pair that disagrees with that byte is refused;
+* since 2026-12-14 the id also moves with the words the setup *already holds*: `track_id` writes
+  `[0x592D6]` and, when the fixture is entered at `0x586F2`, the guest's `AX` (register `eax`'s low
+  word in the fixture), because the setup saves its argument there in its first instructions and
+  every later read uses that copy - see "The id lives in two places" below;
 * `mode` and `vehicle` are **checked**, not written: they must equal the fixture's (`0x12`, `7`) or
   the call fails with the reason (`FUN_00058448` has already built the records and the countdown is
   already set), so a caller learns at once that the car cannot change from this fixture;
@@ -174,6 +179,36 @@ The Unity side is `Slipstream.Sim.RaceConfig` (the typed mirror: `Fixture(mode)`
 mode is consumed before the fixture's entry and a mismatch is refused, not guessed.  Verified in
 play mode (20_Race): track 6 and track 1 in Single Race, and Practice from its own fixture, each
 with `Source = Original` and no click script.
+
+## The id lives in two places (measured 2026-12-14)
+
+The first port of the track choice wrote `[0x543FC]` only, and that is **half** a track switch.  A
+fixture is resumed at the first instruction of `FUN_000586F2`, whose `AX` is the id
+(`0x586F8 MOV [0x592D6],AX`), and the setup then reads `[0x592D6]` everywhere it needs the track -
+the globe loader, the per-track tables and the start grid - while only `FUN_0004B298` (the
+`.TRD`/`.TRC`/`.MAT`/`.PAL` loader at `0x4B2C3`) reads `[0x543FC]`.  Measured on a Single Race
+asked for Amazon (id 7) with `[0x543FC]` written and `AX` left at the fixture's 6:
+
+| word | asked 7, AX left alone | after the fix |
+|---|---|---|
+| `[0x543FC]` | 7 | 7 |
+| `[0x592D6]` | **6** | 7 |
+| record 0's slot (`+0x28`) | **`0x1EB2`, CAN's last slot** | `0x1F9A`, Amazon's |
+
+and on Egypt (id 9) the half-switched machine did not merely misplace the cars: it stopped at poll
+40 484 410 with `call to 0x0003ff2c, which is not inside any translated function`.  `0x3FF2C` is
+command 4 of the dispatcher `FUN_0003F2C8` (a command byte in `BL` through the tables at `0x3F080`
+and `0x3F10C`); Arizona and Amazon never issue it, Egypt does, and the analysis had left it as data.
+It and four more table entries are in `tools/ghidra/extra32.txt` now.  After both fixes, Egypt
+reaches the race at poll 36 189 888, `[0x543FC]` = `[0x592D6]` = 9, record 0's slot is `0x2704`
+(EGYPT's last slot), and over 400 frames 9 of the 10 craft travel (the player's stays put because
+nobody presses a key - `machinecheck` drives no input unless asked).
+
+Track ids 1-10 in Single Race were all booted in `machinecheck` after the fix, 200 frames each, with
+ten driver records and the fixture's own track id replaced by the asked one (`0x38C8`, `0x2A2E`,
+`0x2178`, `0x69C`, `0xC30`, `0x1EB2`, `0x1F9A`, `0x51B0`, `0x2704`, `0x3D86` - each track's own last
+slot); a full-length race per track is still owed, as are the vehicle and the loadout (both consumed
+before the fixture's entry).
 
 ## Open questions (what a later session owes)
 
