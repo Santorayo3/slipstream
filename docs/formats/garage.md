@@ -286,8 +286,10 @@ the picture's own box `(137,83)-(298,189)` and the point `(217,118)` and hands i
 `FUN_00032234`, a nearest-neighbour scaled blitter.  So the panel grows out of `(217,118)` - its
 horizontal centre, 35 rows below its top edge - over `0x4000 / (2·delta)` frames; with `delta` in
 the same unit the Choose Track level ramp was measured in (`0x4000` units per second) that is **half
-a second**.  The port sets the panel's rect from the same lerp each frame
-(`VehicleLoadoutScreen.PopupRect`), so the whole picture, text included, scales up as one.
+a second**.  The port sets the panel's position from the same lerp each frame
+(`VehicleLoadoutScreen.PopupRect`), but keeps the picture at its own size and scales the *transform*
+by the lerped width and height, so the window's lines - TMP labels parented to it - are scaled with
+the picture exactly as the original's stamped bitmap was.
 
 ### 7.9 A fitted pod shows its weapon's picture (FUN_0004C9B2)
 

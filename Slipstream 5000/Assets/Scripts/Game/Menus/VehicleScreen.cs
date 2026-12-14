@@ -552,7 +552,7 @@ namespace Slipstream.Game
                 return;
             }
 
-            Place(_portrait, _view.X, _view.Y, _view.Width, _view.Height);
+            PlacePortrait(_view.X, _view.Y, _view.Width, _view.Height);
             _portrait.sprite = _view.Picture;
             _portrait.gameObject.SetActive(true);
 
@@ -600,7 +600,7 @@ namespace Slipstream.Game
             Phase = Stage.Panel;
             if (_panel != null)
             {
-                Place(_portrait, _panel.X, _panel.Y, _panel.Width, _panel.Height);
+                PlacePortrait(_panel.X, _panel.Y, _panel.Width, _panel.Height);
                 _portrait.sprite = _panel.Panels[0];
                 BuildPanelLabels();
             }
@@ -687,7 +687,20 @@ namespace Slipstream.Game
             var craft = _art.Crafts[SelectedZone - 1];
             var rect = ZoomRect(ZoomLevel, craft.X, craft.Y, craft.Width, craft.Height,
                                 VehicleArt.PanelX, VehicleArt.PanelY, _panel.Width, _panel.Height);
-            Place(_portrait, rect.x, rect.y, rect.width, rect.height);
+
+            // the portrait keeps its own size and is *scaled* into the interpolated rectangle, so its
+            // slot labels - children of it - are resampled with the picture, as FUN_0005BA9C does
+            var place = (RectTransform)_portrait.transform;
+            place.anchoredPosition = new Vector2(rect.x, -rect.y);
+            place.sizeDelta = new Vector2(_panel.Width, _panel.Height);
+            place.localScale = new Vector3(rect.width / _panel.Width, rect.height / _panel.Height, 1f);
+        }
+
+        /// <summary>Puts the portrait at a picture's own place and size, unscaled (the View panel).</summary>
+        void PlacePortrait(int x, int y, int width, int height)
+        {
+            Place(_portrait, x, y, width, height);
+            _portrait.transform.localScale = Vector3.one;
         }
 
         void ReleasePanel()
@@ -740,9 +753,10 @@ namespace Slipstream.Game
             _crafts = new Image[VehicleArt.CraftCount];
             for (int i = 0; i < _crafts.Length; i++) _crafts[i] = NewImage("Craft " + (i + 1), true);
 
-            _portrait = NewImage("Portrait", false);
-
+            // the title is part of the showroom: it is drawn before the panel, so the portrait covers it
             BuildTitleLine();
+
+            _portrait = NewImage("Portrait", false);
 
             // the View panel: the model's render texture over the picture, the description over both
             _modelImage = NewModelImage();

@@ -503,9 +503,13 @@ namespace Slipstream.Game
 
             PopupRect(_popup, _art.PanelWidth, _art.PanelHeight, out float x, out float y,
                       out float width, out float height);
+
+            // the picture keeps its own size and the *transform* is scaled, so the window's lines -
+            // children of it - are sampled with it, the way FUN_0005BA9C resamples the whole bitmap
             var rect = (RectTransform)panel.transform;
             rect.anchoredPosition = new Vector2(x, -y);
-            rect.sizeDelta = new Vector2(width, height);
+            rect.sizeDelta = new Vector2(_art.PanelWidth, _art.PanelHeight);
+            rect.localScale = new Vector3(width / _art.PanelWidth, height / _art.PanelHeight, 1f);
         }
 
         /// <summary>The panel's own size (its picture, 162x107).</summary>
@@ -536,24 +540,24 @@ namespace Slipstream.Game
         {
             int glyph = GlyphHeight(GarageArt.PanelFontId, 6);
 
-            Place(cashText, "Cash: $" + _cash, GarageArt.CashRow, GarageArt.PanelTextLeft,
+            PlaceInPanel(cashText, "Cash: $" + _cash, GarageArt.CashRow, GarageArt.PanelTextLeft,
                   GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
-            Place(leftPodText, GarageArt.PodLabel(_weapons[0]), GarageArt.PodRow,
+            PlaceInPanel(leftPodText, GarageArt.PodLabel(_weapons[0]), GarageArt.PodRow,
                   GarageArt.PodBoxLeft, GarageArt.PodBoxRight, glyph, ScreenText.AlignCentre);
-            Place(leftAmmoText, GarageArt.AmmoLabel(_ammo[0]), GarageArt.AmmoRow,
+            PlaceInPanel(leftAmmoText, GarageArt.AmmoLabel(_ammo[0]), GarageArt.AmmoRow,
                   GarageArt.PodBoxLeft, GarageArt.PodBoxRight, glyph, ScreenText.AlignRight);
-            Place(rightPodText, GarageArt.PodLabel(_weapons[1]), GarageArt.PodRow,
+            PlaceInPanel(rightPodText, GarageArt.PodLabel(_weapons[1]), GarageArt.PodRow,
                   GarageArt.RightPodBoxLeft, GarageArt.RightPodBoxRight, glyph, ScreenText.AlignCentre);
-            Place(rightAmmoText, GarageArt.AmmoLabel(_ammo[1]), GarageArt.AmmoRow,
+            PlaceInPanel(rightAmmoText, GarageArt.AmmoLabel(_ammo[1]), GarageArt.AmmoRow,
                   GarageArt.RightPodBoxLeft, GarageArt.RightPodBoxRight, glyph, ScreenText.AlignRight);
-            Place(chargerText, "Charger: " + Fitted(0), GarageArt.SystemRow,
+            PlaceInPanel(chargerText, "Charger: " + Fitted(0), GarageArt.SystemRow,
                   GarageArt.PanelTextLeft, GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
-            Place(targetterText, "Targetter: " + Fitted(1), GarageArt.SystemRow + GarageArt.SystemRowStep,
+            PlaceInPanel(targetterText, "Targetter: " + Fitted(1), GarageArt.SystemRow + GarageArt.SystemRowStep,
                   GarageArt.PanelTextLeft, GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
-            Place(loaderText, "Loader: " + Fitted(SystemLoader),
+            PlaceInPanel(loaderText, "Loader: " + Fitted(SystemLoader),
                   GarageArt.SystemRow + 2 * GarageArt.SystemRowStep,
                   GarageArt.PanelTextLeft, GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
-            Place(turboText, "Turbo: " + Garage.Turbos[_turbo].Name, GarageArt.TurboRow,
+            PlaceInPanel(turboText, "Turbo: " + Garage.Turbos[_turbo].Name, GarageArt.TurboRow,
                   GarageArt.PanelTextLeft, GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
         }
 
@@ -652,6 +656,20 @@ namespace Slipstream.Game
             if (label == null) return;
             label.text = text ?? "";
             ScreenText.Place(label, left, row, right, glyphHeight, mode);
+        }
+
+        /// <summary>
+        /// A line that belongs to the popup window, so it hangs off the window's rect and grows with it:
+        /// the original stamps these lines into the panel's own bitmap, which the popup blits with an
+        /// interpolated destination rectangle, so box *and* letters scale together.
+        /// </summary>
+        void PlaceInPanel(TMP_Text label, string text, int row, int left, int right, int glyphHeight, int mode)
+        {
+            if (label == null) return;
+            if (panel != null && label.transform.parent != panel.transform)
+                label.transform.SetParent(panel.transform, false);
+
+            Place(label, text, row, left, right, glyphHeight, mode);
         }
 
         /// <summary>A font's glyph height, or the fallback when the archive is not readable.</summary>
