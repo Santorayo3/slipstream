@@ -341,7 +341,7 @@ namespace Slipstream.Game
 
             for (int i = 0; i < count; i++)
             {
-                _art.GridCell(kind, i, out int cx, out int cy, out int cw, out int ch);
+                _art.TileCell(kind, i, out int cx, out int cy, out int cw, out int ch);
                 float left = originX + cx;
                 float top = originY + cy;
                 if (x >= left && x <= left + cw && y >= top && y <= top + ch) return i;
@@ -414,10 +414,7 @@ namespace Slipstream.Game
         {
             if (_art == null || !_art.Built) return;
 
-            string left = _weapons[0] >= 0 ? Garage.WeaponName(_weapons[0]) : "Empty";
-            string right = _weapons[1] >= 0 ? Garage.WeaponName(_weapons[1]) : "Empty";
-
-            panel.texture = _art.ComposePanel("Cash: $" + _cash, left, right,
+            panel.texture = _art.ComposePanel("Cash: $" + _cash, _weapons[0], _weapons[1],
                                                "Charger: " + Fitted(0), "Targetter: " + Fitted(1),
                                                "Loader: " + Fitted(2),
                                                "Turbo: " + Garage.Turbos[_turbo].Name).texture;

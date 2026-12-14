@@ -257,6 +257,28 @@ earlier version did) cropped the top and bottom.
 5. The race set-up the original runs between this screen and the race itself: the port publishes the
    picked track and the loadout and loads `20_Race`.
 
+### 7.9 A fitted pod shows its weapon's picture (FUN_0004C9B2)
+
+The panel's pod boxes are `(18,25)-(77,49)` and `(86,25)-(146,49)`, panel-local (0x4CB0D, 0x4CBE6),
+and the body draws each pod in this order:
+
+| at | what |
+|---|---|
+| `0x4CA37`, `0x4CA66` | `EAX = [rec+0x32]` / `[rec+0x36]` - the pod's weapon id; `EBX = [rec+0x3A]` / `[+0x3E]` - its count |
+| `0x4CA51` | a fitted pod's line comes from `FUN_0005C00F`: `EAX` id → `0x5D612 + id*0x38`, copy the record's **name**, and append `BL + '0'` **only when the count is ≥ 0**; an empty pod keeps the literal at `0x4CD05` = "Empty" |
+| `0x4CB39` | **the picture**: the weapon's own cell from the weapons *grid* picture (`SI = [0x4BA6A]` = GARBOX2), its table entry `0x4BA86 + id*8`, drawn with the cell's top-left at the box's top-left and clipped to the box |
+| `0x4CB82` | **the name** over the picture: row `0x1C` = 28, centred in the box (18..77 / 86..146) |
+
+So the picture is not a separate sprite: it is the cell region of GARBOX2 copied pixel for pixel, which
+is why the port's `GarageArt.DrawPod` reads the same table entry it uses for the grid tile and copies
+it into the panel.  The weapons' cell table is indexed by **weapon id** (`0x4BA86 + id*8`); its entry 0
+is the Blaster's own (a degenerate 1-pixel entry, since the Blaster is never in a grid) and the grid's
+twelfth tile, CANCEL, is the entry after Mini Mines at `0x4BAE6`.
+
+The panel's text ranges, also from the body: the cash, the three systems and the turbo are centred in
+`x 15..148` (`0x4CA10`), each pod's line in its own box.  The picture is drawn **before** the name, so
+the name stays legible over the cell's dark top rows.
+
 ### 7.8 How a button is actually drawn (FUN_0005609F, read line by line)
 
 The four rows are **not filled boxes**.  The routine takes the rectangle in `EAX, EBX, ECX, EDX`

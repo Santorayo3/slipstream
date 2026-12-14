@@ -135,9 +135,12 @@ namespace Slipstream.Tests
         public void TheCellsAreTheOriginalsOwnTables()
         {
             // the boxes are data: eight-byte entries (left, top, right, bottom) in the grids' own tables
-            Assert.AreEqual(12, GarageArt.WeaponCells.Length);
-            CollectionAssert.AreEqual(new[] { 24, 99, 84, 122 }, GarageArt.WeaponCells[0]);
-            CollectionAssert.AreEqual(new[] { 228, 159, 288, 182 }, GarageArt.WeaponCells[11]);
+            Assert.AreEqual(13, GarageArt.WeaponCells.Length);   // weapon ids 0..11, then the grid's CANCEL cell
+            CollectionAssert.AreEqual(new[] { 24, 99, 84, 122 }, GarageArt.WeaponCells[1]);   // id 1, Disrupter
+            CollectionAssert.AreEqual(new[] { 228, 159, 288, 182 }, GarageArt.WeaponCells[12]);  // CANCEL
+            Assert.AreEqual(12, GarageArt.WeaponCancelCell);
+            Assert.AreEqual(1, GarageArt.WeaponCellOfTile(0));
+            Assert.AreEqual(12, GarageArt.WeaponCellOfTile(11));
 
             Assert.AreEqual(6, GarageArt.TurboCells.Length);
             CollectionAssert.AreEqual(new[] { 23, 101, 105, 138 }, GarageArt.TurboCells[0]);
@@ -153,11 +156,15 @@ namespace Slipstream.Tests
             Assert.AreEqual(2, GarageArt.NameOffset(GarageGrid.Systems));
             Assert.AreEqual(10, GarageArt.PriceOffset);
 
-            // the panel's two pod boxes, measured on GARBOX1
-            Assert.AreEqual(16, GarageArt.LeftPodLeft);
-            Assert.AreEqual(79, GarageArt.LeftPodRight);
-            Assert.AreEqual(85, GarageArt.RightPodLeft);
-            Assert.AreEqual(148, GarageArt.RightPodRight);
+            // the panel''s two pod boxes and its three text ranges, from FUN_0004C9B2''s own rectangles
+            Assert.AreEqual(18, GarageArt.PodBoxLeft);
+            Assert.AreEqual(25, GarageArt.PodBoxTop);
+            Assert.AreEqual(77, GarageArt.PodBoxRight);
+            Assert.AreEqual(49, GarageArt.PodBoxBottom);
+            Assert.AreEqual(86, GarageArt.RightPodBoxLeft);
+            Assert.AreEqual(146, GarageArt.RightPodBoxRight);
+            Assert.AreEqual(15, GarageArt.PanelTextLeft);
+            Assert.AreEqual(148, GarageArt.PanelTextRight);
         }
 
         [Test]
@@ -182,6 +189,27 @@ namespace Slipstream.Tests
             string[] labels = VehicleLoadoutScreen.TileLabelsForTest(GarageGrid.Systems);
             CollectionAssert.AreEqual(new[] { "Charger", "Targetter", "Loader", "Exit" }, labels);
             Assert.AreEqual(3, VehicleLoadoutScreen.Systems.Length);
+        }
+
+        [Test]
+        public void AFittedPodShowsTheWeaponsOwnCellPicture()
+        {
+            // FUN_0004C9B2 blits the weapon's cell out of the weapons picture into the pod box
+            Assert.AreEqual("Empty", GarageArt.PodLabel(-1));
+            Assert.AreEqual("Frag", GarageArt.PodLabel(2));
+            Assert.AreEqual("Blaster", GarageArt.PodLabel(0));
+
+            // Frag's cell (id 2 → table entry 2 of 0x4BA8E) is 60x24, the box 60x25
+            var art = new GarageArt();
+            Assert.IsTrue(art.TryBuild(0, out var problem), problem?.ToString());
+            art.GridCell(GarageGrid.Weapons, 2, out int x, out int y, out int w, out int h);
+            Assert.AreEqual(92 - 12, x, "Frag's cell x in the picture's own space");
+            Assert.AreEqual(99 - 0x52, y, "Frag's cell y in the picture's own space");
+            Assert.AreEqual(61, w);   // the entry is inclusive: 92..152
+            Assert.AreEqual(24, h);
+            Assert.AreEqual(60, GarageArt.PodBoxRight - GarageArt.PodBoxLeft + 1);
+            Assert.AreEqual(25, GarageArt.PodBoxBottom - GarageArt.PodBoxTop + 1);
+            art.Release();
         }
 
         [Test]

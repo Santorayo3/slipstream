@@ -107,19 +107,26 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The cells are data, not arithmetic: each grid's drawing loop walks a table of eight-byte
-        /// entries, <c>left, top, right, bottom</c>, in screen coordinates.  Weapons 0x4BA8E (twelve:
-        /// eleven weapons and cancel), turbos 0x4C920 (six), systems 0x4C400 three plus the exit cell at
-        /// 0x4C418.
+        /// entries, <c>left, top, right, bottom</c>, in screen coordinates.  The weapons' table is
+        /// indexed by <b>weapon id</b> from 0x4BA86 - entry 0 is the real (degenerate 1-pixel) entry for
+        /// the Blaster, which is never in a grid - and the grid's twelfth tile (CANCEL) is the entry
+        /// after the eleven weapons, at 0x4BAE6.  Turbos: 0x4C920 (five + cancel).  Systems: 0x4C400
+        /// (three) plus the exit cell at 0x4C418.
         /// </summary>
         public static readonly int[][] WeaponCells =
         {
+            new[] { 0, 0, 0, 12 },
             new[] { 24, 99, 84, 122 }, new[] { 92, 99, 152, 122 },
             new[] { 160, 99, 220, 122 }, new[] { 228, 99, 288, 122 },
             new[] { 24, 129, 84, 152 }, new[] { 92, 129, 152, 152 },
             new[] { 160, 129, 220, 152 }, new[] { 228, 129, 288, 152 },
             new[] { 24, 159, 84, 182 }, new[] { 92, 159, 152, 182 },
-            new[] { 160, 159, 220, 182 }, new[] { 228, 159, 288, 182 },
+            new[] { 160, 159, 220, 182 },
+            new[] { 228, 159, 288, 182 },
         };
+
+        /// <summary>The weapons grid's cancel tile: the table entry after the eleven weapons.</summary>
+        public const int WeaponCancelCell = 12;
 
         public static readonly int[][] TurboCells =
         {
@@ -139,14 +146,27 @@ namespace Slipstream.Game
         /// <summary>The price is drawn ten rows under the cell's top edge (0x4C5B4 and 0x4C86C).</summary>
         public const int PriceOffset = 10;
 
-        /// <summary>The two pod boxes in the panel's picture, measured on GARBOX1 (dark cells at x 16..79 and 85..148).</summary>
-        public const int LeftPodLeft = 16;
+        /// <summary>
+        /// The two pod boxes and the panel's three text ranges, all panel-local - the rectangles
+        /// FUN_0004C9B2 hands its blitter and its text context (0x4CB0D: (18,25)-(77,49) and 0x4CBE6:
+        /// (86,25)-(146,49); 0x4CA10: x 15..148 for the cash, the systems and the turbo).
+        /// </summary>
+        public const int PodBoxLeft = 18;
 
-        public const int LeftPodRight = 79;
+        public const int PodBoxTop = 25;
 
-        public const int RightPodLeft = 85;
+        public const int PodBoxRight = 77;
 
-        public const int RightPodRight = 148;
+        public const int PodBoxBottom = 49;
+
+        public const int RightPodBoxLeft = 86;
+
+        public const int RightPodBoxRight = 146;
+
+        public const int PanelTextLeft = 15;
+
+        public const int PanelTextRight = 148;
+
 
         /// <summary>
         /// The four rows the labels are stamped into: x 13..113, y 83/111/139/167, 23 tall (measured on
@@ -354,8 +374,9 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// A cell's rectangle in panel-local coordinates: the table entry minus the picture's own origin,
-        /// which is how the original's words (absolute) become the composed picture's own pixels.
+        /// A cell's rectangle in the picture's own space: its table entry minus the picture's origin.
+        /// <paramref name="index"/> is a <b>table index</b> - for the weapons that is the weapon id
+        /// (the panel blits by id), so a grid tile goes through <see cref="TileCell"/>.
         /// </summary>
         public void GridCell(GarageGrid kind, int index, out int x, out int y, out int width, out int height)
         {
@@ -375,10 +396,29 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The loadout panel with its seven lines stamped in: the cash, the two pods, the three systems
-        /// and the turbo.  A line is centred in the box it belongs to, as FUN_0005b9a4 does.
+        /// A grid tile's cell: the weapons grid lists the eleven weapons for sale (tiles 0..10 = weapon
+        /// ids 1..11) and CANCEL (tile 11 = the table entry at 0x4BAE6); the other grids' tiles are
+        /// their table order.
         /// </summary>
-        public Sprite ComposePanel(string cash, string leftPod, string rightPod,
+        public void TileCell(GarageGrid kind, int tile, out int x, out int y, out int width, out int height) =>
+            GridCell(kind, kind == GarageGrid.Weapons ? WeaponCellOfTile(tile) : tile,
+                     out x, out y, out width, out height);
+
+        /// <summary>The weapons table entry a grid tile draws.</summary>
+        public static int WeaponCellOfTile(int tile) =>
+            tile < Garage.Weapons.Length - 1 ? tile + 1 : WeaponCancelCell;
+
+        /// <summary>
+        /// The loadout panel with its seven lines stamped in: the cash, the two pods, the three systems
+        /// and the turbo - and, for each pod that holds a weapon, the weapon's own picture.
+        ///
+        /// A line is centred in the box FUN_0004C9B2 gives it; a fitted pod's line is the weapon record's
+        /// name (FUN_0005C00F copies it out of 0x5D612 and appends a digit only when the record's
+        /// +0x3A count is >= 0), and its picture is that weapon's *cell* from the weapons grid picture,
+        /// copied 1:1 with the cell's top-left at the box's top-left and clipped to the box (0x4CB42..:
+        /// the cell rect minus the grid's origin, mirrored about the box origin).
+        /// </summary>
+        public Sprite ComposePanel(string cash, int leftWeapon, int rightWeapon,
                                    string charger, string targetter, string loader, string turbo)
         {
             if (_panel == null) return null;
@@ -387,15 +427,56 @@ namespace Slipstream.Game
             int width = _panelWidth;
             int height = _panelHeight;
 
-            Stamp(colour, width, height, cash, CashRow, 4, width - 5);
-            Stamp(colour, width, height, leftPod, PodRow, LeftPodLeft, LeftPodRight);
-            Stamp(colour, width, height, rightPod, PodRow, RightPodLeft, RightPodRight);
-            Stamp(colour, width, height, charger, SystemRow, 4, width - 5);
-            Stamp(colour, width, height, targetter, SystemRow + SystemRowStep, 4, width - 5);
-            Stamp(colour, width, height, loader, SystemRow + 2 * SystemRowStep, 4, width - 5);
-            Stamp(colour, width, height, turbo, TurboRow, 4, width - 5);
+            // the picture first (0x4CB39), then the name over it (0x4CB82) - that order matters
+            DrawPod(colour, width, height, leftWeapon, PodBoxLeft);
+            DrawPod(colour, width, height, rightWeapon, RightPodBoxLeft);
+
+            Stamp(colour, width, height, cash, CashRow, PanelTextLeft, PanelTextRight);
+            Stamp(colour, width, height, PodLabel(leftWeapon), PodRow, PodBoxLeft, PodBoxRight);
+            Stamp(colour, width, height, PodLabel(rightWeapon), PodRow, RightPodBoxLeft, RightPodBoxRight);
+            Stamp(colour, width, height, charger, SystemRow, PanelTextLeft, PanelTextRight);
+            Stamp(colour, width, height, targetter, SystemRow + SystemRowStep, PanelTextLeft, PanelTextRight);
+            Stamp(colour, width, height, loader, SystemRow + 2 * SystemRowStep, PanelTextLeft, PanelTextRight);
+            Stamp(colour, width, height, turbo, TurboRow, PanelTextLeft, PanelTextRight);
 
             return Own(SpriteTexture.ToSprite(ToTexture(colour, width, height, "garage panel"), PanelId));
+        }
+
+        /// <summary>A pod's line: the weapon's name, or the string at 0x4CD05 when the slot is empty.</summary>
+        public static string PodLabel(int weapon) => weapon >= 0 ? Garage.WeaponName(weapon) ?? "Empty" : "Empty";
+
+        /// <summary>
+        /// Copies the weapon's cell out of the weapons grid picture into a pod's box, the way the panel
+        /// does it: the cell's rectangle (its own table entry, minus the picture's origin) is drawn at
+        /// the box's origin and clipped to the box.
+        /// </summary>
+        void DrawPod(Color32[] colour, int width, int height, int weapon, int boxLeft)
+        {
+            if (weapon < 0) return;
+            if (!_grids.TryGetValue(GarageGrid.Weapons, out Color32[] grid)) return;
+
+            int gridWidth = _gridWidths[GarageGrid.Weapons];
+            int gridHeight = _gridHeights[GarageGrid.Weapons];
+            if (gridWidth <= 0 || gridHeight <= 0 || grid.Length < gridWidth * gridHeight) return;
+
+            GridCell(GarageGrid.Weapons, weapon, out int cellX, out int cellY, out _, out _);
+
+            int boxWidth = PodBoxRight - PodBoxLeft + 1;
+            int boxHeight = PodBoxBottom - PodBoxTop + 1;
+
+            for (int y = 0; y < boxHeight; y++)
+            {
+                int sourceY = cellY + y;
+                if (sourceY < 0 || sourceY >= gridHeight) continue;
+                int sourceRow = (gridHeight - 1 - sourceY) * gridWidth;
+                int targetRow = (height - 1 - (PodBoxTop + y)) * width;
+                for (int x = 0; x < boxWidth; x++)
+                {
+                    int sourceX = cellX + x;
+                    if (sourceX < 0 || sourceX >= gridWidth) continue;
+                    colour[targetRow + boxLeft + x] = grid[sourceRow + sourceX];
+                }
+            }
         }
 
         /// <summary>
@@ -417,14 +498,14 @@ namespace Slipstream.Game
             for (int i = 0; i < labels.Length; i++)
             {
                 if (labels[i] == null) continue;
-                GridCell(kind, i, out int x, out int y, out int cellWidth, out int cellHeight);
+                TileCell(kind, i, out int x, out int y, out int cellWidth, out int cellHeight);
                 BitmapText.StampPalette(colour, width, height, PanelFont, _rgb, labels[i],
                                         y + nameOffset, x, x + cellWidth - 1);
             }
 
             if (hovered >= 0 && hovered < labels.Length && price > 0)
             {
-                GridCell(kind, hovered, out int x, out int y, out int cellWidth, out int cellHeight);
+                TileCell(kind, hovered, out int x, out int y, out int cellWidth, out int cellHeight);
                 Color32 ink = Garage.CanAfford(cash, price) ? PaletteColour(0xFC) : PaletteColour(0xFD);
                 BitmapText.StampSolid(colour, width, height, PriceFont, ink, PriceText(price),
                                       y + PriceOffset, x, x + cellWidth - 1);
