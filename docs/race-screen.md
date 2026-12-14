@@ -759,14 +759,19 @@ billboards first fills the sky with a gradient of the track palette in bands par
 **The call.**  CAN's callback `0x43321` sets up one fill and calls the generic gradient routine:
 
 ```
-0004330f  MOV EAX,0x3120388     ; the fixed-point scale of the horizon line's anchor (cancels out)
-00043315  SUB EBX,0x1DC900      ; the eye's height over the track's ground plane
-0004331b  MOV CX,[0x42C9C]      ; material record 29, "Sky"
-00043321  MOV DL,0x10           ; 16 levels
-00043326  MOV DH,0x1            ; one layer
-0004332b  MOV EBP,0x600         ; the shade the band geometry is scaled by
-00043330  MOV SI,[0x42C9A]      ; 0x30
-00043334  CALL 0x1A40F          ; FUN_0001D242 -> FUN_0001D6F7, then FUN_0001D3B6's band fills
+00043321  PUSHAD
+00043322  XOR SI,SI              ; the billboard list the callback draws as well (0 = the near layer)
+00043325  CALL 0x271B0            ; the camera matrix and the eye it stands on
+0004332a  CALL 0x2723A
+0004332f  SUB EBX,0x1DC900       ; the eye's height over the track's ground plane
+00043335  MOV EAX,0x3120388       ; the fixed-point scale of the horizon line's anchor
+0004333a  MOV EBP,0x600           ; the shade the band geometry is scaled by
+0004333f  MOV CX,[0x42C9C]        ; the material record "Sky", looked up by name in the track's .MAT
+00043346  MOV DL,0x10            ; 16 levels
+00043348  MOV DH,0x1             ; one layer
+0004334a  MOV SI,[0x42C9A]        ; the material record "Ground"
+00043351  CALL 0x1A40F           ; FUN_0001D242 -> FUN_0001D6F7, then FUN_0001D3B6's band fills
+00043356  PUSH EAX / CALL 0x49EE2 / JZ 0x43366 / CALL 0x12BB6   ; then the billboards (section 10)
 ```
 
 `FUN_0001D242` reads the record's two indices (`+0x10` base, `+0x14` top), and `FUN_0001D6F7` builds
@@ -774,10 +779,11 @@ the level table; `FUN_0001D665` computes the horizon line each band is offset fr
 loop fills one band per level along it, and `FUN_0001D3F8` - with `DH = 1` it takes its single-layer
 path at `0x1D524` - fills the sky above the last band with the record's base index.
 
-**The record and the ramp.**  `CAN.MAT`'s 29th record is `Sky`: `+0x10 = 144`, `+0x14 = 159`.  Those
-are not two colours, they are the two ends of the palette's own 16-entry day-sky ramp - `CAN.PAL`
-entries `0x90..0x9F`, `(23,30,56)` at `0x90` to `(38,45,63)` at `0x9F` (6-bit DAC values), and
-`0xA0` starts a brown ramp, so the record's two indices span exactly that ramp:
+**The record and the ramp.**  The runtime entry built from `CAN.MAT`'s 29th record, `Sky`, holds
+`+0x10 = 144` and `+0x14 = 159` (the source record's `+0x10` and `+0x11` after the loader's clamp,
+mat.md).  Those are not two colours, they are the two ends of the palette's own 16-entry day-sky ramp -
+`CAN.PAL` entries `0x90..0x9F`, `(23,30,56)` at `0x90` to `(38,45,63)` at `0x9F` (6-bit DAC values),
+and `0xA0` starts a brown ramp, so the record's two indices span exactly that ramp:
 
 | index | `0x90` | `0x91` | `0x92` | `0x93` | `0x94` | `0x95` | `0x96` | `0x97` |
 |---|---|---|---|---|---|---|---|---|
@@ -843,27 +849,87 @@ which is what a port with another field of view, another resolution and another 
 band a pixel is in depends only on the **world elevation** of the ray through it, so the bands stay
 parallel to the horizon and roll with the camera.  The ramp covers 0 to 8.76 degrees of elevation - the
 whole original gradient lives in the first 39 of the screen's 200 lines - and everything above it is
-`0x90`.  That is also why the cloud rectangles' background works: every cloud elevation is above
-8.76 degrees, so their `0x90` background is the exact colour the sky already is there.
+`0x90`.  That is also why CAN's cloud rectangles' background works: every one of their elevations is
+above 8.76 degrees (section 10), so their `0x90` background is the exact colour the sky already is
+there.
 
-**What the Unity port implements.**  `SkyRamp` transcribes the record's indices, the level count, the
-shade, the `V_k` / `tan(elevation_k)` table and the colour walk, and
+**The ten tracks.**  Every track's draw callback is this same fill with its own material record and its
+own `EBP`; they are the table at `0x42C18`, indexed by the game's track id - 1 (the same index `0x43B6B`
+uses to pick the `.CAM` name out of `0x430F8`) and stored in `[0x42C40]`.  The race view hands the slot
+down the draw - `0x4491E`/`0x449AB`/`0x44A92` load it into `EDI` for `FUN_00034187`, `FUN_00034200`
+holds it at `[0x34420]`, `FUN_0003924F` at `[0x33D2C]`, and `FUN_0003AB49` calls it at `0x3AB34` as the
+background pass - and `FUN_00043DE3` calls it directly at `0x43E77` beside the HUD resources.  The
+initialiser table at `0x42C44` and the teardown at `0x42C6C` sit beside it (`0x42C98` is a bare `RET`,
+which both of them use where a track has nothing to set up or free).
+
+| game id | track | draw callback | `EBP` | `V_15` | `.MAT` `Sky` record | index at the horizon / above the ramp |
+|---|---|---|---|---|---|---|
+| 1 | CHICAGO | `0x43368` | `0x600` | 39 px | 65 | `0x9F` / `0x90` |
+| 2 | HAWAII | `0x434D8` | `0x1800` | 158 px | 25 | `0x9F` / `0x90` |
+| 3 | TOKYO | `0x43698` | - | - | - | - (index 1, flat) |
+| 4 | NORWAY | `0x437F2` | `0xC00` | 79 px | 31 | `0x9F` / `0x90` |
+| 5 | CAVE | `0x43368` | `0x600` | 39 px | 36 | `0x9F` / `0x90` |
+| 6 | CAN | `0x43321` | `0x600` | 39 px | 29 | `0x9F` / `0x90` |
+| 7 | AMAZON | `0x439CD` | `0x1200` | 118 px | 26 | `0x9F` / `0x90` |
+| 8 | LONDON | `0x43652` | `0x1200` | 118 px | 105 | `0x9F` / `0x90` |
+| 9 | EGYPT | `0x436AA` | `0x600` | 39 px | 19 | `0x9F` / `0x90` |
+| 10 | NEWYORK | `0x43B0A` | `0x1200` | 118 px | 63 | `0xB8` / `0xB8` |
+
+CHICAGO and CAVE share one callback, and both of them - like TOKYO - have no cloud list (their init
+slots are the `0x42C98` stub, section 10).  The record is found by *name*: `FUN_0001A024` walks the
+loaded material table for `"Sky"` and hands the index back in `DX` (`0x43BC3` stores it to
+`[0x42C9C]`), which is why the record number differs per track.  Its `+0x10` is the base and its
+runtime `+0x14` is the top (`R + clamp(G - R, 0..0x70)` rounded for the record's shift, mat.md); the
+second name the callback looks up, `"Ground"` (`0x43BD6`, `[0x42C9A]`), is the material of the fill's
+own ground plane, not of the sky.
+
+The four shades put the last band at `V_15 = 0x100 * 2 * EBP / 0x4000 * tan^2(42.1875 deg)`, so the
+ramp reaches 8.76 degrees above the horizon on CAN (39 px), 17.12 on NORWAY (79 px), 24.80 on AMAZON
+and LONDON (118 px) and 31.64 on HAWAII (158 px) - HAWAII's ramp is the whole upper sky, CAN's the thin
+rim the measurement above pinned.  The palette entries are per track as well: EGYPT's horizon is the
+grey `(45,45,45)` of its dusty sky, NORWAY's the pale `(62,61,62)`, HAWAII's the cyan `(51,62,63)`,
+CHICAGO's the green-blue `(49,59,63)`, AMAZON's `(53,60,63)`, LONDON's `(58,63,63)`, CAVE's
+`(44,50,63)` and CAN's `(38,45,63)` (6-bit DAC, at `+0x14` = `0x9F`), all of them walking down to
+`+0x10` = `0x90`.  NEWYORK's `Sky` record has `R == G == 184`, so every one of its sixteen levels is
+palette index `0xB8` - the ramp path with a flat answer, a `(6,11,16)` night sky.
+
+**TOKYO has no ramp at all.**  Its callback is the one entry of the table that never calls `0x1A40F`:
+
+```
+00043698  PUSHAD
+00043699  CALL 0x18BAD          ; the view globals: the clip/viewport rectangle
+0004369e  MOV EBP,0x1           ; the palette index
+000436a3  CALL 0x2CC14          ; FUN_0002CC14's rectangle fill, one span (FUN_0002D594) per row
+000436a8  POPAD
+000436a9  RET
+```
+
+`FUN_0002CC14` takes the rect from `[0x18154]`/`[0x1815C]` and `[0x18158]`/`[0x18160]` (the values
+`FUN_00018BD1` copies from the current clip rectangle), clips it to the screen bounds at `0x2B29C..`
+and fills it with `EBP`: Tokyo's whole sky is palette entry 1 of `TOKYO.PAL`, `(1,2,3)` - a black
+night sky, painted in the viewport and then covered by the track.  The `Sky` record TOKYO.MAT holds
+(record 39, `(48,48,0)`) is never read.
+
+**What the Unity port implements.**  `SkyRamp` transcribes, for all ten tracks, the record's indices,
+the level count, the shade, the `V_k` / `tan(elevation_k)` table and the colour walk, and
 [Rendering/Resources/PaletteSky.shader](../Slipstream%205000/Assets/Scripts/Game/Rendering/Resources/PaletteSky.shader)
 is the same rule in a skybox: it takes the world elevation of each pixel's ray, finds its level and
 reads that palette index out of the track's own 256x1 LUT.  `RaceSky` builds the LUT and the material
 from the track palette once `RaceSession` has loaded the track (the palette is content, so it cannot be
-a scene asset) and hands it to `RenderSettings`.  Verified in Play Mode: with the camera level the
-first level boundary lands one pixel above the screen's centre line and the last one 82 px above it in
-a 790-line Game view - the analytic positions for 68 degrees' field of view - and with the camera
-rolled 28 degrees the bands roll with the world horizon.  The race scene no longer carries a
-`Skybox/Procedural` sky; a Tier B sky is the wrong colour depth behind these pictures.
+a scene asset) and hands it to `RenderSettings`.  Tokyo is the single-level case - `SkyRamp.Tokyo` has
+`Levels = 1` and the one index, and the shader paints a flat colour for it.  Verified in Play Mode:
+with the camera level the first level boundary lands one pixel above the screen's centre line and the
+last one 82 px above it in a 790-line Game view - the analytic positions for 68 degrees' field of view
+- and with the camera rolled 28 degrees the bands roll with the world horizon.  The race scene no
+longer carries a `Skybox/Procedural` sky; a Tier B sky is the wrong colour depth behind these pictures.
+`SkyTests.TheRampsAreTheSkyRecordsOfTheTracksMaterials` reads all ten tracks' `.MAT`/`.PAL` out of the
+archive and holds every transcribed pair and palette against them, so a wrong record number or a wrong
+shade fails a test instead of the picture.
 
-Still open: the other nine tracks' `Sky` records and callbacks (their material entry and `EBP` are not
-read, so `SkyRamp.ForTrack` answers for CAN only and the other tracks keep the scene's sky), the exact
-anchor `FUN_0001D665` builds from the camera matrix (the measured line is within five pixels of the
-principal point, which is where a pinhole camera's horizon is, so the port uses the true horizon), and
-what the original shows *below* the horizon (it paints no sky there - the track covers it; the port's
-fill continues the horizon band, `0x9F`).
+Still open: the exact anchor `FUN_0001D665` builds from the camera matrix (the measured line is within
+five pixels of the principal point, which is where a pinhole camera's horizon is, so the port uses the
+true horizon), and what the original shows *below* the horizon (it paints no sky there - the track
+covers it; the port's fill continues the horizon band, `0x9F`).
 
 
 ## 12. The pickups (the flying bonus icons)

@@ -78,7 +78,8 @@ A panel:
 +0x04 i16  normal y   >  a unit vector in 1/16384 (0x4000 = 1.0); NORWAY panel 0 = (-16375, 475, -198)
 +0x06 i16  normal z  /
 +0x08 u8   flags      (0x01,0x02,0x04,0x08,0x0A,0x0C,0x1C,0x21,0x40,0x42,0x81,0x82,0x88 all occur)
-+0x09 u8   ?          (0x00..0x07 and 0x80..0x93 occur - two clusters, meaning not decoded)
++0x09 u8   the fill mode (0x00 = the panel's own polygon, then the modes below: the strip family,
+                        the girder, the ceiling lights and the wire/cage modes)
 +0x0A u16  material:  the index of the track's .MAT record the panel is drawn with
 +0x0C      count u16 vertex indices, then (wide only) count (i16 u, i16 v) texture coordinates
 ```
@@ -536,6 +537,73 @@ depth tie (`TrackMeshBuilder.LightQuadsLean`, 0.05 units, applied by `_ViewDepth
 coincident surface uses is an NDC offset, and the same NDC offset is a world distance that grows with the
 square of the depth - 1 000 of those steps (what this lean first was) is 9 cm at 3 units and 16 units at
 40, which drew the lights *over* walls that stood metres in front of them.
+
+## The wire modes: `+0x09` `0x80`, `0x81`, `0x82`, `0x84`, `0x85`, `0x8C`, `0x8D` (the cage of lines)
+
+Seven high modes are one twenty-instruction routine: check the panel's depth, build the block from the
+descriptor (`FUN_0003F3C4`), take the panel's own ink and draw the records through `FUN_00019F48`.
+None of them calls `FUN_0003F53B`, and as *high* modes they get no fill from the walker either - so
+each draws **lines and nothing else**, and whatever lies behind the panel shows between them.  Mode
+`0x8D` (`FUN_000401C6`) is TOKYO's cage over the street:
+
+```
+000401c6  3d 00da2901    CMP EAX,0x129DA00      ; the panel's projected depth (FUN_00019354)
+000401cb  7f 3a          JG 0x40207             ; beyond it, nothing at all
+000401cd  bf 1e020400    MOV EDI,0x4021E        ; the block descriptor (4 corners, 6 slots)
+000401d2  e8 edf1ffff    CALL FUN_0003F3C4      ; project the corners and the midpoints, or give up
+000401d7  72 2e          JC 0x40207             ; clipped away
+000401d9  8b 1561f00300  MOV EDX,[0x3F061]      ; the material index (FUN_0003F2C8 stored it)
+000401df  a1 7cf00300    MOV EAX,[0x3F07C]      ; the depth the ink is fogged by (the fog is off in a race)
+000401e4  e8 df9ffdff    CALL FUN_0001A1C8      ; the record's ink at the mode's shade: base + (top - base)/4
+000401e9  8b d0          MOV EDX,EAX            ; one colour for every line
+000401eb  be 08020400    MOV ESI,0x40208        ; the span table
+000401f0  66 8b0e        MOV CX,[ESI]           ; 5 records
+000401f3  83 c602        ADD ESI,2
+000401f6  e8 4d9dfdff    CALL FUN_00019F48      ; one line between the two slots a record names
+000401fb  83 c604        ADD ESI,4
+000401fe  66 49          DEC CX
+00040200  75 f4          JNZ 0x401F6
+00040202  e8 d9f2ffff    CALL FUN_0003F4E0      ; release the block
+```
+
+The seven tables (the block words are the descriptors verbatim, two per slot; a corner's own entry is
+`0xFFFF`, and a slot after the corners is the midpoint of the two it names):
+
+| mode | routine | block | lines |
+|---|---|---|---|
+| `0x80` / `0x8C` | `0x40138` / `0x4030A` (the two are word for word) | `0x4019A`: 4 corners, 10 slots - `s5=mid(0,1)`, `s8=mid(2,3)`, then the quarters `s4=mid(0,5)`, `s6=mid(1,5)`, `s7=mid(3,8)`, `s9=mid(2,8)` | `0x4017C`, 7: the border `(0,1)(1,2)(2,3)(3,0)` and three rungs `(6,9)(5,8)(4,7)` |
+| `0x81` | `0x40422` | `0x4047A`: 3 corners, 9 slots - `s4=mid(0,1)`, `s7=mid(0,2)`, the quarters `s3,s5` on the 0-1 edge and `s6,s8` on 0-2 | `0x40464`, 5: `(0,1)(1,2)` and the rungs `(3,6)(4,7)(5,8)` |
+| `0x82` | `0x404A2` (0x81's block) | as `0x81` | `0x404E4`, 5: `(0,2)(1,2)` and the same three rungs |
+| `0x84` | `0x4023A` | `0x4028A`: 3 corners, 5 slots - `s3=mid(0,1)`, `s4=mid(0,2)` | `0x4027C`, 3: `(0,1)(1,2)(3,4)` |
+| `0x85` | `0x402A2` (0x84's block) | as `0x84` | `0x402E4`, 3: `(0,2)(1,2)(3,4)` |
+| `0x8D` | `0x401C6` | `0x4021E`: 4 corners, 6 slots - `s4=mid(0,1)`, `s5=mid(2,3)` | `0x40208`, 5: the border `(0,1)(1,2)(2,3)(3,0)` and the bar `(4,5)` |
+
+Modes `0x80`/`0x81` name *later* slots as parents (`s4=mid(0,5)`).  The block allows it because a slot
+is projected on demand from its parents (`FUN_0001D039`), the same recursive order the ceiling lights'
+block needs.
+
+**Where they are.**  Mode `0x8D` is the common one: TOKYO 30 panels (record 19 `Cage`, ramp 173..173 =
+`(43,34,27)` - the brown struts over the sky), NEWYORK 122 (`Cage Inside`), HAWAII 18
+(`SDBLUELIGHT`), LONDON 12 and EGYPT 8 (`SDCage`).  `0x84`/`0x85` are the triangular versions
+(NEWYORK 39+34, HAWAII 5+3, EGYPT 4, TOKYO 2, CAVE 2), `0x80` is AMAZON 8 and EGYPT 7, `0x8C` EGYPT 2
+and `0x82` HAWAII 2; no shipped track uses `0x81`, which is in the code all the same.
+
+**The port.**  `TrackPatternTable.Mode8D`/`Mode84`/`Mode85`/`Mode80`/`Mode81`/`Mode82` transcribe those
+tables (`0x8C` as `0x80`'s copy) and `Lambda` resolves the forward references (cycle-checked).  A high
+mode already got no body from `TrackMeshBuilder` (`+0x09 >= 0x80` skips the panel's own polygon); each
+span becomes a thin quad in the panel's plane, exactly like the strip modes' dashes and with the same
+presentation thickness (`TrackPatternTable.SpanThickness`), in the record's unshaded ink
+(`Group(material, covered, 0)`), so `Cage` is palette 173 and reads as brown bars with the towers and
+the sky between them.  The far branch is not reproduced: as with the strip modes, the port draws the
+near form at every distance (a documented choice).
+`TrackMeshTests.TheWireModesDrawTheirLinesAndNoFill` pins every table's slots and lines and checks that
+TOKYO's `Cage` reaches the mesh as span quads only, never as the panel's polygon.
+
+Still unread in this family: `0x8E` (`0x40396`), `0x8F` (`0x3FA5C` - NEWYORK's 90 `Cage Inside` panels,
+a routine that *does* fill a pass and takes a state-dependent colour), `0x90` (`0x4147E` - TOKYO's 51
+road-light strips and LONDON's 25), `0x91`/`0x92`/`0x93` (`0x41690`/`0x416FA`/`0x41756` - LONDON's 22
+`SDCage` panels), and the low modes `0x02`..`0x06` and `0x1E`.  A low mode *is* filled by the walker, so
+the port draws such a panel's flat body and misses only the lines on it.
 
 ## What is *not* decoded
 

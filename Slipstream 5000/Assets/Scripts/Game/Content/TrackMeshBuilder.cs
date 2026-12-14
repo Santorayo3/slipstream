@@ -843,10 +843,11 @@ namespace Slipstream.Game
                         // (`0x39514`) sends every low mode through `FUN_00019DD8` -> `FUN_0001BA7D` first,
                         // which fills the polygon with the record's ramp shade and leaves that colour in
                         // `[0x18217]` - the very value the mode steps +-1 from for its lines (`FUN_0001A98C`).
-                        // A high mode (0x86..0x8B) has no such base: there the walker calls `FUN_0001995B`,
-                        // which only projects and clips, and the mode's passes are the whole fill.  That is
-                        // why CAN's bridge is a solid surface with the girder lines painted on it, and why
-                        // the ceiling lights (mode 0x01, also low) show the roof behind them.
+                        // A high mode has no such base: the walker calls `FUN_0001995B` there, which only
+                        // projects and clips, and the mode's passes are the whole fill.  That is why CAN's
+                        // bridge is a solid surface with the girder lines painted on it, why the ceiling
+                        // lights (mode 0x01, also low) show the roof behind them, and why the wire modes
+                        // (0x80..0x8D - TOKYO's cage) are lines over whatever lies behind the panel.
                         int patternCorners = pattern.CornerCount;
                         var cornerPos = new Vector3[patternCorners];
                         for (int v = 0; v < patternCorners; v++)
@@ -998,7 +999,7 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The strip table a panel's flag byte `+0x09` names, or null when the panel is an ordinary one -
+        /// The fill table a panel's flag byte `+0x09` names, or null when the panel is an ordinary one -
         /// its mode has no fill in the code or its table has not been read yet.  A panel with *fewer*
         /// corners than the block expects keeps the flat fill (the original would project past the end of
         /// its corner list); a panel with more is fine, because `FUN_0003F32A` projects exactly the

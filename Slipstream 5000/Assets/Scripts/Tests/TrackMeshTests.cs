@@ -1024,7 +1024,7 @@ namespace Slipstream.Tests
             }
 
             // a mode whose fill has not been read yet is not invented
-            Assert.IsNull(TrackPatternTable.For(0x8C), "0x8C is not a strip mode of this family");
+            Assert.IsNull(TrackPatternTable.For(0x8F), "0x8F - NEWYORK's eight-line cage with a pass - is not read yet");
 
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
             var built = BuildTrack("CAN");
@@ -1049,6 +1049,112 @@ namespace Slipstream.Tests
             {
                 UnityEngine.Object.DestroyImmediate(built.Mesh);
             }
+        }
+
+        /// <summary>
+        /// The **wire** modes (`0x80`, `0x81`, `0x82`, `0x84`, `0x85`, `0x8C`, `0x8D`) draw lines and
+        /// nothing else: their routines build the block, take the panel's own ink (`FUN_0001A1C8`) and loop
+        /// over a handful of `FUN_00019F48` records - they never call `FUN_0003F53B`, and because they are
+        /// *high* modes the walker does not fill the panel either.  That is TOKYO's cage over the street
+        /// (`Cage`, mode 0x8D, `FUN_000401C6`): four bars along the quad's edges and one between the
+        /// midpoints, with the sky visible between them.
+        ///
+        /// Mode 0x80's ladder names *later* slots as parents (`mid(0,5)` at slot 4), which the original
+        /// accepts because a slot is projected on demand; `Lambda` resolves those too.
+        /// </summary>
+        [Test]
+        public void TheWireModesDrawTheirLinesAndNoFill()
+        {
+            // 0x8D, the cage: 4 corners, 6 slots, five lines, no pass
+            var cage = TrackPatternTable.For(0x8D);
+            Assert.IsNotNull(cage, "mode 0x8D is transcribed");
+            Assert.AreEqual(4, cage.CornerCount);
+            Assert.AreEqual(6, cage.BlockSize);
+            Assert.AreEqual(0, cage.Passes.Count, "the cage fills nothing");
+            Assert.AreEqual(5, cage.Spans.Count);
+            Assert.AreEqual("0-1 1-2 2-3 3-0 4-5", Spans(cage), "the quad's four edges and the bar at the middle");
+            AssertWeights(cage.Lambda(4), 0.5f, 0.5f, 0f, 0f);
+            AssertWeights(cage.Lambda(5), 0f, 0f, 0.5f, 0.5f);
+
+            // 0x84/0x85: the one-rung triangle, one edge variant apart
+            var rung = TrackPatternTable.For(0x84);
+            Assert.IsNotNull(rung, "mode 0x84 is transcribed");
+            Assert.AreEqual(0, rung.Passes.Count);
+            Assert.AreEqual("0-1 1-2 3-4", Spans(rung));
+            AssertWeights(rung.Lambda(3), 0.5f, 0.5f, 0f);
+            AssertWeights(rung.Lambda(4), 0.5f, 0f, 0.5f);
+            Assert.AreEqual("0-2 1-2 3-4", Spans(TrackPatternTable.For(0x85)), "0x85 closes the other edge");
+
+            // 0x80 (and 0x8C, its word-for-word copy): the 3x3 ladder over a quad
+            var ladder = TrackPatternTable.For(0x80);
+            Assert.IsNotNull(ladder, "mode 0x80 is transcribed");
+            Assert.AreSame(ladder, TrackPatternTable.For(0x8C), "0x8C's tables are 0x80's");
+            Assert.AreEqual(10, ladder.BlockSize);
+            Assert.AreEqual(0, ladder.Passes.Count);
+            Assert.AreEqual("0-1 1-2 2-3 3-0 6-9 5-8 4-7", Spans(ladder), "the border and three rungs");
+            AssertWeights(ladder.Lambda(5), 0.5f, 0.5f, 0f, 0f);
+            AssertWeights(ladder.Lambda(4), 0.75f, 0.25f, 0f, 0f);
+            AssertWeights(ladder.Lambda(6), 0.25f, 0.75f, 0f, 0f);
+            AssertWeights(ladder.Lambda(8), 0f, 0f, 0.5f, 0.5f);
+            AssertWeights(ladder.Lambda(7), 0f, 0f, 0.25f, 0.75f);
+            AssertWeights(ladder.Lambda(9), 0f, 0f, 0.75f, 0.25f);
+
+            // 0x81/0x82: the same ladder over a triangle, three rungs and two of the three edges
+            var triangle = TrackPatternTable.For(0x81);
+            Assert.IsNotNull(triangle, "mode 0x81 is transcribed");
+            Assert.AreEqual(9, triangle.BlockSize);
+            Assert.AreEqual("0-1 1-2 3-6 4-7 5-8", Spans(triangle));
+            Assert.AreEqual("0-2 1-2 3-6 4-7 5-8", Spans(TrackPatternTable.For(0x82)));
+            AssertWeights(triangle.Lambda(4), 0.5f, 0.5f, 0f);
+            AssertWeights(triangle.Lambda(3), 0.75f, 0.25f, 0f);
+            AssertWeights(triangle.Lambda(5), 0.25f, 0.75f, 0f);
+            AssertWeights(triangle.Lambda(7), 0.5f, 0f, 0.5f);
+            AssertWeights(triangle.Lambda(6), 0.75f, 0f, 0.25f);
+            AssertWeights(triangle.Lambda(8), 0.25f, 0f, 0.75f);
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // and in TOKYO's own mesh the cage is those lines: every vertex of the record's group carries a
+            // span's paint step (panelIndex + 0.5), never a panel corner's integer one
+            var built = BuildTrack("TOKYO");
+            try
+            {
+                var paint = built.Mesh.uv2;
+                bool found = false;
+                for (int submesh = 0; submesh < built.Groups.Count && submesh < built.Mesh.subMeshCount; submesh++)
+                {
+                    if (!string.Equals(built.Groups[submesh].MaterialName, "Cage", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    found = true;
+                    Assert.Greater(built.Groups[submesh].TriangleCount, 0, "the cage reaches the mesh");
+                    foreach (int vertex in built.Mesh.GetTriangles(submesh))
+                        Assert.That(paint[vertex].x - Mathf.Floor(paint[vertex].x), Is.EqualTo(0.5f).Within(1e-3f),
+                                    "a cage bar is a span, not the panel's own polygon");
+                }
+                Assert.IsTrue(found, "TOKYO's cage is a group of the mesh");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        static string Spans(TrackPatternTable pattern)
+        {
+            var text = new System.Text.StringBuilder();
+            for (int i = 0; i < pattern.Spans.Count; i++)
+            {
+                if (i > 0) text.Append(' ');
+                text.Append(pattern.Spans[i].From).Append('-').Append(pattern.Spans[i].To);
+            }
+            return text.ToString();
+        }
+
+        static void AssertWeights(float[] lambda, params float[] expected)
+        {
+            Assert.AreEqual(expected.Length, lambda.Length, "the block's corner count");
+            for (int i = 0; i < expected.Length; i++)
+                Assert.That(lambda[i], Is.EqualTo(expected[i]).Within(1e-6f), "weight " + i);
         }
 
         /// <summary>

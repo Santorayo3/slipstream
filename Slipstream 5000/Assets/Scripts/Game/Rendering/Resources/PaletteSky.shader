@@ -3,7 +3,12 @@
 // The original does not have a sky texture: the track's draw callback fills the sky with a gradient of
 // palette entries, in bands parallel to the horizon.  CAN's callback (0x43321) is one fill of material
 // record 29 ("Sky", palette indices 144..159 - the palette's own 16-entry blue ramp), and
-// FUN_0001D6F7 gives each of its 16 levels a screen offset measured *perpendicular to the horizon*:
+// FUN_0001D6F7 gives each of its 16 levels a screen offset measured *perpendicular to the horizon*.
+// The four uniforms are per track, read from its own callback: every gradient uses 16 levels and the
+// same geometry, and the shade (EBP) differs - 0x600 on CAN, CHICAGO, CAVE and EGYPT, 0xC00 on NORWAY,
+// 0x1200 on AMAZON, LONDON and NEWYORK, 0x1800 on HAWAII.  Tokyo's callback (0x43698) builds no level
+// table at all: it fills the viewport with palette index 1, which is the single-level ramp this shader
+// paints flat.
 //
 //   angle_k = k * 0x200                      ; the sine table's quadrant is 0x4000 = 90 deg,
 //                                            ; so one level is 45/16 = 2.8125 deg
@@ -73,6 +78,13 @@ Shader "Slipstream/PaletteSky"
 
             fixed4 frag (v2f i) : SV_Target
             {
+                // a single-level ramp is Tokyo's rectangle fill: one index over the whole sky
+                if (_Levels < 1.5)
+                {
+                    fixed4 flat = tex2D(_Palette, float2((_TopIndex + 0.5) / 256.0, 0.5));
+                    return fixed4(flat.rgb, 1.0);
+                }
+
                 float3 dir = normalize(mul((float3x3)unity_ObjectToWorld, i.ray));
                 float horizontal = length(dir.xz);
                 // tan(elevation); below the horizon the fill's first band continues, because the

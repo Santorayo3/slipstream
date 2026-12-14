@@ -93,10 +93,131 @@ namespace Slipstream.Tests
             Assert.AreEqual(0x9F, ramp.TopIndex, "CAN.MAT record 29's +0x14, the horizon's index");
             Assert.AreEqual(0x90, ramp.BaseIndex, "the same record's +0x10, above the last band");
             Assert.AreEqual(0x600, ramp.Shade, "the callback's EBP");
-            Assert.AreEqual(SkyRamp.Levels, 16, "the callback's DL");
+            Assert.AreEqual(16, ramp.Levels, "the callback's DL");
+            Assert.AreEqual(SkyRamp.GradientLevels, ramp.Levels, "the DL every gradient callback sets");
             Assert.AreEqual(0.1875f, ramp.Compression, 1e-6f, "2 * 0x600 / 0x4000");
             Assert.AreEqual("can.pal", ramp.PaletteId);
-            Assert.IsNull(SkyRamp.ForTrack("CHICAGO"), "the other tracks' callbacks are not read yet");
+            Assert.IsNull(SkyRamp.ForTrack("FRANCE"), "the screen's France is the data's CAVE");
+        }
+
+        static void AssertRamp(SkyRamp ramp, string track, string palette, int top, int baseIndex, int shade)
+        {
+            Assert.IsNotNull(ramp, track);
+            Assert.AreEqual(track, ramp.Track);
+            Assert.AreEqual(palette, ramp.PaletteId, track + "'s own palette");
+            Assert.AreEqual(top, ramp.TopIndex, track + ": the Sky record's +0x14");
+            Assert.AreEqual(baseIndex, ramp.BaseIndex, track + ": the Sky record's +0x10");
+            Assert.AreEqual(shade, ramp.Shade, track + ": the draw callback's EBP");
+            Assert.AreEqual(16, ramp.Levels, track + ": the draw callback's DL");
+            Assert.AreEqual(2f * shade / SkyRamp.Quadrant, ramp.Compression, 1e-6f, track + ": 2 * EBP / 0x4000");
+        }
+
+        [Test]
+        public void EveryTrackHasItsOwnCallbacksRamp()
+        {
+            // 0x42C18: the per-track draw callback, by the game's own id - 1 (0x43B4A's DEC EAX)
+            AssertRamp(SkyRamp.Chicago, "CHICAGO", "chicago.pal", 0x9F, 0x90, 0x600);
+            AssertRamp(SkyRamp.Hawaii, "HAWAII", "hawaii.pal", 0x9F, 0x90, 0x1800);
+            AssertRamp(SkyRamp.Norway, "NORWAY", "norway.pal", 0x9F, 0x90, 0xC00);
+            AssertRamp(SkyRamp.Cave, "CAVE", "cave.pal", 0x9F, 0x90, 0x600);
+            AssertRamp(SkyRamp.Can, "CAN", "can.pal", 0x9F, 0x90, 0x600);
+            AssertRamp(SkyRamp.Amazon, "AMAZON", "amazon.pal", 0x9F, 0x90, 0x1200);
+            AssertRamp(SkyRamp.London, "LONDON", "london.pal", 0x9F, 0x90, 0x1200);
+            AssertRamp(SkyRamp.Egypt, "EGYPT", "egypt.pal", 0x9F, 0x90, 0x600);
+            AssertRamp(SkyRamp.NewYork, "NEWYORK", "newyork.pal", 0xB8, 0xB8, 0x1200);
+            Assert.AreEqual(SkyRamp.Chicago.Shade, SkyRamp.Cave.Shade, "one callback, 0x43368, serves both");
+
+            // ForTrack answers for the ten names the archive uses, in the game's own order
+            Assert.AreEqual(10, ContentRequirements.TrackNamesById.Length);
+            for (int id = 1; id <= ContentRequirements.TrackNamesById.Length; id++)
+            {
+                string name = ContentRequirements.TrackName(id);
+                Assert.AreEqual(name, SkyRamp.ForTrack(name).Track, "game id " + id);
+            }
+        }
+
+        [Test]
+        public void TheTwoFlatSkiesAreFlat()
+        {
+            // TOKYO's callback (0x43698) builds no level table: it sets EBP = 1 and FUN_0002CC14 fills
+            // the viewport with that palette index, so the whole sky is entry 1 - (1,2,3) in TOKYO.PAL
+            SkyRamp tokyo = SkyRamp.Tokyo;
+            Assert.IsTrue(tokyo.IsFlat);
+            Assert.AreEqual(1, tokyo.Levels);
+            Assert.AreEqual(0x01, tokyo.TopIndex);
+            Assert.AreEqual(0x01, tokyo.BaseIndex);
+            for (int i = 0; i <= 8; i++)
+                Assert.AreEqual(0x01, tokyo.IndexAtTangent(i * 0.1f), "tangent " + (i * 0.1f));
+            Assert.AreEqual(0x01, tokyo.IndexAtTangent(-0.5f), "and below the horizon");
+
+            // NEWYORK walks the ramp, but its Sky record holds R == G == 184, so every level is 184
+            SkyRamp newYork = SkyRamp.NewYork;
+            Assert.IsFalse(newYork.IsFlat);
+            for (int level = 0; level < newYork.Levels; level++)
+                Assert.AreEqual(0xB8, newYork.IndexAtTangent(newYork.Tangent(level)), "level " + level);
+            Assert.AreEqual(0xB8, newYork.IndexAtTangent(1f));
+        }
+
+        [Test]
+        public void TheShadeSetsHowFarUpTheSkyTheRampReaches()
+        {
+            // tan(elevation_15) = 2 * EBP / 0x4000 * tan^2(42.1875 deg): the four shades the callbacks use
+            Assert.AreEqual(8.76f, Mathf.Atan(SkyRamp.Can.Tangent(15)) * Mathf.Rad2Deg, 0.02f);
+            Assert.AreEqual(17.12f, Mathf.Atan(SkyRamp.Norway.Tangent(15)) * Mathf.Rad2Deg, 0.02f);
+            Assert.AreEqual(24.80f, Mathf.Atan(SkyRamp.Amazon.Tangent(15)) * Mathf.Rad2Deg, 0.02f);
+            Assert.AreEqual(24.80f, Mathf.Atan(SkyRamp.London.Tangent(15)) * Mathf.Rad2Deg, 0.02f);
+            Assert.AreEqual(31.64f, Mathf.Atan(SkyRamp.Hawaii.Tangent(15)) * Mathf.Rad2Deg, 0.02f);
+
+            // and V_15 in the original's own pixels: 0x100 * 2 * EBP / 0x4000 * tan^2
+            Assert.AreEqual(39.43f, SkyRamp.Can.Offset(15), 0.01f);
+            Assert.AreEqual(78.86f, SkyRamp.Norway.Offset(15), 0.01f);
+            Assert.AreEqual(118.29f, SkyRamp.Amazon.Offset(15), 0.01f);
+            Assert.AreEqual(157.72f, SkyRamp.Hawaii.Offset(15), 0.01f);
+        }
+
+        [Test]
+        public void TheRampsAreTheSkyRecordsOfTheTracksMaterials()
+        {
+            string path = Archive();
+            Assert.IsNotNull(path, "res/game/SLIPCD.RES holds every track's .MAT and .PAL");
+
+            using (var archive = ResArchive.Open(path).Value)
+            {
+                foreach (string name in ContentRequirements.TrackNamesById)
+                {
+                    SkyRamp ramp = SkyRamp.ForTrack(name);
+                    Assert.IsNotNull(ramp, name);
+
+                    var palette = archive.Read(ContentId.Parse(ramp.PaletteId));
+                    Assert.IsTrue(palette.Ok, ramp.PaletteId + ": " + palette.Problem);
+                    var parsedPalette = PaletteFile.ParseTrackPalette(palette.Value, ramp.PaletteId);
+                    Assert.IsTrue(parsedPalette.Ok,
+                        ramp.PaletteId + " is the track palette the ramp's indices name");
+
+                    if (ramp.IsFlat) continue; // Tokyo's callback paints index 1 and reads no record
+
+                    var read = archive.Read(ContentId.FromEntry(name, ".MAT"));
+                    Assert.IsTrue(read.Ok, name + ".MAT: " + read.Problem);
+                    var library = MaterialFile.Parse(read.Value, name + ".MAT");
+                    Assert.IsTrue(library.Ok, name + ".MAT: " + library.Problem);
+
+                    MaterialRecord? sky = library.Value.Find("Sky");
+                    Assert.IsNotNull(sky, name + ".MAT has no Sky record");
+                    // FUN_0001D6F7 walks level 0 = +0x14 (ShadeTop) down to +0x10 (ShadeBase)
+                    Assert.AreEqual(sky.Value.ShadeBase, ramp.BaseIndex, name + ": the Sky record's +0x10");
+                    Assert.AreEqual(sky.Value.ShadeTop, ramp.TopIndex, name + ": the Sky record's +0x14");
+
+                    if (name == "CAN")
+                    {
+                        // CAN.PAL 0x90..0x9F is the ramp the document measures: (23,30,56) to (38,45,63)
+                        byte r, g, b;
+                        Assert.IsTrue(parsedPalette.Value.TryComponent(ramp.BaseIndex, out r, out g, out b));
+                        Assert.AreEqual("23,30,56", r + "," + g + "," + b, "CAN.PAL 0x90, the sky's top");
+                        Assert.IsTrue(parsedPalette.Value.TryComponent(ramp.TopIndex, out r, out g, out b));
+                        Assert.AreEqual("38,45,63", r + "," + g + "," + b, "CAN.PAL 0x9F, the horizon");
+                    }
+                }
+            }
         }
 
         [Test]

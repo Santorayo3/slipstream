@@ -30,6 +30,10 @@ with a fixed `MOVSB.REP` of **exactly `0x2D0` bytes** - that one instruction is 
 00043b8f  MOVSB.REP ES:EDI,ESI          ; copy 720 bytes
 ```
 
+The same `EAX` (the game's track id - 1) also indexes three tables beside the names: `0x42C18`, the
+sky/background draw callback `FUN_00043B4A` stores in `[0x42C40]`, `0x42C44`, the track's sky
+initialiser, and `0x42C6C`, its teardown - see [race-screen.md](../race-screen.md) section 11.
+
 `FUN_00044ccc` then uses it (called from `FUN_00044654`, the finished-position camera):
 
 ```

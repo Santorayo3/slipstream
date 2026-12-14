@@ -1,10 +1,14 @@
-﻿// The race screen's sky (docs/race-screen.md section 11): the tracker's palette ramp, as a skybox.
+﻿// The race screen's sky (docs/race-screen.md section 11): the track's palette ramp, as a skybox.
 //
-// The original's sky is a fill of the track palette in 16 bands parallel to the horizon (SkyRamp),
-// not a picture, so the port cannot ship it as an asset: the palette is content, read from the store
-// at run time exactly like the HUD's and the clouds' pictures.  This component builds the 256x1 LUT
-// and the skybox material once the track is loaded, hands the material to RenderSettings, and puts
-// the scene's own skybox back when it goes away.
+// The original's sky is a fill of the track palette in bands parallel to the horizon (SkyRamp), not a
+// picture, so the port cannot ship it as an asset: the palette is content, read from the store at run
+// time exactly like the HUD's and the clouds' pictures.  This component builds the 256x1 LUT and the
+// skybox material once the track is loaded, hands the material to RenderSettings, and puts the scene's
+// own skybox back when it goes away.
+//
+// All ten tracks are transcribed, each with its own draw callback's shade and its own .MAT record:
+// the same 16-level tan^2 ramp at 0x600/0xC00/0x1200/0x1800, NEWYORK's R == G flat record, and Tokyo's
+// callback, which paints one palette index in the viewport instead of a ramp (a single-level ramp here).
 //
 // The clouds key their background out (TrackSky.CanBackgroundIndex = 0x90) because the original's
 // pictures are opaque rectangles painted in the sky's last band; with this sky behind them the key
@@ -73,7 +77,7 @@ namespace Slipstream.Game
             _material.SetTexture("_Palette", _palette);
             _material.SetFloat("_TopIndex", Ramp.TopIndex);
             _material.SetFloat("_BaseIndex", Ramp.BaseIndex);
-            _material.SetFloat("_Levels", SkyRamp.Levels);
+            _material.SetFloat("_Levels", Ramp.Levels);
             _material.SetFloat("_Compression", Ramp.Compression);
 
             _previous = RenderSettings.skybox;

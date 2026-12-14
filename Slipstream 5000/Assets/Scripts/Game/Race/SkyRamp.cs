@@ -1,19 +1,20 @@
-﻿// The colour the track's sky draw callback paints behind the scenery, transcribed from the shipped
+﻿﻿// The colour the track's sky draw callback paints behind the scenery, transcribed from the shipped
 // executable (docs/race-screen.md section 11).
 //
-// The game has no sky texture.  CAN's draw callback (0x43321) fills the sky with the palette's ramp in
+// The game has no sky texture.  Each track's draw callback fills the sky with the palette's ramp in
 // bands parallel to the horizon, and the clouds (TrackSky) are drawn over it:
 //
-//   0x4330F  MOV EAX,0x3120388   ; the anchor's fixed-point scale (it cancels out of the offsets)
-//   0x43315  SUB EBX,0x1DC900    ; the eye's height over the track's ground plane
-//   0x4331B  MOV CX,[0x42C9C]    ; material record 29, "Sky"
-//   0x43321  MOV DL,0x10         ; 16 levels
-//   0x43326  MOV DH,0x1          ; one layer
-//   0x4332B  MOV EBP,0x600       ; the shade the band geometry is scaled by
-//   0x43330  MOV SI,[0x42C9A]    ; 0x30
-//   0x43334  CALL 0x1A40F        ; FUN_0001D242 -> FUN_0001D6F7, then FUN_0001D3B6's band fills
+//   0x43321  PUSHAD
+//   0x4332F  SUB EBX,0x1DC900    ; the eye's height over the track's ground plane
+//   0x43335  MOV EAX,0x3120388   ; the anchor's fixed-point scale (it cancels out of the offsets)
+//   0x4333A  MOV EBP,0x600       ; the shade the band geometry is scaled by
+//   0x4333F  MOV CX,[0x42C9C]    ; the material record "Sky", looked up by name in the track's .MAT
+//   0x43346  MOV DL,0x10         ; 16 levels
+//   0x43348  MOV DH,0x1          ; one layer
+//   0x4334A  MOV SI,[0x42C9A]    ; the material record "Ground"
+//   0x43351  CALL 0x1A40F        ; FUN_0001D242 -> FUN_0001D6F7, then FUN_0001D3B6's band fills
 //
-// FUN_0001D6F7 reads the record's two indices (CAN's record 29 has +0x10 = 144 and +0x14 = 159, the
+// FUN_0001D6F7 reads the runtime entry's two indices (CAN's +0x10 = 144 and +0x14 = 159, the
 // palette's own 16-entry blue ramp, (23,30,56) to (38,45,63)) and gives each level a colour and a
 // screen offset measured *perpendicular to the horizon*:
 //
@@ -27,6 +28,25 @@
 // the base (+0x10 = 144); everything above it is 144.  FUN_0001D665 anchors the bands on the horizon
 // line the camera matrix gives, so they stay parallel to the horizon and roll with the camera;
 // 0x1D894 fills each band with its index.
+//
+// The callback's constants are what differ between the ten tracks - the material record is looked up
+// by *name* in each track's own .MAT, so its two indices are data:
+//
+//   track    draw callback  EBP     V_k (pixels)          Sky record (base, top)
+//   CHICAGO  0x43368        0x600   48 * tan^2             144, 159
+//   HAWAII   0x434D8        0x1800  192 * tan^2            144, 159
+//   TOKYO    0x43698        1       (a rectangle fill)     not read: index 1
+//   NORWAY   0x437F2        0xC00   96 * tan^2             144, 159
+//   CAVE     0x43368        0x600   48 * tan^2             144, 159
+//   CAN      0x43321        0x600   48 * tan^2             144, 159
+//   AMAZON   0x439CD        0x1200  144 * tan^2            144, 159
+//   LONDON   0x43652        0x1200  144 * tan^2            144, 159
+//   EGYPT    0x436AA        0x600   48 * tan^2             144, 159
+//   NEWYORK  0x43B0A        0x1200  144 * tan^2            184, 184
+//
+// (the draw callbacks are the table at 0x42C18 indexed by game id - 1, beside the .CAM names at
+// 0x430F8; CAN's is 0x43321 and its record is CAN.MAT's 29th).  CHICAGO and CAVE share one callback,
+// and NEWYORK's Sky record has R == G (184,184), so its ramp is one flat index - a night sky.
 //
 // Measured on the shipping game (a canyon frame in which the bands cross the corner at exactly 45
 // degrees, changing colour on the lines x+y = 224, 220, 214, 208, 202, 194 and 184 for the eight
@@ -48,24 +68,28 @@ namespace Slipstream.Game
         /// <summary>The sine table's quadrant, [0x4000] = 90 degrees (FUN_00023231, FUN_00024226).</summary>
         public const int Quadrant = 0x4000;
 
+        /// <summary>The level table covers 0x2000 of the table: 45 degrees, and 0x200 per level at 16.</summary>
+        public const int LevelSpan = 0x2000;
+
         /// <summary>One level of the ramp in the same units: 0x200 = 45/16 degrees.</summary>
-        public const int LevelAngle = 0x200;
+        public const int LevelAngle = LevelSpan / GradientLevels;
 
         /// <summary>The race screen's projection constant [0x18108], 256 pixels per tangent unit.</summary>
         public const int ProjectionScale = 0x100;
 
-        /// <summary>The caller's level count (DL = 0x10).</summary>
-        public const int Levels = 16;
+        /// <summary>The level count every gradient callback sets in DL (0x10).</summary>
+        public const int GradientLevels = 0x10;
 
         readonly float[] _tangents;
 
-        SkyRamp(string track, string paletteId, int topIndex, int baseIndex, int shade)
+        SkyRamp(string track, string paletteId, int topIndex, int baseIndex, int shade, int levels)
         {
             Track = track;
             PaletteId = paletteId;
             TopIndex = topIndex;
             BaseIndex = baseIndex;
             Shade = shade;
+            Levels = levels;
             _tangents = new float[Levels];
             for (int level = 0; level < Levels; level++)
                 _tangents[level] = Compression * Mathf.Pow(Mathf.Tan(LevelRadians(level)), 2f);
@@ -86,11 +110,21 @@ namespace Slipstream.Game
         /// <summary>The callback's EBP, the shade the band geometry is scaled by (0x600 on CAN).</summary>
         public int Shade { get; }
 
+        /// <summary>The callback's DL, the number of ramp levels (16 on every gradient callback).</summary>
+        public int Levels { get; }
+
+        /// <summary>
+        /// True when the callback paints one index rather than a ramp.  Tokyo's 0x43698 never builds a
+        /// level table: it fills the viewport with palette index 1 through FUN_0002CC14.
+        /// </summary>
+        public bool IsFlat => Levels <= 1;
+
         /// <summary>2 * EBP / 0x4000: what turns a squared tangent into a tangent (0.1875 on CAN).</summary>
         public float Compression => 2f * Shade / Quadrant;
 
-        /// <summary>The angle of a level above the horizon, in radians (45/16 degrees on CAN).</summary>
-        public static float LevelRadians(int level) => level * LevelAngle / (float)Quadrant * Mathf.PI * 0.5f;
+        /// <summary>The angle of a level above the horizon, in radians (45/16 degrees at 16 levels).</summary>
+        public float LevelRadians(int level) =>
+            level * ((LevelSpan / (float)Levels) / Quadrant) * (Mathf.PI * 0.5f);
 
         /// <summary>V_k: the level's offset from the horizon, in the original's pixels (0..39.4 on CAN).</summary>
         public float Offset(int level) => ProjectionScale * _tangents[level];
@@ -110,25 +144,71 @@ namespace Slipstream.Game
         {
             int level = 0;
             while (level + 1 < Levels && tangent >= _tangents[level + 1]) level++;
-            return TopIndex + (int)Math.Floor(level * (double)(BaseIndex - TopIndex) / (Levels - 1));
+            return TopIndex + (int)Math.Floor(level * (double)(BaseIndex - TopIndex) / Math.Max(1, Levels - 1));
         }
 
         /// <summary>The same, from an elevation in radians above the horizon.</summary>
         public int IndexAtElevation(float elevationRadians) => IndexAtTangent(Mathf.Tan(elevationRadians));
 
         /// <summary>
-        /// CAN, the data's name for Arizona (game id 6).  The record is CAN.MAT's 29th, "Sky": the
-        /// palette's 144..159 ramp, and the callback's 16 levels at shade 0x600.
+        /// CHICAGO, game id 1: the callback 0x43368 (shared with CAVE) at shade 0x600, and CHICAGO.MAT's
+        /// 65th record, "sky": the palette's 144..159 ramp.
         /// </summary>
-        public static readonly SkyRamp Can = new SkyRamp("CAN", "can.pal", 0x9F, 0x90, 0x600);
+        public static readonly SkyRamp Chicago = new SkyRamp("CHICAGO", "chicago.pal", 0x9F, 0x90, 0x600, GradientLevels);
 
-        /// <summary>The sky fill for a track's archive name ("CAN", "NORWAY", ...), or null when its callback is not read.</summary>
+        /// <summary>HAWAII, game id 2: 0x434D8, shade 0x1800, HAWAII.MAT's 25th record.</summary>
+        public static readonly SkyRamp Hawaii = new SkyRamp("HAWAII", "hawaii.pal", 0x9F, 0x90, 0x1800, GradientLevels);
+
+        /// <summary>
+        /// TOKYO, game id 3: 0x43698 sets EBP = 1 and calls FUN_0002CC14, the rectangle filler, with the
+        /// viewport the view globals hold - no material record and no level table.  Its sky is palette
+        /// index 1, (1,2,3) in TOKYO.PAL: a night sky with no ramp.
+        /// </summary>
+        public static readonly SkyRamp Tokyo = new SkyRamp("TOKYO", "tokyo.pal", 0x01, 0x01, 0x01, 1);
+
+        /// <summary>NORWAY, game id 4: 0x437F2, shade 0xC00, NORWAY.MAT's 31st record.</summary>
+        public static readonly SkyRamp Norway = new SkyRamp("NORWAY", "norway.pal", 0x9F, 0x90, 0xC00, GradientLevels);
+
+        /// <summary>CAVE (the screen's *France*), game id 5: 0x43368 as CHICAGO, CAVE.MAT's 36th record.</summary>
+        public static readonly SkyRamp Cave = new SkyRamp("CAVE", "cave.pal", 0x9F, 0x90, 0x600, GradientLevels);
+
+        /// <summary>
+        /// CAN, the data's name for Arizona (game id 6).  The callback 0x43321 at shade 0x600, and
+        /// CAN.MAT's 29th record, "Sky": the palette's 144..159 ramp.
+        /// </summary>
+        public static readonly SkyRamp Can = new SkyRamp("CAN", "can.pal", 0x9F, 0x90, 0x600, GradientLevels);
+
+        /// <summary>AMAZON, game id 7: 0x439CD, shade 0x1200, AMAZON.MAT's 26th record.</summary>
+        public static readonly SkyRamp Amazon = new SkyRamp("AMAZON", "amazon.pal", 0x9F, 0x90, 0x1200, GradientLevels);
+
+        /// <summary>LONDON, game id 8: 0x43652, shade 0x1200, LONDON.MAT's 105th record.</summary>
+        public static readonly SkyRamp London = new SkyRamp("LONDON", "london.pal", 0x9F, 0x90, 0x1200, GradientLevels);
+
+        /// <summary>EGYPT, game id 9: 0x436AA, shade 0x600, EGYPT.MAT's 19th record (a grey horizon).</summary>
+        public static readonly SkyRamp Egypt = new SkyRamp("EGYPT", "egypt.pal", 0x9F, 0x90, 0x600, GradientLevels);
+
+        /// <summary>
+        /// NEWYORK, game id 10: 0x43B0A, shade 0x1200, and NEWYORK.MAT's 63rd record holds R == G == 184,
+        /// so every level is palette index 184 - the same flat night sky through the ramp path.
+        /// </summary>
+        public static readonly SkyRamp NewYork = new SkyRamp("NEWYORK", "newyork.pal", 0xB8, 0xB8, 0x1200, GradientLevels);
+
+        /// <summary>The sky fill for a track's archive name ("CAN", "NORWAY", ...), or null when it has none.</summary>
         public static SkyRamp ForTrack(string dataName)
         {
             if (string.IsNullOrEmpty(dataName)) return null;
             switch (dataName.ToUpperInvariant())
             {
+                case "CHICAGO": return Chicago;
+                case "HAWAII": return Hawaii;
+                case "TOKYO": return Tokyo;
+                case "NORWAY": return Norway;
+                case "CAVE": return Cave;
                 case "CAN": return Can;
+                case "AMAZON": return Amazon;
+                case "LONDON": return London;
+                case "EGYPT": return Egypt;
+                case "NEWYORK": return NewYork;
                 default: return null;
             }
         }

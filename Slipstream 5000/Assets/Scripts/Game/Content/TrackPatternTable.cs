@@ -21,6 +21,15 @@
 // and the six spans of that mode come out at constant barycentric `lambda0` = 1/8..6/8, each running
 // from `lambda1` = 1/8 to `1 - lambda0`: a staircase of transverse lines across the strip, which is
 // the "ramp" the original shows on a tunnel floor.
+//
+// The same dispatch has a second family: the **wire** modes (`0x80`, `0x81`, `0x82`, `0x84`, `0x85`,
+// `0x8C`, `0x8D`) never call `FUN_0003F53B` at all - they build the block, take the panel's own ink
+// (`FUN_0001A1C8`) and draw a handful of lines through `FUN_00019F48`, so the gaps between them show
+// whatever is behind the panel.  They are *high* modes, so the walker (`0x39514`/`0x39640`) does not
+// fill the polygon either: that is why TOKYO's `Cage` reads as struts over the sky (record 19, palette
+// 173 = (43,34,27)) and not as a brown ceiling.  Their block descriptors name *later* slots as well
+// (mode 0x80's slot 4 is `mid(0,5)`), which is legal because a slot's position is projected on demand
+// from its parents (`FUN_0001D039`) - so `Lambda` resolves forward references too.
 using System;
 using System.Collections.Generic;
 
@@ -46,7 +55,8 @@ namespace Slipstream.Content
     /// <summary>
     /// One span of a strip fill: the line between two slots, drawn in the panel's colour plus or minus
     /// one ramp entry (`0x3f06c` for the record whose flag word is zero, `0x3f068` otherwise; measured
-    /// 8 and 6 for TrackFloor1, whose body colour is 7).
+    /// 8 and 6 for TrackFloor1, whose body colour is 7).  A wire mode's lines take the panel's own ink
+    /// (`FUN_0001A1C8`, offset 0), not a step from it.
     /// </summary>
     public readonly struct TrackPatternSpan
     {
@@ -61,10 +71,10 @@ namespace Slipstream.Content
 
         public int To { get; }
 
-        /// <summary>The dash's step inside the panel's shade ramp: +1 or -1, from the record's flag word.</summary>
+        /// <summary>The dash's step inside the panel's shade ramp: +1, -1, or 0 for the panel's own ink.</summary>
         public int Offset { get; }
 
-        public override string ToString() => "span " + From + ".." + To + " " + Offset.ToString("+0;-0");
+        public override string ToString() => "span " + From + ".." + To + " " + Offset.ToString("+0;-0;0");
     }
 
     /// <summary>
@@ -98,6 +108,7 @@ namespace Slipstream.Content
             Passes = passes;
             Spans = spans;
             _slots = new float[blockSize][];
+            _resolving = new bool[blockSize];
         }
 
         public byte Mode { get; }
@@ -114,6 +125,7 @@ namespace Slipstream.Content
 
         readonly int[] _source;
         readonly float[][] _slots;
+        readonly bool[] _resolving;
 
         /// <summary>The vertices this panel contributes: every pass slot once, and four per span.</summary>
         public int VertexCount
@@ -129,6 +141,9 @@ namespace Slipstream.Content
         /// <summary>
         /// The slot's position as weights over the panel's corners: the corners themselves for the first
         /// <see cref="CornerCount"/> slots, and the midpoint of its two parents for every one after that.
+        /// A parent may be a *later* slot (the wire modes' grids name one), which is legal because the
+        /// original projects a slot on demand from its parents (`FUN_0001D039`); a cycle in the block is
+        /// the one defect this throws on.
         /// </summary>
         public float[] Lambda(int slot)
         {
@@ -143,10 +158,15 @@ namespace Slipstream.Content
             else
             {
                 int a = _source[slot * 2], b = _source[slot * 2 + 1];
-                if (a >= slot || b >= slot || a >= BlockSize || b >= BlockSize)
-                    throw new InvalidOperationException("the block's slot " + slot + " refers forward (" + a + ", " + b + ")");
+                if (a >= BlockSize || b >= BlockSize)
+                    throw new InvalidOperationException("the block's slot " + slot + " names slot " +
+                                                        Math.Max(a, b) + " of " + BlockSize);
+                if (_resolving[slot])
+                    throw new InvalidOperationException("the block's slot " + slot + " is its own ancestor");
+                _resolving[slot] = true;
                 var pa = Lambda(a);
                 var pb = Lambda(b);
+                _resolving[slot] = false;
                 for (int j = 0; j < CornerCount; j++) lambda[j] = (pa[j] + pb[j]) * 0.5f;
             }
             _slots[slot] = lambda;
@@ -154,7 +174,7 @@ namespace Slipstream.Content
         }
 
         /// <summary>
-        /// The strip table a panel's flag byte names, or null when the mode's fill has not been read yet.
+        /// The fill table a panel's flag byte names, or null when the mode's fill has not been read yet.
         /// An unknown mode stays an ordinary flat panel - a guess here would be a rule the original does
         /// not have.
         /// </summary>
@@ -169,6 +189,13 @@ namespace Slipstream.Content
                 case 0x89: return Mode89;
                 case 0x8A: return Mode89;   // 0x4124C..0x41288 is a word-for-word copy of 0x410A0..0x410B8
                 case 0x8B: return Mode8B;
+                case 0x80: return Mode80;
+                case 0x8C: return Mode80;   // FUN_0004030A is FUN_00040138 word for word, tables included
+                case 0x81: return Mode81;
+                case 0x82: return Mode82;   // 0x404FA's block is 0x4047A's; only the first edge differs
+                case 0x84: return Mode84;
+                case 0x85: return Mode85;
+                case 0x8D: return Mode8D;
                 default: return null;
             }
         }
@@ -329,6 +356,99 @@ namespace Slipstream.Content
                 new TrackPatternSpan(35, 36, -1), new TrackPatternSpan(36, 17, -1),
                 new TrackPatternSpan(14, 13, +1), new TrackPatternSpan(13, 32, +1),
                 new TrackPatternSpan(32, 33, -1), new TrackPatternSpan(33, 14, -1),
+            });
+
+        /// <summary>
+        /// Modes 0x80 and 0x8C (`FUN_00040138`, `FUN_0004030A`): the **3×3 ladder** over a quad.  The block
+        /// descriptor at `0x4019A` (4 corners, 10 slots, words from `0x4019E`) puts `mid(0,1)` on slot 5 and
+        /// `mid(2,3)` on slot 8, then quarters the two edges with slot 4 = `mid(0,5)`, 6 = `mid(1,5)`,
+        /// 7 = `mid(3,8)` and 9 = `mid(2,8)` - two forward references, which `Lambda` resolves.  The table at
+        /// `0x4017C` holds 7 records: the four border edges and three rungs (`(6,9)`, `(5,8)`, `(4,7)`), each
+        /// in the panel's own ink (`FUN_0001A1C8`, no +-1 step) and with no pass at all.
+        /// </summary>
+        static readonly TrackPatternTable Mode80 = new TrackPatternTable(
+            0x80, 4, 10,
+            Words("ffff ffff ffff ffff ffff ffff ffff ffff 0000 0005 0000 0001 0001 0005 0003 0008" +
+                  " 0002 0003 0002 0008"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 1, 0), new TrackPatternSpan(1, 2, 0),
+                new TrackPatternSpan(2, 3, 0), new TrackPatternSpan(3, 0, 0),
+                new TrackPatternSpan(6, 9, 0), new TrackPatternSpan(5, 8, 0), new TrackPatternSpan(4, 7, 0),
+            });
+
+        /// <summary>
+        /// Modes 0x81 and 0x82 (`FUN_00040422`, `FUN_000404A2`): the same ladder over a triangle.  Block at
+        /// `0x4047A` (3 corners, 9 slots, words from `0x4047E`; `0x404FA`, 0x82's block, is that one word for
+        /// word): slot 4 = `mid(0,1)`, slot 7 = `mid(0,2)`, and the quarter points `3 = mid(0,4)`,
+        /// `5 = mid(1,4)`, `6 = mid(0,7)`, `8 = mid(7,2)`.  The tables hold 5 records and differ in the first:
+        /// 0x81 (`0x40464`) draws the edges `(0,1)` and `(1,2)`, 0x82 (`0x404E4`) the edges `(0,2)` and
+        /// `(1,2)`; both then draw the three rungs `(3,6)`, `(4,7)`, `(5,8)`.
+        /// </summary>
+        static readonly TrackPatternTable Mode81 = new TrackPatternTable(
+            0x81, 3, 9,
+            Words("ffff ffff ffff ffff ffff ffff 0000 0004 0000 0001 0001 0004 0000 0007 0000 0002" +
+                  " 0007 0002"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 1, 0), new TrackPatternSpan(1, 2, 0),
+                new TrackPatternSpan(3, 6, 0), new TrackPatternSpan(4, 7, 0), new TrackPatternSpan(5, 8, 0),
+            });
+
+        static readonly TrackPatternTable Mode82 = new TrackPatternTable(
+            0x82, 3, 9,
+            Words("ffff ffff ffff ffff ffff ffff 0000 0004 0000 0001 0001 0004 0000 0007 0000 0002" +
+                  " 0007 0002"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 2, 0), new TrackPatternSpan(1, 2, 0),
+                new TrackPatternSpan(3, 6, 0), new TrackPatternSpan(4, 7, 0), new TrackPatternSpan(5, 8, 0),
+            });
+
+        /// <summary>
+        /// Modes 0x84 and 0x85 (`FUN_0004023A`, `FUN_000402A2`): the one-rung triangle.  Block at `0x4028A`
+        /// (3 corners, 5 slots, words from `0x4028E`): slot 3 = `mid(0,1)`, slot 4 = `mid(0,2)`.  The table
+        /// at `0x4027C` holds 3 records - the edges `(0,1)` and `(1,2)` (0x85: `(0,2)`, `(1,2)`) and the rung
+        /// between the two midpoints.
+        /// </summary>
+        static readonly TrackPatternTable Mode84 = new TrackPatternTable(
+            0x84, 3, 5,
+            Words("ffff ffff ffff ffff ffff ffff 0000 0001 0000 0002"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 1, 0), new TrackPatternSpan(1, 2, 0), new TrackPatternSpan(3, 4, 0),
+            });
+
+        static readonly TrackPatternTable Mode85 = new TrackPatternTable(
+            0x85, 3, 5,
+            Words("ffff ffff ffff ffff ffff ffff 0000 0001 0000 0002"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 2, 0), new TrackPatternSpan(1, 2, 0), new TrackPatternSpan(3, 4, 0),
+            });
+
+        /// <summary>
+        /// Mode 0x8D (`FUN_000401C6`): the **cage** over the street.  Block at `0x4021E` (4 corners, 6 slots,
+        /// words from `0x40222`): slot 4 = `mid(0,1)`, slot 5 = `mid(2,3)`.  The table at `0x40208` holds 5
+        /// records - the quad's four edges and the bar between the two midpoints - and the routine draws
+        /// them in the panel's own ink (`FUN_0001A1C8` with the material index in `[0x3F061]`) and nothing
+        /// else: no pass, so the sky shows between the bars.  TOKYO is the track it is named for (`Cage`,
+        /// record 19, ramp 173..173 = (43,34,27)); HAWAII (`SDBLUELIGHT`), CAVE and LONDON/EGYPT (`SDCage`)
+        /// and NEWYORK (`Cage Inside`) use it too.
+        /// </summary>
+        static readonly TrackPatternTable Mode8D = new TrackPatternTable(
+            0x8D, 4, 6,
+            Words("ffff ffff ffff ffff ffff ffff ffff ffff 0000 0001 0002 0003"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 1, 0), new TrackPatternSpan(1, 2, 0), new TrackPatternSpan(2, 3, 0),
+                new TrackPatternSpan(3, 0, 0), new TrackPatternSpan(4, 5, 0),
             });
 
         /// <summary>Reads a transcribed word array: four hex digits per word, whitespace separated.</summary>
