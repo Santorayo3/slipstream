@@ -397,8 +397,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 79c95323468747c5ad1bc9be1b962363, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.TmpFontHydrator
-  fontId: cnffont.fnt
-  paletteId: garagea.spr
+  fontId: menufont.fnt
+  paletteId: mainmenu.spr
   text: 
   stringTableId: 
   stringKey: 
@@ -1225,8 +1225,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 79c95323468747c5ad1bc9be1b962363, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.TmpFontHydrator
-  fontId: cnffont.fnt
-  paletteId: garagea.spr
+  fontId: menufont.fnt
+  paletteId: mainmenu.spr
   text: 
   stringTableId: 
   stringKey: 
@@ -4760,8 +4760,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 79c95323468747c5ad1bc9be1b962363, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.TmpFontHydrator
-  fontId: cnffont.fnt
-  paletteId: garagea.spr
+  fontId: menufont.fnt
+  paletteId: mainmenu.spr
   text: 
   stringTableId: 
   stringKey: 
@@ -5559,8 +5559,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 79c95323468747c5ad1bc9be1b962363, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.TmpFontHydrator
-  fontId: cnffont.fnt
-  paletteId: garagea.spr
+  fontId: menufont.fnt
+  paletteId: mainmenu.spr
   text: 
   stringTableId: 
   stringKey: 

@@ -220,8 +220,9 @@ encodes.
 
 ### 7.3 The two fonts, measured
 
-The row labels use **CNFFONT** (`Weapons` measures 72 pixels, which is what the frame's 101-pixel box
-holds).  The panel and the grids use the 6x6 **GARWEAP**: in the original's own frame `Cash: $750`
+The row labels use **MENUFONT** - the same face the start menu's rows use, which is what the front
+end's own frames show; the button routine keeps whatever font the front end has current (`0x5611c`
+hands `0x28685` the handle).  The panel and the grids use the 6x6 **GARWEAP**: in the original's own frame `Cash: $750`
 spans x 199..236 at y 97..101 and `Turbo: Delphine Injection` spans x 171..264, i.e. 3.8 pixels per
 character - `GARWEAP` measures 39 and 95 for those strings, `MENUFONT.FNT` would give 86 and 206.
 Composed with those fonts the port's panel lands on x 198..235 and 170..263, within a pixel of the
@@ -326,7 +327,7 @@ and does exactly this:
 | `0x560CA` | line `(left,bottom)-(right,bottom)`, colour **0x0A** (48,48,48) |
 | `0x560D8` | line `(right,top)-(right,bottom)`, colour **0x0A** |
 | `0x560E6` | clip to `(left+1, top+1)-(right-1, bottom-1)`, then blit `SI` at `(0,0)` |
-| `0x56117` | label: centred between `left` and `right`, pen row **top + 5**, CNFFONT |
+| `0x56117` | label: centred between `left` and `right`, pen row **top + 5**, in the current font - MENUFONT |
 
 The blit at `(0,0)` clipped to the inside is what makes a button look transparent: it redraws the
 *screen's own picture* inside the rectangle.  The caller decides which picture: `FUN_0004FB…`'s menu

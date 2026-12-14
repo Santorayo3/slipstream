@@ -693,7 +693,8 @@ namespace Slipstream.Game
             var place = (RectTransform)_portrait.transform;
             place.anchoredPosition = new Vector2(rect.x, -rect.y);
             place.sizeDelta = new Vector2(_panel.Width, _panel.Height);
-            place.localScale = new Vector3(rect.width / _panel.Width, rect.height / _panel.Height, 1f);
+            place.localScale = new Vector3(rect.width / (float)_panel.Width,
+                                           rect.height / (float)_panel.Height, 1f);
         }
 
         /// <summary>Puts the portrait at a picture's own place and size, unscaled (the View panel).</summary>

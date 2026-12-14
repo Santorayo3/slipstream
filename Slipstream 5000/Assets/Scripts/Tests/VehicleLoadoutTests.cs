@@ -309,10 +309,12 @@ namespace Slipstream.Tests
         public void ThePricesUseResultsFontAndThePanelsUseGarweap()
         {
             // the grid loops select 0x4BA72 (RESULTS.FNT) for the price and 0x4BA74 (GARWEAP.FNT)
-            // for the names; the panel body's text is GARWEAP too (measured: 5 rows tall, 38 px wide)
+            // for the names; the panel body's text is GARWEAP too (measured: 5 rows tall, 38 px wide),
+            // and the four buttons keep the front end's MENUFONT (the start menu's own face)
             Assert.AreEqual("results.fnt", GarageArt.PriceFontId);
             Assert.AreEqual("garweap.fnt", GarageArt.PanelFontId);
-            Assert.AreEqual("cnffont.fnt", GarageArt.LabelFontId);
+            Assert.AreEqual(MenuArt.FontId, GarageArt.LabelFontId);
+            Assert.AreEqual("menufont.fnt", GarageArt.LabelFontId);
         }
 
         [Test]

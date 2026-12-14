@@ -54,7 +54,13 @@ namespace Slipstream.Game
         /// <inheritdoc cref="BackdropId"/>
         public const string OverlayId = "garageb.spr";
 
-        public const string LabelFontId = "cnffont.fnt";
+        /// <summary>
+        /// The four buttons' labels: the front end's MENUFONT, the same font the start menu's rows use
+        /// (`FontPaletteTable` resolves its ink indices through MAINMENU.SPR).  The button routine keeps
+        /// the current font (`0x5611c` hands it the handle it was called with), and the front end's own
+        /// frames show the buttons in that face.
+        /// </summary>
+        public const string LabelFontId = "menufont.fnt";
 
         /// <summary>
         /// The panel's and the grids' font: 6x6 cells whose text lands exactly where the original's
