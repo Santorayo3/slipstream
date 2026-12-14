@@ -57,6 +57,28 @@ namespace Slipstream.Game
         public const float RepeatSeconds = 0.25f;
 
         /// <summary>
+        /// The panel's opening animation.  [0x4BECC] starts at 0 with the target [0x4BECE] = 0x4000
+        /// (0x4BC3F, 0x4BC48) and rises by `(0x8000 * delta) >> 14` = 2·delta a frame (0x4BCBA-0x4BCF1),
+        /// so it is a plain linear ramp in the frame delta.  delta is counted in 1/0x4000 s - the same
+        /// unit the Choose Track level ramp was measured in (0x4000 level units in 1.33 s at
+        /// `0.75 * delta` per frame) - which makes the panel open in **half a second**.
+        /// </summary>
+        public const int PopupFull = 0x4000;
+
+        public const float PopupSeconds = 0.5f;
+
+        /// <summary>
+        /// The point the panel grows from: FUN_0005BA9C lerps the destination rectangle between
+        /// <c>(BX, BP)</c> and the picture's own rect <c>(CX, DX)-(CX+w-1, DX+h-1)</c>, and the garage
+        /// loop passes (137,83) as the rect's corner and **(217,118)** as that point (0x4BD97..0x4BDB9).
+        /// </summary>
+        public const int PopupAnchorX = 217;
+
+        public const int PopupAnchorY = 118;
+
+        float _popup = PopupFull;
+
+        /// <summary>
         /// The three systems the panel lists (the image's name table at 0x4B9C8: Charger, Targetter,
         /// Loader).  GARBOX4 draws one cell for each of them plus a cancel cell, and the pictures of the
         /// three upgrades are already in that bitmap.  What each costs and which words a purchase writes
@@ -86,6 +108,7 @@ namespace Slipstream.Game
         int _cash = StartCash;
         int _pod;
         int[] _weapons = { -1, -1 };
+        int[] _ammo = { -1, -1 };
         int _turbo;
         readonly bool[] _fitted = new bool[3];
         int _hoveredRow;
@@ -171,11 +194,15 @@ namespace Slipstream.Game
             _pod = 0;
             _weapons[0] = -1;
             _weapons[1] = -1;
+            _ammo[0] = -1;
+            _ammo[1] = -1;
             _turbo = 0;
             _fitted[0] = _fitted[1] = _fitted[2] = false;
             _hoveredRow = 0;
             _hoveredTile = -1;
             _repeat = 0f;
+            // the loop sets [0x4BECC] = 0 when the screen is entered, so the panel opens again
+            _popup = 0f;
             Refresh();
         }
 
@@ -254,6 +281,7 @@ namespace Slipstream.Game
         public void Tick(float deltaTime, bool confirm, bool cancel)
         {
             if (_repeat > 0f) _repeat -= deltaTime;
+            AdvancePopup(deltaTime);
 
             if (cancel)
             {
@@ -356,14 +384,18 @@ namespace Slipstream.Game
             int tile = _hoveredTile;
             if (tile < 0 || tile >= Garage.Weapons.Length - 1) { _stage = Stage.Menu; return; }
 
-            var weapon = Garage.Weapons[tile + 1];
-            int price = weapon.PriceForSlot(_pod);
+            int id = tile + 1;
+            int price = Garage.Weapons[id].PriceForSlot(Garage.PurchaseSlot);
             if (!Garage.CanAfford(_cash, price)) return;
 
             _cash -= price;
-            _weapons[_pod] = tile + 1;
+            _weapons[_pod] = id;
+            _ammo[_pod] = Garage.AmmoFor(id, _fitted[SystemLoader]);
             _stage = Stage.Menu;
         }
+
+        /// <summary>The loader is the third system, and the one whose bit doubles a pod's rounds.</summary>
+        const int SystemLoader = 2;
 
         void BuyTurbo()
         {
@@ -409,16 +441,65 @@ namespace Slipstream.Game
             return 0;
         }
 
+        /// <summary>
+        /// Advances the panel's opening and places it: the picture is drawn scaled into the rectangle
+        /// FUN_0005BA9C derives, which grows from <see cref="PopupAnchorX"/>,<see cref="PopupAnchorY"/>
+        /// to the panel's own box (FUN_00032234 samples it nearest-neighbour).
+        /// </summary>
+        void AdvancePopup(float deltaTime)
+        {
+            if (_popup >= PopupFull) return;
+
+            _popup = Mathf.Min(PopupFull, _popup + PopupFull / PopupSeconds * Mathf.Max(0f, deltaTime));
+            PlacePopup();
+        }
+
+        /// <summary>The presentation the ramp stands at, 0..0x4000.</summary>
+        public float Popup => _popup;
+
+        /// <summary>The panel's rectangle at a given point of the opening - the lerp FUN_0005BA9C does.</summary>
+        public static void PopupRect(float value, int panelWidth, int panelHeight,
+                                     out float x, out float y, out float width, out float height)
+        {
+            float k = Mathf.Clamp01(value / (float)PopupFull);
+            float left = PopupAnchorX + (GarageArt.PanelX - PopupAnchorX) * k;
+            float top = PopupAnchorY + (GarageArt.PanelY - PopupAnchorY) * k;
+            float right = PopupAnchorX + (GarageArt.PanelX + panelWidth - 1 - PopupAnchorX) * k;
+            float bottom = PopupAnchorY + (GarageArt.PanelY + panelHeight - 1 - PopupAnchorY) * k;
+            x = left;
+            y = top;
+            width = right - left + 1f;
+            height = bottom - top + 1f;
+        }
+
+        void PlacePopup()
+        {
+            if (panel == null || _art == null || _art.PanelWidth <= 0) return;
+
+            PopupRect(_popup, _art.PanelWidth, _art.PanelHeight, out float x, out float y,
+                      out float width, out float height);
+            var rect = (RectTransform)panel.transform;
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
+        }
+
+        /// <summary>The panel's own size (its picture, 162x107).</summary>
+        public int PanelWidth => _art != null ? _art.PanelWidth : 0;
+
+        public int PanelHeight => _art != null ? _art.PanelHeight : 0;
+
         /// <summary>Rebuilds every layer the state changed.</summary>
         public void Refresh()
         {
             if (_art == null || !_art.Built) return;
 
-            panel.texture = _art.ComposePanel("Cash: $" + _cash, _weapons[0], _weapons[1],
+            panel.texture = _art.ComposePanel("Cash: $" + _cash, _weapons[0], _ammo[0],
+                                               _weapons[1], _ammo[1],
                                                "Charger: " + Fitted(0), "Targetter: " + Fitted(1),
-                                               "Loader: " + Fitted(2),
+                                               "Loader: " + Fitted(SystemLoader),
                                                "Turbo: " + Garage.Turbos[_turbo].Name).texture;
             panel.gameObject.SetActive(_stage == Stage.Menu || _stage == Stage.Pods);
+            PlacePopup();
 
             bool showsGrid = _stage == Stage.Weapons || _stage == Stage.Turbos || _stage == Stage.Systems;
             grid.gameObject.SetActive(showsGrid);

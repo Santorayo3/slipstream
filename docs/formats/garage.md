@@ -257,6 +257,38 @@ earlier version did) cropped the top and bottom.
 5. The race set-up the original runs between this screen and the race itself: the port publishes the
    picked track and the loadout and loads `20_Race`.
 
+### 7.10 The pod's rounds and the panel's opening
+
+**Rounds.**  The pod line is built as `name[<digit>]` and *split at the bracket*: `FUN_0005C00F`
+copies the weapon record's name into a scratch buffer and appends the three bytes at `0x5C069` -
+`'[' 0x5B`, a patched digit, `']' 0x5D` - when the count is ≥ 0; the body then measures the buffer
+(`FUN_00028493`), sees the trailing `]` (`0x4CB91`), blanks the `[` and draws the name on row `0x1C`,
+then restores the byte and draws `[n]` from there on row **`0x28`** (`0x4CBC8`).  The digit is the pod
+count word (`record +0x3A` / `+0x3E`) and the `Blaster`'s is -1, so it gets no bracket.
+
+The count word is set at purchase, and the order explains it: `FUN_0005C06D` takes the cash first,
+then **`FUN_0005C0B3` overwrites EBX with the weapon's +0x1C** - the rounds (`EBX = [0x5D612 + id*0x38
++ 0x1C]`, which Ghidra decompiles as an empty stub but the assembly is explicit) - doubling it when
+the **loader** is fitted (bit 2 of the systems mask `+0x46`) and capping at 9 (`0x4C067..0x4C07C`).
+Rounds are per weapon: Blaster -1, Disrupter 8, Frag/Super Frag/Seeker/Ambler/Scrambler/Hyper
+Neuro/Smoker/Bomber 3, Super Seeker 4, Mini Mines 8.
+
+**Which price.**  `FUN_0005C06D` indexes `record + 0x10 + slot*4` by the word at `0x47234`, and the
+screen sets that to **-1** on entry (`0x4CD71`), so `FUN_00049F04` answers 1 and both pods pay the
+**middle** price (`+0x14`) - Frag 550, which is why the reference frame reads `CASH: $200` after one
+purchase (750 - 550).
+
+**The opening.**  The garage loop sets `[0x4BECC] = 0` and `[0x4BECE] = 0x4000` on entry
+(`0x4BC3F`, `0x4BC48`) and each frame adds `(0x8000 * delta) >> 14` = **2·delta**, clamped to the
+target (`0x4BCBA..0x4BCF1`).  Each frame then draws the panel picture through `FUN_0005BA9C(sprite,
+scale = [0x4BECC], CX = 137, DX = 83, BX = 217, BP = 118)`: it lerps the destination rect between
+the picture's own box `(137,83)-(298,189)` and the point `(217,118)` and hands it to
+`FUN_00032234`, a nearest-neighbour scaled blitter.  So the panel grows out of `(217,118)` - its
+horizontal centre, 35 rows below its top edge - over `0x4000 / (2·delta)` frames; with `delta` in
+the same unit the Choose Track level ramp was measured in (`0x4000` units per second) that is **half
+a second**.  The port sets the panel's rect from the same lerp each frame
+(`VehicleLoadoutScreen.PopupRect`), so the whole picture, text included, scales up as one.
+
 ### 7.9 A fitted pod shows its weapon's picture (FUN_0004C9B2)
 
 The panel's pod boxes are `(18,25)-(77,49)` and `(86,25)-(146,49)`, panel-local (0x4CB0D, 0x4CBE6),

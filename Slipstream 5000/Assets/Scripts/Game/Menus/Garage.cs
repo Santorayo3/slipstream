@@ -21,13 +21,14 @@ namespace Slipstream.Game
         /// <summary>One weapon record: the name at +0x00, a price per pod slot, the sight half-angle.</summary>
         public readonly struct Weapon
         {
-            public Weapon(string name, int slot1, int slot2, int slot3, int sightAngle)
+            public Weapon(string name, int slot1, int slot2, int slot3, int sightAngle, int ammo)
             {
                 Name = name;
                 Slot1Price = slot1;
                 Slot2Price = slot2;
                 Slot3Price = slot3;
                 SightAngle = sightAngle;
+                Ammo = ammo;
             }
 
             public readonly string Name;
@@ -42,6 +43,14 @@ namespace Slipstream.Game
             /// <summary>+0x2C: the sight half-angle in the game's 16-bit units - 0x145 on the ten weapons
             /// that draw a sight, 0 on Smoker and Mini Mines (RaceWeapons.HasSight).</summary>
             public readonly int SightAngle;
+
+            /// <summary>
+            /// +0x1C: the rounds a purchase puts in the pod.  `FUN_0005C0B3` is the loader the garage
+            /// calls (`EBX = [0x5D612 + id*0x38 + 0x1C]`) between taking the cash and writing the pod's
+            /// count at +0x3A, doubling the value when the loader system is fitted and capping it at 9
+            /// (0x4C067..0x4C07C).  The Blaster's is -1, which is why its pod shows no bracket.
+            /// </summary>
+            public readonly int Ammo;
 
             /// <summary>The price of filling <paramref name="slot"/> (0-based, 0..2); 0 outside.</summary>
             public int PriceForSlot(int slot) => slot == 0 ? Slot1Price : slot == 1 ? Slot2Price : slot == 2 ? Slot3Price : 0;
@@ -78,18 +87,18 @@ namespace Slipstream.Game
         /// </summary>
         public static readonly Weapon[] Weapons =
         {
-            new Weapon("Blaster", 0, 0, 0, 0x145),
-            new Weapon("Disrupter", 800, 850, 900, 0x145),
-            new Weapon("Frag", 500, 550, 600, 0x145),
-            new Weapon("Super Frag", 750, 800, 850, 0x145),
-            new Weapon("Seeker", 650, 700, 750, 0x145),
-            new Weapon("Super Seeker", 750, 800, 850, 0x145),
-            new Weapon("Ambler", 700, 750, 800, 0x145),
-            new Weapon("Scrambler", 900, 950, 1000, 0x145),
-            new Weapon("Hyper Neuro", 500, 550, 600, 0x145),
-            new Weapon("Smoker", 600, 650, 700, 0),
-            new Weapon("Bomber", 650, 700, 750, 0x145),
-            new Weapon("Mini Mines", 500, 550, 600, 0),
+            new Weapon("Blaster", 0, 0, 0, 0x145, -1),
+            new Weapon("Disrupter", 800, 850, 900, 0x145, 8),
+            new Weapon("Frag", 500, 550, 600, 0x145, 3),
+            new Weapon("Super Frag", 750, 800, 850, 0x145, 3),
+            new Weapon("Seeker", 650, 700, 750, 0x145, 3),
+            new Weapon("Super Seeker", 750, 800, 850, 0x145, 4),
+            new Weapon("Ambler", 700, 750, 800, 0x145, 3),
+            new Weapon("Scrambler", 900, 950, 1000, 0x145, 3),
+            new Weapon("Hyper Neuro", 500, 550, 600, 0x145, 3),
+            new Weapon("Smoker", 600, 650, 700, 0, 3),
+            new Weapon("Bomber", 650, 700, 750, 0x145, 3),
+            new Weapon("Mini Mines", 500, 550, 600, 0, 8),
         };
 
         /// <summary>The five turbos in table order, which is also the grid's order; the fitted one is
@@ -124,6 +133,29 @@ namespace Slipstream.Game
 
             weapon = default;
             return false;
+        }
+
+        /// <summary>
+        /// The price a pod's weapon costs: `FUN_0005C06D` indexes the record's price dwords by the word
+        /// at 0x47234, and the screen sets that to -1 on entry (0x4CD71), so `FUN_00049F04` answers 1 and
+        /// the **middle** price (`+0x14`) is what both pods charge - Frag 550, which is what the reference
+        /// frame's `CASH: $200` after a purchase shows (750 - 550).
+        /// </summary>
+        public const int PurchaseSlot = 1;
+
+        /// <summary>
+        /// The rounds a pod gets: the record's `+0x1C`, doubled when the **loader** is fitted (bit 2 of
+        /// the systems mask at record `+0x46`) and capped at 9 (0x4C067..0x4C07C).  -1 (the Blaster) stays
+        /// -1: no bracket is drawn for it.
+        /// </summary>
+        public static int AmmoFor(int weapon, bool loaderFitted)
+        {
+            if (weapon < 0 || weapon >= Weapons.Length) return -1;
+            int ammo = Weapons[weapon].Ammo;
+            if (ammo < 0) return -1;
+            if (!loaderFitted) return ammo;
+            ammo <<= 1;
+            return ammo > 9 ? 9 : ammo;
         }
 
         /// <summary>The fitted turbo's index in <see cref="Turbos"/>, or -1.</summary>

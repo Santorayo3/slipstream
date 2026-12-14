@@ -418,7 +418,7 @@ namespace Slipstream.Game
         /// copied 1:1 with the cell's top-left at the box's top-left and clipped to the box (0x4CB42..:
         /// the cell rect minus the grid's origin, mirrored about the box origin).
         /// </summary>
-        public Sprite ComposePanel(string cash, int leftWeapon, int rightWeapon,
+        public Sprite ComposePanel(string cash, int leftWeapon, int leftAmmo, int rightWeapon, int rightAmmo,
                                    string charger, string targetter, string loader, string turbo)
         {
             if (_panel == null) return null;
@@ -434,6 +434,8 @@ namespace Slipstream.Game
             Stamp(colour, width, height, cash, CashRow, PanelTextLeft, PanelTextRight);
             Stamp(colour, width, height, PodLabel(leftWeapon), PodRow, PodBoxLeft, PodBoxRight);
             Stamp(colour, width, height, PodLabel(rightWeapon), PodRow, RightPodBoxLeft, RightPodBoxRight);
+            Stamp(colour, width, height, AmmoLabel(leftAmmo), AmmoRow, PodBoxLeft, PodBoxRight);
+            Stamp(colour, width, height, AmmoLabel(rightAmmo), AmmoRow, RightPodBoxLeft, RightPodBoxRight);
             Stamp(colour, width, height, charger, SystemRow, PanelTextLeft, PanelTextRight);
             Stamp(colour, width, height, targetter, SystemRow + SystemRowStep, PanelTextLeft, PanelTextRight);
             Stamp(colour, width, height, loader, SystemRow + 2 * SystemRowStep, PanelTextLeft, PanelTextRight);
@@ -441,6 +443,16 @@ namespace Slipstream.Game
 
             return Own(SpriteTexture.ToSprite(ToTexture(colour, width, height, "garage panel"), PanelId));
         }
+
+        /// <summary>The second pod line's row (0x4CBC3 passes EDX = 0x28).</summary>
+        public const int AmmoRow = 0x28;
+
+        /// <summary>
+        /// The rounds line: the panel builds "name[<digit>]" and splits it at the bracket, drawing the
+        /// name on the first line and the bracket on the second (0x4CB91..0x4CBC8).  A negative count
+        /// (the Blaster) is never bracketed, so the second line stays empty.
+        /// </summary>
+        public static string AmmoLabel(int ammo) => ammo < 0 ? null : "[" + ammo + "]";
 
         /// <summary>A pod's line: the weapon's name, or the string at 0x4CD05 when the slot is empty.</summary>
         public static string PodLabel(int weapon) => weapon >= 0 ? Garage.WeaponName(weapon) ?? "Empty" : "Empty";

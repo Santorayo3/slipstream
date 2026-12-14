@@ -213,6 +213,64 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void APodShowsItsRoundsInBracketsOnTheSecondLine()
+        {
+            // the panel builds "name[digit]" and splits it at the bracket: name on row 0x1C,
+            // the bracket on row 0x28; a -1 count (the Blaster) never gets one
+            Assert.AreEqual("[3]", GarageArt.AmmoLabel(3));
+            Assert.AreEqual("[9]", GarageArt.AmmoLabel(9));
+            Assert.IsNull(GarageArt.AmmoLabel(-1));
+            Assert.AreEqual(0x28, GarageArt.AmmoRow);
+
+            // Frag's record +0x1C is 3; the loader (bit 2) doubles it, capped at 9
+            Assert.AreEqual(3, Garage.Weapons[2].Ammo);
+            Assert.AreEqual(-1, Garage.Weapons[0].Ammo);
+            Assert.AreEqual(3, Garage.AmmoFor(2, false));
+            Assert.AreEqual(6, Garage.AmmoFor(2, true));
+            Assert.AreEqual(9, Garage.AmmoFor(1, true), "Disrupter's 8 doubles past the cap");
+        }
+
+        [Test]
+        public void APodsWeaponCostsTheMiddlePriceWhicheverPod()
+        {
+            // FUN_0005C06D indexes +0x10 + slot*4 by 0x47234, which the screen sets to -1 (0x4CD71),
+            // so FUN_00049F04 answers 1 and both pods pay the +0x14 price: Frag 550, not 500
+            Assert.AreEqual(1, Garage.PurchaseSlot);
+            Assert.AreEqual(550, Garage.Weapons[2].PriceForSlot(Garage.PurchaseSlot));
+            Assert.AreEqual(200, VehicleLoadoutScreen.StartCash - 550);
+        }
+
+        [Test]
+        public void ThePanelOpensFromItsAnchorInHalfASecond()
+        {
+            // [0x4BECC] 0 -> 0x4000 at 2*delta a frame (0x4BCBA), delta in 0x4000-per-second units;
+            // FUN_0005BA9C lerps the panel's rect from (217,118) to (137,83)-(298,189)
+            Assert.AreEqual(0x4000, VehicleLoadoutScreen.PopupFull);
+            Assert.AreEqual(217, VehicleLoadoutScreen.PopupAnchorX);
+            Assert.AreEqual(118, VehicleLoadoutScreen.PopupAnchorY);
+            Assert.AreEqual(0.5f, VehicleLoadoutScreen.PopupSeconds);
+
+            VehicleLoadoutScreen.PopupRect(0, 162, 107, out float x, out float y, out float w, out float h);
+            Assert.AreEqual(217f, x, 0.001f);
+            Assert.AreEqual(118f, y, 0.001f);
+            Assert.AreEqual(1f, w, 0.001f);
+            Assert.AreEqual(1f, h, 0.001f);
+
+            VehicleLoadoutScreen.PopupRect(0x4000, 162, 107, out x, out y, out w, out h);
+            Assert.AreEqual(137f, x, 0.001f);
+            Assert.AreEqual(83f, y, 0.001f);
+            Assert.AreEqual(162f, w, 0.001f);
+            Assert.AreEqual(107f, h, 0.001f);
+
+            // half way: the frame is half-sized on both axes, still around the anchor
+            VehicleLoadoutScreen.PopupRect(0x2000, 162, 107, out x, out y, out w, out h);
+            Assert.AreEqual(177f, x, 0.001f);
+            Assert.AreEqual(100.5f, y, 0.001f);
+            Assert.AreEqual(81.5f, w, 0.001f);
+            Assert.AreEqual(54f, h, 0.001f);
+        }
+
+        [Test]
         public void TheButtonsAreFourLinesInTheCodesOwnColours()
         {
             // FUN_0005609F: top 0x25, left 0x2B, bottom and right 0x0A, label at top + 5
