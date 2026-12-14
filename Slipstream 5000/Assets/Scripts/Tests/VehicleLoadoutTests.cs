@@ -213,7 +213,7 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void APodShowsItsRoundsInBracketsOnTheSecondLine()
+        public void APodShowsItsRoundsInBracketsAtTheBoxesBottomRight()
         {
             // the panel builds "name[digit]" and splits it at the bracket: name on row 0x1C,
             // the bracket on row 0x28; a -1 count (the Blaster) never gets one
@@ -228,6 +228,20 @@ namespace Slipstream.Tests
             Assert.AreEqual(3, Garage.AmmoFor(2, false));
             Assert.AreEqual(6, Garage.AmmoFor(2, true));
             Assert.AreEqual(9, Garage.AmmoFor(1, true), "Disrupter's 8 doubles past the cap");
+        }
+
+        [Test]
+        public void TheGaragePictureIsTheCraftAndAZoneIsTheCraftPlusOne()
+        {
+            // the loader at 0x4BAEE patches 'record[0] + 0x2F' into GARAGE?A/B, and the record's word is
+            // the zone the showroom answered with - the same 0x2F + zone it uses for CAR<n> (0x45996)
+            Assert.AreEqual(0, GarageArt.CraftOf(1));
+            Assert.AreEqual(4, GarageArt.CraftOf(5));
+            Assert.AreEqual(9, GarageArt.CraftOf(10));
+            Assert.AreEqual("garage0a.spr", GarageArt.BackdropIdFor(1));
+            Assert.AreEqual("garage4a.spr", GarageArt.BackdropIdFor(5));
+            Assert.AreEqual("garage4b.spr", GarageArt.OverlayIdFor(5));
+            Assert.AreEqual("garage9a.spr", GarageArt.BackdropIdFor(10));
         }
 
         [Test]
@@ -304,20 +318,20 @@ namespace Slipstream.Tests
         [Test]
         public void EachCraftHasItsOwnHangarPair()
         {
-            Assert.AreEqual("garage0a.spr", GarageArt.BackdropIdFor(0));
-            Assert.AreEqual("garage0b.spr", GarageArt.OverlayIdFor(0));
-            Assert.AreEqual("garage9a.spr", GarageArt.BackdropIdFor(9));
-            Assert.AreEqual("garage9b.spr", GarageArt.OverlayIdFor(9));
+            Assert.AreEqual("garage0a.spr", GarageArt.BackdropIdFor(1));
+            Assert.AreEqual("garage0b.spr", GarageArt.OverlayIdFor(1));
+            Assert.AreEqual("garage9a.spr", GarageArt.BackdropIdFor(10));
+            Assert.AreEqual("garage9b.spr", GarageArt.OverlayIdFor(10));
 
             var settings = OpenContent();
             try
             {
-                for (int vehicle = 0; vehicle < 10; vehicle++)
+                for (int zone = 1; zone <= 10; zone++)
                 {
-                    Assert.IsTrue(MenuArt.TryRead(GarageArt.BackdropIdFor(vehicle), out _, out var problem),
-                                  GarageArt.BackdropIdFor(vehicle) + ": " + problem?.ToString());
-                    Assert.IsTrue(MenuArt.TryRead(GarageArt.OverlayIdFor(vehicle), out _, out problem),
-                                  GarageArt.OverlayIdFor(vehicle) + ": " + problem?.ToString());
+                    Assert.IsTrue(MenuArt.TryRead(GarageArt.BackdropIdFor(zone), out _, out var problem),
+                                  GarageArt.BackdropIdFor(zone) + ": " + problem?.ToString());
+                    Assert.IsTrue(MenuArt.TryRead(GarageArt.OverlayIdFor(zone), out _, out problem),
+                                  GarageArt.OverlayIdFor(zone) + ": " + problem?.ToString());
                 }
             }
             finally

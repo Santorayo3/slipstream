@@ -49,6 +49,25 @@ namespace Slipstream.Game
         }
 
         /// <summary>
+        /// The plain blitter, right-aligned: the line ends at <paramref name="right"/>, which is how the
+        /// garage draws a pod's rounds in the corner of its box (the panel sets the text context's mode
+        /// to 3 there where every other line uses 2).
+        /// </summary>
+        public static void StampPaletteRight(Color32[] target, int width, int height, FontFile font,
+                                             byte[] paletteRgb, string text, int top, int right)
+        {
+            if (target == null || font == null || paletteRgb == null || string.IsNullOrEmpty(text)) return;
+
+            int left = right - font.Measure(text) + 1;
+            Stamp(target, width, height, font, text, top, left, right, (index, row, x) =>
+            {
+                int at = index * 3;
+                target[row + x] = new Color32(paletteRgb[at], paletteRgb[at + 1], paletteRgb[at + 2], 255);
+                return true;
+            }, true);
+        }
+
+        /// <summary>
         /// The plain blitter, left-aligned: the pen starts at <paramref name="left"/> and the string runs
         /// right.  The garage's grid names start at their cell's own left edge.
         /// </summary>
@@ -68,10 +87,10 @@ namespace Slipstream.Game
         delegate bool Plot(byte index, int row, int x);
 
         static void Stamp(Color32[] target, int width, int height, FontFile font, string text,
-                          int top, int left, int right, Plot plot)
+                          int top, int left, int right, Plot plot, bool leftAligned = false)
         {
             if (right < left) right = width - 1;
-            int pen = left + (right - left + 1 - font.Measure(text)) / 2;
+            int pen = leftAligned ? left : left + (right - left + 1 - font.Measure(text)) / 2;
 
             for (int i = 0; i < text.Length; i++)
             {

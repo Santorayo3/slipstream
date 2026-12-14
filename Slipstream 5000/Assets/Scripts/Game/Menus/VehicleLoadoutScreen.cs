@@ -13,6 +13,7 @@
 using System;
 using Slipstream.Content;
 using UnityEngine;
+using TMPro;
 using UnityEngine.UI;
 
 namespace Slipstream.Game
@@ -101,6 +102,25 @@ namespace Slipstream.Game
         [Tooltip("The window the hovered button's interior is refilled from (GARAGE?A at the row's rect).")]
         [SerializeField] RawImage hoverPatch;
 
+        [Header("Loadout panel lines (children of the panel)")]
+        [SerializeField] TMP_Text cashText;
+        [SerializeField] TMP_Text leftPodText;
+        [SerializeField] TMP_Text leftAmmoText;
+        [SerializeField] TMP_Text rightPodText;
+        [SerializeField] TMP_Text rightAmmoText;
+        [SerializeField] TMP_Text chargerText;
+        [SerializeField] TMP_Text targetterText;
+        [SerializeField] TMP_Text loaderText;
+        [SerializeField] TMP_Text turboText;
+
+        [Header("Grid (children of the grid)")]
+        [Tooltip("One label per tile; the weapons grid uses twelve and the other two show only what they have.")]
+        [SerializeField] TMP_Text[] tileTexts = new TMP_Text[12];
+        [SerializeField] TMP_Text priceText;
+
+        [Header("The four rows (children of the screen)")]
+        [SerializeField] TMP_Text[] rowTexts = new TMP_Text[4];
+
         GarageArt _art;
         Stage _stage = Stage.Menu;
         GameObject _root;
@@ -126,8 +146,8 @@ namespace Slipstream.Game
         public int HoveredRow => _hoveredRow;
         public int HoveredTile => _hoveredTile;
 
-        /// <summary>The craft whose pictures the garage shows (0..9).</summary>
-        public int Vehicle { get; private set; }
+        /// <summary>The craft zone whose pictures the garage shows (1..10).</summary>
+        public int Vehicle { get; private set; } = 1;
 
         public bool Visible { get; private set; }
         public bool Ready { get; private set; }
@@ -169,12 +189,17 @@ namespace Slipstream.Game
         /// The craft the garage shows - the zone the showroom accepted.  A different craft means its own
         /// pair of pictures (`GARAGE&lt;n&gt;A`/`B`), so they are reloaded.
         /// </summary>
-        public void SetVehicle(int vehicle)
+        /// <summary>
+        /// The craft zone the garage shows - the zone the showroom answered with, 1..10.  The picture is
+        /// `GARAGE<zone-1>A/B` (the loader's `record[0] + 0x2F`), so a different zone means its own pair
+        /// and they are reloaded.
+        /// </summary>
+        public void SetVehicle(int zone)
         {
-            vehicle = Mathf.Clamp(vehicle, 0, 9);
-            if (Ready && _art != null && _art.Vehicle == vehicle) return;
+            zone = Mathf.Clamp(zone, 1, 10);
+            if (Ready && _art != null && _art.Vehicle == zone) return;
 
-            Vehicle = vehicle;
+            Vehicle = zone;
             _art?.Release();
             _art = null;
             Ready = false;
@@ -488,49 +513,152 @@ namespace Slipstream.Game
 
         public int PanelHeight => _art != null ? _art.PanelHeight : 0;
 
-        /// <summary>Rebuilds every layer the state changed.</summary>
+        /// <summary>Rebuilds every layer and line the state changed.</summary>
         public void Refresh()
         {
             if (_art == null || !_art.Built) return;
 
-            panel.texture = _art.ComposePanel("Cash: $" + _cash, _weapons[0], _ammo[0],
-                                               _weapons[1], _ammo[1],
-                                               "Charger: " + Fitted(0), "Targetter: " + Fitted(1),
-                                               "Loader: " + Fitted(SystemLoader),
-                                               "Turbo: " + Garage.Turbos[_turbo].Name).texture;
+            panel.texture = _art.ComposePanel(_weapons[0], _weapons[1]).texture;
             panel.gameObject.SetActive(_stage == Stage.Menu || _stage == Stage.Pods);
             PlacePopup();
 
+            RefreshPanelLines();
+            RefreshGrid();
+            RefreshRows();
+        }
+
+        /// <summary>
+        /// The panel's seven lines, placed in the boxes FUN_0004C9B2 hands its text routine: the cash,
+        /// the three systems and the turbo centred in x 15..148, each pod's name centred in its own box
+        /// and its rounds right-aligned two rows below (mode 3 at 0x4CBAA).
+        /// </summary>
+        void RefreshPanelLines()
+        {
+            int glyph = GlyphHeight(GarageArt.PanelFontId, 6);
+
+            Place(cashText, "Cash: $" + _cash, GarageArt.CashRow, GarageArt.PanelTextLeft,
+                  GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
+            Place(leftPodText, GarageArt.PodLabel(_weapons[0]), GarageArt.PodRow,
+                  GarageArt.PodBoxLeft, GarageArt.PodBoxRight, glyph, ScreenText.AlignCentre);
+            Place(leftAmmoText, GarageArt.AmmoLabel(_ammo[0]), GarageArt.AmmoRow,
+                  GarageArt.PodBoxLeft, GarageArt.PodBoxRight, glyph, ScreenText.AlignRight);
+            Place(rightPodText, GarageArt.PodLabel(_weapons[1]), GarageArt.PodRow,
+                  GarageArt.RightPodBoxLeft, GarageArt.RightPodBoxRight, glyph, ScreenText.AlignCentre);
+            Place(rightAmmoText, GarageArt.AmmoLabel(_ammo[1]), GarageArt.AmmoRow,
+                  GarageArt.RightPodBoxLeft, GarageArt.RightPodBoxRight, glyph, ScreenText.AlignRight);
+            Place(chargerText, "Charger: " + Fitted(0), GarageArt.SystemRow,
+                  GarageArt.PanelTextLeft, GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
+            Place(targetterText, "Targetter: " + Fitted(1), GarageArt.SystemRow + GarageArt.SystemRowStep,
+                  GarageArt.PanelTextLeft, GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
+            Place(loaderText, "Loader: " + Fitted(SystemLoader),
+                  GarageArt.SystemRow + 2 * GarageArt.SystemRowStep,
+                  GarageArt.PanelTextLeft, GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
+            Place(turboText, "Turbo: " + Garage.Turbos[_turbo].Name, GarageArt.TurboRow,
+                  GarageArt.PanelTextLeft, GarageArt.PanelTextRight, glyph, ScreenText.AlignCentre);
+        }
+
+        /// <summary>
+        /// The grid: every tile's name centred in its cell at the row the loop uses, and the hovered
+        /// tile's price ten rows lower in the palette's green (0xFC) or red (0xFD).
+        /// </summary>
+        void RefreshGrid()
+        {
             bool showsGrid = _stage == Stage.Weapons || _stage == Stage.Turbos || _stage == Stage.Systems;
             grid.gameObject.SetActive(showsGrid);
-            if (showsGrid)
+
+            if (!showsGrid)
             {
-                var kind = _stage == Stage.Weapons ? GarageGrid.Weapons
-                         : _stage == Stage.Turbos ? GarageGrid.Turbos
-                         : GarageGrid.Systems;
-                var sprites = TileLabels(kind);
-                int price = HoveredPrice();
-                var composed = _art.ComposeGrid(kind, sprites, _hoveredTile, price, _cash);
-                grid.texture = composed.texture;
-                GarageArt.PanelOrigin(kind, out int originX, out int originY);
-                var rect = (RectTransform)grid.transform;
-                rect.anchoredPosition = new Vector2(originX, -originY);
-                rect.sizeDelta = new Vector2(composed.rect.width, composed.rect.height);
+                foreach (var label in tileTexts) if (label != null) label.gameObject.SetActive(false);
+                if (priceText != null) priceText.gameObject.SetActive(false);
+                return;
             }
 
+            var kind = _stage == Stage.Weapons ? GarageGrid.Weapons
+                     : _stage == Stage.Turbos ? GarageGrid.Turbos
+                     : GarageGrid.Systems;
+            var sprite = _art.ComposeGrid(kind);
+            grid.texture = sprite.texture;
+            GarageArt.PanelOrigin(kind, out int originX, out int originY);
+            var rect = (RectTransform)grid.transform;
+            rect.anchoredPosition = new Vector2(originX, -originY);
+            rect.sizeDelta = new Vector2(sprite.rect.width, sprite.rect.height);
+
+            var names = TileLabels(kind);
+            int glyph = GlyphHeight(GarageArt.PanelFontId, 6);
+            int nameOffset = GarageArt.NameOffset(kind);
+
+            for (int i = 0; i < tileTexts.Length; i++)
+            {
+                var label = tileTexts[i];
+                if (label == null) continue;
+
+                bool used = i < names.Length && !string.IsNullOrEmpty(names[i]);
+                label.gameObject.SetActive(used);
+                if (!used) continue;
+
+                _art.TileCell(kind, i, out int x, out int y, out int cellWidth, out _);
+                Place(label, names[i], y + nameOffset, x, x + cellWidth - 1, glyph, ScreenText.AlignCentre);
+            }
+
+            bool showsPrice = priceText != null && _hoveredTile >= 0 && _hoveredTile < names.Length &&
+                              HoveredPrice() > 0;
+            if (priceText != null) priceText.gameObject.SetActive(showsPrice);
+            if (!showsPrice) return;
+
+            _art.TileCell(kind, _hoveredTile, out int px, out int py, out int pw, out _);
+            int price = HoveredPrice();
+            Place(priceText, GarageArt.PriceText(price), py + GarageArt.PriceOffset, px, px + pw - 1,
+                  GlyphHeight(GarageArt.PriceFontId, 11), ScreenText.AlignCentre);
+            priceText.color = Garage.CanAfford(_cash, price)
+                ? (Color)_art.PaletteColour(0xFC)
+                : _art.PaletteColour(0xFD);
+        }
+
+        /// <summary>The four buttons' frames and their labels (CNFFONT at row top + 5).</summary>
+        void RefreshRows()
+        {
             bool showsRows = _stage == Stage.Menu || _stage == Stage.Pods;
             labels.gameObject.SetActive(showsRows);
-            if (showsRows)
-            {
-                var rowText = _stage == Stage.Menu
+
+            var rowText = !showsRows ? null
+                : _stage == Stage.Menu
                     ? new[] { Label("BUT1", RowLabel(1)), Label("BUT2", RowLabel(2)),
                               Label("BUT3", RowLabel(3)), Label("BUT4", RowLabel(StartRow)) }
                     : new[] { Label("WEP0", "Load..."), Label("WEP1", "Left Pod"),
                               Label("WEP2", "Right Pod"), Label("REP3", "Ok") };
-                labels.texture = _art.ComposeRows(rowText, _hoveredRow).texture;
+
+            if (showsRows) labels.texture = _art.ComposeRowFrames(rowText.Length).texture;
+
+            int glyph = GlyphHeight(GarageArt.LabelFontId, 13);
+            for (int i = 0; i < rowTexts.Length; i++)
+            {
+                var label = rowTexts[i];
+                if (label == null) continue;
+
+                bool used = showsRows && i < rowText.Length && !string.IsNullOrEmpty(rowText[i]);
+                label.gameObject.SetActive(used);
+                if (!used) continue;
+
+                Place(label, rowText[i], GarageArt.RowStep * i + GarageArt.LabelOffset,
+                      0, GarageArt.LabelBandWidth - 1, glyph, ScreenText.AlignCentre);
             }
 
             PlaceHoverPatch(showsRows);
+        }
+
+        /// <summary>A label's line, in its parent's own pixels.</summary>
+        static void Place(TMP_Text label, string text, int row, int left, int right, int glyphHeight, int mode)
+        {
+            if (label == null) return;
+            label.text = text ?? "";
+            ScreenText.Place(label, left, row, right, glyphHeight, mode);
+        }
+
+        /// <summary>A font's glyph height, or the fallback when the archive is not readable.</summary>
+        static int GlyphHeight(string fontId, int fallback)
+        {
+            var font = ScreenText.FontOf(fontId);
+            return font != null && font.Height > 0 ? font.Height : fallback;
         }
 
         /// <summary>

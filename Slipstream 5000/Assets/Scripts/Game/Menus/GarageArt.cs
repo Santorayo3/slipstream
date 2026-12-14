@@ -34,18 +34,21 @@ namespace Slipstream.Game
     public sealed class GarageArt
     {
         /// <summary>
-        /// The hangar the screen opens with, per craft: `GARAGE&lt;n&gt;A.SPR` / `GARAGE&lt;n&gt;B.SPR`, where n is
-        /// the accepted vehicle (0..9).  Only the craft in the picture changes between them - measured:
-        /// each pair differs from the plain `GARAGEA`/`GARAGEB` by about 4000 of 64000 pixels, which is
-        /// the suspended craft and its shadow, and vehicle 0's own pair shows a different craft hanging
-        /// from the crane.
+        /// The pictures are named by the **craft**, and a zone is craft + 1: the loader at 0x4BAEE puts
+        /// `record[0] + 0x2F` into the '?' of `GARAGE?A.SPR`/`GARAGE?B.SPR` (0x4BB16..0x4BB21), and the
+        /// record's first word is the zone the showroom answered with - the same `0x2F + zone` the
+        /// showroom itself uses for `CAR<n>` (0x45996).  So zone 1 shows `GARAGE0A`, and the Shaman at
+        /// zone 5 shows `GARAGE4A`.
         /// </summary>
-        public static string BackdropIdFor(int vehicle) => "garage" + vehicle + "a.spr";
+        public static string BackdropIdFor(int zone) => "garage" + CraftOf(zone) + "a.spr";
 
         /// <inheritdoc cref="BackdropIdFor"/>
-        public static string OverlayIdFor(int vehicle) => "garage" + vehicle + "b.spr";
+        public static string OverlayIdFor(int zone) => "garage" + CraftOf(zone) + "b.spr";
 
-        /// <summary>The pair with no craft number, used only when a vehicle's own pair is missing.</summary>
+        /// <summary>The craft a zone names (0..9), clamped like the loader's digit.</summary>
+        public static int CraftOf(int zone) => zone < 1 ? 0 : zone > 10 ? 9 : zone - 1;
+
+        /// <summary>The plain pair, used only when a craft's own pair is missing.</summary>
         public const string BackdropId = "garagea.spr";
 
         /// <inheritdoc cref="BackdropId"/>
@@ -232,12 +235,12 @@ namespace Slipstream.Game
         public bool Built { get; private set; }
 
         /// <summary>The craft the pictures were built for, or -1 before the first build.</summary>
-        public int Vehicle { get; private set; } = -1;
+        public int Vehicle { get; private set; }
 
         public int PanelWidth => _panelWidth;
         public int PanelHeight => _panelHeight;
 
-        /// <summary>Loads the screen for one craft: 0..9, the value the showroom accepted.</summary>
+        /// <summary>Loads the screen for one craft zone (1..10): the value the showroom accepted.</summary>
         public bool TryBuild(int vehicle, out ContentProblem problem)
         {
             Built = false;
@@ -409,17 +412,14 @@ namespace Slipstream.Game
             tile < Garage.Weapons.Length - 1 ? tile + 1 : WeaponCancelCell;
 
         /// <summary>
-        /// The loadout panel with its seven lines stamped in: the cash, the two pods, the three systems
-        /// and the turbo - and, for each pod that holds a weapon, the weapon's own picture.
-        ///
-        /// A line is centred in the box FUN_0004C9B2 gives it; a fitted pod's line is the weapon record's
-        /// name (FUN_0005C00F copies it out of 0x5D612 and appends a digit only when the record's
-        /// +0x3A count is >= 0), and its picture is that weapon's *cell* from the weapons grid picture,
-        /// copied 1:1 with the cell's top-left at the box's top-left and clipped to the box (0x4CB42..:
-        /// the cell rect minus the grid's origin, mirrored about the box origin).
+        /// The loadout panel's picture with each fitted pod's weapon drawn in its box: the weapon's own
+        /// *cell* from the weapons grid picture, copied 1:1 with the cell's top-left at the box's
+        /// top-left and clipped to it (0x4CB42: the cell rect minus the grid's origin, mirrored about
+        /// the box origin).  The lines themselves are TMP labels on the panel - see
+        /// <see cref="VehicleLoadoutScreen"/> and <see cref="ScreenText"/> - because the original stamps
+        /// them into the window with its own font, and this port draws its text with TextMeshPro.
         /// </summary>
-        public Sprite ComposePanel(string cash, int leftWeapon, int leftAmmo, int rightWeapon, int rightAmmo,
-                                   string charger, string targetter, string loader, string turbo)
+        public Sprite ComposePanel(int leftWeapon, int rightWeapon)
         {
             if (_panel == null) return null;
 
@@ -427,19 +427,9 @@ namespace Slipstream.Game
             int width = _panelWidth;
             int height = _panelHeight;
 
-            // the picture first (0x4CB39), then the name over it (0x4CB82) - that order matters
+            // the picture goes in first (0x4CB39); the name is drawn over it afterwards (0x4CB82)
             DrawPod(colour, width, height, leftWeapon, PodBoxLeft);
             DrawPod(colour, width, height, rightWeapon, RightPodBoxLeft);
-
-            Stamp(colour, width, height, cash, CashRow, PanelTextLeft, PanelTextRight);
-            Stamp(colour, width, height, PodLabel(leftWeapon), PodRow, PodBoxLeft, PodBoxRight);
-            Stamp(colour, width, height, PodLabel(rightWeapon), PodRow, RightPodBoxLeft, RightPodBoxRight);
-            Stamp(colour, width, height, AmmoLabel(leftAmmo), AmmoRow, PodBoxLeft, PodBoxRight);
-            Stamp(colour, width, height, AmmoLabel(rightAmmo), AmmoRow, RightPodBoxLeft, RightPodBoxRight);
-            Stamp(colour, width, height, charger, SystemRow, PanelTextLeft, PanelTextRight);
-            Stamp(colour, width, height, targetter, SystemRow + SystemRowStep, PanelTextLeft, PanelTextRight);
-            Stamp(colour, width, height, loader, SystemRow + 2 * SystemRowStep, PanelTextLeft, PanelTextRight);
-            Stamp(colour, width, height, turbo, TurboRow, PanelTextLeft, PanelTextRight);
 
             return Own(SpriteTexture.ToSprite(ToTexture(colour, width, height, "garage panel"), PanelId));
         }
@@ -450,7 +440,9 @@ namespace Slipstream.Game
         /// <summary>
         /// The rounds line: the panel builds "name[<digit>]" and splits it at the bracket, drawing the
         /// name on the first line and the bracket on the second (0x4CB91..0x4CBC8).  A negative count
-        /// (the Blaster) is never bracketed, so the second line stays empty.
+        /// (the Blaster) is never bracketed, so the second line stays empty.  That second line is the
+        /// one mode-3 draw in the panel (0x4CBAA sets EAX = 3 where every other line sets 2), which is
+        /// why it is right-aligned in the box.
         /// </summary>
         public static string AmmoLabel(int ammo) => ammo < 0 ? null : "[" + ammo + "]";
 
@@ -492,55 +484,34 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// A grid with every tile's name stamped and, when a tile is hovered, its price over that tile.
-        /// The names are centred in the cell's own box and the pen row is the cell's top edge plus the
-        /// loop's own offset (1 for weapons, 2 for the others); the price sits ten rows lower, in the
-        /// palette's green 0xFC when the cash covers it and its red 0xFD when it does not - the two
-        /// indices the code puts in AX before the price draw.
+        /// A grid's picture, ready for the screen's labels: the names are TMP labels centred in each
+        /// cell (row = the cell's top edge plus the loop's own offset - 1 for weapons, 2 for the others)
+        /// and the hovered tile's price is a label ten rows lower, coloured with the palette's green
+        /// 0xFC when the cash covers it and its red 0xFD when it does not, the two indices the code puts
+        /// in AX before the price draw.
         /// </summary>
-        public Sprite ComposeGrid(GarageGrid kind, string[] labels, int hovered, int price, int cash)
+        public Sprite ComposeGrid(GarageGrid kind)
         {
             if (!_grids.TryGetValue(kind, out Color32[] source)) return null;
 
             var colour = (Color32[])source.Clone();
-            int width = _gridWidths[kind];
-            int height = _gridHeights[kind];
-            int nameOffset = NameOffset(kind);
-
-            for (int i = 0; i < labels.Length; i++)
-            {
-                if (labels[i] == null) continue;
-                TileCell(kind, i, out int x, out int y, out int cellWidth, out int cellHeight);
-                BitmapText.StampPalette(colour, width, height, PanelFont, _rgb, labels[i],
-                                        y + nameOffset, x, x + cellWidth - 1);
-            }
-
-            if (hovered >= 0 && hovered < labels.Length && price > 0)
-            {
-                TileCell(kind, hovered, out int x, out int y, out int cellWidth, out int cellHeight);
-                Color32 ink = Garage.CanAfford(cash, price) ? PaletteColour(0xFC) : PaletteColour(0xFD);
-                BitmapText.StampSolid(colour, width, height, PriceFont, ink, PriceText(price),
-                                      y + PriceOffset, x, x + cellWidth - 1);
-            }
-
-            return Own(SpriteTexture.ToSprite(ToTexture(colour, width, height, "garage grid"), PanelId));
+            return Own(SpriteTexture.ToSprite(ToTexture(colour, _gridWidths[kind], _gridHeights[kind],
+                                                        "garage grid"), PanelId));
         }
 
         /// <summary>The price as the template holds it: a dollar sign and the number.</summary>
-        static string PriceText(int price) => "$" + price;
+        public static string PriceText(int price) => "$" + price;
 
-        Color32 PaletteColour(int index)
+        /// <summary>A palette index as an ink colour - the original's own green (0xFC) and red (0xFD).</summary>
+        public Color32 PaletteColour(int index)
         {
             int at = index * 3;
             return new Color32(_rgb[at], _rgb[at + 1], _rgb[at + 2], 255);
         }
 
         /// <summary>
-        /// The row labels, one per row of <paramref name="labels"/> (index 0 is the top row), stamped
-        /// with CNFFONT into the palette GARAGEA carries.  A null label leaves its row empty - the pod
-        /// chooser replaces the four buttons with a header and three rows.
-        ///
-        /// A button is four one-pixel lines and nothing else (FUN_0005609F, 0x560A1..0x560D8):
+        /// The four button frames, one per row (index 0 is the top row).  A button is four one-pixel
+        /// lines and nothing else (FUN_0005609F, 0x560A1..0x560D8):
         /// <code>
         ///   top    (left,top)   -(right,top)    colour 0x25
         ///   left   (left,top)   -(left,bottom)  colour 0x2B
@@ -549,10 +520,11 @@ namespace Slipstream.Game
         /// </code>
         /// then the interior is filled by re-blitting the screen's own picture there - the caller hands
         /// the routine GARAGE?B for an ordinary row and GARAGE?A for the hovered one (0x4BD66..0x4BD70),
-        /// which is why a button is transparent and why the hovered one loses the second layer.  Finally
-        /// the label is drawn centred between left and right at row = top + 5 (0x56117).
+        /// which is why a button is transparent and why the hovered one loses the second layer (the port
+        /// draws a `Hover patch` of GARAGE?A over it).  The label is a TMP line centred in the frame at
+        /// row = top + 5 (0x56117).
         /// </summary>
-        public Sprite ComposeRows(string[] labels, int hovered)
+        public Sprite ComposeRowFrames(int rows)
         {
             int width = LabelBandWidth;
             int height = LabelBandHeight;
@@ -562,18 +534,13 @@ namespace Slipstream.Game
             var leftEdge = PaletteColour(RowEdgeLeft);
             var darkEdge = PaletteColour(RowEdgeBottomRight);
 
-            for (int i = 0; i < labels.Length && i < RowCount; i++)
+            for (int i = 0; i < rows && i < RowCount; i++)
             {
-                if (string.IsNullOrEmpty(labels[i])) continue;
-
                 int top = RowStep * i;
                 HLine(colour, width, height, top, topEdge);
                 HLine(colour, width, height, top + RowHeight - 1, darkEdge);
                 VLine(colour, width, height, top, 0, leftEdge);
                 VLine(colour, width, height, top, width - 1, darkEdge);
-
-                BitmapText.StampPalette(colour, width, height, LabelFont, _rgb, labels[i],
-                                        top + LabelOffset, 0, width - 1);
             }
 
             return Own(SpriteTexture.ToSprite(ToTexture(colour, width, height, "garage rows"),
@@ -605,12 +572,6 @@ namespace Slipstream.Game
                 if (row < 0 || row >= height) continue;
                 colour[(height - 1 - row) * width + x] = ink;
             }
-        }
-
-        void Stamp(Color32[] colour, int width, int height, string text, int top, int left, int right)
-        {
-            if (string.IsNullOrEmpty(text)) return;
-            BitmapText.StampPalette(colour, width, height, PanelFont, _rgb, text, top, left, right);
         }
 
         bool TryPicture(string id, out SpriteFile picture, out ContentProblem problem)
