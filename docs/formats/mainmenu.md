@@ -85,6 +85,16 @@ layer - is what gets blitted.  The hovered pair carries the identical text (the 
 `0x68`, `0x66`, `0x65`, `0x62` and `0x88`, `0x5B`, `0x5D`, `0x47` resolve through `MAINMENU.SPR`'s
 palette (`FontPaletteTable` names that screen).
 
+**The port draws that label as a TMP line instead of into the picture.**  `MenuArt.TryBuild` now only
+turns the archive's `MAINBT_`/`MAINBTH` bitmaps into sprites, and `MenuRow` owns the line: the box is
+the bitmap's own width, the string is centred on `MENUFONT`'s measure, the pen row is 2
+(`MenuArt.LabelTop`), and the ink is the font's own indices through `MAINMENU.SPR` - the index path of
+`FUN_00032A14`, which is what makes the letters keep their face and shadow.  The dissolve therefore had
+to move onto the text: the atlas shader (`Slipstream/TMP Bitmap Palette`) samples the *row's* pattern at
+the pixel the row's own blit would be testing (`_RowRect` maps the fragment back into the button and
+`_Level` is the row's `[0x4D434]`), so text and chrome dissolve with one sequence, exactly as the
+original's single bitmap did.
+
 ## Hover
 
 Every frame that has no confirmed selection, the widget reads the mouse position (`FUN_0002011E`
@@ -142,12 +152,13 @@ The confirmed row keeps level `0xFFFF` while the others leave (`FUN_0004D2C5` fo
 4:3 CRT, so one column is 5/6 of a row (the same `RaceHud.PixelAspect` the race screen uses).  The
 rows keep the original's own pixel numbers and the 320x200 rect is stretched vertically to the 320x240
 design frame the CanvasScaler declares, which makes the picture 4:3 and each pixel 5/6 as wide as it
-is tall.  `MenuArt` builds each row exactly as the widget does - the rectangle from the sprite header,
-the label stamped into both `MAINBT_`/`MAINBTH` bitmaps with `MENUFONT` - and `MenuDissolve.shader`
-runs `FUN_0003259E`'s sequence, with `MenuController` tweening the level 0 → 0xFFFF and back over 70
-steps.  `MenuTests` pins the three measurable parts against the original: the sequence's first values,
-the level's "draw when below" rule, and the stamped label's box and 417 pixels (compared with the same
-button built without a label, in `MenuArt`).
+is tall.  `MenuArt` builds each row exactly as the widget does - the rectangle from the sprite header
+and the archive's own `MAINBT_`/`MAINBTH` bitmaps - and `MenuRow` puts the `.ST0` label over it as a
+TMP line with `MENUFONT` (the box, measure and pen row above), which `MenuDissolve.shader` runs on the
+picture and `Slipstream/TMP Bitmap Palette` on the text, with `MenuController` tweening the level
+0 → 0xFFFF and back over 70 steps.  `MenuTests` pins the three measurable parts against the original:
+the sequence's first values, the level's "draw when below" rule, and the label's box, measure and
+417 ink pixels (with the bitmap proved unmodified).
 
 One Player opens the race-type screen; the other four main-menu rows show and highlight but lead
 nowhere yet, and confirming a race type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record

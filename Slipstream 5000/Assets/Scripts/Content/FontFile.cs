@@ -19,8 +19,8 @@
 // mask is "non-zero" - and the same routine, with a different entry point (FUN_00032b94), patches the
 // colour into the code and writes that instead, which is how one font is drawn in many colours.
 //
-// Engine-free like the other readers: the Unity side turns a glyph into a texture (a BitmapText
-// graphic, docs/unity-plan.md step 2), this class only decodes.
+// Engine-free like the other readers: the Unity side turns a glyph into a texture (a TMP bitmap font
+// asset, docs/unity-plan.md step 2), this class only decodes.
 using System;
 
 namespace Slipstream.Content

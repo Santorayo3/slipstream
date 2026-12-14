@@ -32,6 +32,10 @@ namespace Slipstream.Game
         bool _hovered;
         ushort _level = 0xFFFF;
         bool _warnedFade;
+        TMP_Text _label;
+        Material _labelMaterial;
+        Material _labelSource;
+        readonly Vector3[] _corners = new Vector3[4];
 
         public int Number => number;
         public string Tag => stringTag;
@@ -52,6 +56,7 @@ namespace Slipstream.Game
         void OnDestroy()
         {
             if (_material != null) Destroy(_material);
+            if (_labelMaterial != null) Destroy(_labelMaterial);
             if (!_art.IsValid) return;
 
             if (_art.Normal != null)
@@ -77,8 +82,8 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// Build the row from the user's archive - rectangle and both bitmaps with the label stamped
-        /// in.  The authored sprite stays when this fails, so the scene is never blank.
+        /// Build the row from the user's archive - the rectangle and both bitmaps - and put the label's
+        /// line over them.  The authored sprite stays when this fails, so the scene is never blank.
         /// </summary>
         public bool Build(out ContentProblem problem)
         {
@@ -87,7 +92,7 @@ namespace Slipstream.Game
 
             Built = false;
             if (!MenuArt.TryReadLabel(stringTag, out string label, out problem)) return false;
-            if (!MenuArt.TryBuild(number, label, out _art, out problem)) return false;
+            if (!MenuArt.TryBuild(number, out _art, out problem)) return false;
 
             var material = CreateDissolveMaterial(_art.Width, _art.Height);
             if (material != null)
@@ -97,17 +102,73 @@ namespace Slipstream.Game
                 _material.SetFloat("_Level", _level);
             }
 
-            if (previewLabel != null) previewLabel.gameObject.SetActive(false);
-
             _rect.anchorMin = new Vector2(0f, 1f);
             _rect.anchorMax = new Vector2(0f, 1f);
             _rect.pivot = new Vector2(0f, 1f);
             _rect.anchoredPosition = new Vector2(_art.X, -_art.Y);
             _rect.sizeDelta = new Vector2(_art.Width, _art.Height);
 
+            BuildLabel(label);
             ApplySprite();
             Built = true;
             return true;
+        }
+
+        /// <summary>
+        /// The row's line: the authored TMP label when the scene has one (with its baked MENUFONT and
+        /// the menu's palette), otherwise one built here.  Its box is the bitmap's own width, the string
+        /// centred, the pen at row 2 (FUN_0005b9a4, measured at x 15..104 on a 120-pixel button).
+        /// </summary>
+        void BuildLabel(string text)
+        {
+            if (previewLabel == null)
+                previewLabel = ScreenText.Create(transform, "Label", MenuArt.FontId, string.Empty);
+
+            _label = previewLabel;
+            _label.text = text ?? string.Empty;
+            _label.gameObject.SetActive(true);
+
+            var font = ScreenText.FontOf(MenuArt.FontId);
+            int glyph = font != null ? font.Height : 12;
+            ScreenText.Place(_label, 0f, MenuArt.LabelTop, _art.Width - 1, glyph, ScreenText.AlignCentre);
+        }
+
+        /// <summary>
+        /// The label dissolves with its row, so it samples the row's own 16-bit sequence: the material is
+        /// an instance of the label's font material (which owns the atlas), and <c>_RowRect</c> maps a
+        /// fragment back to the row's pixel the pattern would have been tested at.
+        /// </summary>
+        void LateUpdate()
+        {
+            if (!Built || _label == null) return;
+
+            var source = _label.fontSharedMaterial;
+            if (source == null || source.shader == null) return;
+
+            if (_labelMaterial == null || _labelSource != source)
+            {
+                if (_labelMaterial != null) Destroy(_labelMaterial);
+                _labelMaterial = new Material(source)
+                {
+                    name = "menu row label (dissolve)",
+                    hideFlags = HideFlags.DontSave,
+                };
+                _labelSource = source;
+            }
+
+            if (_label.fontMaterial != _labelMaterial) _label.fontMaterial = _labelMaterial;
+
+            var pattern = MenuArt.Pattern(Width, Height);
+            if (pattern != null)
+            {
+                _labelMaterial.SetTexture("_Pattern", pattern);
+                _labelMaterial.SetVector("_PatternSize", new Vector4(Width, Height, 0f, 0f));
+            }
+            _labelMaterial.SetFloat("_Level", _level);
+
+            _rect.GetWorldCorners(_corners);
+            float scale = (Width > 0 ? (_corners[3].x - _corners[0].x) / Width : 1f);
+            _labelMaterial.SetVector("_RowRect", new Vector4(_corners[0].x, _corners[0].y, scale, Height));
         }
 
         /// <summary>True when the point (x, y), measured from the screen's top-left, is inside the row.</summary>
@@ -150,11 +211,11 @@ namespace Slipstream.Game
             var colour = _image.color;
             colour.a = level / 65535f;
             _image.color = colour;
-            if (previewLabel != null)
+            if (_label != null)
             {
-                var labelColour = previewLabel.color;
+                var labelColour = _label.color;
                 labelColour.a = colour.a;
-                previewLabel.color = labelColour;
+                _label.color = labelColour;
             }
         }
 

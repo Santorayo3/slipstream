@@ -40,6 +40,12 @@ namespace Slipstream.Game
         static Texture2D _pattern;
         static int _patternWidth, _patternHeight;
 
+        /// <summary>
+        /// FUN_0005b9a4's placement, measured at the main menu: the text box is the bitmap's own width,
+        /// the string is centred ((width - measure) / 2) and the pen sits at y = 2.
+        /// </summary>
+        public const int LabelTop = 2;
+
         /// <summary>The label for one tag, or false with the reason.</summary>
         public static bool TryReadLabel(string tag, out string text, out ContentProblem problem)
         {
@@ -66,10 +72,10 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// Row <paramref name="number"/> (1-based, the archive's own MAINBT_1..MAINBT_6) with
-        /// <paramref name="label"/> stamped into both bitmaps.
+        /// Row <paramref name="number"/> (1-based, the archive's own MAINBT_1..MAINBT_6).  The bitmaps are
+        /// the archive's own: the label is a TMP line the row draws over them (<see cref="MenuRow"/>).
         /// </summary>
-        public static bool TryBuild(int number, string label, out MenuButtonArt art, out ContentProblem problem)
+        public static bool TryBuild(int number, out MenuButtonArt art, out ContentProblem problem)
         {
             art = default;
 
@@ -93,10 +99,9 @@ namespace Slipstream.Game
             }
 
             if (!TryReadPalette(out PaletteFile palette, out problem)) return false;
-            if (!TryReadFont(out FontFile font, out problem)) return false;
 
-            var normalTexture = Compose(normal.Value, palette, font, label);
-            var highlightTexture = Compose(highlight.Value, palette, font, label);
+            var normalTexture = Compose(normal.Value, palette);
+            var highlightTexture = Compose(highlight.Value, palette);
             if (normalTexture == null || highlightTexture == null)
             {
                 problem = new ContentProblem(ContentError.BadHeader, "the button bitmap has no size", normalId);
@@ -157,14 +162,13 @@ namespace Slipstream.Game
         }
 
         /// <summary>Texture space runs bottom-up and the file top-down, so the rows are flipped.</summary>
-        static Texture2D Compose(SpriteFile button, PaletteFile palette, FontFile font, string label)
+        static Texture2D Compose(SpriteFile button, PaletteFile palette)
         {
             int width = button.Width;
             int height = button.Height;
             if (width <= 0 || height <= 0) return null;
 
             byte[] rgb = button.ToRgb(palette);
-            byte[] ink = PaletteToRgb(palette);
             var colour = new Color32[width * height];
             for (int y = 0; y < height; y++)
             {
@@ -180,9 +184,6 @@ namespace Slipstream.Game
                 }
             }
 
-            if (ink != null && font != null && !string.IsNullOrEmpty(label))
-                BitmapText.StampPalette(colour, width, height, font, ink, label, 2, 0, width - 1);
-
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
             {
                 name = "menu button",
@@ -193,15 +194,6 @@ namespace Slipstream.Game
             texture.Apply(false, false);
             return texture;
         }
-
-        /// <summary>
-        /// FUN_0005b9a4's placement: the text box is the bitmap's own width, the text is centred
-        /// ((width - measure) / 2) and the pen sits at y = 2.  A glyph byte of 0 is transparent and
-        /// every other byte is a palette index (docs/formats/fnt.md).  The placement itself lives in
-        /// <see cref="BitmapText"/>, which the vehicle screen's labels use as well.
-        /// </summary>
-        static void Stamp(Color32[] target, int width, int height, FontFile font, byte[] ink, string label) =>
-            BitmapText.StampPalette(target, width, height, font, ink, label, 2, 0, width - 1);
 
         /// <summary>
         /// The DAC image a screen ends up with when this palette is the picture's own block: the block
@@ -269,21 +261,6 @@ namespace Slipstream.Game
                 problem = new ContentProblem(ContentError.MissingEntry, screen + " carries no embedded palette", screen);
                 return false;
             }
-            return true;
-        }
-
-        static bool TryReadFont(out FontFile font, out ContentProblem problem)
-        {
-            font = null;
-            if (!TryRead(FontId, out byte[] bytes, out problem)) return false;
-
-            var parsed = FontFile.Parse(bytes, FontId);
-            if (!parsed.Ok)
-            {
-                problem = parsed.Problem;
-                return false;
-            }
-            font = parsed.Value;
             return true;
         }
 

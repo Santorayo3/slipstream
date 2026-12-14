@@ -19,6 +19,11 @@ Shader "Slipstream/TMP Bitmap Palette"
         _DiffusePower       ("Diffuse Power", Range(1.0,4.0)) = 1.0
         _Grey               ("Grey (0 = colour, 1 = grey)", Range(0, 1)) = 0
 
+        _Pattern            ("Dissolve Pattern", 2D) = "black" {}
+        _PatternSize        ("Pattern Size", Vector) = (1, 1, 0, 0)
+        _Level              ("Level (0..65535, solid at 65535)", Float) = 65535
+        _RowRect            ("Row rect (x, y, scale, height)", Vector) = (0, 0, 1, 1)
+
         _VertexOffsetX      ("Vertex OffsetX", float) = 0
         _VertexOffsetY      ("Vertex OffsetY", float) = 0
         _MaskSoftnessX      ("Mask SoftnessX", float) = 0
@@ -79,16 +84,20 @@ Shader "Slipstream/TMP Bitmap Palette"
 
             struct v2f
             {
-                float4 vertex    : POSITION;
+                float4 vertex    : SV_POSITION;
                 fixed4 color     : COLOR;
                 float2 texcoord0 : TEXCOORD0;
                 float4 mask      : TEXCOORD2;
             };
 
             sampler2D _MainTex;
+            sampler2D _Pattern;
             fixed4 _Color;
             float _DiffusePower;
             float _Grey;
+            float4 _PatternSize;
+            float _Level;
+            float4 _RowRect;
 
             uniform float _VertexOffsetX;
             uniform float _VertexOffsetY;
@@ -139,6 +148,20 @@ Shader "Slipstream/TMP Bitmap Palette"
                 // the atlas keeps those colours: the same law per texel - each colour toward its mean
                 fixed mean = (color.r + color.g + color.b) * (1.0 / 3.0);
                 color.rgb = lerp(color.rgb, mean.xxx, _Grey);
+
+                // the front end dissolves a row's whole bitmap with one 16-bit sequence started at its
+                // top-left pixel (FUN_0003259e): the label is drawn over that bitmap, so it reads the
+                // same pattern at the pixel the row's own blit would be testing
+                if (_Level < 65534.5)
+                {
+                    float scale = max(_RowRect.z, 1e-5);
+                    float2 local = float2((IN.vertex.x - _RowRect.x) / scale,
+                                          _RowRect.w - (IN.vertex.y - _RowRect.y) / scale);
+                    float2 patternUv = float2((local.x + 0.5) / max(_PatternSize.x, 1.0),
+                                              1.0 - (local.y + 0.5) / max(_PatternSize.y, 1.0));
+                    float threshold = tex2D(_Pattern, saturate(patternUv)).r;
+                    clip(_Level - threshold - 0.0001);
+                }
 
                 #if UNITY_UI_CLIP_RECT
                     half2 m = saturate((_ClipRect.zw - _ClipRect.xy - abs(IN.mask.xy)) * IN.mask.zw);

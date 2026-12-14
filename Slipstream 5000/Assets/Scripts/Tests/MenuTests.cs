@@ -1,8 +1,9 @@
 // The front-end menu's two measurable rules (docs/formats/mainmenu.md): the dissolve sequence
-// FUN_0003259E walks, and where FUN_0005B9A4 stamps the label into the button bitmap.
+// FUN_0003259E walks, and where FUN_0005B9A4 puts the label over the button bitmap.
 using System;
 using System.IO;
 using NUnit.Framework;
+using Slipstream.Content;
 using Slipstream.Editor;
 using Slipstream.Game;
 using UnityEngine;
@@ -16,6 +17,12 @@ namespace Slipstream.Tests
         {
             string path = Path.Combine(BuildAudit.RepositoryRoot(), "res", "game", "SLIPCD.RES");
             return File.Exists(path) ? path : null;
+        }
+
+        static byte[] Read(string id)
+        {
+            Assert.IsTrue(MenuArt.TryRead(id, out byte[] bytes, out var problem), problem?.ToString());
+            return bytes;
         }
 
         static ContentSettings OpenContent()
@@ -78,65 +85,64 @@ namespace Slipstream.Tests
         /// <summary>
         /// "One Player" is centred in the 120-pixel button and starts at y = 2 - the placement measured
         /// in guest RAM at the main menu, where the button blob at 0x3FA5CE4 holds ink at x 15..104,
-        /// y 2..13 and MENUFONT measures the string as 90.  Comparing against the same button with no
-        /// label finds exactly the stamped pixels, whatever colour the picture happens to be.
+        /// y 2..13 and MENUFONT measures the string as 90.  The label is a TMP line now, so what is
+        /// pinned is that box, the measure, and that the bitmaps stayed the archive's own.
         /// </summary>
         [Test]
-        public void TheLabelIsStampedCentredIntoTheButtonBitmap()
+        public void TheLabelIsCentredInTheButtonBitmap()
         {
             string archive = Archive();
             if (archive == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
 
             var settings = OpenContent();
-
-            Sprite plain = null, labelled = null;
             try
             {
-                Assert.IsTrue(MenuArt.TryBuild(1, "", out var blank, out var problem), problem?.ToString());
-                Assert.IsTrue(MenuArt.TryBuild(1, "One Player", out var written, out problem), problem?.ToString());
+                Assert.IsTrue(MenuArt.TryReadLabel("OPT1", out string label, out var problem), problem?.ToString());
+                Assert.AreEqual("One Player", label);
 
-                Assert.AreEqual(19, written.X);
-                Assert.AreEqual(28, written.Y);
-                Assert.AreEqual(120, written.Width);
-                Assert.AreEqual(15, written.Height);
+                Assert.IsTrue(MenuArt.TryBuild(1, out var art, out problem), problem?.ToString());
+                Assert.AreEqual(19, art.X);
+                Assert.AreEqual(28, art.Y);
+                Assert.AreEqual(120, art.Width);
+                Assert.AreEqual(15, art.Height);
 
-                plain = blank.Normal;
-                labelled = written.Normal;
-                var texture = labelled.texture;
-                var before = plain.texture.GetPixels32();
-                var after = texture.GetPixels32();
+                // the box: whole width, pen row 2, centred on MENUFONT's measure
+                var font = ScreenText.FontOf(MenuArt.FontId);
+                Assert.AreEqual(90, font.Measure(label), "MENUFONT's measure of \"One Player\"");
+                Assert.AreEqual(2, MenuArt.LabelTop);
+                int left = (art.Width - font.Measure(label)) / 2;
+                Assert.AreEqual(15, left, "the pen column");
+                Assert.AreEqual(104, left + font.Measure(label) - 1, "the last inked column");
 
-                int minX = int.MaxValue, maxX = -1, minY = int.MaxValue, maxY = -1;
-                int stamped = 0;
-                for (int y = 0; y < texture.height; y++)
+                // 417 ink pixels: every non-zero glyph byte the string uses
+                int inked = 0;
+                foreach (char c in label)
+                    foreach (byte index in font.Glyph(c))
+                        if (index != 0) inked++;
+                Assert.AreEqual(417, inked);
+
+                // and the bitmap is the archive's own picture - no ink was drawn into it
+                var raw = SpriteFile.Parse(Read("mainbt_1.spr"), "mainbt_1.spr").Value;
+                var palette = SpriteFile.Parse(Read("mainmenu.spr"), "mainmenu.spr").Value.Palette;
+                byte[] rgb = raw.ToRgb(palette);
+                var pixels = art.Normal.texture.GetPixels32();
+                Assert.AreEqual(raw.Width * raw.Height, pixels.Length);
+                for (int y = 0; y < raw.Height; y++)
                 {
-                    for (int x = 0; x < texture.width; x++)
+                    int row = (raw.Height - 1 - y) * raw.Width;
+                    for (int x = 0; x < raw.Width; x++)
                     {
-                        int at = y * texture.width + x;
-                        if (before[at].r == after[at].r && before[at].g == after[at].g &&
-                            before[at].b == after[at].b) continue;
-
-                        stamped++;
-                        if (x < minX) minX = x;
-                        if (x > maxX) maxX = x;
-                        if (y < minY) minY = y;
-                        if (y > maxY) maxY = y;
+                        var pixel = pixels[row + x];
+                        if (pixel.a == 0) continue;
+                        int at = (y * raw.Width + x) * 3;
+                        Assert.AreEqual(rgb[at], pixel.r, "pixel " + x + "," + y + " r");
+                        Assert.AreEqual(rgb[at + 1], pixel.g, "pixel " + x + "," + y + " g");
+                        Assert.AreEqual(rgb[at + 2], pixel.b, "pixel " + x + "," + y + " b");
                     }
                 }
-
-                // texture rows run bottom-up, so the drawn rows 2..13 are the texture's 12..1
-                Assert.AreEqual(15, minX);
-                Assert.AreEqual(104, maxX);
-                Assert.AreEqual(1, minY);
-                Assert.AreEqual(12, maxY);
-                Assert.AreEqual(417, stamped, "the original button blob has 417 text pixels");
             }
             finally
             {
-                if (plain != null) UnityEngine.Object.DestroyImmediate(plain.texture);
-                if (labelled != null) UnityEngine.Object.DestroyImmediate(labelled.texture);
-                if (plain != null) UnityEngine.Object.DestroyImmediate(plain);
-                if (labelled != null) UnityEngine.Object.DestroyImmediate(labelled);
                 ContentRuntime.Shutdown();
                 UnityEngine.Object.DestroyImmediate(settings);
             }
