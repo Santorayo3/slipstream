@@ -4,6 +4,9 @@
 // The scene stores four ids and nothing else - no bytes, no generated assets.  The decode is
 // Slipstream.Content's (TrackSlotGraph, TrackGeometry, MaterialFile, PaletteFile) and the mesh
 // construction is TrackMeshBuilder; this component only connects them to Unity objects.
+//
+// The mesh is in the game's own coordinates, so the object that carries it sits at the scene origin
+// with no rotation and no scale - the courses and the crafts are placed from the same words.
 using System;
 using System.Collections.Generic;
 using Slipstream.Content;
@@ -51,6 +54,7 @@ namespace Slipstream.Game
         protected override void OnEnable()
         {
             _enabled = true;
+            SitOnTheGameOrigin();
 #if UNITY_EDITOR
             // A baked mesh means the Editor is authoring a real asset (docs/asset-pipeline.md section 6).
             // The player has none - the build strip nulls it - so it always takes the runtime path.
@@ -62,6 +66,22 @@ namespace Slipstream.Game
 #endif
             ContentPreview.EnsureStarted(settings);
             base.OnEnable();
+        }
+
+        /// <summary>
+        /// Keeps this object from transforming the course.  <see cref="TrackMeshBuilder"/>'s corners are
+        /// the game's own coordinates - a slot origin is where the simulation puts the craft that is on
+        /// it - so a mesh with a transform of its own would be drawn away from everything the machine
+        /// says.  The baked prefabs are at the origin already; the race scene overrides the instance to
+        /// the origin too, and a stray offset there (an authored value from another track, say) would put
+        /// the course somewhere the crafts are not, which reads as "the race is on a different track"
+        /// (docs/asset-pipeline.md section 6).
+        /// </summary>
+        void SitOnTheGameOrigin()
+        {
+            if (transform.localPosition != Vector3.zero) transform.localPosition = Vector3.zero;
+            if (transform.localRotation != Quaternion.identity) transform.localRotation = Quaternion.identity;
+            if (transform.localScale != Vector3.one) transform.localScale = Vector3.one;
         }
 
         /// <summary>The ids, for the Editor script and the tests.</summary>
@@ -162,6 +182,7 @@ namespace Slipstream.Game
             var filter = GetComponent<MeshFilter>();
             if (filter == null) filter = gameObject.AddComponent<MeshFilter>();
             filter.sharedMesh = built.Mesh;
+            SitOnTheGameOrigin();
 
             var renderer = GetComponent<MeshRenderer>();
             if (renderer == null) renderer = gameObject.AddComponent<MeshRenderer>();

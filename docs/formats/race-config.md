@@ -210,6 +210,23 @@ ten driver records and the fixture's own track id replaced by the asked one (`0x
 slot); a full-length race per track is still owed, as are the vehicle and the loadout (both consumed
 before the fixture's entry).
 
+## Testing a track from the scene (measured 2026-12-14)
+
+`20_Race` boots whichever track its `RaceSession` names, so a track can be tried without walking the
+front end: set **Track Id** (`1..10`) in the inspector and press Play.  Both halves follow it - the
+machine's words (`[0x543FC]`/`[0x592D6]`, "The id lives in two places" above) and the scene's track
+object, which `TrackMeshHydrator.ShowTrack` re-points at that track's own `.TRD`/`.TRC`/`.MAT`/`.PAL`.
+
+What the switch must not do is *move the course*.  `TrackMeshBuilder`'s corners are the game's own
+coordinates - a slot origin is where the simulation puts the craft standing on it - so the object that
+carries the mesh sits at the scene origin.  A scene copy of the baked CAN prefab can carry an authored
+offset of its own; measured on track 10 with the object left at `(89.34, 0.87, 128.57)` - the NEWYORK
+mesh's own centre, which doubled every coordinate - the course was drawn 89 units away from the crafts,
+which reads as "the race is running on another track" although the machine was right
+(`[0x543FC]` = `[0x592D6]` = 10, and all ten crafts were 0.3-2.3 units from a NEWYORK mesh corner).
+`TrackMeshHydrator` therefore clears the object's local position, rotation and scale whenever it shows
+a track (`docs/asset-pipeline.md` section 6).
+
 ## Open questions (what a later session owes)
 
 * **The vehicle/driver choice** - blocked above; needs the car screen's rect table or its key path.

@@ -593,6 +593,54 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// The course is the game's own coordinates, so the object that carries it must not transform
+        /// it: a scene copy of a baked track prefab can hold an offset of its own (the authored track's
+        /// centre, say), and a rehydration that left it there would draw the course away from the crafts
+        /// the machine placed - which reads as the race running on another track.  Measured on the
+        /// flawed build: the object sat at the new track's own mesh centre, so the course was drawn
+        /// twice as far from the origin as its coordinates say.
+        /// </summary>
+        [Test]
+        public void TheTrackObjectDoesNotDisplaceTheCourse()
+        {
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            var host = new GameObject("track placement probe");
+            try
+            {
+                host.AddComponent<MeshFilter>();
+                var hydrator = host.AddComponent<TrackMeshHydrator>();
+                hydrator.ShowTrack("can.trd");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+                Assert.That(hydrator.BuiltMesh, Is.Not.Null, "the authored track did not build: " + hydrator.LastProblem);
+
+                // the stray offset a scene copy can carry
+                var centre = hydrator.BuiltMesh.bounds.center;
+                host.transform.localPosition = centre;
+
+                hydrator.ShowTrack("newyork.trd");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+                var built = hydrator.BuiltMesh;
+                Assert.That(built, Is.Not.Null, "the chosen track did not build: " + hydrator.LastProblem);
+                Assert.That(host.transform.localPosition, Is.EqualTo(Vector3.zero),
+                            "the course would be drawn " + centre + " away from its coordinates");
+                Assert.That(host.transform.localRotation, Is.EqualTo(Quaternion.identity));
+                Assert.That(host.transform.localScale, Is.EqualTo(Vector3.one));
+
+                // where the mesh's own coordinates put it, which is where the machine's crafts are
+                var drawn = host.GetComponent<MeshRenderer>().bounds.center;
+                Assert.That(drawn.x, Is.EqualTo(built.bounds.center.x).Within(1e-3f), "the course is drawn where its coordinates are");
+                Assert.That(drawn.y, Is.EqualTo(built.bounds.center.y).Within(1e-3f), "the course is drawn where its coordinates are");
+                Assert.That(drawn.z, Is.EqualTo(built.bounds.center.z).Within(1e-3f), "the course is drawn where its coordinates are");
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
+        }
+
         /// <summary>The bake writes one track per .TRD, each with a mesh and a prefab under Tracks/.</summary>
         [Test]
         public void TheBakeExportsEveryTrack()

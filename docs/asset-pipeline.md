@@ -153,6 +153,14 @@ whole arrangement.
   hydrator (serialised `runtimePath`, settable from code) forces the shipping path so it can be
   exercised without building.
 * **In the player** the reference is null and the hydrator fills it from `ContentRuntime`.
+* **A track object carries no transform of its own.**  `TrackMeshBuilder`'s corners are the game's own
+  coordinates — a slot origin is where the simulation puts the craft standing on it — so
+  `TrackMeshHydrator` clears the object's local position, rotation and scale whenever it shows a track,
+  baked or rebuilt.  A scene copy of a baked prefab can carry an offset from the track it was authored
+  with, and the course would then be drawn away from the crafts `RaceSession` places from the machine's
+  own entity records: measured on a Track Id switch, an offset equal to the new track's mesh centre
+  doubled every coordinate, which reads as the race running on a different track.  The baked prefabs
+  and both track scenes already sit at the origin, so the write only happens when something is off.
 * A missing source, a bad id or a decode failure is reported with its name on the component and in the
   console; the baked asset is *not* a fallback in the player, because in the player there is none.
 
