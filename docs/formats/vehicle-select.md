@@ -155,6 +155,15 @@ Once the level reaches 0x4000 (`0x45d1f`) the screen loads the art for the chose
   top, centred in the slot's width (`0x45e40`, the slot rectangles are the hit list's records 1..3,
   `(208,138)`, `(208,150)`, `(208,162)`, 50x10 each, panel-relative).
 
+**The port draws those labels as TMP lines, not into the pictures.**  `FUN_0005B9A4` is the variant
+blitter: it fills the glyph mask with one ink index (`0xFF`) instead of the font's own, which is why
+the labels are plain white.  `VehicleArt` therefore leaves `DRIVER<n>A/B/C.SPR` and the portrait as
+the archive's own pixels and exposes `VehiclePanelArt.Labels` + `LabelInk`; `VehicleScreen` puts one
+`ScreenText` label per slot into the slot's box (`ScreenText.Create` with `solidInk`), hanging off the
+portrait so the zoom and the panel's hide take them along.  The title is the same path (`TextOf` +
+ink `0x90` through the showroom's palette).  Both pictures therefore differ from the DOS frames in
+exactly the label pixels - those are the label's, not the picture's.
+
 The static draw (`0x45f43`) is the background patch, then the portrait at `(27,10)`.  The panel's
 hit list is `FUN_0005B84E` over four records with the pointer moved by `-(27,10)` (`0x4603c`):
 

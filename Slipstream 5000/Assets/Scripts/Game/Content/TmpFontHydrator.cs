@@ -39,6 +39,10 @@ namespace Slipstream.Game
         [Tooltip("Rebuild the font from the entry even when the scene has a baked one, i.e. the shipping path.")]
         [SerializeField] bool runtimePath;
 
+        [Tooltip("Draw the glyph mask as one colour (the text's tint) - the variant blitter's solid ink, " +
+                 "e.g. the vehicle screen's title and its three slot labels.")]
+        [SerializeField] bool solidInk;
+
         TMP_Text _text;
         TMP_FontAsset _builtFont;
         Texture2D _builtAtlas;
@@ -51,6 +55,16 @@ namespace Slipstream.Game
         {
             get => runtimePath;
             set => runtimePath = value;
+        }
+
+        /// <summary>
+        /// One-colour glyphs: the blitter's variant path (FUN_00032b94) fills the mask with a single ink
+        /// index instead of the font's own, so the atlas must stay white and the label's tint be the ink.
+        /// </summary>
+        public bool SolidInk
+        {
+            get => solidInk;
+            set => solidInk = value;
         }
 
         public ContentProblem LastProblem { get; private set; }
@@ -138,9 +152,10 @@ namespace Slipstream.Game
                 if (!await BuildFontAsync()) return;
             }
 
-            _text.text = text;
-            _text.ForceMeshUpdate();
-            // an Editor-authored reload has no player loop behind it, so the rebuild is forced here; a
+            // the hydrator owns only the string it was given: a label built in code sets its own text
+            // after its hydrator started, and an empty body must not wipe that
+            if (!string.IsNullOrEmpty(text)) _text.text = text;
+            _text.ForceMeshUpdate();            // an Editor-authored reload has no player loop behind it, so the rebuild is forced here; a
             // player rebuilds the canvas every frame and does not care
             if (!Application.isPlaying) Canvas.ForceUpdateCanvases();
         }
@@ -209,6 +224,8 @@ namespace Slipstream.Game
         /// </summary>
         async Task<PaletteFile> ReadFontPaletteAsync(ContentId fontId)
         {
+            if (solidInk) return null;   // the mask is filled with the label's tint, not the font's indices
+
             string screen = string.IsNullOrEmpty(paletteId) ? FontPaletteTable.ScreenFor(fontId.Value) : paletteId;
             if (string.IsNullOrEmpty(screen)) return null;
 

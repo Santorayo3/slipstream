@@ -141,7 +141,8 @@ namespace Slipstream.Tests
 
         /// <summary>
         /// The title is the string table's TITL, drawn across the whole width so the centring is the
-        /// original's own ((320 - measure) / 2), in one ink (FUN_00032b94, ink 0x90 at 0x470ab).
+        /// original's own ((320 - measure) / 2), in one ink (FUN_00032b94, ink 0x90 at 0x470ab).  The
+        /// line is a TMP label now, so the facts left to pin are the string, the box and the ink index.
         /// </summary>
         [Test]
         public void TheTitleIsTheTablesTitlInOneInk()
@@ -149,23 +150,16 @@ namespace Slipstream.Tests
             var art = BuildArt();
             Assert.AreEqual("SELECT YOUR VEHICLE", art.Strings.Get(VehicleArt.TitleTag));
 
-            Assert.IsTrue(art.TryBuildTitle(VehicleArt.TitleTag, out Sprite title, out var problem),
-                          problem?.ToString());
+            var text = art.TextOf(VehicleArt.TitleTag, out var problem);
+            Assert.AreEqual("SELECT YOUR VEHICLE", text, problem?.ToString());
 
-            Assert.AreEqual(VehicleArt.ScreenWidth, title.texture.width);
-            var pixels = title.texture.GetPixels32();
+            // pen row 10, ink 0x90, the whole 320-pixel width, centred: the label's box
+            Assert.AreEqual(10, VehicleArt.TitleY);
+            Assert.AreEqual(0x90, VehicleArt.TitleInk);
+            Assert.Less(art.TitleFont.Measure(text), VehicleArt.ScreenWidth, "the title has to fit the screen");
 
-            var colours = new System.Collections.Generic.HashSet<Color32>();
-            int inked = 0;
-            foreach (var pixel in pixels)
-            {
-                if (pixel.a == 0) continue;
-                inked++;
-                colours.Add(new Color32(pixel.r, pixel.g, pixel.b, 255));
-            }
-
-            Assert.Greater(inked, 100, "the title has to have letters");
-            Assert.AreEqual(1, colours.Count, "the title is drawn with the variant blitter: one colour");
+            Assert.IsNull(art.TextOf("NOPE", out var missing));
+            Assert.AreEqual(ContentError.MissingEntry, missing.Code, "an absent tag is named");
 
             art.Release();
         }
@@ -173,9 +167,9 @@ namespace Slipstream.Tests
         // ---------------------------------------------------------------- the panel
 
         /// <summary>
-        /// DRIVER&lt;n&gt;.SPR is 265x178 at (27,10) and carries Accept / Cancel / View stamped into the
-        /// three slot rectangles (0x45e52), while the lit button pictures are 50x10 in the same slots and
-        /// carry the same labels at (0, 1) (0x45df8).
+        /// DRIVER&lt;n&gt;.SPR is 265x178 at (27,10) and its three slot rectangles carry Accept / Cancel /
+        /// View (0x45e52); the lit button pictures are 50x10 in the same slots and read the same strings
+        /// (0x45df8).  The pictures are the archive's own - the labels are the screen's TMP lines.
         /// </summary>
         [Test]
         public void ThePanelCarriesTheThreeLabelsInItsSlotsAndItsButtons()
@@ -188,29 +182,27 @@ namespace Slipstream.Tests
             Assert.AreEqual(265, panel.Width);
             Assert.AreEqual(178, panel.Height);
 
+            // the labels are the table's OPT1..OPT3, one per slot
+            Assert.AreEqual(VehicleArt.ButtonCount, panel.Labels.Length);
+            for (int i = 0; i < VehicleArt.ButtonCount; i++)
+                Assert.AreEqual(art.Strings.Get(VehicleArt.ButtonTags[i]), panel.Labels[i], "slot " + i);
+
+            // the portrait is the archive's picture: no ink was drawn into it
             var raw = SpriteFile.Parse(Read(VehicleArt.PortraitId(7)), "portrait").Value;
-            byte[] rgb = MenuArt.PaletteToRgb(art.Palette);
-
-            // the labels are ink 0xFF through the screen's palette
-            int at = VehicleArt.LabelInk * 3;
-            var ink = new Color32(rgb[at], rgb[at + 1], rgb[at + 2], 255);
-
+            var expected = ToPixels(raw, MenuArt.PaletteOverRamp(raw.Palette));
             var built = panel.Portrait.texture.GetPixels32();
-            for (int i = 0; i < VehicleArt.PanelSlots.Length; i++)
+            Assert.AreEqual(expected.Length, built.Length);
+            for (int i = 0; i < built.Length; i++)
             {
-                var slot = VehicleArt.PanelSlots[i];
-                int stamped = CountColour(built, panel.Width, panel.Height, slot, ink);
-                int before = CountColour(ToPixels(raw, MenuArt.PaletteToRgb(raw.Palette)), panel.Width,
-                                         panel.Height, slot, ink);
-                Assert.Greater(stamped, before + 4, "slot " + i + " (" + VehicleArt.ButtonTags[i] + ")");
+                Assert.AreEqual(expected[i].r, built[i].r, "portrait pixel " + i + " r");
+                Assert.AreEqual(expected[i].g, built[i].g, "portrait pixel " + i + " g");
+                Assert.AreEqual(expected[i].b, built[i].b, "portrait pixel " + i + " b");
             }
 
             for (int i = 0; i < VehicleArt.ButtonCount; i++)
             {
                 var button = panel.Buttons[i];
                 Assert.IsNotNull(button, "button " + i);
-
-                var source = SpriteFile.Parse(Read(VehicleArt.ButtonId(7, i)), "button").Value;
 
                 // the lit picture is drawn at its own header position (CX = 0x7FFF at 0x4605a), which
                 // is the slot's screen place - the slots are panel-relative, these are not
@@ -219,13 +211,6 @@ namespace Slipstream.Tests
                                 "button " + i + " y");
                 Assert.AreEqual(50, button.texture.width);
                 Assert.AreEqual(10, button.texture.height);
-
-                byte[] buttonRgb = MenuArt.PaletteToRgb(source.Palette ?? raw.Palette);
-
-                var box = new RectInt(0, 1, source.Width, art.LabelFont.Height);
-                int builtCount = CountColour(button.texture.GetPixels32(), source.Width, source.Height, box, ink);
-                int rawCount = CountColour(ToPixels(source, buttonRgb), source.Width, source.Height, box, ink);
-                Assert.Greater(builtCount, rawCount, "the label of button " + i + " is not in its picture");
             }
 
             art.Release();

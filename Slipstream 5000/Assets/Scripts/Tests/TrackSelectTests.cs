@@ -431,7 +431,7 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void TheTitleIsChTrackWithChooseTrackStampedIn()
+        public void TheTitleIsChTrackWithChooseTrackCentredInIt()
         {
             var art = BuildArt();
             try
@@ -440,10 +440,13 @@ namespace Slipstream.Tests
                 Assert.AreEqual(176, art.Title.texture.width);
                 Assert.AreEqual(15, art.Title.texture.height);
 
-                // pen row 3, centred over the bar's 176 pixels: (176 - 106) / 2 = 35
-                var ink = StampBounds(ReadSprite(TrackSelect.TitleId), art.Palette, art.Title.texture);
-                Assert.AreEqual(35, ink.xMin, 1, "the title's pen column");
-                Assert.AreEqual(3, ink.yMin, 1, "the title's pen row");
+                // the line is the bar's own tag, centred over its 176 pixels at pen row 3; STARFONT
+                // measures the nine characters 106 wide, so the pen lands on column 35 as on the frame
+                var font = ScreenText.FontOf(TrackSelect.FontId);
+                Assert.AreEqual(106, font.Measure("Choose Track"), "STARFONT's measure of the title");
+                Assert.AreEqual(35, (TrackSelect.TitleWidth - font.Measure("Choose Track")) / 2,
+                                "the title's pen column");
+                Assert.AreEqual(3, TrackSelect.LabelTop, "the title's pen row");
             }
             finally
             {
@@ -452,7 +455,7 @@ namespace Slipstream.Tests
         }
 
         [Test]
-        public void EveryRowIsItsSpriteWithTheTrackNameStampedIn()
+        public void EveryRowIsItsSpriteWithTheTrackNameCentredInIt()
         {
             var art = BuildArt();
             try
@@ -468,12 +471,15 @@ namespace Slipstream.Tests
                     Assert.AreEqual(15, built.Height);
                 }
 
-                // measured on the reference frame: "Arizona" at x 36..95, y 3..12 of row 1
-                var label = StampBounds(ReadSprite(TrackSelect.RowId(1)), art.Palette, art.Rows[0].Normal.texture);
-                Assert.AreEqual(36, label.xMin, 1);
-                Assert.AreEqual(95, label.xMax, 1);
-                Assert.AreEqual(3, label.yMin, 1);
-                Assert.AreEqual(12, label.yMax, 1);
+                // measured on the reference frame: "Arizona" at x 36..95, y 3..12 of row 1 - the name
+                // centred in the 132-pixel template: 36 = (132 - STARFONT's 60) / 2, pen row 3
+                var font = ScreenText.FontOf(TrackSelect.FontId);
+                int measure = font.Measure(art.RowLabels[0]);
+                Assert.AreEqual(60, measure, "STARFONT's measure of \"Arizona\"");
+                Assert.AreEqual(36, (TrackSelect.RowWidth - measure) / 2, "the name's pen column");
+                Assert.AreEqual(36 + measure - 1, 95, "the name's last inked column");
+                Assert.AreEqual(3, TrackSelect.LabelTop, "the name's pen row");
+                Assert.AreEqual(12, font.Height, "a STARFONT cell is 12 rows; \"Arizona\" inks 3..12 of them");
             }
             finally
             {

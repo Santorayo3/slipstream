@@ -72,8 +72,8 @@ namespace Slipstream.Game
         public Sprite Picture;
         public int X, Y, Width, Height;
 
-        /// <summary>The description as one transparent 320x200 overlay, stamped in the font's own ink.</summary>
-        public Sprite Text;
+        /// <summary>The description's lines' glyph height: VIEWDESC.FNT's cell, one row each.</summary>
+        public int LineHeight;
 
         /// <summary>The wrapped lines and where each one starts (for the tests and the layout).</summary>
         public string[] Lines;

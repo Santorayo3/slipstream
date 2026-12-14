@@ -11,9 +11,9 @@
 //   Zooming    the panel's portrait picture is blitted with an interpolated destination rectangle
 //              (FUN_0005ba9c): level 0 collapses it onto the selected craft's centre, 0x4000 is the
 //              portrait's own place at (27,10); the count at 0x45faf steps it by 0x400.
-//   Panel      the grey copy of the background, the portrait with Accept / Cancel / View stamped in,
+//   Panel      the grey copy of the background, the portrait with Accept / Cancel / View in its slots,
 //              and the lit picture of the button under the pointer (0x46032).
-//   View       the portrait becomes viewcar<n>.spr, the driver's description is stamped under it and a
+//   View       the portrait becomes viewcar<n>.spr, the driver's description is drawn under it and a
 //              model of the ship turns in the window (31,14)-(287,183) (FUN_00046a94, VehicleView).
 //
 // Cancelling (the pointer on Cancel, or Escape) reverses the zoom and lets the palette come back to
@@ -21,6 +21,7 @@
 // <see cref="AcceptRequested"/>; the screen that follows in the original is the track list
 // (FUN_0005ad44, TrackSelectScreen), which the MenuController opens.
 using Slipstream.Content;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -64,14 +65,19 @@ namespace Slipstream.Game
         VehicleModelView _modelView;
         AudioSource _voice;
         Image _background;
-        Image _title;
         Image _portrait;
-        Image _text;
         RawImage _modelImage;
         Image[] _crafts;
         Material _grey;
-        Sprite _titleNormal;
-        Sprite _titleAlternate;
+        Material _titleGrey;
+        Material _titleGreySource;
+        TMP_Text _titleText;
+        readonly System.Collections.Generic.List<TMP_Text> _panelLabels =
+            new System.Collections.Generic.List<TMP_Text>();
+        readonly System.Collections.Generic.List<TMP_Text> _viewLines =
+            new System.Collections.Generic.List<TMP_Text>();
+        string _titleNormal;
+        string _titleAlternate;
 
         readonly int[] _frames = new int[VehicleArt.CraftCount];
         float _animationClock;
@@ -138,12 +144,9 @@ namespace Slipstream.Game
         void OnDestroy()
         {
             if (_grey != null) Destroy(_grey);
+            if (_titleGrey != null) Destroy(_titleGrey);
             if (_voice != null && _voice.clip != null) Destroy(_voice.clip);
             _art?.Release();
-            if (_titleNormal != null && _titleNormal.texture != null) Destroy(_titleNormal.texture);
-            if (_titleAlternate != null && _titleAlternate.texture != null) Destroy(_titleAlternate.texture);
-            if (_titleNormal != null) Destroy(_titleNormal);
-            if (_titleAlternate != null) Destroy(_titleAlternate);
         }
 
         /// <summary>Builds the screen's children from the user's archive.  Safe to call once per scene.</summary>
@@ -166,18 +169,11 @@ namespace Slipstream.Game
             _background.sprite = _art.Background;
             Place(_background, 0, 0, VehicleArt.ScreenWidth, VehicleArt.ScreenHeight);
 
-            if (_art.TryBuildTitle(VehicleArt.TitleTag, out _titleNormal, out problem))
-            {
-                _title.sprite = _titleNormal;
-                Place(_title, 0, VehicleArt.TitleY, VehicleArt.ScreenWidth, _titleNormal.texture.height);
-            }
-            else
-            {
-                Debug.LogWarning("VehicleScreen: the title could not be built: " + problem, this);
-            }
-
-            _art.TryBuildTitle(PlayerTwo ? VehicleArt.PlayerTwoTag : VehicleArt.PlayerOneTag,
-                               out _titleAlternate, out _);
+            _titleNormal = _art.TextOf(VehicleArt.TitleTag, out problem);
+            if (_titleNormal == null)
+                Debug.LogWarning("VehicleScreen: the title could not be read: " + problem, this);
+            _titleAlternate = _art.TextOf(PlayerTwo ? VehicleArt.PlayerTwoTag : VehicleArt.PlayerOneTag, out _);
+            if (_titleText != null) _titleText.text = _titleNormal ?? string.Empty;
 
             for (int i = 0; i < _crafts.Length; i++)
             {
@@ -474,14 +470,14 @@ namespace Slipstream.Game
         /// </summary>
         void AlternateTitle(float deltaTime)
         {
-            if (_titleAlternate == null) return;
+            if (string.IsNullOrEmpty(_titleAlternate) || _titleText == null) return;
 
             _titleClock += deltaTime;
             if (_titleClock < TitleSeconds) return;
 
             _titleClock -= TitleSeconds;
             _titleSide ^= 1;
-            _title.sprite = _titleSide == 0 ? _titleNormal : _titleAlternate;
+            _titleText.text = _titleSide == 0 ? _titleNormal : _titleAlternate;
         }
 
         void SetHoverZone(int zone)
@@ -526,6 +522,7 @@ namespace Slipstream.Game
 
             _portrait.sprite = _panel.Portrait;
             _portrait.gameObject.SetActive(true);
+            BuildPanelLabels();
             HoverSlot = -1;
 
             ZoomLevel = 0;
@@ -559,11 +556,9 @@ namespace Slipstream.Game
             _portrait.sprite = _view.Picture;
             _portrait.gameObject.SetActive(true);
 
-            if (_text != null)
-            {
-                _text.sprite = _view.Text;
-                _text.gameObject.SetActive(true);
-            }
+            // the panel's picture - and its three labels with it - is gone while the View is up
+            ClearPanelLabels();
+            ShowViewLines();
 
             if (_modelView == null)
             {
@@ -603,7 +598,12 @@ namespace Slipstream.Game
             ReleaseView();
             HoverSlot = -1;
             Phase = Stage.Panel;
-            if (_panel != null) _portrait.sprite = _panel.Panels[0];
+            if (_panel != null)
+            {
+                Place(_portrait, _panel.X, _panel.Y, _panel.Width, _panel.Height);
+                _portrait.sprite = _panel.Panels[0];
+                BuildPanelLabels();
+            }
         }
 
         /// <summary>
@@ -614,7 +614,7 @@ namespace Slipstream.Game
         {
             if (_modelView != null) _modelView.Hide();
             if (_modelImage != null) _modelImage.gameObject.SetActive(false);
-            if (_text != null) _text.gameObject.SetActive(false);
+            ClearViewLines();
             if (_voice != null) _voice.Stop();
             _view = null;
         }
@@ -692,14 +692,44 @@ namespace Slipstream.Game
 
         void ReleasePanel()
         {
+            ClearPanelLabels();
             if (_portrait != null) _portrait.gameObject.SetActive(false);
             _panel = null;
             HoverSlot = -1;
         }
         void ApplyLevel()
         {
-            if (_grey == null) return;
-            _grey.SetFloat("_Grey", Mathf.Clamp01(Level / (float)GreyTarget));
+            if (_grey != null) _grey.SetFloat("_Grey", Mathf.Clamp01(Level / (float)GreyTarget));
+            ApplyTitleGrey();
+        }
+
+        /// <summary>
+        /// The title is part of the showroom, so it greys with it.  The label's colours live in its font
+        /// atlas, so the grey is the atlas shader's own <c>_Grey</c> mix - each colour toward its mean,
+        /// the law the original applied to the palette entries it stamped with (FUN_0005b9ed).
+        /// </summary>
+        void ApplyTitleGrey()
+        {
+            if (_titleText == null) return;
+
+            var source = _titleText.fontSharedMaterial;
+            if (source == null || source.shader == null) return;
+
+            if (_titleGrey == null || _titleGreySource != source)
+            {
+                if (_titleGrey != null) Destroy(_titleGrey);
+                _titleGrey = new Material(source) { name = "vehicle title (grey)", hideFlags = HideFlags.DontSave };
+                _titleGreySource = source;
+            }
+
+            if (_titleText.fontMaterial != _titleGrey) _titleText.fontMaterial = _titleGrey;
+            if (_titleGrey.HasProperty("_Grey"))
+                _titleGrey.SetFloat("_Grey", Mathf.Clamp01(Level / (float)GreyTarget));
+        }
+
+        void LateUpdate()
+        {
+            if (Visible) ApplyTitleGrey();
         }
 
         void BuildChildren()
@@ -707,18 +737,97 @@ namespace Slipstream.Game
             // the fade is the *showroom's* palette (docs/formats/vehicle-select.md §6): the panel's art
             // is drawn after the DAC has been re-uploaded from the raw palettes, so it stays in colour
             _background = NewImage("Background", true);
-            _title = NewImage("Title", true);
             _crafts = new Image[VehicleArt.CraftCount];
             for (int i = 0; i < _crafts.Length; i++) _crafts[i] = NewImage("Craft " + (i + 1), true);
 
             _portrait = NewImage("Portrait", false);
 
+            BuildTitleLine();
+
             // the View panel: the model's render texture over the picture, the description over both
             _modelImage = NewModelImage();
-            _text = NewImage("View text", false);
-            Place(_text, 0, 0, VehicleArt.ScreenWidth, VehicleArt.ScreenHeight);
             _modelImage.gameObject.SetActive(false);
-            _text.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// The title's line: TITL across the whole width at y = 10 (0x470b6, ink 0x90), a TMP label like
+        /// every other screen's text.  It is part of the showroom, so the fade's grey material is put on
+        /// it - the original greys the title by greying the palette it is drawn through.
+        /// </summary>
+        void BuildTitleLine()
+        {
+            var existing = screen.Find("Title");
+            if (existing != null && existing.TryGetComponent(out TMP_Text found)) _titleText = found;
+
+            if (_titleText == null)
+            {
+                if (existing != null) existing.gameObject.SetActive(false);
+                _titleText = ScreenText.Create(screen, "Title", VehicleArt.TitleFontId, string.Empty, true);
+            }
+
+            _titleText.color = _art.TitleColour();
+
+            int glyph = _art.TitleFont != null ? _art.TitleFont.Height : 10;
+            ScreenText.Place(_titleText, 0f, VehicleArt.TitleY, VehicleArt.ScreenWidth - 1, glyph,
+                             ScreenText.AlignCentre);
+        }
+
+        /// <summary>
+        /// The panel's three slot labels (Accept / Cancel / View): SMALL.FNT centred in each slot's box one
+        /// row below its top (0x45e52), the same box the lit button pictures carry them in (0x45df8).  They
+        /// hang off the portrait so they zoom and hide with it.
+        /// </summary>
+        void BuildPanelLabels()
+        {
+            ClearPanelLabels();
+            if (_panel == null || _portrait == null) return;
+
+            int glyph = _art.LabelFont != null ? _art.LabelFont.Height : 10;
+            for (int i = 0; i < VehicleArt.PanelSlots.Length; i++)
+            {
+                var slot = VehicleArt.PanelSlots[i];
+                var label = ScreenText.Create(_portrait.transform, "Slot " + (i + 1), VehicleArt.LabelFontId,
+                                              string.Empty, true);
+                label.text = i < _panel.Labels.Length ? _panel.Labels[i] : string.Empty;
+                label.color = _panel.LabelInk;
+                ScreenText.Place(label, slot.x, slot.y + 1, slot.xMax - 1, glyph, ScreenText.AlignCentre);
+                _panelLabels.Add(label);
+            }
+        }
+
+        void ClearPanelLabels()
+        {
+            for (int i = 0; i < _panelLabels.Count; i++)
+                if (_panelLabels[i] != null) Destroy(_panelLabels[i].gameObject);
+            _panelLabels.Clear();
+        }
+
+        /// <summary>
+        /// The View's description: VIEWDESC.FNT, each line centred in the box the front end hands the text
+        /// routine (left <see cref="VehicleView.TextLeft"/>, right <see cref="VehicleView.TextRight"/>,
+        /// justify 2 at 0x2a4be), at the rows <see cref="VehicleView.Layout"/> wrapped it to.
+        /// </summary>
+        void ShowViewLines()
+        {
+            ClearViewLines();
+            if (_view == null) return;
+
+            string palette = VehicleView.PictureId(_view.Zone);
+            for (int i = 0; i < _view.Lines.Length; i++)
+            {
+                var label = ScreenText.Create(screen, "Description " + (i + 1), VehicleView.FontId, palette);
+                label.text = _view.Lines[i];
+                ScreenText.Place(label, VehicleView.TextLeft, _view.LineY[i], VehicleView.TextRight,
+                                 _view.LineHeight, ScreenText.AlignCentre);
+                _viewLines.Add(label);
+            }
+        }
+
+        void ClearViewLines()
+        {
+            for (int i = 0; i < _viewLines.Count; i++)
+                if (_viewLines[i] != null) Destroy(_viewLines[i].gameObject);
+            _viewLines.Clear();
         }
 
         /// <summary>

@@ -17,6 +17,7 @@ Shader "Slipstream/TMP Bitmap Palette"
         _MainTex            ("Font Atlas", 2D) = "white" {}
         _Color              ("Text Color", Color) = (1,1,1,1)
         _DiffusePower       ("Diffuse Power", Range(1.0,4.0)) = 1.0
+        _Grey               ("Grey (0 = colour, 1 = grey)", Range(0, 1)) = 0
 
         _VertexOffsetX      ("Vertex OffsetX", float) = 0
         _VertexOffsetY      ("Vertex OffsetY", float) = 0
@@ -87,6 +88,7 @@ Shader "Slipstream/TMP Bitmap Palette"
             sampler2D _MainTex;
             fixed4 _Color;
             float _DiffusePower;
+            float _Grey;
 
             uniform float _VertexOffsetX;
             uniform float _VertexOffsetY;
@@ -132,6 +134,11 @@ Shader "Slipstream/TMP Bitmap Palette"
                 // and the tint's *alpha* is what fades a whole label, so it modulates both channels
                 fixed4 glyph = tex2D(_MainTex, IN.texcoord0);
                 fixed4 color = fixed4(glyph.rgb * IN.color.rgb, glyph.a * IN.color.a);
+
+                // the vehicle screen's fade greyed the *palette* the glyphs were stamped through, and
+                // the atlas keeps those colours: the same law per texel - each colour toward its mean
+                fixed mean = (color.r + color.g + color.b) * (1.0 / 3.0);
+                color.rgb = lerp(color.rgb, mean.xxx, _Grey);
 
                 #if UNITY_UI_CLIP_RECT
                     half2 m = saturate((_ClipRect.zw - _ClipRect.xy - abs(IN.mask.xy)) * IN.mask.zw);

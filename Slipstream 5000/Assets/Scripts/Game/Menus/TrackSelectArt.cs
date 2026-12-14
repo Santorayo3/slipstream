@@ -1,4 +1,4 @@
-﻿// The Choose Track screen's 2D layers, built the way FUN_0005ad44 builds them.
+// The Choose Track screen's 2D layers, built the way FUN_0005ad44 builds them.
 //
 // The screen's palette is STARS.SPR's own 248-entry block: the starfield picture carries it (+0xfa10
 // in the file), 0x5b00b uploads it with FUN_00032c9f *before* the globe is drawn, and every later
@@ -47,6 +47,9 @@ namespace Slipstream.Game
         /// <summary>The title's text (CHTRACK.ST0's TITL tag), or null when the table has no such tag.</summary>
         public string TitleText { get; private set; }
 
+        /// <summary>The ten row names in row order, for the screen's TMP labels (CHTRACK.ST0).</summary>
+        public string[] RowLabels { get; private set; }
+
         public bool TryBuild(out ContentProblem problem)
         {
             Built = false;
@@ -68,9 +71,7 @@ namespace Slipstream.Game
                 return false;
             }
 
-            if (!TryReadFont(out FontFile font, out problem)) return false;
-
-            Backdrop = Own(SpriteTexture.ToSprite(ToTexture(backdrop.Value, Palette, font, null),
+            Backdrop = Own(SpriteTexture.ToSprite(ToTexture(backdrop.Value, Palette),
                                                   TrackSelect.BackdropId));
             if (Backdrop == null)
             {
@@ -88,12 +89,14 @@ namespace Slipstream.Game
             }
 
             TitleText = ReadTitle(out _);
-            Title = Own(SpriteTexture.ToSprite(ToTexture(title.Value, Palette, font, TitleText ?? string.Empty),
+            Title = Own(SpriteTexture.ToSprite(ToTexture(title.Value, Palette),
                                                TrackSelect.TitleId));
 
             Rows = new TrackRowArt[TrackSelect.RowCount];
+            RowLabels = new string[TrackSelect.RowCount];
             for (int row = 1; row <= TrackSelect.RowCount; row++)
             {
+                RowLabels[row - 1] = TrackSelect.LabelOf(row) ?? string.Empty;
                 string normalId = TrackSelect.RowId(row);
                 string highlightId = TrackSelect.RowHighlightId(row);
                 if (!TryRead(normalId, out byte[] normalBytes, out problem)) return false;
@@ -113,10 +116,9 @@ namespace Slipstream.Game
                     return false;
                 }
 
-                string label = TrackSelect.LabelOf(row) ?? string.Empty;
-                var normalSprite = Own(SpriteTexture.ToSprite(ToTexture(normal.Value, Palette, font, label), normalId));
+                var normalSprite = Own(SpriteTexture.ToSprite(ToTexture(normal.Value, Palette), normalId));
                 var highlightSprite = Own(SpriteTexture.ToSprite(
-                    ToTexture(highlight.Value, Palette, font, label), highlightId));
+                    ToTexture(highlight.Value, Palette), highlightId));
                 if (normalSprite == null || highlightSprite == null)
                 {
                     problem = new ContentProblem(ContentError.BadHeader, "row " + row + " has no size", normalId);
@@ -181,12 +183,8 @@ namespace Slipstream.Game
             Built = false;
         }
 
-        /// <summary>
-        /// The picture as a texture: the sprite's indices through <paramref name="palette"/>, and - when
-        /// <paramref name="label"/> is given - the label stamped centred in the bitmap at
-        /// <see cref="TrackSelect.LabelTop"/> with the font's own indices (FUN_0005b9a4's ink 0xffff).
-        /// </summary>
-        static Texture2D ToTexture(SpriteFile sprite, PaletteFile palette, FontFile font, string label)
+        /// <summary>The picture as a texture: the sprite's indices through <paramref name="palette"/>.</summary>
+        static Texture2D ToTexture(SpriteFile sprite, PaletteFile palette)
         {
             int width = sprite.Width;
             int height = sprite.Height;
@@ -211,10 +209,6 @@ namespace Slipstream.Game
                 }
             }
 
-            if (font != null && !string.IsNullOrEmpty(label))
-                BitmapText.StampPalette(colour, width, height, font, PaletteToRgb(palette), label,
-                                        TrackSelect.LabelTop, 0, width - 1);
-
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
             {
                 name = "track select",
@@ -224,37 +218,6 @@ namespace Slipstream.Game
             texture.SetPixels32(colour);
             texture.Apply(false, false);
             return texture;
-        }
-
-        /// <summary>The palette as eight-bit RGB, the way SpriteFile.ToRgb converts it.</summary>
-        static byte[] PaletteToRgb(PaletteFile palette)
-        {
-            if (palette == null) return null;
-
-            var rgb = new byte[256 * 3];
-            for (int index = 0; index < 256; index++)
-            {
-                if (!palette.TryComponent(index, out byte r, out byte g, out byte b)) continue;
-                rgb[index * 3] = (byte)(r * 255 / 63);
-                rgb[index * 3 + 1] = (byte)(g * 255 / 63);
-                rgb[index * 3 + 2] = (byte)(b * 255 / 63);
-            }
-            return rgb;
-        }
-
-        static bool TryReadFont(out FontFile font, out ContentProblem problem)
-        {
-            font = null;
-            if (!TryRead(TrackSelect.FontId, out byte[] bytes, out problem)) return false;
-
-            var parsed = FontFile.Parse(bytes, TrackSelect.FontId);
-            if (!parsed.Ok)
-            {
-                problem = parsed.Problem;
-                return false;
-            }
-            font = parsed.Value;
-            return true;
         }
 
         static bool TryRead(string id, out byte[] bytes, out ContentProblem problem) =>

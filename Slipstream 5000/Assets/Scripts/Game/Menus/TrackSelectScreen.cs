@@ -16,6 +16,7 @@
 // rectangles (182, 25 + 17n) 132x15.
 using Slipstream.Content;
 using UnityEngine;
+using TMPro;
 using UnityEngine.UI;
 
 namespace Slipstream.Game
@@ -43,6 +44,12 @@ namespace Slipstream.Game
 
         [Tooltip("The 320x200 rect the screen lives in.")]
         [SerializeField] RectTransform screen;
+
+        [Tooltip("The title's TMP line (a child of the Title image).")]
+        [SerializeField] TMP_Text titleText;
+
+        [Tooltip("One TMP line per row, children of the row images.")]
+        [SerializeField] TMP_Text[] rowTexts = new TMP_Text[10];
 
         Canvas _canvas;
         TrackSelectArt _art;
@@ -166,10 +173,42 @@ namespace Slipstream.Game
                 _rows[i].sprite = row.Normal;
             }
 
+            PlaceLabels();
+
             Ready = true;
             Reset();
             problem = null;
             return true;
+        }
+
+        /// <summary>
+        /// The title and the ten row names as TMP lines, in the boxes the original's stamping used: the
+        /// label is centred in the bitmap at row <see cref="TrackSelect.LabelTop"/> (FUN_0005b9a4).
+        /// </summary>
+        void PlaceLabels()
+        {
+            var font = ScreenText.FontOf(TrackSelect.FontId);
+            int glyph = font != null && font.Height > 0 ? font.Height : TrackSelect.TitleHeight;
+
+            if (titleText == null) titleText = ScreenText.Create(_title.transform, "Title text",
+                                                                 TrackSelect.FontId, TrackSelect.BackdropId);
+            if (titleText != null)
+            {
+                titleText.text = _art.TitleText ?? string.Empty;
+                ScreenText.Place(titleText, 0f, TrackSelect.LabelTop, TrackSelect.TitleWidth - 1, glyph,
+                                 ScreenText.AlignCentre);
+            }
+
+            if (rowTexts == null || rowTexts.Length != _art.Rows.Length) rowTexts = new TMP_Text[_art.Rows.Length];
+            for (int i = 0; i < rowTexts.Length && i < _art.Rows.Length; i++)
+            {
+                if (rowTexts[i] == null)
+                    rowTexts[i] = ScreenText.Create(_rows[i].transform, "Row text", TrackSelect.FontId,
+                                                    TrackSelect.BackdropId);
+                rowTexts[i].text = i < _art.RowLabels.Length ? _art.RowLabels[i] : string.Empty;
+                ScreenText.Place(rowTexts[i], 0f, TrackSelect.LabelTop, _art.Rows[i].Width - 1, glyph,
+                                 ScreenText.AlignCentre);
+            }
         }
 
         void BuildChildren()
@@ -373,6 +412,7 @@ namespace Slipstream.Game
 
         void ApplyDissolve()
         {
+            ApplyDissolveToLabels();
             if (_rowMaterials == null) return;
             for (int i = 0; i < _rowMaterials.Length; i++)
             {
@@ -383,6 +423,27 @@ namespace Slipstream.Game
                     : DissolveLevel);
             }
         }
+
+        /// <summary>
+        /// The rows' text keeps pace with the chrome: the original stamps each name into the row's own
+        /// bitmap (FUN_0005b9a4 at 0x5aeef), so the 16-bit dissolve takes text and button together.  A
+        /// TMP line cannot go through that pattern blit, so it follows the same level as alpha - the
+        /// chosen row stays solid (0x5b358), the rest fade with [0x5b35a].
+        /// </summary>
+        void ApplyDissolveToLabels()
+        {
+            if (titleText != null) titleText.color = new Color(1f, 1f, 1f, DissolveAlpha(DissolveLevel));
+            if (rowTexts == null) return;
+            for (int i = 0; i < rowTexts.Length; i++)
+            {
+                if (rowTexts[i] == null) continue;
+                int level = i + 1 == ChosenRow ? TrackSelect.DissolveOpaque : DissolveLevel;
+                rowTexts[i].color = new Color(1f, 1f, 1f, DissolveAlpha(level));
+            }
+        }
+
+        static float DissolveAlpha(int level) =>
+            TrackSelect.DissolveOpaque == 0 ? 1f : Mathf.Clamp01(level / (float)TrackSelect.DissolveOpaque);
 
         void SetHoverPictures()
         {

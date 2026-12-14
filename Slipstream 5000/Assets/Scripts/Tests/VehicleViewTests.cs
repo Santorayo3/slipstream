@@ -150,50 +150,40 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
-        /// The description comes from the view screen's own table, tag "CAR&lt;n&gt;" (0x46ab0, 0x46d26);
-        /// its ink is the font's own indices - 3..43, the DAC's grey ramp.
+        /// The description comes from the view screen's own table, tag "CAR&lt;n&gt;" (0x46ab0, 0x46d26),
+        /// laid out on the original's rows; its ink is the font's own indices - 3..43, the DAC's grey
+        /// ramp - and the TMP line resolves them through the view picture's palette, whose low entries
+        /// are that ramp (PaletteFile.TryComponent).
         /// </summary>
         [Test]
-        public void TheDescriptionIsTheTablesTextStampedInTheRampGreys()
+        public void TheDescriptionIsTheTablesTextInTheRampGreys()
         {
             var view = BuildView(7);
 
             Assert.AreEqual(3, view.Lines.Length);
             StringAssert.StartsWith("Cobra and the N.U.3 Series Viper.", view.Lines[0]);
-            Assert.AreEqual(320, view.Text.texture.width);
-            Assert.AreEqual(200, view.Text.texture.height);
+            CollectionAssert.AreEqual(new[] { 140, 150, 160 }, view.LineY);
+            CollectionAssert.AreEqual(new[] { 66, 36, 86 }, view.LineX);
+            Assert.AreEqual(9, view.LineHeight, "one VIEWDESC cell per row; the lines advance by 10");
 
-            // the ink's bounding box is the original's: rows 141..168 (168 is the descenders of the last line), columns 36..281
-            var pixels = view.Text.texture.GetPixels32();
-            int minX = 999, maxX = -1, minY = 999, maxY = -1;
-            for (int y = 0; y < 200; y++)
+            // the glyph bytes are the ink indices, and every one of them is a grey in the picture's DAC
+            FontFile font = ViewFont();
+            var picture = SpriteFile.Parse(Read(VehicleView.PictureId(7)), "viewcar6.spr").Value;
+            var seen = new System.Collections.Generic.HashSet<byte>();
+            for (int c = 'A'; c <= 'z'; c++)
             {
-                for (int x = 0; x < 320; x++)
-                {
-                    if (pixels[(199 - y) * 320 + x].a == 0) continue;
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-                }
+                if (!font.Contains(c)) continue;
+                foreach (byte index in font.Glyph(c)) if (index != 0) seen.Add(index);
             }
 
-            Assert.AreEqual(36, minX);
-            Assert.AreEqual(281, maxX);
-            Assert.AreEqual(141, minY);
-            Assert.AreEqual(168, maxY);
-
-            // 3, 29, 30, 32, 34, 41, 43 - the font's ink indices - are the ramp's greys, so every opaque
-            // pixel of the description is grey: it is drawn in the ramp, not in the picture's own block
-            int opaque = 0;
-            for (int i = 0; i < pixels.Length; i++)
+            Assert.Greater(seen.Count, 0, "the font carries ink");
+            foreach (byte index in seen)
             {
-                if (pixels[i].a == 0) continue;
-                opaque++;
-                Assert.AreEqual(pixels[i].r, pixels[i].g);
-                Assert.AreEqual(pixels[i].g, pixels[i].b);
+                Assert.IsTrue(picture.Palette.TryComponent(index, out byte r, out byte g, out byte b),
+                              "ink index " + index + " resolves");
+                Assert.AreEqual(r, g, "ink index " + index + " is grey");
+                Assert.AreEqual(g, b, "ink index " + index + " is grey");
             }
-            Assert.Greater(opaque, 2000);   // three lines of 6x9 glyphs: 2 153 ink pixels
         }
 
         // ---------------------------------------------------------------- the model

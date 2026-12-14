@@ -48,6 +48,12 @@ namespace Slipstream.Game
         public Sprite Portrait;
         public int X, Y, Width, Height;
 
+        /// <summary>OPT1..OPT3 - Accept / Cancel / View - the labels of the panel's three slots.</summary>
+        public string[] Labels;
+
+        /// <summary>Their ink: index 0xFF through the portrait's DAC (the variant blit's AX = 0xFF).</summary>
+        public Color32 LabelInk;
+
         /// <summary>The three lit pictures, in the hit list's order: Accept, Cancel, View.</summary>
         public Sprite[] Buttons;
 
@@ -257,18 +263,36 @@ namespace Slipstream.Game
             return true;
         }
 
-        /// <summary>
-        /// The title: the string table's TITL (or PLY1 / PLY2 when the showroom is alternating, see
-        /// VehicleScreen) centred across the whole 320-pixel width at y = 10, drawn with TEAMFONT in
-        /// ink 0x90.  It is a texture like every other picture, so the fade shader reaches it too.
-        /// </summary>
-        public bool TryBuildTitle(string tag, out Sprite sprite, out ContentProblem problem)
+        /// <summary>The title's ink: index <see cref="TitleInk"/> through the showroom's palette (0x470ab).</summary>
+        public Color32 TitleColour()
         {
-            sprite = null;
+            byte[] rgb = MenuArt.PaletteToRgb(Palette);
+            int at = TitleInk * 3;
+            return new Color32(rgb[at], rgb[at + 1], rgb[at + 2], 255);
+        }
+
+        /// <summary>
+        /// The panel's label ink: index <see cref="LabelInk"/>, the DAC's tail white, over the grey ramp
+        /// and the portrait's own block (0x45df8's AX = 0xFF).
+        /// </summary>
+        public static Color32 LabelColour(PaletteFile portrait)
+        {
+            byte[] rgb = MenuArt.PaletteOverRamp(portrait);
+            int at = LabelInk * 3;
+            return new Color32(rgb[at], rgb[at + 1], rgb[at + 2], 255);
+        }
+
+        /// <summary>
+        /// The title's text: the string table's TITL (or PLY1 / PLY2 when the showroom is alternating, see
+        /// VehicleScreen), drawn across the whole 320-pixel width at y = 10 in ink 0x90 with TEAMFONT.
+        /// The line itself is a TMP label the screen owns (<see cref="ScreenText"/>).
+        /// </summary>
+        public string TextOf(string tag, out ContentProblem problem)
+        {
             if (!Built)
             {
                 problem = new ContentProblem(ContentError.NotFound, "the vehicle art is not built");
-                return false;
+                return null;
             }
 
             string text = Strings.Get(tag);
@@ -276,27 +300,17 @@ namespace Slipstream.Game
             {
                 problem = new ContentProblem(ContentError.MissingEntry,
                     "the string table has no tag \"" + tag + "\"", StringTableId);
-                return false;
+                return null;
             }
 
-            byte[] rgb = MenuArt.PaletteToRgb(Palette);
-            int at = TitleInk * 3;
-            int height = Mathf.Max(TitleFont.Height, 1);
-
-            var pixels = new Color32[ScreenWidth * height];
-            for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(0, 0, 0, 0);
-
-            var solid = new Color32(rgb[at], rgb[at + 1], rgb[at + 2], 255);
-            BitmapText.StampSolid(pixels, ScreenWidth, height, TitleFont, solid, text, 0, 0, ScreenWidth - 1);
-
-            sprite = Own(SpriteTexture.ToSprite(BuildTexture(pixels, ScreenWidth, height, "vehicle title"), tag));
             problem = null;
-            return true;
+            return text;
         }
 
         /// <summary>
-        /// The panel for <paramref name="zone"/>: DRIVER&lt;n&gt;.SPR with Accept / Cancel / View stamped
-        /// into its slots, and the three lit button pictures with the same labels stamped at (0, 1).
+        /// The panel for <paramref name="zone"/>: DRIVER&lt;n&gt;.SPR, its three slot labels
+        /// (<see cref="VehiclePanelArt.Labels"/>, drawn by the screen), and the three lit button
+        /// pictures - composed into one frame per lit button.
         /// </summary>
         public bool TryBuildPanel(int zone, out VehiclePanelArt panel, out ContentProblem problem)
         {
@@ -330,10 +344,6 @@ namespace Slipstream.Game
             byte[] screenRgb = MenuArt.PaletteOverRamp(portrait.Value.Palette);
             byte[] portraitRgb = screenRgb;
 
-            // the labels are ink 0xFF, the tail's white
-            int inkAt = LabelInk * 3;
-            var ink = new Color32(screenRgb[inkAt], screenRgb[inkAt + 1], screenRgb[inkAt + 2], 255);
-
             var result = new VehiclePanelArt
             {
                 Zone = zone,
@@ -341,6 +351,8 @@ namespace Slipstream.Game
                 Y = portrait.Value.DefaultY,
                 Width = portrait.Value.Width,
                 Height = portrait.Value.Height,
+                Labels = new string[ButtonCount],
+                LabelInk = LabelColour(portrait.Value.Palette),
                 Buttons = new Sprite[ButtonCount],
                 ButtonX = new int[ButtonCount],
                 ButtonY = new int[ButtonCount],
@@ -348,14 +360,7 @@ namespace Slipstream.Game
             };
 
             var pixels = ToPixels(portrait.Value, portraitRgb);
-            for (int i = 0; i < ButtonCount; i++)
-            {
-                // 0x45e52: the label is centred in the slot's own box, one row below its top
-                var slot = PanelSlots[i];
-                string text = Strings.Get(ButtonTags[i]);
-                BitmapText.StampSolid(pixels, result.Width, result.Height, LabelFont, ink, text,
-                                      slot.y + 1, slot.x, slot.xMax - 1);
-            }
+            for (int i = 0; i < ButtonCount; i++) result.Labels[i] = Strings.Get(ButtonTags[i]) ?? string.Empty;
 
             result.Portrait = Own(SpriteTexture.ToSprite(
                 BuildTexture(pixels, result.Width, result.Height, portraitId), portraitId));
@@ -375,9 +380,6 @@ namespace Slipstream.Game
                 byte[] rgb = screenRgb;
 
                 var buttonPixels = ToPixels(button.Value, rgb);
-                // 0x45df8: ink 0xFF, pen row 1, box = the picture's own width
-                BitmapText.StampSolid(buttonPixels, button.Value.Width, button.Value.Height, LabelFont, ink,
-                                      Strings.Get(ButtonTags[i]), 1, 0, button.Value.Width - 1);
                 result.Buttons[i] = Own(SpriteTexture.ToSprite(
                     BuildTexture(buttonPixels, button.Value.Width, button.Value.Height, id), id));
 
@@ -475,15 +477,6 @@ namespace Slipstream.Game
 
             string[] lines = VehicleView.Layout(font.Value, description, out int[] lefts, out int[] tops);
 
-            var pixels = new Color32[ScreenWidth * ScreenHeight];
-            for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(0, 0, 0, 0);
-            for (int i = 0; i < lines.Length; i++)
-            {
-                // 0x2a4be: justify 2 centres the line in the box, which BitmapText.StampPalette does
-                BitmapText.StampPalette(pixels, ScreenWidth, ScreenHeight, font.Value, screenRgb, lines[i],
-                                        tops[i], VehicleView.TextLeft, VehicleView.TextRight);
-            }
-
             view = new VehicleViewArt
             {
                 Zone = zone,
@@ -494,11 +487,10 @@ namespace Slipstream.Game
                 Y = picture.Value.DefaultY,
                 Width = picture.Value.Width,
                 Height = picture.Value.Height,
-                Text = Own(SpriteTexture.ToSprite(
-                    BuildTexture(pixels, ScreenWidth, ScreenHeight, "view description"), tag)),
                 Lines = lines,
                 LineX = lefts,
                 LineY = tops,
+                LineHeight = Mathf.Max(font.Value.Height, 1),
                 Model = VehicleView.Model(zone),
             };
 

@@ -984,6 +984,12 @@ Editor.**
   the same builder the bake uses.  The string comes from a `.ST` tag (`mainmenu.st0` / `OPT1` = "One
   Player"), with the English caption written into the scene as preview text so a screen is never
   blank; the probe logged `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`.
+  **Two ink paths**, because the original has two blitters: `FUN_00032A14` copies the glyph byte (a
+  palette index) straight into the framebuffer - that is the index path, so the atlas keeps the
+  resolved colours - while the variant `FUN_00032B94` fills the mask with **one** colour patched into
+  its own code (the vehicle screen's title `0x90`, its slot labels `0xFF`).  A solid-ink line is built
+  with `TmpFontHydrator.SolidInk` (white atlas) and the ink colour as the label's tint, which is the
+  same result and keeps TMP's per-label colour (`ScreenText.Create(..., solidInk: true)`).
 * **`.ART` model assemblies** (2026-12-08) - [formats/art.md](formats/art.md).  Not artwork: a 0x58-byte header
   and a tree of fixed `0x1CC`-byte nodes.  A node carries a `char[4]` tag stored **back to front**
   (`niam` = `main`), the first sub-part at `+0x04` and the next one at the same level at `+0x08` (a
