@@ -160,11 +160,18 @@ namespace Slipstream.Game
                 return;
             }
 
-            var boxOffsets = new List<int>();
-            foreach (var slot in graph.Value.Slots)
-                if (slot.BoxOffset != 0 && !boxOffsets.Contains(slot.BoxOffset)) boxOffsets.Add(slot.BoxOffset);
+            // the scenery groups name every slot the renderer draws (the driving graph's slots are a subset
+            // of them on all ten tracks) - NEWYORK's towers, skyline and river are only reachable here
+            var scenery = TrackScenery.Parse(bytes, id.FileName);
+            if (!scenery.Ok)
+            {
+                LastProblem = scenery.Problem;
+                Debug.LogError("TrackMeshHydrator: " + scenery.Problem + " on " + name, this);
+                return;
+            }
 
-            var geometry = TrackGeometry.Parse(trcBytes, boxOffsets, TrackId(id, ".trc"));
+            var geometry = TrackGeometry.Parse(trcBytes, TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
+                                               TrackId(id, ".trc"));
             if (!geometry.Ok)
             {
                 LastProblem = geometry.Problem;
@@ -174,7 +181,7 @@ namespace Slipstream.Game
 
             var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value,
                                                id.FileName + " track",
-                                               ResolveTexture);
+                                               ResolveTexture, scenery.Value);
             Built = built;
             BuiltMesh = built.Mesh;
             Groups = built.Groups;
@@ -189,9 +196,89 @@ namespace Slipstream.Game
             renderer.sharedMaterials = TrackMaterialBuilder.Build(
                 built.Groups, palette.Value, id.FileName, ReadTextureBytes);
 
+            BuildSceneryObjects(scenery.Value, materials.Value, palette.Value, id.FileName);
+
             Debug.Log("TrackMeshHydrator: " + id.FileName + " -> " + built.Slots + " slot(s), " + built.Panels +
                       " panels, " + built.Mesh.vertexCount + " corners, " + built.Mesh.subMeshCount +
                       " material slots (" + Describe(built.Groups) + ")", this);
+        }
+
+        /// <summary>
+        /// The .SHP scenery objects the .TRD's groups name (docs/formats/track.md, "the scenery a group
+        /// draws"): NEWYORK's three river boats and its Statue of Liberty, LONDON's towers and dome,
+        /// CHICAGO's bridge, HAWAII's ships and palms, EGYPT's sphinx.  `FUN_00037931` draws each one
+        /// through the same shape drawer as a craft, so each is a child object carrying its own .SHP mesh
+        /// through the track's .MAT and .PAL, placed at the record's anchor, rotation and 2^exponent
+        /// scale (<see cref="TrackSceneryObjectBuilder"/>).
+        /// </summary>
+        void BuildSceneryObjects(TrackScenery scenery, MaterialFile materials, PaletteFile palette, string label)
+        {
+            // the container is rebuilt on every ShowTrack (a scene keeps the object across tracks), and a
+            // track that names no objects - NORWAY, CAN, TOKYO, CAVE, AMAZON - still ends up without one
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                var child = transform.GetChild(i);
+                if (child.name != TrackSceneryObjectBuilder.ContainerName) continue;
+                if (Application.isPlaying) Destroy(child.gameObject);
+                else DestroyImmediate(child.gameObject);
+            }
+            if (scenery.Objects.Count == 0) return;
+
+            var container = new GameObject(TrackSceneryObjectBuilder.ContainerName);
+            container.transform.SetParent(transform, false);
+
+            // three boats share one shape: one mesh and one material list, three placements
+            var built = new Dictionary<string, TrackSceneryShape>(StringComparer.OrdinalIgnoreCase);
+            TrackSceneryShape ShapeFor(string shapeName)
+            {
+                if (built.TryGetValue(shapeName, out var cached)) return cached;
+                var made = default(TrackSceneryShape);
+                ContentId shapeId;
+                byte[] bytes;
+                ContentProblem problem;
+                if (ContentId.TryParse(shapeName, out shapeId) &&
+                    ContentRuntime.Store.TryRead(shapeId, out bytes, out problem))
+                {
+                    var shape = ShpFile.Parse(bytes, shapeId.FileName);
+                    if (shape.Ok)
+                    {
+                        var mesh = ShpMeshBuilder.Build(shape.Value, materials, shapeId.FileName);
+                        mesh.Mesh.name = shapeId.FileName;
+                        var slots = ShpMaterialBuilder.Build(mesh, materials, palette, shapeId.FileName,
+                            textureName => ShpMaterialBuilder.ReadTexture(textureName, palette, shapeId.FileName));
+                        made = new TrackSceneryShape(mesh.Mesh, slots, shape.Value.ScaleExponent);
+                    }
+                    else
+                    {
+                        Debug.LogError("TrackMeshHydrator: " + shape.Problem + " on " + name, this);
+                    }
+                }
+                else
+                {
+                    Debug.LogError("TrackMeshHydrator: '" + shapeName + "' is not a readable content id on " + name, this);
+                }
+                built[shapeName] = made;
+                return made;
+            }
+
+            var problems = new List<string>();
+            int placed = TrackSceneryObjectBuilder.Fill(container.transform, scenery, ShapeFor, problems);
+            foreach (string problem in problems) Debug.LogWarning("TrackMeshHydrator: " + problem + " on " + name, this);
+            Debug.Log("TrackMeshHydrator: " + label + " -> " + placed + " scenery object(s) (" + DescribeObjects(scenery) + ")", this);
+        }
+
+        static string DescribeObjects(TrackScenery scenery)
+        {
+            var text = new System.Text.StringBuilder();
+            foreach (var entity in scenery.Objects)
+            {
+                if (text.Length != 0) text.Append(", ");
+                text.Append(entity.Shape).Append(" at (").Append(entity.World.X.ToString("F1")).Append(", ")
+                    .Append(entity.World.Y.ToString("F1")).Append(", ").Append(entity.World.Z.ToString("F1"))
+                    .Append(')');
+                if (entity.Billboard) text.Append(" billboard");
+            }
+            return text.ToString();
         }
 
         /// <summary>The same track's other file: the .TRD id is the base, so norway.trd -> norway.trc.</summary>

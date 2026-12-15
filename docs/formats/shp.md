@@ -16,6 +16,7 @@ stride, and the ten race ships' in-RAM copies equal the decode byte for byte
 ```
 +0x00  u16  ?              12 on all 280 entries (a constant, not a count)
 +0x02  u16  scale exponent  the world scale is 2^this; 0 on 245 entries, 1..6 on the scenery
+                           (the drawer applies it per vertex: `v x M >> (14 - exponent)`)
 +0x04  u16  ?              written by the loader (6, then 7); the file's own word is 7 or 0
 +0x06  u16  0xFFFF or 0
 +0x08  u32  size           equals the entry's length
@@ -23,9 +24,11 @@ stride, and the ten race ships' in-RAM copies equal the decode byte for byte
 +0x10  u32  vertex pool    (u16 count, then count * 6 bytes)
 +0x14  u32  face table     0x52 on every entry seen
 +0x18  u32  name table     (u16 count, then count * 0x12 bytes)
-+0x1C  u32  ?              88 .. 482 662; not read by the code that was followed
++0x1C  u32  cull radius    88 .. 482 662; equals the largest half-extent of the bounds below, and a
+                           track scenery object's record copies it (`track.md`, "the scenery objects")
 +0x20  i32  xMin  xMax     the pool's bounds times 2^scale
-+0x28  i32  yMin  yMax
++0x28  i32  yMin  yMax     minus yMin is the lift a scenery object record carries, so the shape's
+                           lowest vertex rests on the anchor
 +0x30  i32  zMin  zMax
 +0x38  ..   the face table's own count follows at +0x14's target
 ```
@@ -51,7 +54,9 @@ count * record:
   +0x04  i16  normalY                 the face normal, a unit vector in 1/16384 (0x4000 is 1.0)
   +0x06  i16  normalZ
   +0x08  u16  material index          0xFF = none, 0 = none; the renderer adds 0x2F or 0x30 while drawing
-  +0x0A  u16  0 on 7 310 of 7 611 faces
+  +0x0A  u16  attribute word          bit 2 hides the face (`FUN_000260FC`: `TEST word ptr [EDI+0xA],4`);
+                                      zero on 7 310 of 7 611 faces, 301 non-zero (294 with bit 2 set -
+                                      CHICAGO's `Dummy` tower shells, LIBERTX's hidden panels, ...)
   +0x0C  the face's vertex data, n * w bytes, **grouped by attribute**:
            n * u16 index             into the vertex pool (always present)
            n * [i16 x; i16 y; i16 z] the per-vertex normal, only when bit 14 is set
@@ -109,6 +114,13 @@ the file.
   index (`+0x08`), resolves the name (`FUN_000261D3`) and advances with `FUN_00026020` ->
   `FUN_0001E240` (the 12 + n*w stride).  It sets bit 0 of the mesh's `+0x04` word when it is done, and
   then walks the name table, rewriting each 16-byte name with itself.
+* **The face draw skips hidden faces.**  `FUN_000265EF` walks the face table and calls `FUN_000193FF`
+  (the back-face test: dot of the face normal with the view direction) before `FUN_000260FC`.  That
+  routine begins with `000260fc TEST word ptr [EDI+0xA],4 / JNZ ret`, so bit 2 of the attribute word
+  (`+0x0A`) is a hard "do not draw" - CHICAGO's towers use it for their closing `Dummy` face.  Faces
+  without bit 15 go to the flat filler `FUN_00019DD8`; those with bit 15 go through `FUN_00019354`
+  and the textured filler `FUN_00019F04`.  `ShpMeshBuilder` skips `ShpFace.Hidden` faces and draws
+  both sides of the rest (its depth buffer stands in for the original's normal cull, a tier-B choice).
 * **The geometry is not read by that pass.**  The stretch that draws is `FUN_00025D80`: it culls with
   the `+0x20` bounds (`FUN_00018B00`, `FUN_00018AE5`), draws the box outline (`FUN_0001A732`,
   `FUN_0001A816`) and then calls `FUN_00026242`, which reads `u16 [mesh+0x10]` - the pool count - and
@@ -145,8 +157,8 @@ byte-identical.
 ```csharp
 var mesh = ShpFile.Parse(bytes, "RACER0.SHP").Value;
 mesh.Vertices          // ShpVertex { X, Y, Z } in 1/64
-mesh.Faces             // ShpFace: Flags, VertexCount, VertexStride, MaterialIndex, Normal,
-                       //          Indices[], VertexNormals[], TextureCoordinates[]
+mesh.Faces             // ShpFace: Flags, VertexCount, VertexStride, MaterialIndex, Attribute, Normal,
+                       //          Indices[], VertexNormals[], TextureCoordinates[] (Hidden = Attribute bit 2)
 mesh.MaterialNames     // ShpMaterialName { Index, Name }
 mesh.WorldBounds       // the +0x20 words
 mesh.ScaleExponent     // +0x02
@@ -171,6 +183,19 @@ record's own shade ramp**: a face is painted with an entry inside `[base, top]` 
 `Assets/Scenes/30_ShipPreview.unity` (never
 hand-edited) and the mesh is checked in `Slipstream.Tests` (`ShpMeshTests`, 802 corners and 9 slots for
 RACER0).
+
+The **track's scenery objects** go through the same builder and the same material rule
+(`ShpMaterialBuilder`, shared by both hydrators): `TrackMeshHydrator` reads each `.SHP` the `.TRD`'s
+objects name, resolves its material names against the *track's* `.MAT` through the track's `.PAL`, and
+places it at the record's anchor, lift, 3x3 and `2^exponent` scale - [track.md](./track.md), "the
+scenery objects" (`NYBOAT1.SHP` is `LIBERTY`/`CROWD`/`TOP`, `LIBERTX.SHP` the statue's `LIBERTY`,
+`LAND`, `LAND2`, `LAND3`, `SDWHITELIGHT` and `DUMMY`; `CROWD` and `TOP` are textured through
+`gscrowd.spr` and `cantop.spr`).  A record's texture is usually a **family** (`chctwhl*.spr` on
+CHICAGO's `TowerH_L`), so `ShpMaterialBuilder.ReadTexture` resolves it through
+`TextureFamily.Resolve` against the registry rather than treating the `*.spr` string as a concrete id:
+CHICAGO's 16 tower shapes name 29 such families, each with one archive member (`CHCTWHL3.SPR` 86x188,
+`CHICBRI3.SPR` 552x58 for the bridge), and every textured face gets the picture through
+`Slipstream/PaletteTexturedLit` with its UVs projected by `ShpMeshBuilder.PictureCoordinate`.
 
 **A two-sided surface is authored twice.**  A model repeats a face with the winding reversed (and usually
 with the inside's material) whenever both sides can be seen: `RACER8`'s pod is the clean example - faces

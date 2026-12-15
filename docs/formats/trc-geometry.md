@@ -48,7 +48,7 @@ size, so a box may be longer than `0x14` when it carries its pool and panel list
 +0x00 u16  the record's size (the next record is this far on)
 +0x02 u16  vertex pool offset      <- the pool this box's panels index into
 +0x04 u16  panel list offset       (0 = the box has no geometry: the slot cannot be entered)
-+0x06 u16  ?                       (0 on NORWAY; not decoded)
++0x06 u16  second panel list offset (0 = none: the box has no scenery - 0 on NORWAY's boxes)
 +0x08 i16  x lo, x hi; y lo, y hi; z lo, z hi          the bounds FUN_00038524 tests
 ```
 `+0x02` was read as a "next/sibling box" until the geometry was decoded.  It is not: the renderer's
@@ -106,6 +106,28 @@ the data: a generator that emitted quads would only ever produce rectangles.
 A **flat** panel (bit 15 clear) carries indices and no texture coordinates - it is shaded with the
 material's RGB.  That is the wide/flat split: 4 793 of the 4 812 wide panels name a `.MAT` record whose
 texture field is set, and the 19 that do not are the exception, not the rule.
+
+### The second panel list (`box+0x06`)
+
+A box names **two** panel lists of the same layout.  The slot draw `FUN_00039a6e` walks the first with
+`FUN_0003948c` and, when `word[box+0x06] != 0`, the second with `FUN_0003872c` right after it:
+
+| list | word | walker | gate |
+| --- | --- | --- | --- |
+| the route | `box+0x04` | `FUN_0003948c` (`0x394b8: TEST AL,0x5`) | `flags & 0x05 == 0` |
+| the scenery | `box+0x06` | `FUN_0003872c` (`0x38736: TEST word[EDI+8],0x15`) | `flags & 0x15 == 0` |
+
+`FUN_0003872c` is `FUN_0003948c` with one extra bit in the gate (bit 4) and one gate fewer; the panels
+are the same records, index the same pool and carry the same `+0x0A` material.  What differs is what
+they *are*: on NEWYORK the first list of the boxes holds the road (`TrackFloor1` 41 panels, `TrackWall1`
+3, the `SDFloorLight` cage of the 0x8F cells 240, the `Refuel` signs), and the second list holds the
+whole city - the 33 `Tower` panels (materials 11..37), the 33 `SkyLine` panels (38..42), the 34 `Water`
+panels (45, `nyriv*.spr` - the river the track runs over), the two bridge decks (8, 9), the six
+`Cage Inside`/`Cage Outside` stands (43, 44) and `land`/`land2`/`land3` (5..7).
+
+The boxes themselves are reached through the .TRD's group table, not through the slot graph: see
+[track.md](./track.md), "the scenery a group draws".  Both lists are drawn for every slot the renderer
+draws, in that order - which is why a slot's *second* list panel is painted after its first list's.
 
 ### `+0x0A` is the panel's material
 
@@ -538,6 +560,50 @@ coincident surface uses is an NDC offset, and the same NDC offset is a world dis
 square of the depth - 1 000 of those steps (what this lean first was) is 9 cm at 3 units and 16 units at
 40, which drew the lights *over* walls that stood metres in front of them.
 
+## The low-mode patterns: `+0x09` `0x02`..`0x06` and `0x1E`
+
+Five more low modes run the same block machinery over the walker's shaded body fill (`FUN_0003F32A`
+builds the block, `FUN_00019F48` draws six-byte span records `{u16 from, u16 to, u16 flag}` with the
+colour taken from `[0x3F06C]` (+1 step) when `flag == 0` and `[0x3F068]` (-1 step) otherwise):
+
+| mode | routine | block (corners, slots) | spans |
+|---|---|---|---|
+| `0x02` | `FUN_0003FD2C` | `0x3FDF2`: 4, 44 (identical to 0x07's `0x405E2`) | `0x3FD90`, 16 records (identical to 0x07's `0x40580`) |
+| `0x03` | `FUN_0003FEA6` | `0x3FFB0`: 3, 15 | `0x3FF0C`, 5: (14,11)+1 (11,5)+1 (14,6)-1 (9,13)-1 (13,8)-1 |
+| `0x04` | `FUN_0003FF2C` | same `0x3FFB0` | `0x3FF90`, the same 5 records as 0x03 |
+| `0x05` | `FUN_0003FFF0` | `0x400F8`: 3, 15 | `0x40054`, 5: (14,11)+1 (11,5)+1 (6,14)-1 (9,13)+1 (13,8)+1 |
+| `0x06` | `FUN_00040074` | same `0x400F8` | `0x400D8`, 5: (14,11)-1 (11,5)-1 (6,14)+1 (9,13)-1 (13,8)-1 |
+| `0x1E` | `FUN_00040865` | `0x4097C`: 4, 78 (the first 78 slots of mode 0x01's 146-slot block) | none - eight 4-slot polygon fills |
+
+The two 15-slot blocks are:
+
+```
+0x3FFB0: slot 3=mid(0,2) 4=mid(0,3) 5=mid(0,4) 6=mid(3,4) 7=mid(2,3) 8=mid(3,7) 9=mid(2,7)
+         10=mid(3,1) 11=mid(10,1) 12=mid(1,2) 13=mid(7,12) 14=mid(10,12)
+0x400F8: slot 3=mid(0,1) 4=mid(0,3) 5=mid(0,4) 6=mid(3,4) 7=mid(1,3) 8=mid(3,7) 9=mid(1,7)
+         10=mid(3,2) 11=mid(2,10) 12=mid(1,2) 13=mid(7,12) 14=mid(10,12)
+```
+
+Mode `0x1E` fills eight quads - the polygon lists at `0x4092C`, `0x40936`, `0x40940`, `0x4094A`,
+`0x40954`, `0x4095E`, `0x40968`, `0x40972`, each `u16 count 4` plus four slot words - through
+`FUN_00019F0A` in `[0x3F004]`.  That value is recomputed every frame by `FUN_0003F26E`: the same
+`[0x3F078]` clock masked to `0x3FFF`, folded at `0x2000`, halved and offset by `0x2000` (a triangle
+wave over 0x2000..0x3000), then walked over the ramp of the record looked up by the name **"SDBlueLight"**
+(`0x3F20C`; `FUN_0001A024`/`FUN_0001A165` give base and top, CHICAGO's 64..79) - so the eight quads
+pulse through palette indices 71..75 on CHICAGO.  No track without `SDBlueLight` uses mode 0x1E.
+
+Measured across the ten tracks (panel counts): CHICAGO `0x02` 171, `0x03` 30, `0x04` 4, `0x05` 48,
+`0x06` 48, `0x1E` 12; LONDON 197/93/7/24/24/12; HAWAII 142/46/12/63/63/21; EGYPT 52/34/2/25/23/0;
+TOKYO 90/26/2/0/0/14; CAN 7/4/0/13/13/0; NEWYORK 9/2/0/0/0/10; AMAZON 7/0/0/0/0/0; CAVE 1/0/0/0/0/0;
+NORWAY 4/29/3/1/1/0.
+
+**The port.**  `TrackPatternTable` carries the five span tables (0x02's identical to 0x07's) and
+`TrackMeshBuilder` emits their spans the way it emits the strip modes'; `TrackLightTable.Refuel` carries
+mode 0x1E's block, the eight quads and the `SDBlueLight` name, and `PaletteLit.shader`'s `_UseLightPulse`
+pulses the record's ramp with the same 16 000-units-per-second clock (`_Time.y`).  The original's
+mode-0x1E polygon fill goes through `FUN_00019F0A` (`FUN_0001BA18`/`FUN_0001C0A1`/`FUN_0001AE47`); the
+port samples the ramp entry directly, the same tier-B simplification as the other flat fills.
+
 ## The wire modes: `+0x09` `0x80`, `0x81`, `0x82`, `0x84`, `0x85`, `0x8C`, `0x8D` (the cage of lines)
 
 Seven high modes are one twenty-instruction routine: check the panel's depth, build the block from the
@@ -599,18 +665,89 @@ near form at every distance (a documented choice).
 `TrackMeshTests.TheWireModesDrawTheirLinesAndNoFill` pins every table's slots and lines and checks that
 TOKYO's `Cage` reaches the mesh as span quads only, never as the panel's polygon.
 
-Still unread in this family: `0x8E` (`0x40396`), `0x8F` (`0x3FA5C` - NEWYORK's 90 `Cage Inside` panels,
-a routine that *does* fill a pass and takes a state-dependent colour), `0x90` (`0x4147E` - TOKYO's 51
-road-light strips and LONDON's 25), `0x91`/`0x92`/`0x93` (`0x41690`/`0x416FA`/`0x41756` - LONDON's 22
-`SDCage` panels), and the low modes `0x02`..`0x06` and `0x1E`.  A low mode *is* filled by the walker, so
-the port draws such a panel's flat body and misses only the lines on it.
+Still unread in this family: `0x8E` (`0x40396`), `0x90` (`0x4147E` - TOKYO's 51 road-light strips and
+LONDON's 25), `0x91`/`0x92`/`0x93` (`0x41690`/`0x416FA`/`0x41756` - LONDON's 22 `SDCage` panels), and the
+low modes `0x02`..`0x06` and `0x1E`.  A low mode *is* filled by the walker, so the port draws such a
+panel's flat body and misses only the lines on it.
+
+## The road cells: `+0x09` mode `0x8F` (`FUN_0003FA5C`)
+
+The other state-driven fill, and the one NEWYORK's whole drivable surface is made of: the track has only
+421 panels in its `.TRC`, and 93 of them run this mode - the 41 `TrackFloor1` road panels, 3 `TrackWall1`
+walls, 45 `Cage Inside` panels and 3 `Dummy`.  Like the ceiling lights it is a *high* mode
+(`0x3F10C[15]`), so the walker fills nothing for it; the routine itself does two things:
+
+```
+0003fa5c  CMP EAX,0x1a0fe0      ; the projected depth: beyond it, nothing is drawn
+0003fa61  JG  0x3faf7
+0003fa67  MOV EDI,0x3fbe0       ; block descriptor
+0003fa6c  CALL FUN_0003F3C4     ; project the corners and the midpoints, or give up
+0003fa71  JC  0x3faf7
+0003fa77  MOV ESI,0x3faf8       ; (the ESI/EBP are overwritten by the callee's -1 path)
+0003fa7c  MOV EBP,0x4
+0003fa81  MOV EAX,0x0
+0003fa86  MOV EDX,-1
+0003fa8b  CALL FUN_0003F53B     ; EDX = -1: FUN_0001A711 -> FUN_0001BA7D, the shaded body fill
+0003fa90  CALL FUN_0003F5A7     ; finish it: FUN_0001ABB5, the error-diffused stipple
+0003fa95  MOV EBX,[0x3f078]     ; the clock
+0003fa9b  AND EBX,0x1fff
+0003faa1  XOR EBX,0x1fff
+0003faa7  SHR EBX,0xb           ; phase 0..3
+0003faac  MOV ESI,0x3fb00       ; eight state pairs of quad pointers
+loop      8 times (ECX = 0..7):
+  MOV EDX,[0x3eff1]             ; SDFloorLight's +0x10 (base)
+  CMP EBX,ECX&3 ; if equal -> MOV EDX,[0x3eff5]  ; SDFloorLight's +0x14 (lit)
+  fill the two quads [ESI] and [ESI+4] with EDX (FUN_00019F0A)
+0003faf2  CALL FUN_0003F4E0     ; release the block
+```
+
+* **The body.**  `FUN_0003F53B` with `EDX = -1` is the same code path the low modes use: it takes
+  `FUN_0001A711`'s shaded ink from the panel's normal (`FUN_0001CE38`, exactly an ordinary panel's
+  fill) and then stipples it (`FUN_0001AB34`/`FUN_0001ABB5`).  So a 0x8F panel is *a normal shaded
+  panel with 16 quads painted on it* - the road is solid, not sky.
+* **The colours** are the two ends of the record `FUN_0001A024` finds by the name **"SDFloorLight"**
+  (`0x3EFE4`; `FUN_0001A165` reads its runtime `+0x10`/`+0x14` at load into `0x3EFF1`/`0x3EFF5`):
+  NEWYORK.MAT record 1, ramp 132..143 = `(23,14,2)` dark brown to `(45,31,15)` orange - the dashed
+  amber line along the road in the original's view.
+* **The block** (`0x3FBE0`): 4 corners, `0x52` = 82 slots (slots 0..3 are the corners, 4..81 are
+  midpoints of two earlier or later slots, resolved exactly like the ceiling lights' block).
+* **The quads** (`0x3FB00`, 16 pointers, 2 per state): state `s` fills four slots from `0x3FB40 + 10*s`
+  (the first list) and four from the second list:
+
+| state | quad A | quad B |
+|---|---|---|
+| 0 | `0, 0x11, 0x20, 0x08` | `0x2f, 0x51, 0x37, 0x03` |
+| 1 | `0x10, 0x12, 0x21, 0x1f` | `0x45, 0x47, 0x38, 0x36` |
+| 2 | `0x0f, 0x14, 0x23, 0x1e` | `0x44, 0x48, 0x3a, 0x35` |
+| 3 | `0x13, 0x15, 0x24, 0x22` | `0x46, 0x49, 0x3b, 0x39` |
+| 4 | `0x0e, 0x18, 0x27, 0x1d` | `0x43, 0x4c, 0x3e, 0x34` |
+| 5 | `0x17, 0x19, 0x28, 0x26` | `0x4b, 0x4d, 0x3f, 0x3d` |
+| 6 | `0x16, 0x1b, 0x2a, 0x25` | `0x4a, 0x4f, 0x41, 0x3c` |
+| 7 | `0x1a, 0x1c, 0x2b, 0x29` | `0x4e, 0x50, 0x42, 0x40` |
+
+  (`0x3FB40` holds 0, 0x11, 0x20, 0x08; `0x3FB90` holds 0x2f, 0x51, 0x37, 0x03; ... `0x3FBD6` holds
+  0x4e, 0x50, 0x42, 0x40 - every list is a count word `4` then four slots.)
+* **The phase** is the ceiling lights' (`(([0x3F078] & 0x1FFF) ^ 0x1FFF) >> 11`) and the test is
+  `state & 3 == phase` (`0x3FAB3`..`0x3FAC0`), so states 0 and 4, 1 and 5, ... light together.
+
+**The port.**  `TrackLightTable.For(0x8F)` (the `Floor` table) carries the block and the 16 quads and
+names `"SDFloorLight"`; `TrackMeshBuilder` looks that record up in the track's `.MAT` and gives the
+light group the record's own base and top (`PaletteIndex`/`PaletteTop`, so NEWYORK's cells are 132/143
+and the ceiling lights' base is no longer the hard-coded CAN value 18), paints the body in the panel's
+material as the shaded fill (`TrackLightTable.ShadedBody`, `FillShade` 0 = from the normal) and puts
+each quad's state in `TEXCOORD1.y` for the same `_UseLightBlink` path in `PaletteLit.shader`.  The
+far branch is not reproduced (the port draws the near form at every distance, like the other modes).
+`TrackMeshTests.TheRoadCellsAreSixteenQuadsOfTheBlockOverTheShadedBody` pins the block, the 16 states,
+NEWYORK's group colours and the shaded body.
 
 ## What is *not* decoded
 
 Written down rather than guessed - each of these was a plausible reading that the data refuted:
 
 * **`+0x08`** and the meaning of its flag bits (which bits say what); `+0x09` is the fill mode (above).
-* **`box+0x06`** (0 on NORWAY's boxes) and the header word at `+0x0A`.
+* **the header word at `+0x0A`** and the box words at `+0x14` and `+0x16` (the second is the slot's
+  visibility gate - `word[box+0x16] & word[0x33EF0]` in `FUN_00039a6e` - and is 0x0001 or 0x0021 on
+  every box NEWYORK's groups reach, so every one of them draws).
 * **NEWYORK's one panel word** (`0x8048` at box `0x125c` panel 4, above).
 * **the entry order inside a panel list**: the walker keys panels by their file offset, not their
   order, so the reader keeps file order and claims nothing about draw order.
@@ -629,12 +766,14 @@ box.Panels[0].Indices               // 10,9,8,7,6,5
 box.Panels[0].MaterialIndex         // 28, "TrackFloor1" in NORWAY.MAT
 box.Panels[3].HasWideEntries        // true: Indices plus one TrackTexCoord each
 box.Panels[3].TextureCoordinates[0].TextureU   // 0.0
+box.SceneryPanels                   // the second list (box+0x06): empty on NORWAY, the city on NEWYORK
 ```
 
 `TrackGeometry` needs the box offsets because the box pool is **not** a flat array of fixed records -
-each box is followed by its own pool and panel lists - so the only way in is the slot graph; a box is
-parsed once and a structure that does not fit is a named `ContentError` (`TooShort`, `SizeMismatch`,
-`BoxOutOfRange`, `ValueOutOfRange`), never a clamped read.
+each box is followed by its own pool and panel lists - so the only way in is the slots the renderer
+draws (`TrackMeshBuilder.BoxOffsets(graph, scenery)`: the scenery groups' slots plus the driving
+graph's); a box is parsed once and a structure that does not fit is a named `ContentError` (`TooShort`,
+`SizeMismatch`, `BoxOutOfRange`, `ValueOutOfRange`), never a clamped read.
 
 ## Reproducing
 

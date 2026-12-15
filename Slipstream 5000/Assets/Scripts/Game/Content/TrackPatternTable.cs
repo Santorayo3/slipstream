@@ -182,6 +182,11 @@ namespace Slipstream.Content
         {
             switch (mode)
             {
+                case 0x02: return Mode02;
+                case 0x03: return Mode03;
+                case 0x04: return Mode03;   // 0x3ff90's table is 0x3ff0c's word for word
+                case 0x05: return Mode05;
+                case 0x06: return Mode06;
                 case 0x07: return Mode07;
                 case 0x86: return Mode86;
                 case 0x87: return Mode87;
@@ -356,6 +361,86 @@ namespace Slipstream.Content
                 new TrackPatternSpan(35, 36, -1), new TrackPatternSpan(36, 17, -1),
                 new TrackPatternSpan(14, 13, +1), new TrackPatternSpan(13, 32, +1),
                 new TrackPatternSpan(32, 33, -1), new TrackPatternSpan(33, 14, -1),
+            });
+
+        /// <summary>
+        /// Mode 0x02 (`FUN_0003FD2C`): the same block (`0x3FDF2`, 4 corners, 44 slots) and the same 16
+        /// spans (`0x3FD90`) as mode 0x07, word for word - a low mode, so it draws them over the walker's
+        /// body fill (`FUN_00019DD8`).  Measured: 171 panels on CHICAGO, 197 on LONDON, 142 on HAWAII,
+        /// 52 on EGYPT, 90 on TOKYO; the other tracks use it too (NO/CA/NY/AM/CAVE: 7..9 or fewer).
+        /// </summary>
+        static readonly TrackPatternTable Mode02 = new TrackPatternTable(
+            0x02, 4, 44,
+            Words("ffff ffff ffff ffff ffff ffff ffff ffff 0000 0003 0000 0004 0000 0005 0001 0002" +
+                  " 0001 0007 0001 0008 0009 0006 0009 000a 0009 000b 0009 000c 000c 000b 000a 000b" +
+                  " 000b 000f 000a 000f 0006 000a 000a 0012 000a 0013 0012 0013 0006 0012 0016 0012" +
+                  " 0006 0016 0003 0004 0003 0019 0002 0007 0002 001b 001c 001a 001c 001d 001c 001e" +
+                  " 001c 001f 001e 001f 001e 001d 001e 0022 0022 001d 001a 001d 001d 0025 001d 0026" +
+                  " 0025 0026 0025 001a 0025 0029 001a 0029"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(24, 23, +1), new TrackPatternSpan(23, 42, +1),
+                new TrackPatternSpan(42, 43, -1), new TrackPatternSpan(43, 24, -1),
+                new TrackPatternSpan(21, 20, +1), new TrackPatternSpan(20, 39, +1),
+                new TrackPatternSpan(39, 40, -1), new TrackPatternSpan(40, 21, -1),
+                new TrackPatternSpan(17, 16, +1), new TrackPatternSpan(16, 35, +1),
+                new TrackPatternSpan(35, 36, -1), new TrackPatternSpan(36, 17, -1),
+                new TrackPatternSpan(14, 13, +1), new TrackPatternSpan(13, 32, +1),
+                new TrackPatternSpan(32, 33, -1), new TrackPatternSpan(33, 14, -1),
+            });
+
+        /// <summary>
+        /// Modes 0x03 and 0x04 (`FUN_0003FEA6`, `FUN_0003FF2C`): a three-corner pattern over a
+        /// 15-slot block (`0x3FFB0`; slot 3 = mid(0,2), 4 = mid(0,3), 5 = mid(0,4), 6 = mid(3,4),
+        /// 7 = mid(2,3), 8 = mid(3,7), 9 = mid(2,7), 10 = mid(3,1), 11 = mid(10,1), 12 = mid(1,2),
+        /// 13 = mid(7,12), 14 = mid(10,12)) and five spans (`0x3FF0C` = `0x3FF90`): (14,11)+1, (11,5)+1,
+        /// (14,6)-1, (9,13)-1, (13,8)-1.
+        /// </summary>
+        static readonly TrackPatternTable Mode03 = new TrackPatternTable(
+            0x03, 3, 15,
+            Words("ffff ffff ffff ffff ffff ffff 0000 0002 0000 0003 0000 0004 0003 0004 0002 0003" +
+                  " 0003 0007 0002 0007 0003 0001 000a 0001 0001 0002 0007 000c 000a 000c"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(14, 11, +1), new TrackPatternSpan(11, 5, +1),
+                new TrackPatternSpan(14, 6, -1), new TrackPatternSpan(9, 13, -1),
+                new TrackPatternSpan(13, 8, -1),
+            });
+
+        /// <summary>
+        /// Mode 0x05 (`FUN_0003FFF0`): a 15-slot block (`0x400F8`; slot 3 = mid(0,1), 4 = mid(0,3),
+        /// 5 = mid(0,4), 6 = mid(3,4), 7 = mid(1,3), 8 = mid(3,7), 9 = mid(1,7), 10 = mid(3,2),
+        /// 11 = mid(2,10), 12 = mid(1,2), 13 = mid(7,12), 14 = mid(10,12)) and five spans (`0x40054`):
+        /// (14,11)+1, (11,5)+1, (6,14)-1, (9,13)+1, (13,8)+1.
+        /// </summary>
+        static readonly TrackPatternTable Mode05 = new TrackPatternTable(
+            0x05, 3, 15,
+            Words("ffff ffff ffff ffff ffff ffff 0000 0001 0000 0003 0000 0004 0003 0004 0001 0003" +
+                  " 0003 0007 0001 0007 0003 0002 0002 000a 0001 0002 0007 000c 000a 000c"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(14, 11, +1), new TrackPatternSpan(11, 5, +1),
+                new TrackPatternSpan(6, 14, -1), new TrackPatternSpan(9, 13, +1),
+                new TrackPatternSpan(13, 8, +1),
+            });
+
+        /// <summary>
+        /// Mode 0x06 (`FUN_00040074`): mode 0x05's block (`0x400F8`) and the same five lines (`0x400D8`)
+        /// with the shade steps: (14,11)-1, (11,5)-1, (6,14)+1, (9,13)-1, (13,8)-1.
+        /// </summary>
+        static readonly TrackPatternTable Mode06 = new TrackPatternTable(
+            0x06, 3, 15,
+            Words("ffff ffff ffff ffff ffff ffff 0000 0001 0000 0003 0000 0004 0003 0004 0001 0003" +
+                  " 0003 0007 0001 0007 0003 0002 0002 000a 0001 0002 0007 000c 000a 000c"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(14, 11, -1), new TrackPatternSpan(11, 5, -1),
+                new TrackPatternSpan(6, 14, +1), new TrackPatternSpan(9, 13, -1),
+                new TrackPatternSpan(13, 8, -1),
             });
 
         /// <summary>

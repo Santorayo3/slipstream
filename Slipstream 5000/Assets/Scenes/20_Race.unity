@@ -271,7 +271,7 @@ PrefabInstance:
   m_SourcePrefab: {fileID: 100100000, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
 --- !u!4 &111732447 stripped
 Transform:
-  m_CorrespondingSourceObject: {fileID: 3313673175420610431, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
+  m_CorrespondingSourceObject: {fileID: 3687919107525176201, guid: c8f41bf01720dd5abedec0f961493687, type: 3}
   m_PrefabInstance: {fileID: 111732446}
   m_PrefabAsset: {fileID: 0}
 --- !u!1 &168695732
@@ -537,8 +537,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 455660137b2651648953b639bbdb80e6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.RaceSession
-  trackId: 6
+  trackId: 1
   bootMode: 18
+  trackObject: {fileID: 0}
   useOriginalMachine: 1
   aiPlayer: 0
   tracePath: build32/practice-arizona-drive.simrec
@@ -617,6 +618,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &206386301
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -963,6 +965,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &405196338
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1212,6 +1215,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &505942354
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1368,6 +1372,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &580286809
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1524,6 +1529,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &606440158
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2249,6 +2255,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &1225120832
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2696,6 +2703,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &1344683947
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2852,6 +2860,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &1665321513
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3080,6 +3089,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &1744580958
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3236,6 +3246,7 @@ MonoBehaviour:
   stringTableId: 
   stringKey: 
   runtimePath: 0
+  solidInk: 0
 --- !u!114 &1941646044
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3599,11 +3610,11 @@ Transform:
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
-  - {fileID: 111732447}
   - {fileID: 201703097}
   - {fileID: 1049737093}
   - {fileID: 754055947}
   - {fileID: 1229943639}
+  - {fileID: 111732447}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &2032915075

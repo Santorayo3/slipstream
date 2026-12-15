@@ -55,12 +55,13 @@ Each record starts with its own size word, which is why the table tiles
 
 ```
 +0x00 u16  size (the next record starts this far on)
-+0x02 u16  an offset into the entry, read by the leaf's draw code (FUN_00037819)
++0x02 u16  an offset to the group's point table: u16 count, then count x 8-byte points
 +0x04 u16  an offset to a slot run: u16 count, then count x 0x22-byte slot records
-+0x06 u16  another offset into the entry, read by FUN_00037819
-+0x0A i32  \  the three dwords FUN_00037819 loads before it draws; the whole record is
-+0x0E i32   > 682 bytes on NORWAY's first group, and the meaning of these three
-+0x12 i32  /  words is not decoded
++0x06 u16  an offset to the group's scenery tree (0 = none)
++0x08 u16  an offset to a .SHP object record (0 = none)
++0x0A i32  \  the group's own origin, 16.16: FUN_00037819 loads all three into
++0x0E i32   >  [0x33D64..6C] before it draws, and the resolver FUN_000377f4 adds
++0x12 i32  /  them to the point table (`(i16) << 6 + origin`)
 ```
 
 **The table is the scenery list of the `.TRK`, group by group.**  The count equals the number of
@@ -69,6 +70,109 @@ leaves in the track's `.TRK` on all ten tracks (34, 24, 92, 17, 49, 34, 18, 25, 
 entry offset is *exactly* a group start - so a `.TRK` leaf names the group it draws, and the group
 names the run of slots that group covers.  330 groups and 1 206 slot records in all, pinned in
 [TrackTests.cs](../../tools/contenttests/TrackTests.cs).
+
+### The scenery a group draws (`FUN_00037819`)
+
+`FUN_00037819(group)` is the whole of a group's draw.  It sets the group origin from
+`+0x0A/+0x0E/+0x12`, resolves the point table at `+0x02` through `FUN_0001dcf7`/`FUN_000377f4`
+(`(i16) << 6 + origin`), and then draws **one** of three ways:
+
+| group word | draw |
+| --- | --- |
+| `+0x06 != 0` | `FUN_0002739c` walks the scenery **tree** at that offset; `FUN_000273c8` is the node walk |
+| `+0x08 != 0` | `FUN_000378ad` draws that one `.SHP` object through `FUN_00037931` - the record at `+0x08 + 2` |
+| `+0x04 != 0` | `FUN_000378ad` draws the one slot at `+0x04 + 2` through `FUN_00039a6e` |
+
+A group whose `+0x02` is 0 draws nothing at all.  The tree:
+
+```
++0x00 u16  count, then count x 0x18-byte nodes from +2; the root is the first node (+2)
+node:
+  +0x00 dword  child A offset, relative to the tree base (0 = none)
+  +0x04 dword  child B offset, relative to the tree base (0 = none)
+  +0x08 dword  value: a slot offset when the type is 2, an object offset otherwise
+  +0x0C word   type: 2 = slot (`FUN_00039a6e`), anything else = object (`FUN_00037931`)
+  +0x10 word   cull word: 0xFFFF marks a leaf - the node draws its value and stops
+  +0x12 word   \  the cull box the branch is tested with (`FUN_000193ff`)
+  +0x14 word    >
+  +0x16 word   /
+```
+
+`FUN_000273c8` recurses into **both** children whatever the cull test answers - only the order
+changes - so every node reachable from the root draws.  `FUN_000378f0` is the leaf call and
+`FUN_0003a597` the "already drawn this frame" list it checks first: it compares the **offset**, so a
+slot two groups name is drawn once.
+
+The slot a group names is an ordinary 0x22-byte slot record, and what it draws is its box's two panel
+lists - see [trc-geometry.md](./trc-geometry.md), "the second panel list".  `FUN_00039a6e` gates the
+whole slot on `word[box+0x16] & word[0x33EF0]`, where `0x39d5a` sets `word[0x33EF0] = word[box+0x16] &
+0x5F`; that word is `0x0001` or `0x0021` on every box NEWYORK's groups reach, so every one of them
+draws.
+
+Measured with `TrackScenery.Parse` (all ten tracks): the scenery names **1 206 slots** and the
+driving graph (`TrackSlotGraph`, the neighbour walk) reaches 814 of them - on every track its slots are
+a *subset* of the scenery's.  NEWYORK: 92 groups (49 trees, 43 single slots) name **205** slots, the
+graph reaches 49, so 156 - the whole city - are only reachable through the groups.  LONDON adds 120,
+EGYPT 49, HAWAII 33, TOKYO 31, CHICAGO 3; NORWAY, CAN, CAVE and AMAZON have none.
+
+### The scenery objects (`FUN_00037931`)
+
+The third thing a group draws is its `.SHP` objects: 0x46-byte records that a tree node of a type other
+than 2 names directly, or that the list `+0x08` holds (`count` records from `+0x08 + 2`; `FUN_000378ad`
+draws only the first, and `FUN_000347d3` is the loader that reads all `count` of them and loads each
+shape by name).
+
+```
+record (0x46 bytes):
++0x00 char[12]  the .SHP entry ("nyboat1.shp")
++0x0C u16        the shape handle - a runtime word FUN_000347d3 fills in
++0x0E u16        the point index: which of the group's 8-byte points (FUN_0003775f) the object is
+                 anchored on - `(i16) << 6 + group origin`, which is exactly +0x10..+0x18
++0x10 i32        \  the anchor, world 16.16
++0x14 i32         >
++0x18 i32        /
++0x1C i32        the cull radius - FUN_000347d3 copies the shape's own +0x1C here
++0x20 i32        the lift along world +Y - the loader writes minus the shape's yMin (header +0x28)
++0x24 9 x i16    the 3x3 rotation, 2.14 words, row-major: [cos,0,-sin; 0,1,0; sin,0,cos] on every
+                 shipped object
++0x36 u16        a visibility bit, tested against the frame's word at 0x33EF0
++0x38 u16        non-zero turns the shape to face the eye (HAWAII's palms)
++0x3A .. +0x45   zero on every shipped object
+```
+
+`FUN_00037931` is the whole draw, and it goes through the crafts' own shape drawer:
+
+1. `word[record+0x36] & word[0x33EF0]` must be non-zero or the object is skipped.  All 76 shipped
+   records carry a bit that mask has set when they are reached (NEWYORK's four are `0x0001` and the
+   boxes there set `0x0001`/`0x0021`), so the port draws them all.
+2. The anchor is turned into camera space through the group's own lattice (`FUN_00019746`, the pool
+   `FUN_0003775f` fills), and the object's screen radius (`FUN_0001a9a4`: `(cull radius << 8) / depth`,
+   `0x7FFFFFFF` once the radius passes the depth) has to exceed `[0x33CF2]`.  That is a sub-pixel cull;
+   the port does not repeat it - a scale constant that depends on the original's own screen units -
+   so a boat far down the river stays in the port's scene.
+3. The matrix: with `+0x38 == 0` the record's 3x3 is composed with the transposed camera matrix
+   (`FUN_000228a0`/`FUN_000228e5`); with `+0x38 != 0` it is rebuilt from `FUN_000227c4(obj.x - camX,
+   obj.z - camZ)`, a yaw billboard, and the product's last row and column are forced to the camera's
+   own plane.
+4. The shape's origin is the anchor plus `+0x20` along the object's up - world +Y for a yaw matrix - and
+   `FUN_00025d80` draws the shape: `FUN_00026242` transforms a pool vertex as
+   `v x M >> (14 - exponent)`, the shape's own header exponent (`+0x02`, i.e. the raw vertex at 2^exp),
+   and adds the origin.  A face's material index is resolved **by name** against the track's `.MAT`
+   (`FUN_00026167`) exactly as a craft's shape is, so `LIBERTY`, `CROWD`, `TOP`, `LAND`, `LAND3` and
+   the rest read the track's own library (`CROWD` -> `gscrowd.spr`, `TOP` -> `cantop.spr` on NEWYORK).
+   A record's texture is usually a wildcard family (`chctwhl*.spr` -> `CHCTWHL3.SPR` on CHICAGO's
+   `TowerH_L`), and a face whose attribute word (`+0x0A`) has bit 2 is skipped by `FUN_000260FC`
+   (CHICAGO's towers use it for their closing `Dummy` face) - [shp.md](./shp.md).
+5. The world position is also handed to the clipped re-draw (`FUN_0003a491` walks the `[0x33E7C]`
+   clip-rect list and draws the objects whose `+0x0C` word is set again) - the rear-view/mirror pass,
+   which the port does not have.
+
+Measured with `TrackScenery.Parse`: the ten tracks name **76** objects - NEWYORK 4 (three
+`nyboat1.shp` on the river at y = 0 and one `libertx.shp`, the Statue of Liberty, on its island at
+y = 0.29), LONDON 13, CHICAGO 46 (the bridge, some of them in tree-less groups of one record), HAWAII
+11 (its ships and its billboarded palms), EGYPT 2 (the sphinx and a stand); NORWAY, CAN, TOKYO, CAVE and
+AMAZON name none.  On every one of the 76 the record's `+0x1C` is the shape header's `+0x1C`, its `+0x20`
+is minus the shape's `+0x28`, and its anchor is the group origin plus the point at `+0x0E`.
 
 The header does **not** say where the slot pool starts, and it does not need to: slots are reached
 only through the graph and through the groups' runs.  A slot record:

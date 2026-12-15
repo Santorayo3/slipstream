@@ -341,6 +341,14 @@ yellow core (0xFE), both bytes of the ink word at once, which is the picture the
 `LineWidthFraction`/`CoreWidthFraction` are those fractions of the view's height, so the original's
 three rows survive any resolution and any field of view as a smooth polygon instead of an upscaled
 pixel run; the two bolts a volley carries converge on the sight because the records do.  It is drawn
+The stripe's edge is offset **square to the line as the view projects it** (`x/z`, `y/z`), not to the
+difference of the two view-space positions: a shot flies away from the eye, so its ends sit at
+different depths, and `to.xy - from.xy` can be exactly zero while the streak still crosses the screen
+from the muzzle to the sight.  Offsetting by that vector sheared the stripe - its apparent thickness
+shrank with the angle between the two directions and its tilt had nothing to do with the camera's
+roll, which is what a banked cockpit view showed (`RaceProjectiles.Band`,
+`ProjectileTests.TheStripesEdgeIsSquareToTheProjectedLineAndRollsWithTheView`); ends behind the eye are
+clipped at the near plane.  It is drawn
 by `Slipstream/Tracer` - unlit, vertex-coloured, two-sided (`Cull Off`), `ZTest LEqual`, no depth
 write - so the track occludes it like anything else and a shot crossing the view is never seen
 edge-on; a 320x200 picture on the HUD canvas could be neither sharp at native resolution nor hidden by
@@ -675,6 +683,27 @@ NEWYORK 4, TOKYO 1) and the original's screen never shows their 250,250,0 colour
 instead guessed "a downward-facing panel with no texture is the sky" - which also removed the tunnel
 roofs and the start area's, and left the port's cockpit view without a ceiling just after the start.
 
+**The second list is the scenery.**  The one slot draw `FUN_00039a6e` walks *two* panel lists per box:
+the first (`box+0x04`) with `FUN_0003948c` and its `flags & 0x05` gate, then - when `word[box+0x06]`
+is not zero - the second with `FUN_0003872c`, whose gate is `flags & 0x15` (the same test with bit 4
+added).  Nothing about the panels differs; what differs is what they are.  On NEWYORK the first lists
+hold the road, the walls, the 0x8F cells and the `Refuel` signs, and the second lists hold the whole
+city: `Tower 1A`..`Tower 13B` (33 panels), `SkyLine 1`..`5` (33, `nysla2.spr` .. `nysle3.spr`), the
+river `Water` (34 wide panels of `nyriv3.spr` - the ground the track runs over), the two bridge decks
+(`Bridge1`/`Bridge2`) and the spectator stands (`Cage Inside`/`Cage Outside`).  The slots those boxes
+belong to are named by the .TRD's scenery groups, not by the driving graph: 205 slots on NEWYORK
+against the graph's 49 ([track.md](./formats/track.md), "the scenery a group draws";
+[trc-geometry.md](./formats/trc-geometry.md), "the second panel list").  `TrackMeshBuilder.IsDrawn`
+takes a `scenery` flag for the second gate and the builder emits both lists for every slot, list A
+first - which is the original's paint order.
+
+**The third thing a group draws is a `.SHP` object.**  NEWYORK's river has three `nyboat1.shp` on it
+and the Statue of Liberty (`libertx.shp`) stands on its island; the other tracks add LONDON's towers and
+dome, CHICAGO's bridge, HAWAII's ships and palm billboards and EGYPT's sphinx (76 objects in all).
+`FUN_00037931` draws each through the crafts' own shape drawer - the same `.SHP` mesh, the same
+name-resolved `.MAT` materials (`CROWD` -> `gscrowd.spr`, `TOP` -> `cantop.spr`), the shape's own scale
+exponent - at the record's anchor, lift and 3x3 ([track.md](./formats/track.md), "the scenery objects").
+The port places them as children of the track's object (`TrackSceneryObjectBuilder`).
 
 
 ## 10. The sky billboards (the clouds)
@@ -736,20 +765,76 @@ The other tracks use the same mechanic: HAWAII (`0x4345A`, speed `0x80`, `hawcld
 `eghill*`) and NEWYORK (`0x43AAA`, `NYcl**`).  CHICAGO, TOKYO and CAVE have no sky list (the init slots
 are the `0x42C98` stub).  The draw-callback slot `[0x42C40]` points at `0x43321` on CAN.
 
-**What the Unity port implements.**  `TrackSky` transcribes CAN's table and the drift rule;
-`RaceSession.Step` advances the accumulators with the frame's `DeltaScale`; `RaceClouds` puts each
-picture on a dome at the record's direction and turns the dome by the whole-part angle.  The pictures
-are drawn at the pixel size the race screen gives them (a pixel subtends `R/256`) and with the blit
-rectangle's bottom-centre on the projected point, exactly as `0x1A421` builds it, so their angular
-size and anchor are the original's; the port's field of view is its own (Tier B), so the composition on
-screen differs.
+**NEWYORK's list (transcribed).**  Its init routine `0x43AAA` loads `NYSUNS.spr` into handle 0
+(`0x43AAB`, stored at `0x43A2C`) and the fourteen `NYCL**.spr` skyline pictures into handles 1..14
+(`0x43ABE`: wildcard loader with count 0xE and first index 1, into `0x43A2E`), then calls
+`FUN_0001298E` with speed 0, the table at `0x43A4A` and the static list at `0x43AA8` (a zero word).
+The table is two lists back to back (`0x12A6A` walks the first, then reads the count that follows):
+
+| layer | list | records | picture |
+|---|---|---|---|
+| near (`[0x12950]`) | `0x43A4C` | 14 | `NYCL08, 01, 02, 03, 04, 05, 06, 07, 09, 10, 11, 12, 13, 14` |
+| far (`[0x12952]`) | `0x43AA0` | 1 | `NYSUNS` at azimuth `0x5000`, elevation 0 (on the horizon) |
+| static (`[0x12954]`) | `0x43AA8` | 0 | - |
+
+The near records' angles (azimuth, elevation):
+
+| # | picture | azimuth | elevation | # | picture | azimuth | elevation |
+|---|---|---|---|---|---|---|---|
+| 0 | `NYCL08` | `0xEB12` | `0x0100` | 7 | `NYCL07` | `0xDC45` | `0x0670` |
+| 1 | `NYCL01` | `0x7C00` | `0x0A30` | 8 | `NYCL09` | `0xFCFF` | `0x00D0` |
+| 2 | `NYCL02` | `0x8D00` | `0x0178` | 9 | `NYCL10` | `0x0C22` | `0x0800` |
+| 3 | `NYCL03` | `0x9B23` | `0x0500` | 10 | `NYCL11` | `0x1C56` | `0x0689` |
+| 4 | `NYCL04` | `0xAA45` | `0x0780` | 11 | `NYCL12` | `0x2023` | `0x0130` |
+| 5 | `NYCL05` | `0xBB12` | `0x0312` | 12 | `NYCL13` | `0x8200` | `0x0C00` |
+| 6 | `NYCL06` | `0xCA12` | `0x0300` | 13 | `NYCL14` | `0x9700` | `0x0B00` |
+
+The fourteen pictures are 45..111 px wide and 11..19 px tall (the distant skyline ring), the sun
+497x70; all are opaque rectangles whose background is palette index `0xB8` = 184, NEWYORK.MAT's flat
+"Sky" record.  The far list drifts with `[0x1295C]` (an eighth of the near step), the near list with
+`[0x12958]`; `0x12BB6` paints the far list first, then the static one (`0x12CE6`), then the near list.
+
+**What the Unity port implements.**  `TrackSky` transcribes CAN's and NEWYORK's tables (the near list,
+`FarCells` and `StaticCells`) and the drift rule; `RaceSession.Step` advances the accumulators with the
+frame's `DeltaScale`; `RaceClouds` puts each picture on a dome at the record's direction and turns it by
+its layer's whole-part angle (near `SkyNearAngle`, far `SkyFarAngle`, static none), in `0x12BB6`'s
+order (far, static, near).  The pictures are drawn at the pixel size the race screen gives them (a
+pixel subtends `R/256`) and with the blit rectangle's bottom-centre on the projected point, exactly as
+`0x1A421` builds it, so their angular size and anchor are the original's; the port's field of view is
+its own (Tier B), so the composition on screen differs.
+
+**The pictures bank with the horizon.**  A billboard is *not* screen-aligned: the sky callback builds a
+2x2 rotation out of the camera matrix and `0x1A421`'s corner transform applies it, so the picture's up
+is the world's up seen on screen and a rolled camera tilts the sunset and the clouds with the ramp
+bands behind them.  EDI is the camera matrix (nine 2.14 words: `+0x0E` is its `[2][1]`, the view's own
+elevation, which the same routine compares with `0xD000` at `0x1d2f9`), so its `[0][1]`/`[1][1]` are the
+y components of the camera's right and up rows - the world's up axis measured in the screen's own x/y.
+
+``` 
+0001d2ff  MOV AX,[EDI+2]  /  MOV BX,[EDI+8]   ; right.y and up.y of the camera matrix
+0001d307  CALL 0x22826                        ;   normalised: nx = sin(roll), ny = cos(roll) (2.14)
+0001d30c  NEG AX  /  MOV [0x18874],AX         ; m0 = -nx
+0001d315  MOV [0x18876],BX                    ; m1 =  ny
+0001d31c  NEG AX  /  SAR AX,1  /  SAR BX,1    ; m2 =  ny / 2,  m3 = nx / 2   (the 0x1A600 halves)
+0001d325  MOV [0x18878],BX  /  MOV [0x1887a],AX
+0001a600  x' = A.x + (-nx*y >> 14) + (ny/2*x >> 13)   ; = A + (x cos - y sin, x sin + y cos)
+0001a650  y' = A.y + ( ny*y >> 14) + (nx/2*x >> 13)   ;   with cos = ny, sin = nx
+```
+
+`FUN_0001a600` is the transform of every corner of the blit rectangle `(-w/2,-h)..(w/2,0)` about the
+projected anchor `A`, so the picture is a rectangle rotated by the roll; the same `(cos, sin)` pair
+drives `FUN_0001d3b6`'s band geometry (`0x1d899`), which is why the measured bands cross the screen at
+the camera's roll angle.  In Unity terms the picture faces the eye with the world's up as its up -
+`RaceClouds.BillboardRotation` - and its centre offset (`+up * height/2`) is taken along the picture's
+own up, so the rotated rect still has its bottom-centre on the projected point.  A screen-aligned
+sprite (the camera's rotation) stays level on a banked camera and was the port's divergence.
+`SkyTests.TheSkyPicturesBankWithTheHorizon` holds it.
+
 A Unity camera has a real depth buffer, so a cloud behind a mountain is hidden here although the
 original paints it over.  The one presentation choice inside the picture: the original's rectangle is
-opaque and its background (`0x90`) is the sky's own last band (section 11), which the port paints too,
-so `SpriteTexture.Build(..., backgroundIndex)` keys that index out and the pictures read over the
-lighter bands as well.  The cloud shape itself is unchanged.
-The second list and the horizon layer are not drawn because no CAN record uses them; the addresses are
-above for the tracks that do.
+opaque and its background (`0x90` on CAN, `0xB8` on NEWYORK) is the sky's own last band (section 11),
+which the port paints too, so `SpriteTexture.Build(..., backgroundIndex)` keys that index out and the
+pictures read over the lighter bands as well.  The cloud shape itself is unchanged.
 
 ## 11. The sky fill (the ramp behind the billboards)
 
@@ -910,26 +995,39 @@ and fills it with `EBP`: Tokyo's whole sky is palette entry 1 of `TOKYO.PAL`, `(
 night sky, painted in the viewport and then covered by the track.  The `Sky` record TOKYO.MAT holds
 (record 39, `(48,48,0)`) is never read.
 
+**Below the horizon: the ground plane.**  The fill is *two* fills split at the horizon line.  Above it
+`FUN_0001D3B6` paints the ramp bands; below it `FUN_0001D3F8` builds a quad from the anchor line
+(`FUN_0001D665`) and fills it with `FUN_0001D584`/`FUN_0001D614`'s colour: the record the callback
+looked up by the name **"Ground"** (`0x43BD6`, `[0x42C9A]`, uppercased like every lookup), its runtime
+`+0x10`/`+0x14` ramp walked by the mode's shade (`[0x1825C] = 0x1000`).  Every track's `Ground` record
+has `base == top` after the loader's shift (LONDON's 16..19 with shift 2 is 16 too), so the ground is
+one palette index per track: CHICAGO 124, HAWAII 169, NORWAY 159, CAVE 190, CAN 159, AMAZON 177,
+LONDON 16, EGYPT 189, NEWYORK 175.  When the horizon is above the screen the whole viewport is sky
+(`FUN_0001D998`, the `Sky` base), when it is below the viewport it is all ground (`FUN_0001D966`, this
+index) - the same threshold the bands use.
+
 **What the Unity port implements.**  `SkyRamp` transcribes, for all ten tracks, the record's indices,
-the level count, the shade, the `V_k` / `tan(elevation_k)` table and the colour walk, and
+the level count, the shade, the `V_k` / `tan(elevation_k)` table, the colour walk and the Ground
+record's index (`SkyRamp.GroundIndex`), and
 [Rendering/Resources/PaletteSky.shader](../Slipstream%205000/Assets/Scripts/Game/Rendering/Resources/PaletteSky.shader)
 is the same rule in a skybox: it takes the world elevation of each pixel's ray, finds its level and
-reads that palette index out of the track's own 256x1 LUT.  `RaceSky` builds the LUT and the material
-from the track palette once `RaceSession` has loaded the track (the palette is content, so it cannot be
-a scene asset) and hands it to `RenderSettings`.  Tokyo is the single-level case - `SkyRamp.Tokyo` has
-`Levels = 1` and the one index, and the shader paints a flat colour for it.  Verified in Play Mode:
-with the camera level the first level boundary lands one pixel above the screen's centre line and the
-last one 82 px above it in a 790-line Game view - the analytic positions for 68 degrees' field of view
-- and with the camera rolled 28 degrees the bands roll with the world horizon.  The race scene no
-longer carries a `Skybox/Procedural` sky; a Tier B sky is the wrong colour depth behind these pictures.
+reads that palette index out of the track's own 256x1 LUT; below the horizon it reads `_GroundIndex`.
+`RaceSky` builds the LUT and the material from the track palette once `RaceSession` has loaded the
+track (the palette is content, so it cannot be a scene asset) and hands it to `RenderSettings`.  Tokyo
+is the single-level case - `SkyRamp.Tokyo` has `Levels = 1` and the one index, and the shader paints a
+flat colour for it.  Verified in Play Mode: with the camera level the first level boundary lands one
+pixel above the screen's centre line and the last one 82 px above it in a 790-line Game view - the
+analytic positions for 68 degrees' field of view - and with the camera rolled 28 degrees the bands roll
+with the world horizon.  The race scene no longer carries a `Skybox/Procedural` sky; a Tier B sky is
+the wrong colour depth behind these pictures.
 `SkyTests.TheRampsAreTheSkyRecordsOfTheTracksMaterials` reads all ten tracks' `.MAT`/`.PAL` out of the
 archive and holds every transcribed pair and palette against them, so a wrong record number or a wrong
 shade fails a test instead of the picture.
 
 Still open: the exact anchor `FUN_0001D665` builds from the camera matrix (the measured line is within
 five pixels of the principal point, which is where a pinhole camera's horizon is, so the port uses the
-true horizon), and what the original shows *below* the horizon (it paints no sky there - the track
-covers it; the port's fill continues the horizon band, `0x9F`).
+true horizon), and the error-diffused rasterisation of the ground quad (the original's 8-bit filler
+dithers the flat fill; the port paints the flat index at its own resolution).
 
 
 ## 12. The pickups (the flying bonus icons)

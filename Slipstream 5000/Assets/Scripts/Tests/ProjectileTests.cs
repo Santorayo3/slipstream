@@ -103,6 +103,49 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// The stripe's edge is square to the line **the view projects**, not to the difference of the
+        /// two view-space positions.  A shot flies away from the eye, so its ends sit at different
+        /// depths: `to.xy - from.xy` can be exactly zero while the streak still runs across the screen
+        /// from the muzzle to the sight, and offsetting the edge by that vector sheared the stripe -
+        /// its thickness shrank with the angle between the two directions and its tilt was unrelated
+        /// to the camera's roll.  Rolling the camera is a rotation of the view-space ends about z, and
+        /// the stripe has to turn with it.
+        /// </summary>
+        [Test]
+        public void TheStripesEdgeIsSquareToTheProjectedLineAndRollsWithTheView()
+        {
+            var corners = new Vector3[4];
+            const float fov = 68f;
+            var from = new Vector3(0.5f, 0f, 2f);      // a shot straight away from the eye, off to one side
+            var to = new Vector3(0.5f, 0f, 4f);
+            Assert.IsTrue(RaceProjectiles.Band(from, to, fov, RaceProjectiles.LineWidthFraction, corners),
+                          "a receding shot is a band like any other");
+            for (int i = 0; i < 4; i++)
+                Assert.AreEqual(0.5f, corners[i].x, 1e-5f, "the offset is across the line, not along it");
+
+            System.Func<Vector3, Vector2> project = v => new Vector2(v.x / v.z, v.y / v.z);
+            Vector2 along = (project(to) - project(from)).normalized;
+            Vector2 across = Vector2.zero;
+            for (int end = 0; end < 2; end++)
+            {
+                Vector3 a = corners[end * 2], b = corners[end * 2 + 1];
+                Vector2 edge = project(b) - project(a);
+                if (end == 0) across = edge.normalized;
+                Assert.AreEqual(0f, Vector2.Dot(edge.normalized, along), 1e-5f, "square to the line on screen");
+                Assert.AreEqual(2f * Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) * RaceProjectiles.LineWidthFraction,
+                                edge.magnitude, 1e-5f, "three rows of the view at any depth");
+            }
+
+            // roll the camera 30 degrees: the ends turn about the view axis and the stripe turns with them
+            Quaternion roll = Quaternion.Euler(0f, 0f, 30f);
+            Assert.IsTrue(RaceProjectiles.Band(roll * from, roll * to, fov, RaceProjectiles.LineWidthFraction,
+                                               corners));
+            Vector2 rolled = (project(corners[1]) - project(corners[0])).normalized;
+            Assert.AreEqual(0f, Vector2.Dot(rolled, across) - Mathf.Cos(30f * Mathf.Deg2Rad), 1e-4f,
+                            "the stripe follows the camera's bank");
+        }
+
+        /// <summary>
         /// The stripe is real geometry at the render's own resolution, three rows thick with the
         /// yellow row in the middle, and it is depth-tested: the shot shows until the track puts a
         /// surface in front of it, and then the surface wins.  A 320x200 picture on a screen-space

@@ -565,11 +565,11 @@ namespace Slipstream.Editor
                 var graph = TrackSlotGraph.Parse(trdBytes, trackId.FileName);
                 if (!graph.Ok) { report.Problems.Add(trackId.Value + ": " + graph.Problem); continue; }
 
-                var boxOffsets = new List<int>();
-                foreach (var slot in graph.Value.Slots)
-                    if (slot.BoxOffset != 0 && !boxOffsets.Contains(slot.BoxOffset)) boxOffsets.Add(slot.BoxOffset);
+                var scenery = TrackScenery.Parse(trdBytes, trackId.FileName);
+                if (!scenery.Ok) { report.Problems.Add(trackId.Value + ": " + scenery.Problem); continue; }
 
-                var geometry = TrackGeometry.Parse(trcBytes, boxOffsets, geometryId.FileName);
+                var geometry = TrackGeometry.Parse(trcBytes, TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
+                                                   geometryId.FileName);
                 if (!geometry.Ok) { report.Problems.Add(trackId.Value + ": " + geometry.Problem); continue; }
 
                 var materials = MaterialFile.Parse(matBytes, materialId.FileName);
@@ -589,7 +589,7 @@ namespace Slipstream.Editor
                                                            store.Registry, family,
                                                            id => IsTransparentMember(store, id));
                                                        return resolved.HasValue ? resolved.Value.Value : null;
-                                                   });
+                                                   }, scenery.Value);
                 var mesh = built.Mesh;
                 mesh.name = trackId.FileName;
                 string meshPath = ContentPaths.BakedPath("Meshes", trackId.Value + ".asset");
@@ -608,7 +608,8 @@ namespace Slipstream.Editor
                     string label = group.MaterialName + (group.IsDecal ? " (overlay " + group.OverlayOrder + ")" : "") +
                                    (group.PaletteOffset == 0 ? "" : " (" + group.PaletteOffset.ToString("+0;-0") + ")") +
                                    (group.IsShadedFill ? " (shaded)" : "") +
-                                   (group.FillShade > 0f ? " (lit body)" : "");
+                                   (group.FillShade > 0f ? " (lit body)" : "") +
+                                   (group.IsCeilingLight ? " (pattern)" : "");
                     string key = label + (string.IsNullOrEmpty(group.TextureId) ? "" : " [" + group.TextureId + "]");
                     Material material;
                     if (!byName.TryGetValue(key, out material))
@@ -616,7 +617,7 @@ namespace Slipstream.Editor
                         material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
                                                 report, group.TextureId, TrackMeshBuilder.LayerDepthBias,
                                                 group.PaletteTop, group.PaletteOffset, group.IsShadedFill,
-                                                group.FillShade);
+                                                group.FillShade, group.IsCeilingLight);
                         byName[key] = material;
                     }
                     slots[i] = material;
@@ -1000,7 +1001,7 @@ namespace Slipstream.Editor
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
                                      Texture2D lut, BakeReport report, string textureId = null,
                                      float layerDepthBias = 0f, int paletteTop = -1, int paletteOffset = 0,
-                                     bool shadedFill = false, float fillShade = 0f)
+                                     bool shadedFill = false, float fillShade = 0f, bool lightPattern = false)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -1050,11 +1051,12 @@ namespace Slipstream.Editor
                 material.SetFloat("_ShadedFill", shadedFill ? 1f : 0f);
                 material.SetFloat("_FillShade", fillShade);
             }
-            if (name.IndexOf("SDRoofLights", StringComparison.OrdinalIgnoreCase) == 0)
+            if (lightPattern)
             {
-                // the ceiling lights: the base index is the record's, the lit one is fixed
+                // a light pattern (ceiling lights mode 0x01, road cells mode 0x8F): the base index is the
+                // named record's +0x10 (already set), the lit one its runtime +0x14 (paletteTop)
                 material.SetFloat("_UseLightBlink", 1f);
-                material.SetFloat("_LightLit", TrackLightTable.LitIndex);
+                material.SetFloat("_LightLit", paletteTop);
                 // they sit on the roof panel's bilinear surface while the panel is drawn as a fan of its
                 // corners, so they are leaned by that gap in world units (TrackMeshBuilder.LightQuadsLean)
                 material.SetFloat("_ViewDepthBias", TrackMeshBuilder.LightQuadsLean);

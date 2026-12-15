@@ -121,61 +121,12 @@ namespace Slipstream.Game
         /// indices - every ship material is - or a picture plus that ramp: `GLOBE.MAT`'s Earth1..4 name
         /// `EARTH1..4.SPR` and its Flag names `eartflag.spr`, and a `.SHP` face carries the texture
         /// coordinates for them (docs/formats/shp.md, bit 15).  So a slot whose record names a picture
-        /// becomes a textured surface and the rest stay flat ramps.
+        /// becomes a textured surface and the rest stay flat ramps (<see cref="ShpMaterialBuilder"/>).
         /// </summary>
         Material[] BuildMaterials(ShpMeshResult result, MaterialFile materials, PaletteFile palette,
-                                  string meshName)
-        {
-            var groups = result.Groups;
-            var shader = Shader.Find("Slipstream/PaletteLit");
-            if (shader == null)
-            {
-                Debug.LogError("ShipMeshHydrator: the Slipstream/PaletteLit shader is missing", this);
-                shader = Shader.Find("Unlit/Color");
-            }
-
-            var texturedShader = Shader.Find("Slipstream/PaletteTexturedLit");
-            var records = Records(materials);
-            var textures = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
-            var lut = ShpMeshBuilder.PaletteTexture(palette, meshName + " palette");
-            var built = new Material[groups.Count];
-            for (int i = 0; i < groups.Count; i++)
-            {
-                var group = groups[i];
-                Texture2D texture = null;
-                if (records.TryGetValue(group.Name, out var record) &&
-                    !string.IsNullOrEmpty(record.TextureName))
-                {
-                    if (!textures.TryGetValue(record.TextureName, out texture))
-                    {
-                        texture = ReadTexture(record.TextureName, palette, meshName);
-                        textures[record.TextureName] = texture;
-                    }
-                }
-
-                if (texture != null && texturedShader != null)
-                {
-                    ProjectPicture(result, i, texture);
-                    var textured = new Material(texturedShader)
-                    {
-                        name = meshName + " " + group.Name,
-                        hideFlags = HideFlags.DontSave,
-                    };
-                    textured.SetTexture("_MainTex", texture);
-                    // the .SPR already carries the palette's own shading, so no light term is added;
-                    // the cutoff stays at the shader's default because the mesh's pictures are opaque
-                    textured.SetFloat("_Ambient", 1f);
-                    built[i] = textured;
-                    continue;
-                }
-
-                var material = new Material(shader) { name = meshName + " " + group.Name };
-                material.SetTexture("_MainTex", lut);
-                ShipShading.Configure(material, group);
-                built[i] = material;
-            }
-            return built;
-        }
+                                  string meshName) =>
+            ShpMaterialBuilder.Build(result, materials, palette, meshName,
+                                     textureName => ReadTexture(textureName, palette, meshName));
 
         /// <summary>
         /// Gives one group's corners their picture's own texture coordinates.  The mesh carries the face's
@@ -205,37 +156,9 @@ namespace Slipstream.Game
             if (changed) mesh.uv = uvs;
         }
 
-        static Dictionary<string, MaterialRecord> Records(MaterialFile materials)
-        {
-            var map = new Dictionary<string, MaterialRecord>(StringComparer.OrdinalIgnoreCase);
-            if (materials == null) return map;
-            foreach (var record in materials.Materials) map[record.RuntimeName] = record;
-            return map;
-        }
-
-        /// <summary>The record's picture: a plain `.SPR` name, or a family pattern resolved to a member.</summary>
-        static Texture2D ReadTexture(string textureName, PaletteFile palette, string label)
-        {
-            if (!ContentId.TryParse(textureName, out ContentId id))
-            {
-                var resolved = TextureFamily.Resolve(ContentRuntime.Store.Registry, textureName);
-                if (!resolved.HasValue) return null;
-                id = resolved.Value;
-            }
-
-            if (!ContentRuntime.Store.TryRead(id, out byte[] bytes, out _)) return null;
-
-            var parsed = SpriteFile.Parse(bytes, id.FileName);
-            if (!parsed.Ok) return null;
-
-            var texture = SpriteTexture.Build(parsed.Value, palette, label + " " + id.FileName);
-            // Clamped, never repeated: the original's filler reads the picture's own rows through a table
-            // it builds from the first row to the last (FUN_0002d91a), so a coordinate at 0x4000 is the
-            // last texel and one at 0 is the first - Repeat would wrap the former to the latter, which was
-            // the one-texel seam on the earth.
-            if (texture != null) texture.wrapMode = TextureWrapMode.Clamp;
-            return texture;
-        }
+        /// <summary>The record's picture, decoded through the palette (<see cref="ShpMaterialBuilder.ReadTexture"/>).</summary>
+        static Texture2D ReadTexture(string textureName, PaletteFile palette, string label) =>
+            ShpMaterialBuilder.ReadTexture(textureName, palette, label);
 
         MaterialFile ReadMaterials()
         {

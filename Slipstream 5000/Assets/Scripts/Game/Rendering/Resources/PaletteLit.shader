@@ -40,6 +40,7 @@ Shader "Slipstream/PaletteLit"
         _PaletteOffset ("Steps inside the ramp (a strip span is +1 or -1)", Float) = 0
         _UseLightBlink ("Ceiling light: the quad whose state the phase names is lit", Range(0,1)) = 0
         _LightLit ("Palette index of a lit ceiling light", Float) = 0
+        _UseLightPulse ("Refuel quads (mode 0x1E): pulse through the record's ramp", Range(0,1)) = 0
         _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
         _Shade ("The shade the panel is painted at (2.14)", Range(0,1)) = 0.25
         // A .SHP solid (a ship part): the ramp is the .MAT record's, walked by the face's own light term
@@ -85,6 +86,7 @@ Shader "Slipstream/PaletteLit"
             float _PaletteOffset;
             float _UseLightBlink;
             float _LightLit;
+            float _UseLightPulse;
             float _Shade;
             float _ShipLit;
             float _ShipShade;
@@ -151,6 +153,21 @@ Shader "Slipstream/PaletteLit"
             fixed4 frag (v2f i) : SV_Target
             {
                 fixed4 lut;
+                if (_UseLightPulse > 0.5)
+                {
+                    // Refuel quads (mode 0x1E, FUN_00040865): the polygon fill colour [0x3F004] is FUN_0003F26E's
+                    // triangle wave over the same 1/16 ms clock ([0x3F078], 16 000 units a second), mapped
+                    // into the record's ramp (SDBLUELIGHT): clock & 0x3FFF, folded at 0x2000, halved,
+                    // +0x2000, then base + (top - base) * value >> 14 - 71..75 for CHICAGO's 64..79.
+                    float clock = fmod(_Time.y * (16000.0 / 16384.0), 1.0) * 16384.0;
+                    if (clock > 8192.0) clock = 16383.0 - clock;
+                    float value = 8192.0 + floor(clock * 0.5);
+                    float index = floor(_PaletteIndex + (_PaletteTop - _PaletteIndex) * value / 16384.0 + 1e-4);
+                    lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));
+                    fixed4 pulse = fixed4(lut.rgb * _Tint.rgb, lut.a * _Tint.a);
+                    UNITY_APPLY_FOG(i.fogCoord, pulse);
+                    return pulse;
+                }
                 if (_UseLightBlink > 0.5)
                 {
                     // The ceiling lights (FUN_0003F5BE): every quad in palette index 18, and the ones whose

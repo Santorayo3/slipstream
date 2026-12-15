@@ -84,7 +84,7 @@ namespace Slipstream.Content
     /// </summary>
     public sealed class ShpFace
     {
-        public ShpFace(int offset, int flags, int vertexCount, int vertexStride, int materialIndex,
+        public ShpFace(int offset, int flags, int vertexCount, int vertexStride, int materialIndex, int attribute,
                        int vertexOffset, ShpVector normal, int[] indices, ShpVector[] vertexNormals,
                        ShpUv[] textureCoordinates)
         {
@@ -93,6 +93,7 @@ namespace Slipstream.Content
             VertexCount = vertexCount;
             VertexStride = vertexStride;
             MaterialIndex = materialIndex;
+            Attribute = attribute;
             VertexOffset = vertexOffset;
             Normal = normal;
             Indices = indices;
@@ -109,6 +110,15 @@ namespace Slipstream.Content
         public int VertexStride { get; }
         /// <summary>Material index, at record +0x08.  0xFF means none; the renderer adds 0x2F/0x30.</summary>
         public int MaterialIndex { get; }
+        /// <summary>
+        /// Record +0x0A, the word after the material index: a face attribute word whose bit 2 hides the
+        /// face (`FUN_000260FC`: `TEST word ptr [EDI+0xA],4`).  Zero on 7 310 of the 7 611 shipped faces;
+        /// non-zero on 301, 294 of them with bit 2 set.  The other bits are not decoded.
+        /// </summary>
+        public int Attribute { get; }
+        /// <summary>Bit 2 of <see cref="Attribute"/>: the face is not drawn.</summary>
+        public const int HiddenBit = 0x0004;
+        public bool Hidden => (Attribute & HiddenBit) != 0;
         /// <summary>Record +0x02..+0x06, a unit direction in 1/16384 (zero when the face has none).</summary>
         public ShpVector Normal { get; }
         /// <summary>One index per vertex, into <see cref="ShpFile.Vertices"/>.</summary>
@@ -331,8 +341,8 @@ namespace Slipstream.Content
                 }
 
                 var normal = new ShpVector(I16(bytes, p + 2), I16(bytes, p + 4), I16(bytes, p + 6));
-                faces.Add(new ShpFace(p, flags, vertexCount, width, U16(bytes, p + 0x08), at, normal,
-                                      indices, normals, uvs));
+                faces.Add(new ShpFace(p, flags, vertexCount, width, U16(bytes, p + 0x08), U16(bytes, p + 0x0A), at,
+                                      normal, indices, normals, uvs));
                 p += stride;
             }
 

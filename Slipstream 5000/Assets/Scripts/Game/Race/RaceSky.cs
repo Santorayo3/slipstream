@@ -79,6 +79,7 @@ namespace Slipstream.Game
             _material.SetFloat("_BaseIndex", Ramp.BaseIndex);
             _material.SetFloat("_Levels", Ramp.Levels);
             _material.SetFloat("_Compression", Ramp.Compression);
+            _material.SetFloat("_GroundIndex", Ramp.GroundIndex);
 
             _previous = RenderSettings.skybox;
             RenderSettings.skybox = _material;

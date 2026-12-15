@@ -82,9 +82,18 @@ namespace Slipstream.Game
                 flat.SetFloat("_FillShade", group.FillShade);
                 if (group.IsCeilingLight)
                 {
-                    // a ceiling light is two fixed palette entries, not a ramp: base 18, lit 47
-                    flat.SetFloat("_UseLightBlink", 1f);
-                    flat.SetFloat("_LightLit", TrackLightTable.LitIndex);
+                    // a light pattern is a palette ramp, not one fixed colour: the base the record's +0x10
+                    // names (_PaletteIndex, already set) and the top its runtime +0x14 names (PaletteTop) -
+                    // the ceiling lights blink between the two, mode 0x1E's refuel quads pulse through it
+                    if (group.IsLightPulse)
+                    {
+                        flat.SetFloat("_UseLightPulse", 1f);
+                    }
+                    else
+                    {
+                        flat.SetFloat("_UseLightBlink", 1f);
+                        flat.SetFloat("_LightLit", group.PaletteTop);
+                    }
                     // the quads sit on the roof panel's bilinear surface, the panel is drawn as a fan of
                     // its corners: lean them towards the camera by that gap in *world* units, so they win
                     // the tie against the roof and still lose it against a wall in front of them

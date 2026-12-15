@@ -425,16 +425,30 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The four corners of the camera-facing band between two points of the view's own plane
-        /// (x right, y up, z forward), in the order from-left, from-right, to-right, to-left.  Each end
-        /// is offset perpendicular to the line's screen direction by <see cref="HalfWidth"/> of its own
-        /// depth, so the band covers `widthFraction` of the view's height at any distance and any
-        /// field of view - the original's rows.  False when the two points project to one spot.
+        /// (x right, y up, z forward), in the order from-left, from-right, to-right, to-left.  The
+        /// stripe follows the line **as the view sees it**: both ends are projected (`x/z`, `y/z`) and
+        /// the edge is offset perpendicular to that projected direction by <see cref="HalfWidth"/> of
+        /// each end's own depth, so the band covers `widthFraction` of the view's height at any
+        /// distance and any field of view - the original's rows - and stays square to the line on
+        /// screen whatever the camera's roll.
+        ///
+        /// The direction has to come from the *projection*: a shot flies away from the eye, so its two
+        /// ends sit at different depths and the difference of their view-space positions
+        /// (`to.xy - from.xy`) points somewhere else entirely - a shot straight down the line of sight
+        /// has no such difference at all while it crosses the screen from the muzzle to the sight.
+        /// Ends behind the eye are clipped at the near plane; false when the two points project to one
+        /// spot, which is a shot with no length on screen.
         /// </summary>
         public static bool Band(Vector3 from, Vector3 to, float fieldOfView, float widthFraction,
                                 Vector3[] corners)
         {
-            var axis = new Vector2(to.x - from.x, to.y - from.y);
-            if (axis.sqrMagnitude < 1e-10f) return false;
+            const float near = NearPlane;
+            if (from.z < near && to.z < near) return false;
+            if (from.z < near) from = OnNearPlane(from, to, near);
+            if (to.z < near) to = OnNearPlane(to, from, near);
+
+            var axis = new Vector2(to.x / to.z - from.x / from.z, to.y / to.z - from.y / from.z);
+            if (axis.sqrMagnitude < 1e-12f) return false;
             axis.Normalize();
             var normal = new Vector2(-axis.y, axis.x);
             float fromHalf = HalfWidth(from.z, fieldOfView, widthFraction);
@@ -444,6 +458,17 @@ namespace Slipstream.Game
             corners[2] = new Vector3(to.x + normal.x * toHalf, to.y + normal.y * toHalf, to.z);
             corners[3] = new Vector3(to.x - normal.x * toHalf, to.y - normal.y * toHalf, to.z);
             return true;
+        }
+
+        /// <summary>Depth below which an end cannot be projected (world units; the view's own z).</summary>
+        public const float NearPlane = 1e-3f;
+
+        /// <summary>Where the segment from <paramref name="behind"/> to <paramref name="ahead"/> crosses the near plane.</summary>
+        static Vector3 OnNearPlane(Vector3 behind, Vector3 ahead, float near)
+        {
+            float depth = ahead.z - behind.z;
+            if (Mathf.Abs(depth) < 1e-9f) return ahead;
+            return Vector3.Lerp(behind, ahead, Mathf.Clamp01((near - behind.z) / depth));
         }
 
         /// <summary>

@@ -6,6 +6,9 @@
 //
 //   box+0x02 -> a vertex pool:   u16 count, then count x { i16 x, y, z }      (1/1024 world units)
 //   box+0x04 -> a panel list:    u16 count, then count panels
+//   box+0x06 -> a second panel list, the same layout: the scenery the slot draw (FUN_00039a6e) walks
+//               with FUN_0003872c right after the first list, gated on `flags & 0x15 == 0` instead of
+//               `flags & 0x05 == 0`.  NEWYORK's skyline, towers, river and bridge decks are all in it.
 //   panel:                       u16 kind (bit 15 = wide/textured, low 15 = corner count)
 //                                i16 normal x, y, z                          (1/16384)
 //                                u8 flags, u8 unknown09, u16 material index
@@ -139,24 +142,51 @@ namespace Slipstream.Content
     /// <summary>One box's geometry: its pool and the panels drawn in it.</summary>
     public sealed class TrackBoxGeometry
     {
-        public TrackBoxGeometry(int boxOffset, TrackVertexPool pool, IReadOnlyList<TrackPanel> panels)
+        public TrackBoxGeometry(int boxOffset, TrackVertexPool pool, IReadOnlyList<TrackPanel> panels,
+                                IReadOnlyList<TrackPanel> sceneryPanels = null)
         {
             BoxOffset = boxOffset;
             Pool = pool;
             Panels = panels;
+            SceneryPanels = sceneryPanels ?? EmptyPanels;
         }
+
+        static readonly TrackPanel[] EmptyPanels = new TrackPanel[0];
 
         public int BoxOffset { get; }
         public TrackVertexPool Pool { get; }
+
+        /// <summary>
+        /// The box's first panel list (`box+0x04`): what `FUN_0003948c` draws first, gated on
+        /// `flags &amp; 0x05 == 0` - the road, the tunnel walls and the rest of the route.
+        /// </summary>
         public IReadOnlyList<TrackPanel> Panels { get; }
 
-        /// <summary>Every vertex index the panel list uses.</summary>
+        /// <summary>
+        /// The box's second panel list (`box+0x06`): what `FUN_0003872c` draws right after the first, gated
+        /// on `flags &amp; 0x15 == 0` - the scenery of the box: skyline, towers, river, bridge decks
+        /// (docs/formats/trc-geometry.md, "the second panel list").  Empty when the box has none.
+        /// </summary>
+        public IReadOnlyList<TrackPanel> SceneryPanels { get; }
+
+        /// <summary>How many panels the box draws in all: both lists, in the order the renderer draws them.</summary>
+        public int PanelCount => Panels.Count + SceneryPanels.Count;
+
+        /// <summary>The panel at <paramref name="index"/> of <see cref="PanelCount"/>: list A, then list B.</summary>
+        public TrackPanel PanelAt(int index) =>
+            index < Panels.Count ? Panels[index] : SceneryPanels[index - Panels.Count];
+
+        /// <summary>True when <paramref name="index"/> names a panel of the second (scenery) list.</summary>
+        public bool IsSceneryPanel(int index) => index >= Panels.Count;
+
+        /// <summary>Every vertex index both panel lists use.</summary>
         public int IndexCount
         {
             get
             {
                 int count = 0;
                 foreach (var panel in Panels) count += panel.Indices.Count;
+                foreach (var panel in SceneryPanels) count += panel.Indices.Count;
                 return count;
             }
         }
@@ -194,13 +224,13 @@ namespace Slipstream.Content
         /// <summary>The track's texture/scenery names (DUMMY, ROCK 2 BOTTOM, TRACKWALL1, ...).</summary>
         public IReadOnlyList<string> Names { get; }
 
-        /// <summary>Every panel of every parsed box (8 850 over the ten shipped tracks).</summary>
+        /// <summary>Every panel of both lists of every parsed box (8 850 list-A panels over the ten shipped tracks).</summary>
         public int PanelCount
         {
             get
             {
                 int count = 0;
-                foreach (var box in Boxes.Values) count += box.Panels.Count;
+                foreach (var box in Boxes.Values) count += box.PanelCount;
                 return count;
             }
         }
@@ -260,6 +290,7 @@ namespace Slipstream.Content
 
                     int poolOffset = U16(bytes, box + 2);
                     int panelsOffset = U16(bytes, box + 4);
+                    int sceneryOffset = U16(bytes, box + 6);
                     if (poolOffset == 0 || poolOffset >= poolEnd) continue;
 
                     var pool = ReadPool(bytes, poolOffset, poolEnd, label, box);
@@ -268,8 +299,12 @@ namespace Slipstream.Content
                         ? ContentResult<List<TrackPanel>>.Success(new List<TrackPanel>())
                         : ReadPanels(bytes, panelsOffset, poolEnd, pool.Value.Count, label, box);
                     if (!panels.Ok) return ContentResult<TrackGeometry>.Fail(panels.Problem);
+                    var scenery = sceneryOffset == 0
+                        ? ContentResult<List<TrackPanel>>.Success(new List<TrackPanel>())
+                        : ReadPanels(bytes, sceneryOffset, poolEnd, pool.Value.Count, label, box);
+                    if (!scenery.Ok) return ContentResult<TrackGeometry>.Fail(scenery.Problem);
 
-                    boxes[box] = new TrackBoxGeometry(box, pool.Value, panels.Value);
+                    boxes[box] = new TrackBoxGeometry(box, pool.Value, panels.Value, scenery.Value);
                 }
             }
 

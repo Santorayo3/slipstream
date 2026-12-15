@@ -102,6 +102,40 @@ namespace ContentTests
             Assert.Equal("HAWTREE2", mesh.Value.MaterialNames[0].Name);
         }
 
+        /// <summary>
+        /// The face attribute word at +0x0A: 301 of the 7 611 shipped faces carry one, 294 with bit 2
+        /// set - `FUN_000260FC` tests that bit and skips the face (CHICAGO's tower `Dummy` faces).
+        /// </summary>
+        [Fact]
+        public void FaceAttributeBit2HidesAFace()
+        {
+            string archive = TestContent.Archive();
+            if (TestContent.Skipped(archive)) return;
+
+            using (var res = ResArchive.Open(archive).Value)
+            {
+                int nonzero = 0, hidden = 0;
+                foreach (var entry in res.Entries)
+                {
+                    if (!string.Equals(entry.Extension, ".SHP", StringComparison.OrdinalIgnoreCase)) continue;
+                    var parsed = ShpFile.Parse(res.Read(entry).Value, entry.FileName);
+                    Assert.True(parsed.Ok, entry.FileName + ": " + parsed.Problem);
+                    foreach (var face in parsed.Value.Faces)
+                    {
+                        if (face.Attribute != 0) nonzero++;
+                        if (face.Hidden) hidden++;
+                    }
+                }
+                Assert.Equal(301, nonzero);
+                Assert.Equal(294, hidden);
+            }
+
+            var tower = ShpFile.Parse(Mesh("CHITWA"), "CHITWA.SHP");
+            Assert.True(tower.Ok, tower.Problem?.ToString());
+            Assert.Equal(0x0004, tower.Value.Faces[3].Attribute);
+            Assert.True(tower.Value.Faces[3].Hidden);
+        }
+
         [Fact]
         public void EveryMeshIsSelfConsistent()
         {

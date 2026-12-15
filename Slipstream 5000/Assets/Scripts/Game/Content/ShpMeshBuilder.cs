@@ -160,6 +160,9 @@ namespace Slipstream.Game
             for (int f = 0; f < shape.Faces.Count; f++)
             {
                 var face = shape.Faces[f];
+                // `FUN_000260FC` skips a face whose attribute word (+0x0A) has bit 2 set; the shapes use
+                // it for the Dummy closing boxes and the odd hidden panel (CHICAGO's towers, LIBERTX).
+                if (face.Hidden) continue;
                 var indices = new int[face.Indices.Length];
                 Array.Copy(face.Indices, indices, indices.Length);
                 Array.Sort(indices);
@@ -299,6 +302,8 @@ namespace Slipstream.Game
             var positions = new Vector3[corners];
             var normals = new Vector3[corners];
             var uvs = new Vector2[corners];
+            var colors = new Color32[corners];
+            for (int i = 0; i < corners; i++) colors[i] = new Color32(255, 255, 255, 255);
             var cornerGroups = new int[corners];
             var triangles = new List<int>[order.Count];
             for (int g = 0; g < triangles.Length; g++) triangles[g] = new List<int>(64);
@@ -348,6 +353,8 @@ namespace Slipstream.Game
             mesh.vertices = positions;
             mesh.normals = normals;
             mesh.uv = uvs;
+            // white: a textured .SHP group multiplies its picture by the vertex colour
+            mesh.colors32 = colors;
             int submeshes = 0;
             foreach (var list in triangles) if (list.Count != 0) submeshes++;
             mesh.subMeshCount = Math.Max(1, submeshes);

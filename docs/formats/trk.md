@@ -124,8 +124,11 @@ ten texture anchors: racer *i* starts on grid slot `LUT[i]`, which interleaves t
 * the 32 bytes at `+0x90`.  NORWAY has 12 zeros, then `0x00010000`, `0xFFFF0000`, `0xFFFFD9E0`, `0`,
   `0x7FFFFFFF`; CHICAGO and TOKYO differ in two of those words.  A "scale, rotation, limit" reading was
   checked against the tracks and does not hold, so it is not claimed.
-* the meaning of a group record's `+0x02`/`+0x06`/`+0x0A`/`+0x0E`/`+0x12` words (see the group
-  table in [track.md](./track.md)) - the leaf's target is decoded, what it draws is not.
+* the meaning of a group record's `+0x02`/`+0x06`/`+0x08` words (see the group table in
+  [track.md](./track.md)) - since 2026-12-15 the leaf's draw *is* decoded (`FUN_00037819`: a scenery
+  tree at `+0x06`, a `.SHP` object at `+0x08`, a single slot at `+0x04`, read by `TrackScenery`), and
+  since 2026-12-16 the `.SHP` objects' own record and draw are too (`FUN_00037931`,
+  [track.md](./track.md) "the scenery objects") - only the clipped re-draw `FUN_0003A491` remains open.
 * the resolved positions themselves need the renderer's table at `[0x33DB4]`, which is built per frame -
   so a `.TRK` cannot produce world positions on its own.  That is why **nothing is baked from `.TRK`**:
   the geometry it culls lives in the `.TRC`, whose panels and their texture coordinates are decoded

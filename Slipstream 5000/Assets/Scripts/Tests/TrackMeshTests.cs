@@ -32,14 +32,35 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// Opens the content source for the runtime-path check: the project's settings when they name a
+        /// source, otherwise <c>res/game</c> - the same rule as <c>ShipColourTests.OpenStore</c>.
+        /// </summary>
+        static bool OpenStore()
+        {
+            if (ContentRuntime.Ready) return true;
+
+            var settings = UnityEditor.AssetDatabase.LoadAssetAtPath<ContentSettings>(ContentSetup.SettingsPath);
+            if (settings != null && !string.IsNullOrEmpty(settings.ResolveSourcePath()))
+                return ContentPreview.EnsureStarted(settings);
+
+            if (Archive() == null) return false;
+
+            var probe = ScriptableObject.CreateInstance<ContentSettings>();
+            probe.hideFlags = HideFlags.DontSave;
+            probe.SetPaths(Path.Combine(BuildAudit.RepositoryRoot(), "res", "game"), null);
+            return ContentPreview.EnsureStarted(probe);
+        }
+
         static TrackMeshResult BuildTrack(string name, bool withTextures = false)
         {
-            var graph = TrackSlotGraph.Parse(Entry(name, ".TRD"), name + ".TRD");
+            var trd = Entry(name, ".TRD");
+            var graph = TrackSlotGraph.Parse(trd, name + ".TRD");
             Assert.IsTrue(graph.Ok, graph.Problem?.ToString());
-            var offsets = new List<int>();
-            foreach (var slot in graph.Value.Slots)
-                if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
-            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"), offsets, name + ".TRC");
+            var scenery = TrackScenery.Parse(trd, name + ".TRD");
+            Assert.IsTrue(scenery.Ok, scenery.Problem?.ToString());
+            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"),
+                                               TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value), name + ".TRC");
             Assert.IsTrue(geometry.Ok, geometry.Problem?.ToString());
             var materials = MaterialFile.Parse(Entry(name, ".MAT"), name + ".MAT");
             Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
@@ -51,23 +72,27 @@ namespace Slipstream.Tests
             Func<string, bool, string> resolve = withTextures
                 ? (family, covered) => family + (covered ? "#cut-out" : "")
                 : (Func<string, bool, string>)null;
-            return TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value, name, resolve);
+            return TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value, name, resolve,
+                                          scenery.Value);
         }
 
         /// <summary>
         /// The panels the mesh should carry, counted from the files with the builder's own rule
         /// (<see cref="TrackMeshBuilder.IsDrawn"/>): the `Dummy` shells and the untextured cell lids are
-        /// left out, everything else is drawn.  Returns the panel count and the corners, and the total the
-        /// files hold, so a test can tell "the rule removed these" from "the builder lost some".
+        /// left out, everything else is drawn, from both of a box's panel lists - the second one (the
+        /// scenery list) is gated on `flags &amp; 0x15` instead of `flags &amp; 0x05`.  Returns the panel
+        /// count and the corners, and the total the files hold, so a test can tell "the rule removed these"
+        /// from "the builder lost some".
         /// </summary>
         static void CountPanels(string name, out int keptPanels, out int keptCorners, out int totalPanels)
         {
-            var graph = TrackSlotGraph.Parse(Entry(name, ".TRD"), name + ".TRD");
+            var trd = Entry(name, ".TRD");
+            var graph = TrackSlotGraph.Parse(trd, name + ".TRD");
             Assert.IsTrue(graph.Ok, graph.Problem?.ToString());
-            var offsets = new List<int>();
-            foreach (var slot in graph.Value.Slots)
-                if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
-            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"), offsets, name + ".TRC");
+            var scenery = TrackScenery.Parse(trd, name + ".TRD");
+            Assert.IsTrue(scenery.Ok, scenery.Problem?.ToString());
+            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"),
+                                               TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value), name + ".TRC");
             Assert.IsTrue(geometry.Ok, geometry.Problem?.ToString());
             var materials = MaterialFile.Parse(Entry(name, ".MAT"), name + ".MAT");
             Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
@@ -75,12 +100,16 @@ namespace Slipstream.Tests
             keptPanels = 0;
             keptCorners = 0;
             totalPanels = 0;
-            foreach (var box in geometry.Value.Boxes.Values)
+            foreach (var slot in TrackMeshBuilder.Placements(graph.Value, scenery.Value))
             {
-                foreach (var panel in box.Panels)
+                TrackBoxGeometry box;
+                if (slot.BoxOffset == 0 || !geometry.Value.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
+                for (int panelIndex = 0; panelIndex < box.PanelCount; panelIndex++)
                 {
+                    var panel = box.PanelAt(panelIndex);
                     totalPanels++;
-                    if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials.Value)) continue;
+                    if (panel.Indices.Count < 3 ||
+                        !TrackMeshBuilder.IsDrawn(panel, materials.Value, box.IsSceneryPanel(panelIndex))) continue;
                     keptPanels++;
                     // a strip panel draws the pass polygons of its slot block instead of its own polygon
                     var pattern = TrackMeshBuilder.PatternFor(panel, materials.Value,
@@ -520,6 +549,69 @@ namespace Slipstream.Tests
                     }
                 }
                 Assert.GreaterOrEqual(quads, 24 * 2 - 4, "24 quads of two triangles each");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// The road cells (mode 0x8F, `FUN_0003FA5C`): NEWYORK's 41 `TrackFloor1` panels (and its walls and
+        /// 45 `Cage Inside` panels) build a block of 82 slots from the descriptor at `0x3FBE0` and fill
+        /// **16 quads** - eight states of two, from the pointer table at `0x3FB00` - in `SDFloorLight`'s base
+        /// index (132 on NEWYORK), the ones whose `state & 3` is the phase in its top (143).  Unlike the
+        /// other high modes it also fills the panel body itself (`FUN_0003F53B` with EDX = -1 is
+        /// `FUN_0001A711`, the walker's shaded fill), so the road surface is not left to the sky.
+        /// </summary>
+        [Test]
+        public void TheRoadCellsAreSixteenQuadsOfTheBlockOverTheShadedBody()
+        {
+            var floor = TrackLightTable.For(TrackLightTable.FloorMode);
+            Assert.IsNotNull(floor, "mode 0x8F is transcribed");
+            Assert.AreEqual("SDFloorLight", floor.MaterialName);
+            Assert.IsTrue(floor.ShadedBody, "the mode fills the panel body itself");
+            Assert.AreEqual(4, floor.CornerCount);
+            Assert.AreEqual(0x52, floor.BlockSize, "the descriptor at 0x3FBE0 holds 0x52 slots");
+            Assert.AreEqual(16, floor.Quads.Count, "eight states of two quads");
+            for (int i = 0; i < 16; i++) Assert.AreEqual(i / 2, floor.Quads[i].State, "quad " + i);
+            for (int slot = 0; slot < floor.BlockSize; slot++)
+            {
+                var lambda = floor.Lambda(slot);
+                Assert.That(lambda[0] + lambda[1] + lambda[2] + lambda[3], Is.EqualTo(1f).Within(1e-5f), "slot " + slot);
+                for (int j = 0; j < 4; j++)
+                    Assert.That(lambda[j], Is.InRange(-1e-5f, 1f + 1e-5f), "slot " + slot + " corner " + j);
+            }
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("NEWYORK");
+            try
+            {
+                var groups = new List<TrackMeshGroup>(built.Groups);
+                int cells = groups.FindIndex(g => g.IsCeilingLight && g.MaterialName == "SDFloorLight");
+                Assert.GreaterOrEqual(cells, 0, "NEWYORK's road cells are a group of the mesh");
+                Assert.AreEqual(132, groups[cells].PaletteIndex, "SDFloorLight's +0x10");
+                Assert.AreEqual(143, groups[cells].PaletteTop, "SDFloorLight's runtime +0x14, the lit cell");
+                Assert.Greater(groups[cells].TriangleCount, 0);
+
+                // the body behind the cells is the panel's own material, shaded from its normal (not a low
+                // mode's constant) - the road would otherwise be the sky showing through
+                int body = groups.FindIndex(g => g.MaterialName == "TrackFloor1");
+                Assert.GreaterOrEqual(body, 0, "the road surface behind the cells is drawn");
+                Assert.IsTrue(groups[body].IsShadedFill, "mode 0x8F fills its body with the shaded fill");
+                Assert.AreEqual(0f, groups[body].FillShade, "the shade comes from the panel normal");
+
+                // a road-cell vertex carries its state in TEXCOORD1.y (0..7), the channel the shader reads
+                int[] triangles = built.Mesh.GetTriangles(cells);
+                var paint = built.Mesh.uv2;
+                bool[] seen = new bool[8];
+                foreach (int vertex in triangles)
+                {
+                    int state = Mathf.RoundToInt(paint[vertex].y);
+                    Assert.That(state, Is.InRange(0, 7), "a cell's state is 0..7");
+                    seen[state] = true;
+                }
+                for (int s = 0; s < 8; s++) Assert.IsTrue(seen[s], "state " + s + " is in the mesh");
             }
             finally
             {
@@ -1180,7 +1272,10 @@ namespace Slipstream.Tests
                     {
                         Vector3 a = vertices[indices[i]], b = vertices[indices[i + 1]], c = vertices[indices[i + 2]];
                         var cross = Vector3.Cross(b - a, c - a);
-                        if (cross.sqrMagnitude < 1e-8f) { degenerate++; continue; }
+                        // a span is a 1/256-width strip and may be a few millimetres long on a narrow
+                        // panel, so only an exact-zero sliver counts; anything visible must turn with
+                        // the panel normal
+                        if (cross.sqrMagnitude < 1e-12f) { degenerate++; continue; }
                         checkedTriangles++;
                         if (Vector3.Dot(cross.normalized, normals[indices[i]]) < -1e-3f) opposing++;
                     }
@@ -1480,19 +1575,20 @@ namespace Slipstream.Tests
             {
                 var expected = new List<Vector3>();
                 var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
-                var offsets = new List<int>();
-                foreach (var slot in graph.Slots)
-                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
-                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
+                var scenery = TrackScenery.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"),
+                                                   TrackMeshBuilder.BoxOffsets(graph, scenery), "CAN.TRC").Value;
                 var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
                 int borderMaterial = TrackMeshBuilder.FindBorderMaterial(materials);
-                foreach (var slot in graph.Slots)
+                foreach (var slot in TrackMeshBuilder.Placements(graph, scenery))
                 {
                     TrackBoxGeometry box;
                     if (slot.BoxOffset == 0 || !geometry.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
-                    foreach (var panel in box.Panels)
+                    for (int panelIndex = 0; panelIndex < box.PanelCount; panelIndex++)
                     {
-                        if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials)) continue;
+                        var panel = box.PanelAt(panelIndex);
+                        if (panel.Indices.Count < 3 ||
+                            !TrackMeshBuilder.IsDrawn(panel, materials, box.IsSceneryPanel(panelIndex))) continue;
                         // A strip panel's corners are not the file's: it draws the pass polygons of its slot
                         // block, whose corners are weighted sums of the panel's (TrackPatternTable, checked
                         // by TheStripBlockIsThePanelsDyadicSubdivision).  Its vertex count still has to be
@@ -1612,20 +1708,20 @@ namespace Slipstream.Tests
             {
                 var expected = new List<Vector2>();
                 var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
-                var offsets = new List<int>();
-                foreach (var slot in graph.Slots)
-                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
-                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC").Value;
+                var scenery = TrackScenery.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+                var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"),
+                                                   TrackMeshBuilder.BoxOffsets(graph, scenery), "CAN.TRC").Value;
                 var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
                 int borderMaterial = TrackMeshBuilder.FindBorderMaterial(materials);
-                foreach (var slot in graph.Slots)
+                foreach (var slot in TrackMeshBuilder.Placements(graph, scenery))
                 {
                     TrackBoxGeometry box;
                     if (slot.BoxOffset == 0 || !geometry.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
-                    for (int i = 0; i < box.Panels.Count; i++)
+                    for (int i = 0; i < box.PanelCount; i++)
                     {
-                        var panel = box.Panels[i];
-                        if (panel.Indices.Count < 3 || !TrackMeshBuilder.IsDrawn(panel, materials)) continue;
+                        var panel = box.PanelAt(i);
+                        if (panel.Indices.Count < 3 ||
+                            !TrackMeshBuilder.IsDrawn(panel, materials, box.IsSceneryPanel(i))) continue;
                         var pattern = TrackMeshBuilder.PatternFor(panel, materials, borderMaterial);
                         var lights = TrackMeshBuilder.LightFor(panel);
                         if (lights != null)
@@ -1711,6 +1807,544 @@ namespace Slipstream.Tests
             Assert.AreEqual(2, floorOverlays, "the floor is covered, not the overlay");
         }
 
+        /// <summary>
+        /// The scenery groups (docs/formats/track.md, "the group table"): `FUN_00037819` walks the .TRD's
+        /// 92 group records - 49 with a scenery tree at +0x06, 43 with a single slot at +0x04 - and draws
+        /// the 205 slots they name.  The driving graph reaches only 49 of those, so the 156 the scenery adds
+        /// (every tower, the skyline, the river, the lifts) were missing from the port until the groups were
+        /// read.
+        /// </summary>
+        [Test]
+        public void NewYorkSceneryIsTheGroupsTreesAndRuns()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var trd = Entry("NEWYORK", ".TRD");
+            var groups = TrackGroupTable.Parse(trd, "NEWYORK.TRD");
+            Assert.IsTrue(groups.Ok, groups.Problem?.ToString());
+            Assert.AreEqual(92, groups.Value.Groups.Count);
+            int trees = 0, runs = 0;
+            foreach (var group in groups.Value.Groups)
+            {
+                if (group.Value06 != 0) trees++;
+                else if (group.SlotRunOffset != 0) runs++;
+                Assert.AreNotEqual(0, group.Value02, "the group's point table gates the whole group");
+            }
+            Assert.AreEqual(49, trees, "49 groups have a scenery tree");
+            Assert.AreEqual(43, runs, "43 name one slot each");
+
+            var scenery = TrackScenery.Parse(trd, "NEWYORK.TRD");
+            Assert.IsTrue(scenery.Ok, scenery.Problem?.ToString());
+            Assert.AreEqual(205, scenery.Value.Slots.Count, "the groups draw 205 slots");
+            foreach (var slot in scenery.Value.Slots)
+                Assert.AreNotEqual(0, slot.BoxOffset, "slot 0x" + slot.Offset.ToString("x") + " names a box");
+
+            var graph = TrackSlotGraph.Parse(trd, "NEWYORK.TRD").Value;
+            Assert.AreEqual(49, graph.Slots.Count);
+            foreach (var slot in graph.Slots)
+                Assert.IsTrue(scenery.Value.Slots.Any(s => s.Offset == slot.Offset),
+                              "the driving graph's slot 0x" + slot.Offset.ToString("x") + " is one the scenery draws");
+
+            // group 1 has no tree, so FUN_000378ad draws its single slot at +0x04 + 2: 0x0276, the bridge
+            // deck (box 0x737b, material 8 Bridge1 in the second panel list)
+            var bridge = scenery.Value.Slots.First(s => s.Offset == 0x0276);
+            Assert.AreEqual(0x737b, bridge.BoxOffset);
+            Assert.AreEqual(104f, bridge.Origin.X, 0.001f);
+            Assert.AreEqual(256f, bridge.Origin.Z, 0.001f);
+            var geometry = TrackGeometry.Parse(Entry("NEWYORK", ".TRC"), new List<int> { 0x737b }, "NEWYORK.TRC");
+            Assert.IsTrue(geometry.Ok, geometry.Problem?.ToString());
+            var deck = geometry.Value.Boxes[0x737b];
+            Assert.AreEqual(0, deck.Panels.Count, "no panel in the first list");
+            Assert.AreEqual(1, deck.SceneryPanels.Count, "one in the scenery list - the bridge deck");
+            Assert.AreEqual("Bridge1", MaterialFile.Parse(Entry("NEWYORK", ".MAT"), "NEWYORK.MAT").Value
+                                               .Materials[deck.SceneryPanels[0].MaterialIndex].Name);
+
+            // the four .SHP objects the groups name: three boats on the river and a liberty-shaped one
+            Assert.AreEqual(4, scenery.Value.Objects.Count);
+            Assert.AreEqual(3, scenery.Value.Objects.Count(o => o.Shape == "nyboat1.shp"));
+            Assert.AreEqual(1, scenery.Value.Objects.Count(o => o.Shape == "libertx.shp"));
+            foreach (var entity in scenery.Value.Objects)
+                Assert.IsTrue(ContentId.TryParse(entity.Shape, out _), entity.Shape + " is an archive entry");
+        }
+
+        /// <summary>
+        /// The scenery objects `FUN_00037931` draws (docs/formats/track.md, "the scenery a group draws"):
+        /// the 0x46-byte records' fields, the loader's copies of the shape's own header words
+        /// (`+0x1C` the cull radius, `-yMin` the lift), the placement and the 2^exponent scale.  The
+        /// three boats sit on the river at y = 0 with their hulls lifted to the waterline; the Statue
+        /// stands on its island 0.29 up, 0.73 above it.
+        /// </summary>
+        [Test]
+        public void NewYorkSceneryObjectsAreThreeBoatsAndTheStatueOfLiberty()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var scenery = TrackScenery.Parse(Entry("NEWYORK", ".TRD"), "NEWYORK.TRD").Value;
+            Assert.AreEqual(4, scenery.Objects.Count);
+
+            var boats = scenery.Objects.Where(o => o.Shape == "nyboat1.shp").OrderBy(o => o.Offset).ToList();
+            Assert.AreEqual(3, boats.Count);
+            for (int i = 0; i < boats.Count; i++)
+            {
+                var boat = boats[i];
+                Assert.AreEqual(118012, boat.CullRadius, "the shape's own radius (nyboat1.shp +0x1C)");
+                Assert.AreEqual(25704, boat.Lift, "-yMin: the hull starts at -0.392");
+                Assert.AreEqual(0x0001, boat.VisibilityMask);
+                Assert.IsFalse(boat.Billboard);
+                Assert.AreEqual(0, boat.Position.RawY, "the anchor is at the waterline");
+            }
+            Assert.AreEqual(93.218f, boats[0].World.X, 0.001f);
+            Assert.AreEqual(159.276f, boats[0].World.Z, 0.001f);
+            Assert.AreEqual(0.392f, boats[0].World.Y, 0.001f);
+            Assert.AreEqual(5, boats[0].PointIndex);
+            Assert.AreEqual(7, boats[1].PointIndex);
+            Assert.AreEqual(8, boats[2].PointIndex);
+            Assert.AreEqual(84.153f, boats[1].World.X, 0.001f);
+            Assert.AreEqual(157.827f, boats[1].World.Z, 0.001f);
+            Assert.AreEqual(88.902f, boats[2].World.X, 0.001f);
+            Assert.AreEqual(154.604f, boats[2].World.Z, 0.001f);
+
+            var liberty = scenery.Objects.Single(o => o.Shape == "libertx.shp");
+            Assert.AreEqual(50549, liberty.CullRadius);
+            Assert.AreEqual(47832, liberty.Lift);
+            Assert.AreEqual(0x0001, liberty.VisibilityMask);
+            Assert.IsFalse(liberty.Billboard);
+            Assert.AreEqual(6, liberty.PointIndex);
+            Assert.AreEqual(103.086f, liberty.World.X, 0.001f);
+            Assert.AreEqual(0.292f, liberty.Position.Y, 0.001f);
+            Assert.AreEqual(1.022f, liberty.World.Y, 0.001f, "anchor 0.292 plus the lift 0.730");
+            Assert.AreEqual(104.785f, liberty.World.Z, 0.001f);
+
+            // the loader copies the shape's header words: the radius at +0x1C and minus the shape's yMin
+            foreach (var entity in scenery.Objects)
+            {
+                var bytes = Entry(entity.Shape.Replace(".shp", ""), ".SHP");
+                var shape = ShpFile.Parse(bytes, entity.Shape);
+                Assert.IsTrue(shape.Ok, shape.Problem?.ToString());
+                Assert.AreEqual(BitConverter.ToInt32(bytes, 0x1C), entity.CullRadius, entity.Shape + " radius");
+                Assert.AreEqual(-shape.Value.WorldBounds[2], entity.Lift, entity.Shape + " lift");
+            }
+
+            // the rotations: the boats are yawed along the river (the third one's matrix is 6/16384 off the
+            // axis, so it is 0.02 degrees shy of -90), the statue stands square to the axes
+            Assert.That(Angle(TrackSceneryObjectBuilder.RotationOf(boats[0])), Is.EqualTo(90f).Within(0.01f));
+            Assert.That(Angle(TrackSceneryObjectBuilder.RotationOf(boats[1])), Is.EqualTo(80f).Within(0.01f));
+            Assert.That(Angle(TrackSceneryObjectBuilder.RotationOf(boats[2])), Is.EqualTo(-89.98f).Within(0.01f));
+            Assert.AreEqual(Quaternion.identity, TrackSceneryObjectBuilder.RotationOf(liberty));
+            foreach (var boat in boats)
+            {
+                // world +Y is the matrix's middle row: a yaw never tips the hull
+                Assert.AreEqual(0, boat.Rotation[1]);
+                Assert.AreEqual(0, boat.Rotation[3]);
+                Assert.AreEqual(TrackSceneryObject.RotationOne, boat.Rotation[4]);
+                Assert.AreEqual(0, boat.Rotation[5]);
+                Assert.AreEqual(0, boat.Rotation[7]);
+            }
+
+            // the scale: the shape's own exponent, 2^3 for the boats and 2^2 for the statue
+            Assert.AreEqual(8f / 1024f, TrackSceneryObjectBuilder.ScaleOf(3));
+            Assert.AreEqual(4f / 1024f, TrackSceneryObjectBuilder.ScaleOf(2));
+            var boatShape = ShpFile.Parse(Entry("NYBOAT1", ".SHP"), "nyboat1.shp").Value;
+            Assert.AreEqual(3, boatShape.ScaleExponent);
+            Assert.AreEqual(8f / 1024f, TrackSceneryObjectBuilder.ScaleOf(boatShape));
+            Assert.AreEqual(2, ShpFile.Parse(Entry("LIBERTX", ".SHP"), "libertx.shp").Value.ScaleExponent);
+        }
+
+        /// <summary>The yaw about +Y of a rotation, in degrees.</summary>
+        static float Angle(Quaternion rotation)
+        {
+            return Mathf.Atan2(2f * (rotation.x * rotation.z + rotation.y * rotation.w),
+                               1f - 2f * (rotation.y * rotation.y + rotation.z * rotation.z)) * Mathf.Rad2Deg;
+        }
+
+        /// <summary>
+        /// The objects of all ten tracks: LONDON's towers and dome, CHICAGO's bridge, HAWAII's ships and
+        /// its eleven billboarded palms, EGYPT's sphinx - 76 in all, and every one of them a .SHP the
+        /// archive holds whose own header agrees with the record.  NEWYORK names four, and the tracks
+        /// with none (NORWAY, CAN, TOKYO, CAVE, AMAZON) stay empty.
+        /// </summary>
+        [Test]
+        public void EveryTracksSceneryObjectsResolveToTheirShapes()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var counts = new Dictionary<string, int>();
+            int total = 0;
+            using (var archive = ResArchive.Open(Archive()).Value)
+            {
+                foreach (string track in ContentRequirements.TrackNames)
+                {
+                    var scenery = TrackScenery.Parse(Entry(track, ".TRD"), track + ".TRD");
+                    Assert.IsTrue(scenery.Ok, track + ": " + scenery.Problem);
+                    counts[track] = scenery.Value.Objects.Count;
+                    total += scenery.Value.Objects.Count;
+
+                    foreach (var entity in scenery.Value.Objects)
+                    {
+                        Assert.IsTrue(ContentId.TryParse(entity.Shape, out var id), track + ": " + entity.Shape);
+                        var read = archive.Read(id);
+                        Assert.IsTrue(read.Ok, track + ": " + entity.Shape + " is not in the archive");
+                        var shape = ShpFile.Parse(read.Value, entity.Shape);
+                        Assert.IsTrue(shape.Ok, track + ": " + shape.Problem);
+                        Assert.AreEqual(BitConverter.ToInt32(read.Value, 0x1C), entity.CullRadius, entity.Shape);
+                        Assert.AreEqual(-shape.Value.WorldBounds[2], entity.Lift, entity.Shape);
+                    }
+                }
+            }
+
+            Assert.AreEqual(4, counts["NEWYORK"]);
+            Assert.AreEqual(13, counts["LONDON"]);
+            Assert.AreEqual(46, counts["CHICAGO"]);
+            Assert.AreEqual(11, counts["HAWAII"]);
+            Assert.AreEqual(2, counts["EGYPT"]);
+            foreach (string empty in new[] { "NORWAY", "CAN", "TOKYO", "CAVE", "AMAZON" })
+                Assert.AreEqual(0, counts[empty], empty);
+            Assert.AreEqual(76, total, "the ten tracks' scenery objects");
+        }
+
+        /// <summary>
+        /// The object hierarchy: one child per record, at the anchor (record position + lift), the
+        /// record's rotation and 2^exponent scale, with a `TrackSceneryBillboard` only on the objects
+        /// whose `+0x38` says so.  HAWAII is the track with billboards - its palms.  The shapes are
+        /// supplied by the caller, as the hydrator supplies them.
+        /// </summary>
+        [Test]
+        public void TheSceneryObjectHierarchyCarriesTheRecordsPlacement()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var scenery = TrackScenery.Parse(Entry("HAWAII", ".TRD"), "HAWAII.TRD").Value;
+            var root = new GameObject("track");
+            var mesh = new Mesh();
+            try
+            {
+                var problems = new List<string>();
+                int placed = TrackSceneryObjectBuilder.Fill(root.transform, scenery,
+                    shape => new TrackSceneryShape(mesh, null, 3), problems);
+                Assert.AreEqual(0, problems.Count);
+                Assert.AreEqual(scenery.Objects.Count, placed);
+                Assert.AreEqual(scenery.Objects.Count, root.transform.childCount);
+
+                for (int i = 0; i < scenery.Objects.Count; i++)
+                {
+                    var entity = scenery.Objects[i];
+                    var child = root.transform.GetChild(i);
+                    Assert.AreEqual(TrackSceneryObjectBuilder.PositionOf(entity), child.localPosition, entity.Shape);
+                    Assert.AreEqual(TrackSceneryObjectBuilder.RotationOf(entity), child.localRotation, entity.Shape);
+                    Assert.AreEqual(Vector3.one * TrackSceneryObjectBuilder.ScaleOf(3), child.localScale, entity.Shape);
+                    Assert.AreSame(mesh, child.GetComponent<MeshFilter>().sharedMesh);
+                    Assert.AreEqual(entity.Billboard, child.GetComponent<TrackSceneryBillboard>() != null,
+                                    entity.Shape + " billboard flag");
+                }
+                Assert.IsTrue(scenery.Objects.Any(o => o.Billboard), "HAWAII's palms turn to the eye");
+                Assert.IsTrue(scenery.Objects.Any(o => !o.Billboard), "and its ships do not");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
+
+        /// <summary>
+        /// The two NEWYORK shapes through the track's own .MAT (docs/formats/track.md, "the scenery a
+        /// group draws"): the boats' `LIBERTY`, `CROWD` and `TOP`, the statue's `LIBERTY`, `LAND`,
+        /// `LAND2`, `LAND3`, `SDWHITELIGHT` and `DUMMY` - the names the .SHP carries resolve to NEWYORK's
+        /// records by name (FUN_00026167), which is what ShpMeshBuilder does.
+        /// </summary>
+        [Test]
+        public void TheNewYorkSceneryShapesResolveThroughTheTracksMaterials()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var materials = MaterialFile.Parse(Entry("NEWYORK", ".MAT"), "NEWYORK.MAT").Value;
+            var boat = ShpMeshBuilder.Build(ShpFile.Parse(Entry("NYBOAT1", ".SHP"), "nyboat1.shp").Value,
+                                            materials, "nyboat1.shp");
+            var names = boat.Groups.Select(g => g.Name).ToList();
+            CollectionAssert.Contains(names, "LIBERTY");
+            CollectionAssert.Contains(names, "CROWD");
+            CollectionAssert.Contains(names, "TOP");
+            var crowd = boat.Groups.First(g => g.Name == "CROWD");
+            Assert.AreEqual(67, crowd.PaletteIndex, "NEWYORK.MAT's Crowd record: ramp 67..87");
+            Assert.AreEqual(87, crowd.PaletteTop);
+            Assert.AreEqual("gscrowd.spr", materials.Find("CROWD")?.TextureName);
+            Assert.AreEqual("cantop.spr", materials.Find("TOP")?.TextureName);
+            Assert.AreEqual(171, boat.Groups.First(g => g.Name == "LIBERTY").PaletteIndex);
+            Assert.Greater(boat.Mesh.vertexCount, 40);
+            UnityEngine.Object.DestroyImmediate(boat.Mesh);
+
+            var statue = ShpMeshBuilder.Build(ShpFile.Parse(Entry("LIBERTX", ".SHP"), "libertx.shp").Value,
+                                              materials, "libertx.shp");
+            var statueNames = statue.Groups.Select(g => g.Name).ToList();
+            foreach (string name in new[] { "LIBERTY", "LAND", "LAND2", "LAND3", "SDWHITELIGHT", "DUMMY" })
+                CollectionAssert.Contains(statueNames, name);
+            Assert.AreEqual(7, statue.CoincidentFaces, "seven faces the .SHP authors twice, with the same corners");
+            Assert.AreEqual(244, statue.Groups.Sum(g => g.FaceCount),
+                            "263 faces less 12 hidden by attribute bit 2 (FUN_000260FC) and 7 repeats");
+            UnityEngine.Object.DestroyImmediate(statue.Mesh);
+        }
+
+        /// <summary>
+        /// CHICAGO's 46 skyscraper objects draw their track pictures.  Every tower material record names a
+        /// family (`chctwhl*.spr`), and the archive holds its one member (`CHCTWHL3.SPR`); the runtime
+        /// path resolves that family through the registry and gives the face's group a
+        /// `Slipstream/PaletteTexturedLit` material with the picture (the bridge's `chicbri*.spr` is
+        /// `CHICBRI3.SPR`).  Before the fix `ContentId.TryParse` accepted the wildcard string as a
+        /// complete id, so the lookup failed and every tower drew with the flat ramp.
+        /// </summary>
+        [Test]
+        public void ChicagosSkyscrapersCarryTheirTrackTextures()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            if (!OpenStore()) Assert.Ignore("no content source (res/game or the settings asset)");
+
+            var host = new GameObject("chicago scenery probe");
+            host.SetActive(false);
+            try
+            {
+                var hydrator = host.AddComponent<TrackMeshHydrator>();
+                hydrator.ForceRuntimePath = true;
+                hydrator.Configure("chicago.trd", "chicago.mat", "chicago.pal");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+                Assert.IsNotNull(hydrator.BuiltMesh, "the runtime path built no track: " + hydrator.LastProblem);
+
+                var container = host.transform.Find(TrackSceneryObjectBuilder.ContainerName);
+                Assert.IsNotNull(container, "CHICAGO built no scenery objects");
+                Assert.AreEqual(46, container.childCount, "the 46 .SHP objects the .TRD's groups name");
+
+                Material Of(Transform child, string group)
+                {
+                    foreach (var material in child.GetComponent<MeshRenderer>().sharedMaterials)
+                        if (material != null && material.name == child.name.Split(' ')[0].ToUpperInvariant() + " " + group)
+                            return material;
+                    return null;
+                }
+
+                int texturedChildren = 0;
+                for (int i = 0; i < container.childCount; i++)
+                {
+                    var child = container.GetChild(i);
+                    bool any = false;
+                    foreach (var material in child.GetComponent<MeshRenderer>().sharedMaterials)
+                        if (material != null && material.shader.name == "Slipstream/PaletteTexturedLit") any = true;
+                    if (any) texturedChildren++;
+                }
+                Assert.AreEqual(46, texturedChildren, "every CHICAGO object carries a textured group");
+
+                // CHITWA: TOWERH_L -> chctwhl*.spr = CHCTWHL3.SPR (86x188), TOWERH_D -> CHCTWHD3 (86x188)
+                Transform tower = null;
+                for (int i = 0; i < container.childCount; i++)
+                    if (container.GetChild(i).name.StartsWith("chitwa.shp", StringComparison.OrdinalIgnoreCase))
+                        tower = container.GetChild(i);
+                Assert.IsNotNull(tower, "no CHITWA object");
+                var side = Of(tower, "TOWERH_L");
+                Assert.IsNotNull(side, "TOWERH_L material");
+                Assert.AreEqual("Slipstream/PaletteTexturedLit", side.shader.name);
+                var picture = side.GetTexture("_MainTex");
+                Assert.IsNotNull(picture, "TOWERH_L has no picture");
+                Assert.AreEqual(86, picture.width);
+                Assert.AreEqual(188, picture.height);
+                var dark = Of(tower, "TOWERH_D");
+                Assert.IsNotNull(dark);
+                Assert.AreEqual("Slipstream/PaletteTexturedLit", dark.shader.name);
+                Assert.IsNotNull(dark.GetTexture("_MainTex"));
+
+                // the mesh's UVs were projected through the picture's size (0..1, never past the last texel)
+                float maxU = 0f, maxV = 0f;
+                foreach (var uv in tower.GetComponent<MeshFilter>().sharedMesh.uv)
+                {
+                    Assert.That(uv.x, Is.InRange(0f, 1f));
+                    Assert.That(uv.y, Is.InRange(0f, 1f));
+                    maxU = Mathf.Max(maxU, uv.x);
+                    maxV = Mathf.Max(maxV, uv.y);
+                }
+                Assert.Greater(maxU, 0f);
+                Assert.Greater(maxV, 0f);
+
+                // CHIBRA: NTBRIDGE -> chicbri*.spr = CHICBRI3.SPR (552x58); GREYSTONE stays a flat ramp
+                Transform bridge = null;
+                for (int i = 0; i < container.childCount; i++)
+                    if (container.GetChild(i).name.StartsWith("chibra.shp", StringComparison.OrdinalIgnoreCase))
+                        bridge = container.GetChild(i);
+                Assert.IsNotNull(bridge, "no CHIBRA object");
+                var deck = Of(bridge, "NTBRIDGE");
+                Assert.IsNotNull(deck);
+                Assert.AreEqual("Slipstream/PaletteTexturedLit", deck.shader.name);
+                Assert.AreEqual(552, deck.GetTexture("_MainTex").width);
+                Assert.AreEqual(58, deck.GetTexture("_MainTex").height);
+                var stone = Of(bridge, "GREYSTONE");
+                Assert.IsNotNull(stone);
+                Assert.AreEqual("Slipstream/PaletteLit", stone.shader.name);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        /// <summary>
+        /// NEWYORK's city is the second panel list: the boxes' `+0x06` lists hold the 33 tower panels
+        /// (materials 11..37), the 33 skyline panels (38..42), the 34 river panels (45 `nyriv*.spr`), the
+        /// two bridge decks (8, 9) and the six spectator stands (`Cage Inside`/`Cage Outside`, 43/44), and
+        /// each material's family is a *single* archive entry on this track - `nyriv3.spr`, `nysla2.spr`,
+        /// `nytw5b2.spr` - so the family name resolves to the picture the original blits.
+        /// </summary>
+        [Test]
+        public void TheSceneryPanelsOfNewYorkAreTheTowersSkylineAndRiver()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var built = BuildTrack("NEWYORK", true);
+            try
+            {
+                var names = new List<string>();
+                foreach (var group in built.Groups) names.Add(group.MaterialName);
+                Assert.Contains("Tower 5B", names);
+                Assert.Contains("SkyLine 1", names);
+                Assert.Contains("Water", names);
+                Assert.Contains("Bridge1", names);
+                Assert.Contains("Cage Outside", names);
+
+                var water = built.Groups.First(g => g.MaterialName == "Water");
+                var skyline = built.Groups.First(g => g.MaterialName == "SkyLine 1");
+                var tower = built.Groups.First(g => g.MaterialName == "Tower 5B");
+                var bridge = built.Groups.First(g => g.MaterialName == "Bridge1");
+                Assert.AreEqual("nyriv*.spr", water.TextureId);
+                Assert.AreEqual("nysla*.spr", skyline.TextureId);
+                Assert.AreEqual("nytw5b*.spr", tower.TextureId);
+                Assert.AreEqual("nybra*.spr", bridge.TextureId);
+                foreach (var group in new[] { water, skyline, tower, bridge })
+                    Assert.Greater(group.TriangleCount, 0, group.MaterialName);
+
+                // every slot the scenery names is placed, not only the route's 49
+                Assert.AreEqual(205, built.Slots);
+
+                // the skyline stands far outside the road: the route's own boxes reach about 200 units, the
+                // scenery reaches the edge of the city
+                int keptPanels, keptCorners, totalPanels;
+                CountPanels("NEWYORK", out keptPanels, out keptCorners, out totalPanels);
+                Assert.AreEqual(keptPanels, built.Panels);
+                Assert.AreEqual(keptCorners, built.Corners);
+                Assert.Greater(keptPanels, 700, "the road plus the city's scenery");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// The five low-mode patterns `+0x09` 0x02..0x06 (docs/formats/trc-geometry.md): the blocks and span
+        /// records transcribed from `FUN_0003FD2C`, `FUN_0003FEA6`, `FUN_0003FF2C`, `FUN_0003FFF0` and
+        /// `FUN_00040074`; every slot's weights sum to 1, and CHICAGO's wall panels really carry span
+        /// geometry of the panel material (its `Light Wall A` panels are mode 0x02, 171 panels).
+        /// </summary>
+        [Test]
+        public void TheLowModePatternsAreTheModesTwoToSix()
+        {
+            var two = TrackPatternTable.For(0x02);
+            var three = TrackPatternTable.For(0x03);
+            var four = TrackPatternTable.For(0x04);
+            var five = TrackPatternTable.For(0x05);
+            var six = TrackPatternTable.For(0x06);
+            Assert.IsNotNull(two); Assert.IsNotNull(three); Assert.IsNotNull(four);
+            Assert.IsNotNull(five); Assert.IsNotNull(six);
+            Assert.AreSame(three, four, "0x04's tables are 0x03's word for word");
+            Assert.AreEqual(4, two.CornerCount);
+            Assert.AreEqual(44, two.BlockSize);
+            Assert.AreEqual(16, two.Spans.Count);
+            Assert.AreEqual(0, two.Passes.Count);
+            Assert.AreEqual(3, three.CornerCount);
+            Assert.AreEqual(15, three.BlockSize);
+            Assert.AreEqual(5, three.Spans.Count);
+            Assert.AreEqual(15, five.BlockSize);
+            Assert.AreEqual(5, five.Spans.Count);
+            Assert.AreEqual(5, six.Spans.Count);
+
+            // the two 15-slot blocks resolve every slot (including their forward references) to weights
+            // over the three corners, and the slot tables differ where the data differs
+            foreach (var table in new[] { two, three, five, six })
+                for (int slot = 0; slot < table.BlockSize; slot++)
+                {
+                    var lambda = table.Lambda(slot);
+                    float sum = 0f;
+                    foreach (float weight in lambda)
+                    {
+                        Assert.That(weight, Is.InRange(-0.001f, 1.001f), table.Mode + " slot " + slot);
+                        sum += weight;
+                    }
+                    Assert.AreEqual(1f, sum, 1e-4f, table.Mode + " slot " + slot);
+                }
+            Assert.AreEqual(0.5f, two.Lambda(4)[0], 1e-5f, "mode 0x02 slot 4 = mid(0,3)");
+            Assert.AreEqual(0.5f, two.Lambda(4)[3], 1e-5f);
+            Assert.AreEqual(0.5f, three.Lambda(3)[0], 1e-5f, "mode 0x03 slot 3 = mid(0,2)");
+            Assert.AreEqual(0.5f, three.Lambda(3)[2], 1e-5f);
+            Assert.AreEqual(0.5f, five.Lambda(3)[0], 1e-5f, "mode 0x05 slot 3 = mid(0,1)");
+            Assert.AreEqual(0.5f, five.Lambda(3)[1], 1e-5f);
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("CHICAGO");
+            try
+            {
+                var wall = built.Groups.FirstOrDefault(g => g.MaterialName == "Light Wall A" && g.IsSpan);
+                Assert.IsNotNull(wall, "CHICAGO's mode-0x02 wall spans");
+                Assert.Greater(wall.TriangleCount, 0);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// Mode 0x1E (`FUN_00040865`, `TrackLightTable.For(0x1E)`): the eight quads over the panel body,
+        /// pulsing through "SDBlueLight"'s ramp with the triangle-wave value of `FUN_0003F26E`.  CHICAGO's
+        /// 12 Refuel panels carry it; the built mesh has a light group in SDBLUELIGHT (ramp 64..79) with
+        /// 12 x 8 quads = 192 triangles, and its material turns the pulse on and the blink off.
+        /// </summary>
+        [Test]
+        public void TheRefuelQuadsAreModeOneE()
+        {
+            var refuel = TrackLightTable.For(0x1E);
+            Assert.IsNotNull(refuel);
+            Assert.AreEqual(0x1E, refuel.Mode);
+            Assert.AreEqual("SDBlueLight", refuel.MaterialName);
+            Assert.IsTrue(refuel.Pulse, "the refuel quads pulse instead of blinking");
+            Assert.IsFalse(refuel.ShadedBody);
+            Assert.AreEqual(4, refuel.CornerCount);
+            Assert.AreEqual(78, refuel.BlockSize);
+            Assert.AreEqual(8, refuel.Quads.Count);
+            for (int slot = 0; slot < refuel.BlockSize; slot++)
+            {
+                float sum = 0f;
+                foreach (float weight in refuel.Lambda(slot)) sum += weight;
+                Assert.AreEqual(1f, sum, 1e-4f, "slot " + slot);
+            }
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("CHICAGO");
+            try
+            {
+                var pulse = built.Groups.FirstOrDefault(g =>
+                    string.Equals(g.MaterialName, "SDBlueLight", StringComparison.OrdinalIgnoreCase));
+                Assert.IsNotNull(pulse, "CHICAGO's refuel quads");
+                Assert.IsTrue(pulse.IsCeilingLight);
+                Assert.IsTrue(pulse.IsLightPulse);
+                Assert.AreEqual(64, pulse.PaletteIndex, "CHICAGO.MAT's SDBLUELIGHT base");
+                Assert.AreEqual(79, pulse.PaletteTop, "its runtime top");
+                Assert.AreEqual(12 * 8 * 2, pulse.TriangleCount, "12 Refuel panels, 8 quads each");
+
+                var palette = PaletteFile.ParseTrackPalette(Entry("CHICAGO", ".PAL"), "CHICAGO.PAL").Value;
+                var materials = TrackMaterialBuilder.Build(new[] { pulse }, palette, "CHICAGO", null);
+                Assert.AreEqual(1f, materials[0].GetFloat("_UseLightPulse"));
+                Assert.AreEqual(0f, materials[0].GetFloat("_UseLightBlink"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
         [Test]
         public void EveryTrackBuildsAClosedMesh()
         {
@@ -1743,8 +2377,10 @@ namespace Slipstream.Tests
                 }
             }
 
-            // the host suite proves the same numbers from the files alone
-            Assert.AreEqual(814, slots);
+            // the host suite proves the same numbers from the files alone: the slots the scenery groups name
+            // (the driving graph's are a subset of them on every track - 814 of these, the 392 the route
+            // alone reaches), 205 of NEWYORK's 1206 in all
+            Assert.AreEqual(1206, slots);
 
             // every panel the rule keeps is in the mesh, and nothing else is
             Assert.AreEqual(keptPanels, panels);

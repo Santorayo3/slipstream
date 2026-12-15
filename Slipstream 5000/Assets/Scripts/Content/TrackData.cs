@@ -217,7 +217,7 @@ namespace Slipstream.Content
             {
                 int at = pending.Pop();
                 if (!seen.Add(at)) continue;
-                var slot = ParseSlot(trd, at);
+                var slot = ReadSlot(trd, at);
                 slots.Add(slot);
                 for (int k = 0; k < 3; k++)
                 {
@@ -264,10 +264,16 @@ namespace Slipstream.Content
             ContentResult<TrackSlotGraph>.Fail(ContentError.TooShort,
                 "a .TRD entry is " + length + " bytes; the header alone is " + HeaderBytes, label);
 
-        static bool IsSlotStart(byte[] bytes, int offset, int poolEnd) =>
+        /// <summary>True when <paramref name="offset"/> can hold a whole 0x22-byte slot inside the pool.</summary>
+        public static bool IsSlotStart(byte[] bytes, int offset, int poolEnd) =>
             offset >= HeaderBytes && offset <= poolEnd && offset + SlotBytes <= bytes.Length;
 
-        static TrackSlot ParseSlot(byte[] bytes, int at)
+        /// <summary>
+        /// One slot record at <paramref name="at"/>.  The slot graph walks slots through their neighbours;
+        /// the scenery groups (<see cref="TrackScenery"/>) name slots of their own, and both are the same
+        /// 0x22-byte record, so both read it through here.
+        /// </summary>
+        public static TrackSlot ReadSlot(byte[] bytes, int at)
         {
             return new TrackSlot(
                 offset: at,
@@ -358,7 +364,14 @@ namespace Slipstream.Content
         /// entered.  The list is u16 count + panels - see TrackGeometry.
         /// </summary>
         public ushort PanelOffset { get; }
-        public ushort Unknown6 { get; }
+        /// <summary>
+        /// The second panel list (`box+0x06`, 0 = none): the same u16 count + panels layout as
+        /// <see cref="PanelOffset"/>.  `FUN_00039a6e` walks it right after the first list with
+        /// `FUN_0003872c`, whose gate is `flags & 0x15 == 0` instead of `flags & 0x05 == 0`, and it is the
+        /// list the scenery lives in - NEWYORK's towers, skyline, river and bridge decks are all here
+        /// (docs/formats/trc-geometry.md, "the second panel list").
+        /// </summary>
+        public ushort SceneryPanelOffset { get; }
         /// <summary>Six bounds in 1/64 of a 1/1024 world unit: the world bound is value * 64 / 65536.</summary>
         public short XLo { get; }
         public short XHi { get; }
@@ -367,14 +380,14 @@ namespace Slipstream.Content
         public short ZLo { get; }
         public short ZHi { get; }
 
-        public TrackBox(int offset, ushort id, ushort next, ushort meshOffset, ushort unknown6,
+        public TrackBox(int offset, ushort id, ushort next, ushort meshOffset, ushort sceneryPanels,
                         short xLo, short xHi, short yLo, short yHi, short zLo, short zHi)
         {
             Offset = offset;
             Id = id;
             VertexPoolOffset = next;
             PanelOffset = meshOffset;
-            Unknown6 = unknown6;
+            SceneryPanelOffset = sceneryPanels;
             XLo = xLo;
             XHi = xHi;
             YLo = yLo;
@@ -467,7 +480,7 @@ namespace Slipstream.Content
     /// </summary>
     public sealed class TrackGroup
     {
-        public TrackGroup(int offset, int size, int value02, int slotRunOffset, int value06,
+        public TrackGroup(int offset, int size, int value02, int slotRunOffset, int value06, int objectOffset,
                           int raw0A, int raw0E, int raw12)
         {
             Offset = offset;
@@ -475,6 +488,7 @@ namespace Slipstream.Content
             Value02 = value02;
             SlotRunOffset = slotRunOffset;
             Value06 = value06;
+            ObjectOffset = objectOffset;
             Raw0A = raw0A;
             Raw0E = raw0E;
             Raw12 = raw12;
@@ -484,13 +498,32 @@ namespace Slipstream.Content
         public int Offset { get; }
         /// <summary>The record's size at +0x00: the next record is this far on.</summary>
         public int Size { get; }
-        /// <summary>The word at +0x02: an offset into the entry, read by the leaf's draw code.</summary>
+        /// <summary>
+        /// The word at +0x02: an offset to a `u16 count` + count x 8-byte point table, the group's own
+        /// local coordinates: `FUN_00037819` resolves every point through `FUN_000377f4` as
+        /// `(i16) &lt;&lt; 6 + the group origin` before it draws anything, and a group whose word is 0 draws
+        /// nothing at all.
+        /// </summary>
         public int Value02 { get; }
-        /// <summary>The word at +0x04: an offset to a `u16 count` + count x 0x22-byte slot records.</summary>
+        /// <summary>
+        /// The word at +0x04: an offset to a `u16 count` + count x 0x22-byte slot records.  `FUN_000378ad`
+        /// reads the second word on - for the word's value of 1 on every shipped group it draws the one
+        /// slot at `+0x04 + 2`, and only when the group has neither a tree (+0x06) nor an object (+0x08).
+        /// </summary>
         public int SlotRunOffset { get; }
-        /// <summary>The word at +0x06: another offset into the entry, read by the leaf's draw code.</summary>
+        /// <summary>
+        /// The word at +0x06: an offset to the group's scenery tree - `u16 count`, then `count` 0x18-byte
+        /// nodes from +2, each with two child offsets, a value, a type and a cull box
+        /// (<see cref="TrackScenery"/>).  `FUN_00037819` walks it with `FUN_0002739c` when it is not zero.
+        /// </summary>
         public int Value06 { get; }
-        /// <summary>The dwords at +0x0A, +0x0E and +0x12 - read by FUN_00037819, meaning not decoded.</summary>
+        /// <summary>
+        /// The word at +0x08: an offset to a `.SHP` object record (12-byte name, position, angle, scale).
+        /// `FUN_000378ad` draws it through `FUN_00037931` when the group has no tree; the port parses the
+        /// record but does not draw it yet (docs/formats/track.md).
+        /// </summary>
+        public int ObjectOffset { get; }
+        /// <summary>The dwords at +0x0A, +0x0E and +0x12 - the group's own 16.16 origin, read by FUN_00037819.</summary>
         public int Raw0A { get; }
         public int Raw0E { get; }
         public int Raw12 { get; }
@@ -560,6 +593,7 @@ namespace Slipstream.Content
 
                 var group = new TrackGroup(at, size2, TrackSlotGraph.U16(trd, at + 0x02),
                                            TrackSlotGraph.U16(trd, at + 0x04), TrackSlotGraph.U16(trd, at + 0x06),
+                                           TrackSlotGraph.U16(trd, at + 0x08),
                                            (int)TrackSlotGraph.U32(trd, at + 0x0A),
                                            (int)TrackSlotGraph.U32(trd, at + 0x0E),
                                            (int)TrackSlotGraph.U32(trd, at + 0x12));

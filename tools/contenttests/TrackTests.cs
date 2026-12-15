@@ -147,6 +147,7 @@ namespace ContentTests
             if (TestContent.Skipped(path)) return;
 
             int boxes = 0, panels = 0, indices = 0, wide = 0, vertices = 0, geometryPanels = 0, geometryVertices = 0;
+            int sceneryPanels = 0, sceneryWide = 0, sceneryIndices = 0;
             foreach (string trackName in ContentRequirements.TrackNames)
             {
                 var graph = TrackSlotGraph.Parse(TestContent.ReadEntry(path, trackName, ".TRD"),
@@ -161,6 +162,7 @@ namespace ContentTests
                 Assert.Equal(trc.Length - track.BoxPoolEnd, 2 + track.Names.Count * TrackGeometry.NameRecordBytes);
 
                 int panelsBefore = panels, verticesBefore = vertices;
+                int sceneryBefore = sceneryPanels;
                 foreach (var box in track.Boxes.Values)
                 {
                     boxes++;
@@ -182,23 +184,43 @@ namespace ContentTests
                             indices++;
                         }
                     }
+                    foreach (var panel in box.SceneryPanels)
+                    {
+                        sceneryPanels++;
+                        if (panel.HasWideEntries)
+                        {
+                            sceneryWide++;
+                            Assert.Equal(panel.EntryCount, panel.TextureCoordinates.Count);
+                            foreach (int index in panel.Indices) Assert.InRange(index, 0, box.Pool.Count - 1);
+                            continue;
+                        }
+                        foreach (int index in panel.Indices)
+                        {
+                            Assert.InRange(index, 0, box.Pool.Count - 1);
+                            sceneryIndices++;
+                        }
+                    }
                 }
 
-                // the summary properties agree with the walk of the boxes themselves
-                Assert.Equal(panels - panelsBefore, track.PanelCount);
+                // the summary properties agree with the walk of the boxes themselves (both panel lists)
+                Assert.Equal(panels - panelsBefore + sceneryPanels - sceneryBefore, track.PanelCount);
                 Assert.Equal(vertices - verticesBefore, track.VertexCount);
                 geometryPanels += track.PanelCount;
                 geometryVertices += track.VertexCount;
             }
 
-            // the shipped archive's own totals: 814 boxes reached over the ten tracks, 8 850 panels, of
-            // which 4 812 carry texture coordinates; 17 931 two-byte vertex indices, all in range
+            // the shipped archive's own totals: 814 boxes reached over the ten tracks, 8 850 list-A panels, of
+            // which 4 812 carry texture coordinates; 17 931 two-byte vertex indices, all in range.
+            // The boxes' second (scenery) lists add 388 panels: 49 textured, 1 271 flat indices.
             Assert.Equal(814, boxes);
             Assert.Equal(8850, panels);
             Assert.Equal(4812, wide);
             Assert.Equal(17931, indices);
             Assert.Equal(10992, vertices);
-            Assert.Equal(panels, geometryPanels);
+            Assert.Equal(388, sceneryPanels);
+            Assert.Equal(49, sceneryWide);
+            Assert.Equal(1271, sceneryIndices);
+            Assert.Equal(panels + sceneryPanels, geometryPanels);
             Assert.Equal(vertices, geometryVertices);
         }
 

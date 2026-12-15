@@ -1193,7 +1193,7 @@ stream; it is labelled as such and must be replaced by implementations read out 
 | the HUD | **read (2026-12-08)** - `FUN_000453B8` (text and bars) and `FUN_0004429D`/`FUN_00044557` (console and gauges): every element, its asset, its colour index and its coordinate, in [race-screen.md](./race-screen.md) sections 4-6.  Implemented in `RaceHud`; the weapon display (`FUN_000521E4`) and the sight (`FUN_000522C0` -> `FUN_0005C234`, section 7.3) are in as well - `RaceSight` draws `NSIGHT` on the projection centre and the blinking `TSIGHT*` lock on the target's own pixel, with the aim scan's near and range tests |
 | the cockpit dashboard | **read** - `CON<n>_TN1` bottom-anchored on the viewport and `CON<n>_BN1` at `(4, y1+1)`, `n` from `[0x543F8]`; the labels (ENGINE DAMAGE â€¦) are the sprite's own pixels, the numbers come from the record's `+0x2A`/`+0x2E` |
 | the track's textures | **the four conventions settled from the data, plus the layering (2026-12-09)**: a textured panel shows its picture *untinted* (a record's three bytes are **not** a colour - they are the two ends of a shade ramp of palette indices; `FUN_0001a290` paints a flat panel with an index inside it at the mode's fixed shade, measured 0x1000, so CAN's `TrackFloor1` (ramp 4..18) fills with palette 7 and `SDYellow` (80..92) with 83, and the mode's six-row table then stipples the panel with the ramp's two neighbours while two further passes in a second material (measured 15 = SDYellow) draw the road's yellow edges); the panel's V counts down from the picture's top row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling; a sprite's transparent index is a cut-out, because the original's blitter skips those pixels; and **a record whose family holds a cut-out member always draws it** (CAN's shore: `canfl12` is the brown shore with the river as an opaque blue band, `canfl13` the same shore with that band transparent - so the water shows through wherever the shore is drawn, whatever is above or below it), decided by `TextureFamily.Resolve(registry, name, prefer)` with "the sprite names a transparent index" as the predicate - the game's own transparency rule (spr.md header `+0x08`), applied to the member we choose and to its pixels.  The layers themselves are ranked (overlays in `.MAT` record order, a covered surface *after* the layer it is cut out for) and the rank sorts the submeshes, but the coincident tie is decided by **the panel's own index in its box's panel list** - the order `FUN_00039ACA` draws a box's panels in - which every corner carries in `TEXCOORD1.x`: the track shaders lean the fragment towards the camera by `index x LayerDepthBias`, so a later panel wins the depth test exactly where the file paints it later (the same material pair is ordered both ways in different boxes, so no per-material rank can do it).  **No vertex is moved**: measured, the river and the bank on it are *coincident* (both y = 16.000) in the file and in the running game alike (traced through `0x38709`), and the earlier 5 cm-per-rank lift was a divergence from the original that floated the river up to 45 cm above the canyon floor.  Reference frames of the working look live in `build32/reference/`, and `tools/compare-shots.ps1` diffs a new render against them. Still open: which family member a panel picks inside a family that holds no cut-out member (CAN's `+0x09` is 0 on every panel, so that byte is not the selector there), and the `.MAT` factor/shift shading |
-| the sky and the fog | the sky is **read and implemented (2026-12-09, all ten tracks 2026-12-14)**: the ramp the draw callback fills it with - the `Sky` record's two indices, the 16 levels at `45/16` degrees, the `2 * EBP / 0x4000` band compression and the `tan^2` offsets' conversion to world elevation - in [race-screen.md](./race-screen.md) section 11 (`SkyRamp`, `RaceSky`, `PaletteSky.shader`), and the billboards over it in section 10 (`TrackSky`, `RaceClouds`).  The scene no longer creates a `Skybox/Procedural` sky.  The per-track table is read: every draw callback in the table at `0x42C18` (its own `EBP`: `0x600` on CHICAGO/CAVE/CAN/EGYPT, `0xC00` on NORWAY, `0x1200` on AMAZON/LONDON/NEWYORK, `0x1800` on HAWAII), each track's own `Sky` record found by name (144/159 everywhere but NEWYORK's flat 184, and TOKYO's, which its callback never reads), and TOKYO's callback `0x43698`, which paints palette index 1 in the viewport instead of a ramp - so `SkyRamp.ForTrack` answers for all ten and `SkyTests` holds every pair against the archive's `.MAT`/`.PAL`.  Still open: whether the original fogs by distance, and the palette's day-sky entries below the horizon |
+| the sky and the fog | the sky is **read and implemented (2026-12-09, all ten tracks 2026-12-14)**: the ramp the draw callback fills it with - the `Sky` record's two indices, the 16 levels at `45/16` degrees, the `2 * EBP / 0x4000` band compression and the `tan^2` offsets' conversion to world elevation - in [race-screen.md](./race-screen.md) section 11 (`SkyRamp`, `RaceSky`, `PaletteSky.shader`), and the billboards over it in section 10 (`TrackSky`, `RaceClouds`).  The scene no longer creates a `Skybox/Procedural` sky.  The per-track table is read: every draw callback in the table at `0x42C18` (its own `EBP`: `0x600` on CHICAGO/CAVE/CAN/EGYPT, `0xC00` on NORWAY, `0x1200` on AMAZON/LONDON/NEWYORK, `0x1800` on HAWAII), each track's own `Sky` record found by name (144/159 everywhere but NEWYORK's flat 184, and TOKYO's, which its callback never reads), and TOKYO's callback `0x43698`, which paints palette index 1 in the viewport instead of a ramp - so `SkyRamp.ForTrack` answers for all ten and `SkyTests` holds every pair against the archive's `.MAT`/`.PAL`.  Below the horizon the same callback fills the "Ground" record's colour (`SkyRamp.GroundIndex`), which `PaletteSky.shader` paints.  The billboards are transcribed for CAN and NEWYORK, and they bank with the horizon: the sky callback builds a 2x2 rotation out of the camera matrix (`0x1d2ff`, `(cos, sin)` = the camera matrix's `[0][1]`/`[1][1]`) and `FUN_0001a600` turns each blit rectangle's corners by it, so a picture is upright in the *world* (`RaceClouds.BillboardRotation`) - a screen-aligned sprite stayed level on a banked camera and was a divergence.  Still open: whether the original fogs by distance |
 | the craft scale (1/64) and the model yaw from `head` | **scale read (2026-12-10)**, yaw still owed.  The chain is the data's, stage by stage: a `.SHP` pool vertex is 1/64 of a `.TRC` pool word ([shp.md](./formats/shp.md)) and a pool word is 1/1024 world units ([trc-geometry.md](./formats/trc-geometry.md)), which the original's own code confirms - the containment test compares a 16.16 position with `bound << 6`, and the mesh transform adds a **raw** vertex to a 16.16 origin (`FUN_000262d8`: `SAR 14` against a matrix of ±0x4000 = 1.0 written by `FUN_000228a0`; the `.SHP` `+0x02` exponent is 0 on every racer, read from the ten meshes in `build32/ship_mesh_dump.bin`).  A baked prefab is authored in pool words, so `RaceSession.CraftScale` is 1/1024 - the same factor `TrackMeshBuilder.VertexScale` applies - and the earlier 1/64 made a craft 16x too big.  Measured ratio: `CAN`'s slot box at the player's first race frame is 5.86 x 1.37 x 12.87 world units, the craft assembly 0.21 x 0.14 x 0.22 (3.6% of the tunnel's width) |
 | the `Dummy` box shells and the sky lids | **settled (2026-12-09)**: `FUN_0003948C` skips a panel whose flag byte `+0x08` has bit 0 or bit 2 (`0x394B8: TEST AL,0x5`), which covers the `Dummy` shells (`0x01`) and the `TrackRoof1` lids over the open canyon (`0x0C`) - and leaves CAN's tunnel roofs and the start area's in the mesh, because they carry `0x00`.  `TrackMeshBuilder.IsDrawn` is that test ([race-screen.md](./race-screen.md) section 9) |
 | the baked track's textures | **checked (2026-12-08)**: a `ContentBaker.BakeAll` run followed by a reimport resolves every track material's `_MainTex` (verified on CAN: `Dark Wall 1C` â†’ `candk1c1.spr.texture`, 320x30).  A bake split across passes can leave a material pointing at a texture that is not yet imported - re-run the bake once the sprites are in |
@@ -1236,9 +1236,37 @@ and the parts of the HUD and the view table that are still unread (the table abo
 craft's **scale** was read on 2026-12-10 (the data's 1/64 pool word x 1/1024 world unit, the same
 factor the track's own pool uses - the table row has the chain and the measured ratio).
 The sky is no longer a prototype either: `SkyRamp`/`RaceSky` paint the original's own palette ramp
-(every track's `Sky` record, its callback's shade and Tokyo's flat fill, section 11) and `RaceClouds`
-draws the original's six pictures from the executable's table (section 10), both at the original's
-colour depth, so the picture and the ramp behind it come from the same 256-entry palette.
+(every track's `Sky` record, its callback's shade and Tokyo's flat fill, section 11) and the "Ground"
+record's colour below the horizon, and `RaceClouds` draws the executable's tables - CAN's six clouds
+and NEWYORK's fourteen `NYCL` skyline pictures plus the `NYSUNS` sun on the far list - in `0x12BB6`'s
+order (section 10), both at the original's colour depth, so the picture and the ramp behind it come
+from the same 256-entry palette.
+The track's road cells are no longer missing either: mode `0x8F` (`FUN_0003FA5C`, NEWYORK's floor,
+walls and `Cage Inside` panels) is transcribed in `TrackLightTable` with its 16 state quads in
+`SDFloorLight`'s two colours and its shaded body fill (docs/formats/trc-geometry.md).
+The **scenery is in the mesh** since 2026-12-15: the `.TRD`'s group table is the renderer's own slot
+list (`TrackScenery`: `FUN_00037819` -> a scenery tree at `+0x06`, a `.SHP` object at `+0x08`, or the
+single slot at `+0x04`) and a box has a second panel list at `+0x06` (`FUN_0003872c`, gate
+`flags & 0x15`) - so NEWYORK now places its 205 slots instead of the 49 the driving graph reaches and
+draws the city that lives in that second list: 33 `Tower` panels, 33 `SkyLine`, 34 `Water`
+(`nyriv3.spr`), the bridge decks and the stands.
+The `.SHP` objects are in since 2026-12-16: `TrackScenery` reads the whole 0x46-byte record
+(anchor, lift, 3x3, mask, billboard flag) and `TrackMeshHydrator` places one child per object through
+`TrackSceneryObjectBuilder` - NEWYORK's three `nyboat1.shp` on the river and `libertx.shp`, the Statue
+of Liberty, on its island; the other nine tracks' 72 objects come with them (docs/formats/track.md,
+"the scenery objects").  They are built on the **runtime** path, which is the one a race and the player
+take (`ShowTrack` forces it for every track but the scene's authored `can`, which names no objects);
+the baked track prefabs carry the track mesh only, so a prefab opened in the Editor has no object
+children and no `TrackSceneryObjectBuilder` bake exists yet.  The clipped re-draw of the objects
+(`FUN_0003A491`, the rear-view pass) is not ported, and every track's scenery beyond NEWYORK's is
+drawn, not played.  Since 2026-12-16 the objects carry their pictures: a `.MAT` record's texture is a
+family name (`chctwhl*.spr` -> `CHCTWHL3.SPR`), and `ShpMaterialBuilder.ReadTexture` resolves it
+through `TextureFamily.Resolve` instead of treating the wildcard string as a concrete id (CHICAGO's 16
+tower shapes name 29 families, the bridge `chicbri*.spr` -> `CHICBRI3.SPR`); a face whose attribute
+word (`+0x0A`) has bit 2 is skipped by `FUN_000260FC` and is no longer placed in the mesh
+(`ShpMeshBuilder`), which removes CHICAGO's hidden `Dummy` closing faces and LIBERTX's 12 hidden
+panels.  `TrackMeshTests.ChicagosSkyscrapersCarryTheirTrackTextures` and
+`ShpMeshTests.HiddenFacesAreNotDrawn` hold both.
 
 **Still unread, in the order the plan needs them:** the panel *plane* test of `FUN_00038524`
 (`FUN_00021DC8`), the vehicle update `FUN_00051B0A` with its
@@ -1511,6 +1539,18 @@ the bank they lean with).
   truncated per session, first line names the build), and `runtime32.c`'s `END_RUN` means a guest fault
   parks the guest and reports through `MachineHost.Error` instead of calling `exit()` - a `fault` used
   to take the whole editor down with it (that is what the two hung editors were).
+
+**The low-mode patterns (2026-12-16).**  The five low fill modes `+0x09` 0x02..0x06 and 0x1E are
+transcribed from `FUN_0003FD2C`/`FUN_0003FEA6`/`FUN_0003FF2C`/`FUN_0003FFF0`/`FUN_00040074`/
+`FUN_00040865`: 0x02 shares mode 0x07's 44-slot block and 16 spans (the same tables at `0x3FDF2` and
+`0x3FD90`), 0x03 and 0x04 share a 15-slot block (`0x3FFB0`) and five spans (`0x3FF0C`), 0x05 and 0x06 a
+different 15-slot block (`0x400F8`) and the same five lines with 0x06's steps reversed; 0x1E builds the
+first 78 slots of mode 0x01's block (`0x4097C`) and fills eight quads in `[0x3F004]`, the triangle-wave
+value `FUN_0003F26E` derives from the `[0x3F078]` clock inside "SDBlueLight"'s ramp
+(`TrackLightTable.Refuel`, `_UseLightPulse` in `PaletteLit.shader`).  CHICAGO's 171 wall panels in mode
+0x02, its 130 in 0x03..0x06 and its 12 Refuel panels in 0x1E now carry the original's geometry;
+`TrackMeshTests.TheLowModePatternsAreTheModesTwoToSix` and `TheRefuelQuadsAreModeOneE` hold the tables
+and the built groups.
 
 **What is still owed, in the order to do it tomorrow**
 

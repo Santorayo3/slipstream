@@ -146,6 +146,46 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// The face attribute word (+0x0A) bit 2 hides a face: `FUN_000260FC` tests it before drawing
+        /// (`000260fc TEST word ptr [EDI+0xA],0x4`).  CHICAGO's towers use it for the closing `Dummy`
+        /// face, so the port must not place it in the mesh at all.
+        /// </summary>
+        [Test]
+        public void HiddenFacesAreNotDrawn()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var materials = MaterialFile.Parse(Entry("CHICAGO", ".MAT"), "CHICAGO.MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+            var tower = ShpFile.Parse(Entry("CHITWA", ".SHP"), "CHITWA.SHP");
+            Assert.IsTrue(tower.Ok, tower.Problem?.ToString());
+            Assert.AreEqual(4, tower.Value.Faces.Count);
+            Assert.AreEqual(0x0004, tower.Value.Faces[3].Attribute);
+            Assert.IsTrue(tower.Value.Faces[3].Hidden, "CHITWA's Dummy face is hidden");
+
+            var built = ShpMeshBuilder.Build(tower.Value, materials.Value, "CHITWA.SHP");
+            try
+            {
+                int corners = 0, hidden = 0;
+                foreach (var face in tower.Value.Faces)
+                {
+                    if (face.Hidden) { hidden++; continue; }
+                    corners += face.VertexCount;
+                }
+                Assert.AreEqual(1, hidden);
+                Assert.AreEqual(corners, built.Mesh.vertexCount, "the hidden face adds no corner");
+                int dummyFaces = -1;
+                foreach (var group in built.Groups)
+                    if (group.Name == "DUMMY") dummyFaces = group.FaceCount;
+                Assert.AreEqual(0, dummyFaces, "the hidden Dummy face is not in the mesh");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
         /// A plane can carry a whole group of surfaces of *different* outline - `RACER0`'s tail is an
         /// `INTAKES` panel at x = 1055 with a `REDMETAL` lining on the very same plane, under skins of yet
         /// another outline, some of them a third of a pool word apart - and those cannot be told apart by

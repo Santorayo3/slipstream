@@ -4,6 +4,7 @@
 // archive (the six CAN records' sizes are the six sprites' headers, in the loader's order, which is
 // what proves the sprite-index mapping), and the ramp's band offsets against the framebuffer of a
 // running race.
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using Slipstream.Content;
@@ -48,6 +49,70 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void NewYorkHasItsSkylineAndSunFromTheExecutable()
+        {
+            // 0x43AAA: handle 0 = NYSUNS (0x43AAB), handles 1..14 = NYCL01..NYCL14 (0x43ABE, wildcard
+            // with count 0xE and first index 1), speed 0, table at 0x43A4A, static list at 0x43AA8 (0).
+            TrackSky sky = TrackSky.ForTrack("NEWYORK");
+            Assert.IsNotNull(sky);
+            Assert.AreEqual(0x00, sky.ScrollSpeed, "the skyline does not drift");
+            Assert.AreEqual(0xB8, sky.BackgroundIndex, "NEWYORK.MAT's flat Sky record, index 184");
+            Assert.AreEqual(14, sky.Cells.Count, "the near list at 0x43A4C");
+            Assert.AreEqual(0, sky.StaticCells.Count, "the zero word at 0x43AA8");
+            Assert.AreEqual(1, sky.FarCells.Count, "the list at 0x43AA0");
+
+            var expected = new[]
+            {
+                ("nycl08.spr", 0xEB12, 0x0100), ("nycl01.spr", 0x7C00, 0x0A30),
+                ("nycl02.spr", 0x8D00, 0x0178), ("nycl03.spr", 0x9B23, 0x0500),
+                ("nycl04.spr", 0xAA45, 0x0780), ("nycl05.spr", 0xBB12, 0x0312),
+                ("nycl06.spr", 0xCA12, 0x0300), ("nycl07.spr", 0xDC45, 0x0670),
+                ("nycl09.spr", 0xFCFF, 0x00D0), ("nycl10.spr", 0x0C22, 0x0800),
+                ("nycl11.spr", 0x1C56, 0x0689), ("nycl12.spr", 0x2023, 0x0130),
+                ("nycl13.spr", 0x8200, 0x0C00), ("nycl14.spr", 0x9700, 0x0B00),
+            };
+            for (int i = 0; i < expected.Length; i++)
+            {
+                Assert.AreEqual(expected[i].Item1, sky.Cells[i].SpriteId, "record " + i);
+                Assert.AreEqual(expected[i].Item2, sky.Cells[i].Azimuth, "record " + i + " azimuth");
+                Assert.AreEqual(expected[i].Item3, sky.Cells[i].Elevation, "record " + i + " elevation");
+            }
+            Assert.AreEqual("nysuns.spr", sky.FarCells[0].SpriteId, "handle 0 is the sun");
+            Assert.AreEqual(0x5000, sky.FarCells[0].Azimuth);
+            Assert.AreEqual(0x0000, sky.FarCells[0].Elevation, "the sun sits on the horizon");
+
+            string path = Archive();
+            if (path == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var sizes = new Dictionary<string, Vector2Int>
+            {
+                { "nycl01.spr", new Vector2Int(67, 12) }, { "nycl02.spr", new Vector2Int(72, 16) },
+                { "nycl03.spr", new Vector2Int(81, 14) }, { "nycl04.spr", new Vector2Int(85, 18) },
+                { "nycl05.spr", new Vector2Int(101, 11) }, { "nycl06.spr", new Vector2Int(45, 13) },
+                { "nycl07.spr", new Vector2Int(64, 14) }, { "nycl08.spr", new Vector2Int(111, 12) },
+                { "nycl09.spr", new Vector2Int(75, 13) }, { "nycl10.spr", new Vector2Int(62, 12) },
+                { "nycl11.spr", new Vector2Int(103, 14) }, { "nycl12.spr", new Vector2Int(83, 13) },
+                { "nycl13.spr", new Vector2Int(62, 13) }, { "nycl14.spr", new Vector2Int(73, 19) },
+                { "nysuns.spr", new Vector2Int(497, 70) },
+            };
+            using (var archive = ResArchive.Open(path).Value)
+            {
+                var all = new List<SkyCell>(sky.Cells);
+                all.AddRange(sky.FarCells);
+                foreach (var cell in all)
+                {
+                    var read = archive.Read(ContentId.Parse(cell.SpriteId));
+                    Assert.IsTrue(read.Ok, cell.SpriteId + ": " + read.Problem);
+                    var parsed = SpriteFile.Parse(read.Value, cell.SpriteId);
+                    Assert.IsTrue(parsed.Ok, cell.SpriteId + ": " + parsed.Problem);
+                    Assert.AreEqual(sizes[cell.SpriteId].x, parsed.Value.Width, cell.SpriteId + " width");
+                    Assert.AreEqual(sizes[cell.SpriteId].y, parsed.Value.Height, cell.SpriteId + " height");
+                    Assert.AreEqual(-1, parsed.Value.TransparentIndex,
+                        cell.SpriteId + " is an opaque picture; the sky index 0xB8 is its background");
+                }
+            }
+        }
+
+        [Test]
         public void TheAnglesProduceTheDirectionVectorsTheGameHolds()
         {
             TrackSky sky = TrackSky.ForTrack("CAN");
@@ -83,6 +148,44 @@ namespace Slipstream.Tests
             float az1 = Mathf.Atan2(after.x, after.z) * Mathf.Rad2Deg;
             Assert.AreEqual(22.5f, Mathf.DeltaAngle(az0, az1), 0.01f);
             Assert.AreEqual(before.y, after.y, 1e-5f, "the layer turns about Y; the elevation does not move");
+        }
+
+        /// <summary>
+        /// The pictures bank with the horizon.  The sky callback builds a 2x2 rotation out of the camera
+        /// matrix (`0x1d2ff`: the matrix's `[0][1]` and `[1][1]` - the world's up axis in the screen's own
+        /// x/y - normalised by `FUN_00022826`, stored as `(cos, sin)` at `0x1d30c`..`0x1d32c`), and
+        /// `FUN_0001a600` rotates every billboard's corner offsets by it.  A billboard facing the eye with
+        /// the world's up as its up has exactly that screen rotation: its up, seen by the camera, points
+        /// the way the world's up does.  The screen-aligned rotation it replaced kept the picture level.
+        /// </summary>
+        [Test]
+        public void TheSkyPicturesBankWithTheHorizon()
+        {
+            foreach (float roll in new[] { 0f, 18f, -35f })
+            {
+                Quaternion camera = Quaternion.Euler(12f, 40f, roll);
+                Quaternion intoCamera = Quaternion.Inverse(camera);
+                Vector3 toBillboard = camera * new Vector3(0.35f, 0.2f, 1f);
+
+                Quaternion facing = RaceClouds.BillboardRotation(toBillboard);
+                Vector3 right = facing * Vector3.right;
+                Vector3 up = facing * Vector3.up;
+                Assert.That(Vector3.Dot(right, Vector3.up), Is.EqualTo(0f).Within(1e-4f),
+                            "roll " + roll + ": the picture's right axis is level with the world, so it banks");
+                Assert.That(Vector3.Dot(facing * Vector3.forward, toBillboard.normalized),
+                            Is.EqualTo(1f).Within(1e-4f), "roll " + roll + ": the picture faces the eye");
+                Vector3 d = toBillboard.normalized;
+                Vector3 worldUpInThePlane = (Vector3.up - d * Vector3.Dot(Vector3.up, d)).normalized;
+                Assert.That(Vector3.Angle(up, worldUpInThePlane), Is.EqualTo(0f).Within(0.01f),
+                            "roll " + roll + ": the picture's up is the world's up in its own plane");
+
+                // a screen-aligned picture - the camera's own rotation - keeps its right axis on the
+                // camera's, which leaves the world's level as soon as the craft banks: that was the
+                // divergence this closes
+                float sideways = Mathf.Abs(Vector3.Dot(camera * Vector3.right, Vector3.up));
+                if (Mathf.Approximately(roll, 0f)) Assert.That(sideways, Is.EqualTo(0f).Within(1e-4f));
+                else Assert.That(sideways, Is.GreaterThan(0.2f), "roll " + roll + ": a screen-aligned picture ignores the roll");
+            }
         }
 
         [Test]
@@ -206,6 +309,11 @@ namespace Slipstream.Tests
                     // FUN_0001D6F7 walks level 0 = +0x14 (ShadeTop) down to +0x10 (ShadeBase)
                     Assert.AreEqual(sky.Value.ShadeBase, ramp.BaseIndex, name + ": the Sky record's +0x10");
                     Assert.AreEqual(sky.Value.ShadeTop, ramp.TopIndex, name + ": the Sky record's +0x14");
+
+                    // the fill's ground plane is the "Ground" record's ramp at the mode's shade (FUN_0001D584)
+                    MaterialRecord? ground = library.Value.Find("ground");
+                    Assert.IsNotNull(ground, name + ".MAT has no Ground record");
+                    Assert.AreEqual(ground.Value.ShadeBase, ramp.GroundIndex, name + ": the Ground record's +0x10");
 
                     if (name == "CAN")
                     {

@@ -82,7 +82,8 @@ namespace Slipstream.Game
 
         readonly float[] _tangents;
 
-        SkyRamp(string track, string paletteId, int topIndex, int baseIndex, int shade, int levels)
+        SkyRamp(string track, string paletteId, int topIndex, int baseIndex, int shade, int levels,
+                int groundIndex)
         {
             Track = track;
             PaletteId = paletteId;
@@ -90,6 +91,7 @@ namespace Slipstream.Game
             BaseIndex = baseIndex;
             Shade = shade;
             Levels = levels;
+            GroundIndex = groundIndex;
             _tangents = new float[Levels];
             for (int level = 0; level < Levels; level++)
                 _tangents[level] = Compression * Mathf.Pow(Mathf.Tan(LevelRadians(level)), 2f);
@@ -112,6 +114,16 @@ namespace Slipstream.Game
 
         /// <summary>The callback's DL, the number of ramp levels (16 on every gradient callback).</summary>
         public int Levels { get; }
+
+        /// <summary>
+        /// What the fill paints **below** the horizon: the palette index of the track's "ground" material
+        /// record (`FUN_0001D584`/`FUN_0001D614` read the record `[0x1D954]` the callback looked up by the
+        /// name "Ground" at `0x43BD6`, at the mode's shade 0x1000 - every track's record has
+        /// `base == top`, so it is the record's base index; LONDON's 16..19 with shift 2 is 16 as well).
+        /// The callback's sky fill is two fills: `FUN_0001D3B6` paints the ramp above the horizon and
+        /// `FUN_0001D3F8` paints the quad below the horizon with this index.  NEWYORK's is 175.
+        /// </summary>
+        public int GroundIndex { get; }
 
         /// <summary>
         /// True when the callback paints one index rather than a ramp.  Tokyo's 0x43698 never builds a
@@ -154,44 +166,45 @@ namespace Slipstream.Game
         /// CHICAGO, game id 1: the callback 0x43368 (shared with CAVE) at shade 0x600, and CHICAGO.MAT's
         /// 65th record, "sky": the palette's 144..159 ramp.
         /// </summary>
-        public static readonly SkyRamp Chicago = new SkyRamp("CHICAGO", "chicago.pal", 0x9F, 0x90, 0x600, GradientLevels);
+        public static readonly SkyRamp Chicago = new SkyRamp("CHICAGO", "chicago.pal", 0x9F, 0x90, 0x600, GradientLevels, 124);
 
         /// <summary>HAWAII, game id 2: 0x434D8, shade 0x1800, HAWAII.MAT's 25th record.</summary>
-        public static readonly SkyRamp Hawaii = new SkyRamp("HAWAII", "hawaii.pal", 0x9F, 0x90, 0x1800, GradientLevels);
+        public static readonly SkyRamp Hawaii = new SkyRamp("HAWAII", "hawaii.pal", 0x9F, 0x90, 0x1800, GradientLevels, 169);
 
         /// <summary>
         /// TOKYO, game id 3: 0x43698 sets EBP = 1 and calls FUN_0002CC14, the rectangle filler, with the
         /// viewport the view globals hold - no material record and no level table.  Its sky is palette
         /// index 1, (1,2,3) in TOKYO.PAL: a night sky with no ramp.
         /// </summary>
-        public static readonly SkyRamp Tokyo = new SkyRamp("TOKYO", "tokyo.pal", 0x01, 0x01, 0x01, 1);
+        public static readonly SkyRamp Tokyo = new SkyRamp("TOKYO", "tokyo.pal", 0x01, 0x01, 0x01, 1, 0x01);
 
         /// <summary>NORWAY, game id 4: 0x437F2, shade 0xC00, NORWAY.MAT's 31st record.</summary>
-        public static readonly SkyRamp Norway = new SkyRamp("NORWAY", "norway.pal", 0x9F, 0x90, 0xC00, GradientLevels);
+        public static readonly SkyRamp Norway = new SkyRamp("NORWAY", "norway.pal", 0x9F, 0x90, 0xC00, GradientLevels, 159);
 
         /// <summary>CAVE (the screen's *France*), game id 5: 0x43368 as CHICAGO, CAVE.MAT's 36th record.</summary>
-        public static readonly SkyRamp Cave = new SkyRamp("CAVE", "cave.pal", 0x9F, 0x90, 0x600, GradientLevels);
+        public static readonly SkyRamp Cave = new SkyRamp("CAVE", "cave.pal", 0x9F, 0x90, 0x600, GradientLevels, 190);
 
         /// <summary>
         /// CAN, the data's name for Arizona (game id 6).  The callback 0x43321 at shade 0x600, and
         /// CAN.MAT's 29th record, "Sky": the palette's 144..159 ramp.
         /// </summary>
-        public static readonly SkyRamp Can = new SkyRamp("CAN", "can.pal", 0x9F, 0x90, 0x600, GradientLevels);
+        public static readonly SkyRamp Can = new SkyRamp("CAN", "can.pal", 0x9F, 0x90, 0x600, GradientLevels, 159);
 
         /// <summary>AMAZON, game id 7: 0x439CD, shade 0x1200, AMAZON.MAT's 26th record.</summary>
-        public static readonly SkyRamp Amazon = new SkyRamp("AMAZON", "amazon.pal", 0x9F, 0x90, 0x1200, GradientLevels);
+        public static readonly SkyRamp Amazon = new SkyRamp("AMAZON", "amazon.pal", 0x9F, 0x90, 0x1200, GradientLevels, 177);
 
         /// <summary>LONDON, game id 8: 0x43652, shade 0x1200, LONDON.MAT's 105th record.</summary>
-        public static readonly SkyRamp London = new SkyRamp("LONDON", "london.pal", 0x9F, 0x90, 0x1200, GradientLevels);
+        public static readonly SkyRamp London = new SkyRamp("LONDON", "london.pal", 0x9F, 0x90, 0x1200, GradientLevels, 16);
 
         /// <summary>EGYPT, game id 9: 0x436AA, shade 0x600, EGYPT.MAT's 19th record (a grey horizon).</summary>
-        public static readonly SkyRamp Egypt = new SkyRamp("EGYPT", "egypt.pal", 0x9F, 0x90, 0x600, GradientLevels);
+        public static readonly SkyRamp Egypt = new SkyRamp("EGYPT", "egypt.pal", 0x9F, 0x90, 0x600, GradientLevels, 189);
 
         /// <summary>
         /// NEWYORK, game id 10: 0x43B0A, shade 0x1200, and NEWYORK.MAT's 63rd record holds R == G == 184,
-        /// so every level is palette index 184 - the same flat night sky through the ramp path.
+        /// so every level is palette index 184 - the same flat night sky through the ramp path.  Its
+        /// "ground" record (65) is 175, (4,7,10) - the dark ground plane the fill paints below the horizon.
         /// </summary>
-        public static readonly SkyRamp NewYork = new SkyRamp("NEWYORK", "newyork.pal", 0xB8, 0xB8, 0x1200, GradientLevels);
+        public static readonly SkyRamp NewYork = new SkyRamp("NEWYORK", "newyork.pal", 0xB8, 0xB8, 0x1200, GradientLevels, 175);
 
         /// <summary>The sky fill for a track's archive name ("CAN", "NORWAY", ...), or null when it has none.</summary>
         public static SkyRamp ForTrack(string dataName)

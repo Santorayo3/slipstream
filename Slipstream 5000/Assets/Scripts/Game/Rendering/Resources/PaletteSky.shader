@@ -34,6 +34,7 @@ Shader "Slipstream/PaletteSky"
         _BaseIndex ("Index above the last band (the Sky record's +0x10)", Float) = 144
         _Levels ("Ramp levels (the callback's DL)", Float) = 16
         _Compression ("Band compression (2 * EBP / 0x4000)", Float) = 0.1875
+        _GroundIndex ("Palette index below the horizon (the Ground record's ramp)", Float) = 159
     }
     SubShader
     {
@@ -53,6 +54,7 @@ Shader "Slipstream/PaletteSky"
             float _BaseIndex;
             float _Levels;
             float _Compression;
+            float _GroundIndex;
 
             struct appdata
             {
@@ -87,17 +89,25 @@ Shader "Slipstream/PaletteSky"
 
                 float3 dir = normalize(mul((float3x3)unity_ObjectToWorld, i.ray));
                 float horizontal = length(dir.xz);
-                // tan(elevation); below the horizon the fill's first band continues, because the
-                // original paints no sky there at all (the terrain covers it)
-                float tangent = horizontal > 1e-5 ? max(dir.y, 0.0) / horizontal
-                                                  : (dir.y > 0.0 ? 1e5 : 0.0);
-                float levelAngle = radians(45.0) / max(_Levels, 1.0);
-                float level = floor(atan(sqrt(tangent / max(_Compression, 1e-6))) / levelAngle);
-                level = min(level, _Levels - 1.0);
-                // FUN_0001D6F7's colour accumulator: top + k * (base - top) / (levels - 1)
-                float span = _Levels > 1.0 ? (_BaseIndex - _TopIndex) / (_Levels - 1.0) : 0.0;
-                float index = _TopIndex + floor(level * span + 1e-4);
-                index = clamp(index, min(_TopIndex, _BaseIndex), max(_TopIndex, _BaseIndex));
+                // The callback is two fills around the horizon: FUN_0001D3B6 paints the ramp above it and
+                // FUN_0001D3F8 the quad below it in the track's "Ground" record's colour (FUN_0001D584 /
+                // FUN_0001D614).  The port paints the ground as the skybox's lower hemisphere.
+                float tangent = horizontal > 1e-5 ? dir.y / horizontal : (dir.y > 0.0 ? 1e5 : -1e5);
+                float index;
+                if (tangent < 0.0)
+                {
+                    index = _GroundIndex;
+                }
+                else
+                {
+                    float levelAngle = radians(45.0) / max(_Levels, 1.0);
+                    float level = floor(atan(sqrt(tangent / max(_Compression, 1e-6))) / levelAngle);
+                    level = min(level, _Levels - 1.0);
+                    // FUN_0001D6F7's colour accumulator: top + k * (base - top) / (levels - 1)
+                    float span = _Levels > 1.0 ? (_BaseIndex - _TopIndex) / (_Levels - 1.0) : 0.0;
+                    index = _TopIndex + floor(level * span + 1e-4);
+                    index = clamp(index, min(_TopIndex, _BaseIndex), max(_TopIndex, _BaseIndex));
+                }
                 // the centre of the texel the palette index names, through the point-filtered LUT
                 fixed4 c = tex2D(_Palette, float2((index + 0.5) / 256.0, 0.5));
                 return fixed4(c.rgb, 1.0);

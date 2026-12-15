@@ -345,17 +345,18 @@ namespace Slipstream.Editor
                 string root = BuildAudit.RepositoryRoot();
                 var graph = TrackSlotGraph.Parse(Read(root, _track, ".TRD"), _track + ".TRD");
                 if (!graph.Ok) { _loadState = "TRD: " + graph.Problem; return; }
-                var offsets = new List<int>();
-                foreach (var slot in graph.Value.Slots)
-                    if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
-                var geometry = TrackGeometry.Parse(Read(root, _track, ".TRC"), offsets, _track + ".TRC");
+                var scenery = TrackScenery.Parse(Read(root, _track, ".TRD"), _track + ".TRD");
+                if (!scenery.Ok) { _loadState = "TRD scenery: " + scenery.Problem; return; }
+                var geometry = TrackGeometry.Parse(Read(root, _track, ".TRC"),
+                                                   TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
+                                                   _track + ".TRC");
                 if (!geometry.Ok) { _loadState = "TRC: " + geometry.Problem; return; }
                 var materials = MaterialFile.Parse(Read(root, _track, ".MAT"), _track + ".MAT");
                 if (!materials.Ok) { _loadState = "MAT: " + materials.Problem; return; }
                 var palette = PaletteFile.ParseTrackPalette(Read(root, _track, ".PAL"), _track + ".PAL");
 
                 var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value,
-                                                   _track + ".trd", ResolveTexture);
+                                                   _track + ".trd", ResolveTexture, scenery.Value);
                 _materials = materials.Value;
                 _built = built;
                 _loadState = built.Corners + " corners, " + built.Groups.Count + " groups, " + built.Panels +
