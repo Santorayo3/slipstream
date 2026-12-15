@@ -401,6 +401,19 @@ polygon; the six strip modes fill **three slot polygons and a list of spans out 
 vertices** the mode builds from the panel first.  This is what draws the tunnel floor and the start
 line, and it is why they have no texture: the mode never blits a picture, it fills shapes.
 
+**Wide panels with a picture never reach the mode dispatch.**  In `FUN_0003948c` (and the scenery
+walker `FUN_0003872c`) a panel whose kind has bit 15 set and whose material record names a picture takes
+the texture path through `FUN_00019e0d` (the sprite blit) and returns before `FUN_0003F2c8` is called;
+its `+0x09` value is ignored.  Only a flat panel (or a wide panel whose record names no picture, which
+falls back to the walker fill) runs the fill mode.  Measured in the shipped data: 4 561 wide panels
+carry `+0x09` 0x00, while 468 of them still hold 0x02, 115 0x03, 15 0x04, 84 0x05, 84 0x06 and 26 each
+of the strip modes 0x86..0x88 - those mode words are not drawn; the picture is what the renderer shows
+(CHICAGO's `Light Wall A` at box `0x6526` panel 2 and `redarrows_d` at box `0x428e` panel 3 are both
+wide `+0x09` 0x02 and both draw their family's sprite).  `TrackMeshBuilder.PatternFor`/`LightFor`
+therefore return null for a wide panel whose record has a texture name, and `Group` only attaches a
+texture id when the panel is wide (`panel.HasWideEntries`); a flat panel with a textured record draws
+the record's flat ramp, as `FUN_00019e0d` does when bit 15 is clear.
+
 The block (`FUN_0003F32A`): the panel's own corners are projected and stored in the first slots
 (`FUN_00019750` writes `+0x14 = 1`, the projected `+0x00/+0x04/+0x08`, slot = the panel's index
 order), then `FUN_0001DCF7` fills the rest from a word table in the code segment.  **Every generated
@@ -602,7 +615,11 @@ NORWAY 4/29/3/1/1/0.
 mode 0x1E's block, the eight quads and the `SDBlueLight` name, and `PaletteLit.shader`'s `_UseLightPulse`
 pulses the record's ramp with the same 16 000-units-per-second clock (`_Time.y`).  The original's
 mode-0x1E polygon fill goes through `FUN_00019F0A` (`FUN_0001BA18`/`FUN_0001C0A1`/`FUN_0001AE47`); the
-port samples the ramp entry directly, the same tier-B simplification as the other flat fills.
+port samples the ramp entry directly, the same tier-B simplification as the other flat fills.  As the
+section above records, these low modes only run on panels that take the flat/textureless path: a wide
+panel whose record names a picture is its sprite (the `0x02` count on CHICAGO's walls is not a drawn
+pattern) - `TrackMeshBuilder.PatternFor` and `LightFor` return null for those panels, and the body
+corners carry the panel's texture coordinates.
 
 ## The wire modes: `+0x09` `0x80`, `0x81`, `0x82`, `0x84`, `0x85`, `0x8C`, `0x8D` (the cage of lines)
 

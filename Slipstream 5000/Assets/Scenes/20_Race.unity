@@ -475,7 +475,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 455660137b2651648953b639bbdb80e6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.RaceSession
-  trackId: 1
+  trackId: 2
   bootMode: 18
   trackObject: {fileID: 0}
   useOriginalMachine: 1
@@ -927,7 +927,7 @@ MonoBehaviour:
   m_text: Prepare to Race 3
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
-  m_sharedMaterial: {fileID: -617125113656961895, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
+  m_sharedMaterial: {fileID: -6295332741061127284, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1177,7 +1177,7 @@ MonoBehaviour:
   m_text: '0:'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a88207dc68e12152a1ff2703007c8dbb, type: 2}
-  m_sharedMaterial: {fileID: -4672448346588284138, guid: a88207dc68e12152a1ff2703007c8dbb, type: 2}
+  m_sharedMaterial: {fileID: 5931177035920024690, guid: a88207dc68e12152a1ff2703007c8dbb, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1491,7 +1491,7 @@ MonoBehaviour:
   m_text: Rear
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
-  m_sharedMaterial: {fileID: -617125113656961895, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
+  m_sharedMaterial: {fileID: -6295332741061127284, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2217,7 +2217,7 @@ MonoBehaviour:
   m_text: = 1
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
-  m_sharedMaterial: {fileID: -617125113656961895, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
+  m_sharedMaterial: {fileID: -6295332741061127284, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2665,7 +2665,7 @@ MonoBehaviour:
   m_text: Blaster
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 6c4d8c3ea78c695f848512b22e491c34, type: 2}
-  m_sharedMaterial: {fileID: -4766290799282151143, guid: 6c4d8c3ea78c695f848512b22e491c34, type: 2}
+  m_sharedMaterial: {fileID: -7091990077208871139, guid: 6c4d8c3ea78c695f848512b22e491c34, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2822,7 +2822,7 @@ MonoBehaviour:
   m_text: 0:00;00
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
-  m_sharedMaterial: {fileID: -617125113656961895, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
+  m_sharedMaterial: {fileID: -6295332741061127284, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -3051,7 +3051,7 @@ MonoBehaviour:
   m_text: 0:00;00
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
-  m_sharedMaterial: {fileID: -617125113656961895, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
+  m_sharedMaterial: {fileID: -6295332741061127284, guid: 6f8c97f996a0d758af256d4997c104ca, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []

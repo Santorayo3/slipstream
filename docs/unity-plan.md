@@ -1547,10 +1547,14 @@ transcribed from `FUN_0003FD2C`/`FUN_0003FEA6`/`FUN_0003FF2C`/`FUN_0003FFF0`/`FU
 different 15-slot block (`0x400F8`) and the same five lines with 0x06's steps reversed; 0x1E builds the
 first 78 slots of mode 0x01's block (`0x4097C`) and fills eight quads in `[0x3F004]`, the triangle-wave
 value `FUN_0003F26E` derives from the `[0x3F078]` clock inside "SDBlueLight"'s ramp
-(`TrackLightTable.Refuel`, `_UseLightPulse` in `PaletteLit.shader`).  CHICAGO's 171 wall panels in mode
-0x02, its 130 in 0x03..0x06 and its 12 Refuel panels in 0x1E now carry the original's geometry;
-`TrackMeshTests.TheLowModePatternsAreTheModesTwoToSix` and `TheRefuelQuadsAreModeOneE` hold the tables
-and the built groups.
+(`TrackLightTable.Refuel`, `_UseLightPulse` in `PaletteLit.shader`).  CHICAGO's flat panels in mode
+0x02..0x06 and its 12 Refuel panels in 0x1E carry the original's geometry; the many *wide* panels that
+also carry a nonzero `+0x09` (CHICAGO's `Light Wall A`/`redarrows_d` and 468 mode-0x02 panels across
+the ten tracks) take the texture path of `FUN_0003948c`/`FUN_00019e0d` instead - a wide panel whose
+record names a picture never reaches the mode dispatch, so `PatternFor`/`LightFor` return null for it
+and its corners carry its panel's texture coordinates, while `Group` only resolves a picture for wide
+panels.  `TrackMeshTests.TheLowModePatternsAreTheModesTwoToSix` and `TheRefuelQuadsAreModeOneE` hold the
+tables and the built groups.
 
 **What is still owed, in the order to do it tomorrow**
 

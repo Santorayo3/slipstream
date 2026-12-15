@@ -114,7 +114,7 @@ namespace Slipstream.Tests
                     // a strip panel draws the pass polygons of its slot block instead of its own polygon
                     var pattern = TrackMeshBuilder.PatternFor(panel, materials.Value,
                                                               TrackMeshBuilder.FindBorderMaterial(materials.Value));
-                    var lights = TrackMeshBuilder.LightFor(panel);
+                    var lights = TrackMeshBuilder.LightFor(panel, materials.Value);
                     // a low fill mode draws its pattern over the panel's own polygon, a high one replaces it
                     keptCorners += pattern != null
                                  ? pattern.VertexCount + (panel.Unknown09 < 0x80 ? panel.Indices.Count : 0)
@@ -1594,7 +1594,7 @@ namespace Slipstream.Tests
                         // by TheStripBlockIsThePanelsDyadicSubdivision).  Its vertex count still has to be
                         // the one the builder reserves, which the end-of-test length check holds.
                         var pattern = TrackMeshBuilder.PatternFor(panel, materials, borderMaterial);
-                        var lights = TrackMeshBuilder.LightFor(panel);
+                        var lights = TrackMeshBuilder.LightFor(panel, materials);
                         if (lights != null)
                         {
                             for (int k = 0; k < panel.Indices.Count + lights.VertexCount; k++) expected.Add(new Vector3(float.NaN, 0f, 0f));
@@ -1723,7 +1723,7 @@ namespace Slipstream.Tests
                         if (panel.Indices.Count < 3 ||
                             !TrackMeshBuilder.IsDrawn(panel, materials, box.IsSceneryPanel(i))) continue;
                         var pattern = TrackMeshBuilder.PatternFor(panel, materials, borderMaterial);
-                        var lights = TrackMeshBuilder.LightFor(panel);
+                        var lights = TrackMeshBuilder.LightFor(panel, materials);
                         if (lights != null)
                         {
                             for (int k = 0; k < panel.Indices.Count + lights.VertexCount; k++) expected.Add(new Vector2(float.NaN, 0f));
@@ -2283,12 +2283,41 @@ namespace Slipstream.Tests
             Assert.AreEqual(0.5f, five.Lambda(3)[1], 1e-5f);
 
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
-            var built = BuildTrack("CHICAGO");
+            var built = BuildTrack("CHICAGO", true);
             try
             {
-                var wall = built.Groups.FirstOrDefault(g => g.MaterialName == "Light Wall A" && g.IsSpan);
-                Assert.IsNotNull(wall, "CHICAGO's mode-0x02 wall spans");
-                Assert.Greater(wall.TriangleCount, 0);
+                // A wide panel whose record names a picture takes the texture path of FUN_0003948c
+                // (FUN_00019e0d) and never reaches the mode dispatch FUN_0003f2c8: its +0x09 value is
+                // ignored.  CHICAGO's Light Wall A (0x6526 panel 2, +0x09 0x02) and redarrows_d
+                // (0x428e panel 3, +0x09 0x02) are the walls that exposed the old spans-over-flat-colour
+                // rendering; their groups carry the picture and have no +-1 span groups, and the wide
+                // panel's corners carry its own texture coordinates.
+                var wall = built.Groups.FirstOrDefault(g => g.MaterialName == "Light Wall A" && g.TextureId != null);
+                Assert.IsNotNull(wall, "CHICAGO's Light Wall A body is textured");
+                Assert.IsFalse(built.Groups.Any(g => g.MaterialName == "Light Wall A" && g.IsSpan),
+                               "the textured wall does not draw the mode-0x02 span pattern");
+                var arrows = built.Groups.FirstOrDefault(g =>
+                    string.Equals(g.MaterialName, "redarrows_d", StringComparison.OrdinalIgnoreCase) &&
+                    g.TextureId != null);
+                Assert.IsNotNull(arrows, "CHICAGO's redarrows_d body is textured");
+                Assert.IsFalse(built.Groups.Any(g =>
+                    string.Equals(g.MaterialName, "redarrows_d", StringComparison.OrdinalIgnoreCase) && g.IsSpan),
+                    "redarrows_d does not draw the mode-0x02 span pattern");
+                Assert.IsTrue(built.Groups.Any(g => g.IsSpan),
+                              "flat mode-0x02 panels keep their spans");
+
+                int wallCorners = 0;
+                var uvsSeen = new List<Vector2>();
+                for (int corner = 0; corner < built.CornerSources.Count; corner++)
+                {
+                    if (built.CornerSources[corner].PanelOffset != 0x65C4) continue;
+                    wallCorners++;
+                    var uv = built.Mesh.uv[corner];
+                    if (!uvsSeen.Contains(uv)) uvsSeen.Add(uv);
+                }
+                Assert.AreEqual(4, wallCorners, "the 0x65c4 Light Wall A panel is in the mesh");
+                Assert.AreEqual(4, uvsSeen.Count,
+                                "the wide wall's corners carry its panel's four texture coordinates, not zero");
             }
             finally
             {

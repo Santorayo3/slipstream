@@ -583,7 +583,7 @@ namespace Slipstream.Game
             // A strip panel (TrackPatternTable) needs two more colour slots of its material: its spans are
             // drawn in the panel's colour stepped by +1 or -1 inside the same shade ramp, so the group key
             // carries that offset (`_PaletteOffset` in PaletteLit.shader).  An ordinary panel is offset 0.
-            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse), int>();
+            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse, bool AllowTexture), int>();
             var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse), int>();
             var groupMaterials = new List<int>();
             var groupOffsets = new List<int>();
@@ -605,23 +605,26 @@ namespace Slipstream.Game
             int borderMaterial = FindBorderMaterial(materials);
 
             int Group(int material, bool covered, int offset, bool light = false, bool shaded = false,
-                      float fillShade = 0f, bool pulse = false)
+                      float fillShade = 0f, bool pulse = false, bool allowTexture = false)
             {
                 // Only the panel's own fill is shaded, and only when no picture is blitted over it.
                 bool filled = shaded && fillShade > 0f && offset == 0 && !light;
-                var variant = (material, covered, offset, light, shaded && offset == 0 && !light, filled, pulse);
+                var variant = (material, covered, offset, light, shaded && offset == 0 && !light, filled, pulse,
+                               allowTexture);
                 if (groupOfVariant.TryGetValue(variant, out int existing)) return existing;
                 string textureName = material >= 0 && materials != null
                     ? materials.Materials[material].TextureName : null;
-                // a span is a flat fill inside the panel's ramp, and a ceiling light takes fixed palette
-                // indices, so neither ever takes the panel's picture
-                string textureId = offset == 0 && !light && resolveTexture != null && !string.IsNullOrEmpty(textureName)
+                // A span is a flat fill inside the panel's ramp, a ceiling light takes fixed palette
+                // indices, and a flat panel has no texture coordinates: only a wide panel shows its
+                // record's picture (`FUN_00019e0d` checks the panel's bit 0x8000 before blitting).
+                string textureId = allowTexture && offset == 0 && !light && resolveTexture != null &&
+                                   !string.IsNullOrEmpty(textureName)
                     ? resolveTexture(textureName, covered) : null;
                 // a textured panel blits its picture, so the record's shade ramp never runs on it: keep it
                 // in the unshaded group, or one record would end up with two identical materials
                 if (textureId != null && variant.Item5)
                 {
-                    var unshaded = (material, covered, offset, light, false, false, pulse);
+                    var unshaded = (material, covered, offset, light, false, false, pulse, allowTexture);
                     if (groupOfVariant.TryGetValue(unshaded, out existing))
                     {
                         groupOfVariant.Add(variant, existing);
@@ -680,7 +683,7 @@ namespace Slipstream.Game
                     // polygons and spans out of the slot block, so it contributes a different vertex count.
                     // A ceiling-light panel is the same idea: 24 quads out of a 146-slot block.
                     var pattern = PatternFor(panel, materials, borderMaterial);
-                    var lights = LightFor(panel);
+                    var lights = LightFor(panel, materials);
                     // a low fill mode draws its pattern *over* the panel's own polygon (see below)
                     corners += pattern != null ? pattern.VertexCount + (panel.Unknown09 < 0x80 ? panel.Indices.Count : 0)
                              : lights != null ? panel.Indices.Count + lights.VertexCount : panel.Indices.Count;
@@ -707,7 +710,8 @@ namespace Slipstream.Game
                     // a low mode's body cannot take its shade from the panel normal (see
                     // TrackMeshBuilder.LowModeBodyShade); an ordinary panel's can
                     float fillShade = panel.Unknown09 > 0 && lowMode ? LowModeBodyShade : 0f;
-                    int group = Group(material, coveredPanel, 0, false, shadedFill, fillShade);
+                    int group = Group(material, coveredPanel, 0, false, shadedFill, fillShade, false,
+                                      panel.HasWideEntries);
                     if (pattern != null)
                     {
                         // the border passes take the block's second material, the spans the panel's +-1
@@ -810,11 +814,12 @@ namespace Slipstream.Game
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
                     bool coveredPanel = coveredPanels.Contains(panel);
                     var pattern = PatternFor(panel, materials, borderMaterial);
-                    var lights = LightFor(panel);
+                    var lights = LightFor(panel, materials);
                     bool lowMode = panel.Unknown09 < 0x80;
                     bool shadedFill = lowMode || (lights != null && lights.ShadedBody);
                     float fillShade = panel.Unknown09 > 0 && lowMode ? LowModeBodyShade : 0f;
-                    int group = Group(material, coveredPanel, 0, false, shadedFill, fillShade);
+                    int group = Group(material, coveredPanel, 0, false, shadedFill, fillShade, false,
+                                      panel.HasWideEntries);
                     var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
                     // A textured panel shows its picture, not the record's colour, so its vertex colour is
                     // white (the textured shader multiplies by it).  A flat panel takes its palette index
@@ -926,10 +931,16 @@ namespace Slipstream.Game
                             for (int v = 0; v < n; v++)
                             {
                                 var vertex = box.Pool.Vertices[panel.Indices[v]];
+                                // A wide panel's body is its picture (the walker fills it through the
+                                // textured filler before the mode draws its spans on top); a flat one
+                                // has no coordinates and takes its record's ramp colour.
+                                Vector2 uv = panel.HasWideEntries && v < panel.TextureCoordinates.Count
+                                    ? TextureCoordinate(panel.TextureCoordinates[v])
+                                    : Vector2.zero;
                                 Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources,
                                     new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
                                                 originZ + vertex.WorldZ),
-                                    normal, Vector2.zero, tintByGroup[group], new Vector2(panelIndex, 0f),
+                                    normal, uv, tintByGroup[group], new Vector2(panelIndex, 0f),
                                     slotIndex, slot, panelIndex, panel, v, material);
                             }
                             Triangulate(triangles[group], positions, bodyFirst, n, normal);
@@ -1079,6 +1090,11 @@ namespace Slipstream.Game
         public static TrackPatternTable PatternFor(TrackPanel panel, MaterialFile materials, int borderMaterial)
         {
             if (panel == null || borderMaterial < 0) return null;
+            // `FUN_0003948c` sends a wide panel with a picture through `FUN_00019e0d` (the texture
+            // blit) and never reaches the mode dispatch `FUN_0003f2c8`: a panel that shows a sprite
+            // draws that picture, not a fill pattern over it.  Only flat panels (or wide ones whose
+            // record names no picture) take the mode tables.
+            if (HasTexture(panel, materials)) return null;
             var pattern = TrackPatternTable.For(panel.Unknown09);
             if (pattern == null || panel.Indices.Count < pattern.CornerCount) return null;
             return pattern;
@@ -1088,13 +1104,20 @@ namespace Slipstream.Game
         /// The ceiling-light table a panel's flag byte `+0x09` names (mode 0x01), or null.  Its block expects
         /// four corners, so a panel with fewer keeps the ordinary fill (extra corners are ignored, as above).
         /// </summary>
-        public static TrackLightTable LightFor(TrackPanel panel)
+        public static TrackLightTable LightFor(TrackPanel panel, MaterialFile materials)
         {
             if (panel == null) return null;
+            if (HasTexture(panel, materials)) return null;
             var lights = TrackLightTable.For(panel.Unknown09);
             if (lights == null || panel.Indices.Count < lights.CornerCount) return null;
             return lights;
         }
+
+        /// <summary>True for a wide panel whose material record names a picture - the texture path of the walker.</summary>
+        static bool HasTexture(TrackPanel panel, MaterialFile materials) =>
+            panel.HasWideEntries && materials != null && panel.MaterialIndex >= 0 &&
+            panel.MaterialIndex < materials.Count &&
+            !string.IsNullOrEmpty(materials.Materials[panel.MaterialIndex].TextureName);
 
         /// <summary>
         /// The index of the .MAT record a strip fill searches its material table for by name
