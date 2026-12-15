@@ -54,8 +54,8 @@ namespace Slipstream.Game
         [Tooltip("Which one-player mode the machine's own front end is walked into.")]
         [SerializeField] RaceBootMode bootMode = RaceBootMode.SingleRace;
 
-        [Tooltip("The scene's track object; empty finds the scene's TrackMeshHydrator.  A race on " +
-                 "another track rehydrates this object from that track's own data.")]
+        [Tooltip("Optional: the scene's TrackMeshHydrator (a plain placeholder object).  Empty uses one " +
+                 "already in the scene, or creates a fresh \"Track\" object at runtime.")]
         [SerializeField] TrackMeshHydrator trackObject;
 
         [Tooltip("Run the original program in the native machine (Assets/Plugins/x86_64).  " +
@@ -306,9 +306,10 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// Points the scene's track object at this race's track.  The scene carries one authored
-        /// track - the baked CAN prefab - and a race on another track rehydrates the same object
-        /// from that track's own .TRD/.TRC/.MAT/.PAL: the track is content, not a scene
+        /// Points the scene's track object at this race's track.  The race scene carries no specific
+        /// track prefab: it either has a plain placeholder TrackMeshHydrator or none, in which case
+        /// one is created under the race here.  The chosen track is always hydrated from its own
+        /// .TRD/.TRC/.MAT/.PAL: the track is content, not a scene
         /// (docs/asset-pipeline.md; docs/formats/race-config.md, the track word [0x543FC]).
         /// </summary>
         void ShowTrackObject(string name)
@@ -317,8 +318,10 @@ namespace Slipstream.Game
                 trackObject = FindFirstObjectByType<TrackMeshHydrator>(FindObjectsInactive.Include);
             if (trackObject == null)
             {
-                Debug.Log("RaceSession: the scene has no TrackMeshHydrator, so the track is not drawn", this);
-                return;
+                var host = new GameObject("Track");
+                var parent = transform.parent != null ? transform.parent : transform;
+                host.transform.SetParent(parent, false);
+                trackObject = host.AddComponent<TrackMeshHydrator>();
             }
 
             trackObject.ShowTrack(name.ToLowerInvariant() + ".trd");

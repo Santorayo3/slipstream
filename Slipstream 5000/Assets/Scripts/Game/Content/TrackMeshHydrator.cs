@@ -17,14 +17,14 @@ namespace Slipstream.Game
     [AddComponentMenu("Slipstream/Track mesh hydrator")]
     public sealed class TrackMeshHydrator : ContentHydrator
     {
-        [Tooltip("The .TRD slot graph to show, e.g. \"norway.trd\".")]
-        [SerializeField] string trackId = "norway.trd";
+        [Tooltip("The .TRD slot graph to show, e.g. \"norway.trd\".  Empty is a placeholder: the race session points it at the chosen track.")]
+        [SerializeField] string trackId = "";
 
         [Tooltip("The track's .MAT library (\"norway.mat\").")]
-        [SerializeField] string materialId = "norway.mat";
+        [SerializeField] string materialId = "";
 
         [Tooltip("The track's .PAL, whose LUT the materials sample (\"norway.pal\").")]
-        [SerializeField] string paletteId = "norway.pal";
+        [SerializeField] string paletteId = "";
 
         [Tooltip("The content settings the preview opens the source with (paths only).")]
         [SerializeField] ContentSettings settings;
@@ -33,10 +33,12 @@ namespace Slipstream.Game
         [SerializeField] bool runtimePath;
 
         bool _enabled;
+        string _builtTrack = "";
 
         public Mesh BuiltMesh { get; private set; }
         public IReadOnlyList<TrackMeshGroup> Groups { get; private set; }
         public TrackMeshResult Built { get; private set; }
+        public MaterialFile Materials { get; private set; }
         public ContentProblem LastProblem { get; private set; }
 
         /// <summary>Forces the shipping path in the Editor - used by AssetPipelineTests and the viewer.</summary>
@@ -57,13 +59,15 @@ namespace Slipstream.Game
             SitOnTheGameOrigin();
 #if UNITY_EDITOR
             // A baked mesh means the Editor is authoring a real asset (docs/asset-pipeline.md section 6).
-            // The player has none - the build strip nulls it - so it always takes the runtime path.
+            // The race session calls ShowTrack, which forces the runtime path - a race never shows a
+            // different track's baked mesh, even when the scene's object was a prefab for that same track.
             if (!runtimePath)
             {
                 var baked = GetComponent<MeshFilter>();
                 if (baked != null && baked.sharedMesh != null) return;
             }
 #endif
+            if (string.IsNullOrEmpty(AssetId)) return;
             ContentPreview.EnsureStarted(settings);
             base.OnEnable();
         }
@@ -97,10 +101,10 @@ namespace Slipstream.Game
         /// <summary>
         /// Points the object at one of the ten tracks, named by its <c>.TRD</c> entry ("amazon.trd"),
         /// and rebuilds it from that track's own <c>.TRC</c>, <c>.MAT</c> and <c>.PAL</c>.  A race is
-        /// one scene with the track as content, so the object a scene was authored with (one baked
-        /// track) follows whichever track the front end picked (docs/formats/garage.md section 7.6).
-        /// A track other than the authored one takes the runtime path even in the Editor, because the
-        /// baked mesh belongs to the other track.
+        /// one scene with the track as content, so the track object follows whichever track the front
+        /// end picked (docs/formats/garage.md section 7.6).  The build is always the runtime build: a
+        /// baked prefab left in the scene is only Editor preview material and is never trusted for a
+        /// race, even when the prefab happens to name the same track.
         /// </summary>
         public void ShowTrack(string track)
         {
@@ -113,14 +117,15 @@ namespace Slipstream.Game
 
             string baseName = id.Name.ToLowerInvariant();
             string trd = baseName + ".trd", mat = baseName + ".mat", pal = baseName + ".pal";
-            bool same = SameId(trackId, trd) && SameId(materialId, mat) && SameId(paletteId, pal);
+            bool built = Built != null && SameId(_builtTrack, trd);
             Configure(trd, mat, pal);
-            if (same) return;
-
             runtimePath = true;
+            if (!_enabled || built) return;
+
             // the component may already have run - a scene can add the session before this object's
             // OnEnable, but not always - so a rebuilt id set has to ask for its own load
-            if (_enabled) { var loading = LoadContentAsync(); }
+            ContentPreview.EnsureStarted(settings);
+            var loading = LoadContentAsync();
         }
 
         static bool SameId(string a, string b) =>
@@ -185,6 +190,8 @@ namespace Slipstream.Game
             Built = built;
             BuiltMesh = built.Mesh;
             Groups = built.Groups;
+            Materials = materials.Value;
+            _builtTrack = id.Value;
 
             var filter = GetComponent<MeshFilter>();
             if (filter == null) filter = gameObject.AddComponent<MeshFilter>();

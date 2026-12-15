@@ -80,12 +80,12 @@ local file id as well; one asset per file keeps a reference equal to a single GU
 | `Sounds/<id>.wav` | a RIFF/WAVE copy of the entry (PCM, 8-bit, mono, 11 025 Hz) imported as a **PCM / DecompressOnLoad `AudioClip`**, with the deterministic `.meta` GUID | `SoundSample` + `SoundClip.ToWave` |
 | `Prefabs/<id>.prefab` | `MeshFilter` + `MeshRenderer` + `ShipMeshHydrator` (ids set) | the two above |
 | `Assemblies/<id>.prefab` | a whole ship from its `.ART`: node transforms, one `MeshFilter`/`MeshRenderer` per placed mesh, an empty transform per mount tag, and `ShipAssemblyHydrator` on the root | `ArtAssembly` + `ShipAssemblyBuilder` over `ArtFile` ([assemblies.md](./assemblies.md)) |
-| `Tracks/<id>.prefab` | a whole track: `MeshFilter` + `MeshRenderer` + `TrackMeshHydrator` (ids set), one material slot per `.MAT` record the panels name | `TrackMeshBuilder` over `TrackSlotGraph`/`TrackGeometry`/`MaterialFile` ([formats/trc-geometry.md](./formats/trc-geometry.md)) |
+| `Tracks/<id>.prefab` | a whole track for Editor inspection: `MeshFilter` + `MeshRenderer` + `TrackMeshHydrator` (ids set), one material slot per group, and a `Scenery Objects` child container (the `.SHP` shapes the `.TRD`'s groups name, with their textured/flat materials) | `TrackMeshBuilder` over `TrackSlotGraph`/`TrackGeometry`/`MaterialFile` ([formats/trc-geometry.md](./formats/trc-geometry.md)) + `TrackScenery`/`ShpMeshBuilder`/`TrackSceneryObjectBuilder` ([formats/track.md](./formats/track.md)) |
 | `bake.json` | the manifest: every id, its asset GUIDs, the source archive hash, the counts | the run |
 
-One bake of the current data writes **290 meshes (280 `.SHP` + the ten tracks), 10 palettes, 428
-materials, 143 ship prefabs, 11 assemblies, 10 tracks, 886 sprites (a `Sprite` and its texture each),
-18 fonts, 980 sounds and 7 music files**.  The 58 sprites that
+One bake of the current data writes **323 meshes (the `.SHP` shapes, the ten tracks and the scenery
+mesh variants the track prefabs place), 10 palettes, 846 materials, 143 ship prefabs, 11 assemblies,
+10 tracks, 886 sprites (a `Sprite` and its texture each), 18 fonts, 980 sounds and 7 music files**.  The 58 sprites that
 carry a palette bake directly; the 828 that draw over a screen resolve through `SpritePaletteTable`
 (`BESTF*` -> `BESTBACK`, `DRIVER0A` -> `DRIVER0`, track prefixes -> the track `.PAL`) and the nearest
 preceding embedded screen palette, with `norway.pal` as the generic-effect default.  The runtime

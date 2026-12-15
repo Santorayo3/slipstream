@@ -641,6 +641,83 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// The race scene shows content, not a baked track: a prefab left in a scene names one track but
+        /// the race can choose another, and even the same track's prefab would be missing whatever the
+        /// runtime path builds now.  ShowTrack therefore always takes the runtime path, even when the
+        /// object's ids already name the chosen track and a baked mesh is sitting on its MeshFilter.
+        /// </summary>
+        [Test]
+        public void ShowTrackAlwaysTakesTheRuntimePath()
+        {
+            if (!OpenContent())
+                Assert.Ignore("no content source (res/game or the settings asset)");
+
+            var host = new GameObject("same-track probe");
+            var baked = new Mesh { name = "stale baked mesh" };
+            try
+            {
+                host.AddComponent<MeshFilter>().sharedMesh = baked;
+                var hydrator = host.AddComponent<TrackMeshHydrator>();
+                hydrator.Configure("norway.trd", "norway.mat", "norway.pal");
+                Assert.That(hydrator.ForceRuntimePath, Is.False, "the prefab starts on its baked mesh");
+
+                hydrator.ShowTrack("norway.trd");
+                Assert.That(hydrator.ForceRuntimePath, Is.True,
+                            "the race must never trust a baked mesh, not even for the same track");
+                hydrator.LoadContentAsync().GetAwaiter().GetResult();
+                Assert.That(hydrator.BuiltMesh, Is.Not.Null, "the runtime build failed: " + hydrator.LastProblem);
+                Assert.That(hydrator.BuiltMesh, Is.Not.SameAs(baked));
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+                Object.DestroyImmediate(baked);
+            }
+        }
+
+        /// <summary>
+        /// The baked track prefab is the Editor's inspection copy of the runtime track: CHICAGO's 46
+        /// skyscrapers and bridge are children of the prefab exactly as TrackMeshHydrator places them,
+        /// and every one carries the track's textured material - not just the root panel mesh.
+        /// </summary>
+        [Test]
+        public void ChicagosBakedTrackPrefabCarriesItsSceneryObjects()
+        {
+            const string prefabPath = "Assets/Generated/Tracks/chicago.trd.prefab";
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab == null)
+                Assert.Ignore("no baked Chicago track - run Slipstream > Bake original content first");
+
+            var hydrator = prefab.GetComponent<TrackMeshHydrator>();
+            Assert.That(hydrator, Is.Not.Null);
+            Assert.That(hydrator.AssetId, Is.EqualTo("chicago.trd"));
+
+            var container = prefab.transform.Find(TrackSceneryObjectBuilder.ContainerName);
+            Assert.That(container, Is.Not.Null,
+                        "a baked track prefab carries the scenery objects TrackMeshHydrator builds at runtime");
+            Assert.That(container.childCount, Is.EqualTo(46), "CHICAGO's 44 tower objects and 2 bridge objects");
+
+            int texturedObjects = 0;
+            for (int i = 0; i < container.childCount; i++)
+            {
+                var child = container.GetChild(i);
+                var filter = child.GetComponent<MeshFilter>();
+                Assert.That(filter, Is.Not.Null, child.name + " has no mesh");
+                Assert.That(filter.sharedMesh, Is.Not.Null, child.name + " has no baked mesh");
+                var renderer = child.GetComponent<MeshRenderer>();
+                Assert.That(renderer, Is.Not.Null, child.name + " has no renderer");
+                bool textured = false;
+                foreach (var material in renderer.sharedMaterials)
+                {
+                    Assert.That(material, Is.Not.Null, child.name + " has a missing material");
+                    if (material.shader.name == "Slipstream/PaletteTexturedLit") textured = true;
+                }
+                if (textured) texturedObjects++;
+            }
+            Assert.That(texturedObjects, Is.EqualTo(46), "every CHICAGO object carries a textured group");
+        }
+
         /// <summary>The bake writes one track per .TRD, each with a mesh and a prefab under Tracks/.</summary>
         [Test]
         public void TheBakeExportsEveryTrack()

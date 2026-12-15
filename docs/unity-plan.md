@@ -1227,7 +1227,7 @@ direction at `+0x5A` - measured against movement at a dot product of 0.99-1.00 -
 the bank the vehicle update rolls).  The trace and the C# race remain as fallbacks for a machine that
 cannot start, and the status line says which source is live.
 
-**Prototype presentation (marked as such, to be replaced).**  A scene of its own - `20_Race.unity` - shows the Arizona track (the data's `CAN`, id 6) as the baked prefab with the
+**Prototype presentation (marked as such, to be replaced).**  A scene of its own - `20_Race.unity` - shows the race's chosen track (Arizona, the data's `CAN` id 6, by default) rebuilt from content at runtime with the
 player's craft assembled from `RACER0.ART`, and a camera and HUD whose values come from the state.
 `RaceSession` steps the state; `RaceCamera` and `RaceHud` only read it.  Since 2026-12-08 the camera
 and the HUD are transcribed from the original's own code instead of guessed - see
@@ -1255,9 +1255,9 @@ The `.SHP` objects are in since 2026-12-16: `TrackScenery` reads the whole 0x46-
 `TrackSceneryObjectBuilder` - NEWYORK's three `nyboat1.shp` on the river and `libertx.shp`, the Statue
 of Liberty, on its island; the other nine tracks' 72 objects come with them (docs/formats/track.md,
 "the scenery objects").  They are built on the **runtime** path, which is the one a race and the player
-take (`ShowTrack` forces it for every track but the scene's authored `can`, which names no objects);
-the baked track prefabs carry the track mesh only, so a prefab opened in the Editor has no object
-children and no `TrackSceneryObjectBuilder` bake exists yet.  The clipped re-draw of the objects
+take (`ShowTrack` always forces it; the race scene has no baked track prefab, and creates a plain
+`Track` object if it has no placeholder); the baked track prefabs now carry the same `Scenery Objects`
+children and materials as the runtime build, for Editor inspection.  The clipped re-draw of the objects
 (`FUN_0003A491`, the rear-view pass) is not ported, and every track's scenery beyond NEWYORK's is
 drawn, not played.  Since 2026-12-16 the objects carry their pictures: a `.MAT` record's texture is a
 family name (`chctwhl*.spr` -> `CHCTWHL3.SPR`), and `ShpMaterialBuilder.ReadTexture` resolves it
@@ -1880,10 +1880,11 @@ Start Race published nothing, so `20_Race` always booted the words its inspector
 The hand-off is now the original's own words: `MenuController` publishes the mode `[0x543F0]` and the
 track id `[0x543FC]` as a `RaceConfig` on the persistent `GameBootstrap` and loads the scene, and
 `RaceSession.Awake` takes them before it loads anything (`RaceConfig.Track`, the same struct the fixture
-boot writes into the guest).  The scene stays **one scene**: its authored track object (the baked
-`can.trd` prefab) is re-pointed at the chosen track by `TrackMeshHydrator.ShowTrack`, which rebuilds it
-from that track's own `.TRD`/`.TRC`/`.MAT`/`.PAL` on the runtime path - which is how every other content
-object in the scene already works ([asset-pipeline.md](./asset-pipeline.md)).  Ten per-track scenes
+boot writes into the guest).  The scene stays **one scene**: its track object (a plain placeholder, or
+one `RaceSession` creates at runtime) is pointed at the chosen track by `TrackMeshHydrator.ShowTrack`,
+which rebuilds it from that track's own `.TRD`/`.TRC`/`.MAT`/`.PAL` on the runtime path - which is how
+every other content object in the scene already works ([asset-pipeline.md](./asset-pipeline.md)).  Ten
+per-track scenes
 would be ten copies of the same camera, HUD and mirror to keep in step, and the track is data, not
 layout ([formats/garage.md](./formats/garage.md) section 7.6).  Still owed and named there: the vehicle
 and the loadout are published but not carried into the machine, and the no-fixture measured walk has no

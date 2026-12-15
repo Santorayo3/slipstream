@@ -609,7 +609,7 @@ namespace Slipstream.Editor
                                    (group.PaletteOffset == 0 ? "" : " (" + group.PaletteOffset.ToString("+0;-0") + ")") +
                                    (group.IsShadedFill ? " (shaded)" : "") +
                                    (group.FillShade > 0f ? " (lit body)" : "") +
-                                   (group.IsCeilingLight ? " (pattern)" : "");
+                                   (group.IsCeilingLight ? (group.IsLightPulse ? " (pulse)" : " (pattern)") : "");
                     string key = label + (string.IsNullOrEmpty(group.TextureId) ? "" : " [" + group.TextureId + "]");
                     Material material;
                     if (!byName.TryGetValue(key, out material))
@@ -617,7 +617,7 @@ namespace Slipstream.Editor
                         material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
                                                 report, group.TextureId, TrackMeshBuilder.LayerDepthBias,
                                                 group.PaletteTop, group.PaletteOffset, group.IsShadedFill,
-                                                group.FillShade, group.IsCeilingLight);
+                                                group.FillShade, group.IsCeilingLight, group.IsLightPulse);
                         byName[key] = material;
                     }
                     slots[i] = material;
@@ -628,6 +628,8 @@ namespace Slipstream.Editor
                 {
                     host.AddComponent<MeshFilter>().sharedMesh = meshAsset;
                     host.AddComponent<MeshRenderer>().sharedMaterials = slots;
+                    BakeTrackScenery(host, store, scenery.Value, materials.Value, palette, paletteId, materialId,
+                                     trackId, lut, report);
                     host.AddComponent<TrackMeshHydrator>().Configure(trackId.Value, materialId.Value, paletteId.Value);
 
                     string path = ContentPaths.BakedPath("Tracks", trackId.Value + ".prefab");
@@ -1001,7 +1003,8 @@ namespace Slipstream.Editor
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
                                      Texture2D lut, BakeReport report, string textureId = null,
                                      float layerDepthBias = 0f, int paletteTop = -1, int paletteOffset = 0,
-                                     bool shadedFill = false, float fillShade = 0f, bool lightPattern = false)
+                                     bool shadedFill = false, float fillShade = 0f, bool lightPattern = false,
+                                     bool lightPulse = false)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -1054,9 +1057,17 @@ namespace Slipstream.Editor
             if (lightPattern)
             {
                 // a light pattern (ceiling lights mode 0x01, road cells mode 0x8F): the base index is the
-                // named record's +0x10 (already set), the lit one its runtime +0x14 (paletteTop)
-                material.SetFloat("_UseLightBlink", 1f);
-                material.SetFloat("_LightLit", paletteTop);
+                // named record's +0x10 (already set), the lit one its runtime +0x14 (paletteTop).  Mode
+                // 0x1E's refuel quads pulse through the same ramp instead of blinking.
+                if (lightPulse)
+                {
+                    material.SetFloat("_UseLightPulse", 1f);
+                }
+                else
+                {
+                    material.SetFloat("_UseLightBlink", 1f);
+                    material.SetFloat("_LightLit", paletteTop);
+                }
                 // they sit on the roof panel's bilinear surface while the panel is drawn as a fan of its
                 // corners, so they are leaned by that gap in world units (TrackMeshBuilder.LightQuadsLean)
                 material.SetFloat("_ViewDepthBias", TrackMeshBuilder.LightQuadsLean);
@@ -1077,6 +1088,126 @@ namespace Slipstream.Editor
             string key = paletteId.Value + "#" + materialId.Value + "#" + name;
             if (WriteAsset(material, path, key, key, "materials", report)) report.Materials++;
             return AssetDatabase.LoadAssetAtPath<Material>(path);
+        }
+
+        /// <summary>
+        /// Bakes the track's scenery objects (the .TRD's groups naming .SHP shapes: NEWYORK's boats and
+        /// Statue of Liberty, CHICAGO's skyscrapers and bridge, ...) as child objects of the track prefab,
+        /// placed exactly as TrackMeshHydrator places them at runtime.  Each shape's mesh is the same
+        /// ShpMeshBuilder result with the track .MAT's pictures projected into its UVs, and each material
+        /// is the same ShpMaterialBuilder choice made persistent for the prefab.
+        /// </summary>
+        static void BakeTrackScenery(GameObject host, ContentStore store, TrackScenery scenery,
+                                     MaterialFile trackMaterials, PaletteFile palette, ContentId paletteId,
+                                     ContentId materialId, ContentId trackId, Texture2D lut, BakeReport report)
+        {
+            if (host == null || scenery == null || scenery.Objects.Count == 0) return;
+
+            var container = new GameObject(TrackSceneryObjectBuilder.ContainerName);
+            container.transform.SetParent(host.transform, false);
+
+            var shapes = new Dictionary<string, TrackSceneryShape>(StringComparer.OrdinalIgnoreCase);
+            TrackSceneryShape ShapeFor(string shapeName)
+            {
+                TrackSceneryShape cached;
+                if (shapes.TryGetValue(shapeName, out cached)) return cached;
+                var made = default(TrackSceneryShape);
+                ContentId shapeId;
+                byte[] bytes;
+                ContentProblem problem = null;
+                if (ContentId.TryParse(shapeName, out shapeId) && store.TryRead(shapeId, out bytes, out problem))
+                {
+                    var shape = ShpFile.Parse(bytes, shapeId.FileName);
+                    if (!shape.Ok)
+                    {
+                        report.Problems.Add(shapeName + ": " + shape.Problem);
+                    }
+                    else
+                    {
+                        var builtShape = ShpMeshBuilder.Build(shape.Value, trackMaterials, shapeId.FileName);
+                        var slots = new Material[builtShape.Groups.Count];
+                        for (int i = 0; i < builtShape.Groups.Count; i++)
+                            slots[i] = BakeSceneryMaterial(store, palette, paletteId, materialId, lut,
+                                                           trackMaterials, shapeId, builtShape, i, report);
+                        var mesh = builtShape.Mesh;
+                        mesh.name = shapeId.FileName;
+                        string meshPath = ContentPaths.BakedPath("Meshes",
+                                                                 shapeId.Value + "." + trackId.Value + ".asset");
+                        string meshKey = shapeId.Value + "#scenery#" + trackId.Value;
+                        if (WriteAsset(mesh, meshPath, shapeId.Value, meshKey, "meshes", report))
+                        {
+                            report.Meshes++;
+                            var meshAsset = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+                            made = new TrackSceneryShape(meshAsset, slots, shape.Value.ScaleExponent);
+                        }
+                    }
+                }
+                else
+                {
+                    report.Problems.Add(shapeName + ": " + problem);
+                }
+                shapes[shapeName] = made;
+                return made;
+            }
+
+            var problems = new List<string>();
+            TrackSceneryObjectBuilder.Fill(container.transform, scenery, ShapeFor, problems);
+            report.Problems.AddRange(problems);
+        }
+
+        static Material BakeSceneryMaterial(ContentStore store, PaletteFile palette, ContentId paletteId,
+                                            ContentId materialId, Texture2D lut, MaterialFile trackMaterials,
+                                            ContentId shapeId, ShpMeshResult built, int groupIndex,
+                                            BakeReport report)
+        {
+            var group = built.Groups[groupIndex];
+            string name = shapeId.FileName + " " + group.Name;
+            var record = trackMaterials != null ? trackMaterials.Find(group.Name) : null;
+            Texture2D texture = null;
+            ContentId? member = null;
+            if (record.HasValue && !string.IsNullOrEmpty(record.Value.TextureName))
+            {
+                member = TextureFamily.Resolve(store.Registry, record.Value.TextureName);
+                if (member.HasValue)
+                    texture = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                        ContentPaths.BakedPath("Sprites", member.Value.Value + ".texture.asset"));
+            }
+
+            string folder = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value);
+            EnsureFolder(folder);
+
+            if (texture != null)
+            {
+                ShipMeshHydrator.ProjectPicture(built, groupIndex, texture);
+                var texturedShader = Shader.Find("Slipstream/PaletteTexturedLit");
+                if (texturedShader != null)
+                {
+                    var textured = new Material(texturedShader) { name = name };
+                    textured.SetTexture("_MainTex", texture);
+                    textured.SetFloat("_Ambient", 1f);
+                    string label = name + " [" + member.Value.Value + "]";
+                    string path = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
+                                                         SanitizeFileName(label) + ".mat");
+                    string key = paletteId.Value + "#" + materialId.Value + "#scenery#" + label;
+                    if (WriteAsset(textured, path, key, key, "materials", report)) report.Materials++;
+                    return AssetDatabase.LoadAssetAtPath<Material>(path);
+                }
+            }
+
+            var shader = Shader.Find("Slipstream/PaletteLit");
+            if (shader == null)
+            {
+                report.Problems.Add("the Slipstream/PaletteLit shader is missing");
+                return null;
+            }
+            var flat = new Material(shader) { name = name };
+            if (lut != null) flat.SetTexture("_MainTex", lut);
+            ShipShading.Configure(flat, group);
+            string flatPath = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
+                                                     SanitizeFileName(name) + ".mat");
+            string flatKey = paletteId.Value + "#" + materialId.Value + "#scenery#" + name;
+            if (WriteAsset(flat, flatPath, flatKey, flatKey, "materials", report)) report.Materials++;
+            return AssetDatabase.LoadAssetAtPath<Material>(flatPath);
         }
 
         static void BakePrefab(ContentId id, Mesh mesh, Material[] slots, string materialId, string paletteId,

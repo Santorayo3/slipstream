@@ -380,16 +380,17 @@ places").  A `20_Race` opened on its own (Play Mode from the scene, the
 presentation tests) has no published race and keeps the words its inspector carries (track 6, Arizona /
 `CAN`); the words are taken once, so a scene reload cannot replay a stale choice.
 
-**One scene, not ten.**  The scene carries one authored track object - the baked `can.trd` prefab - and
-`RaceSession` points it at the chosen track (`TrackMeshHydrator.ShowTrack`), which rebuilds it from that
-track's own `.TRD`/`.TRC`/`.MAT`/`.PAL`.  That is the content layer's own rule
+**One scene, not ten.**  The scene carries no specific track prefab.  `RaceSession` uses a plain
+`TrackMeshHydrator` placeholder if the scene has one, otherwise it creates a `Track` object at runtime,
+and points it at the chosen track (`TrackMeshHydrator.ShowTrack`), which always rebuilds it from that
+track's own `.TRD`/`.TRC`/`.MAT`/`.PAL` on the runtime path.  That is the content layer's own rule
 ([asset-pipeline.md](../asset-pipeline.md)): a scene stores ids and the bytes come from the user's copy,
 so a per-track scene would be ten copies of the same hierarchy to keep in step (and the camera, HUD and
-mirror with them).  A track other than the baked one takes the runtime path even in the Editor, because
-the baked mesh belongs to the other track; the chosen track's palette then also replaces its baked
-materials.  The HUD's *own* pictures keep the track palette they were baked with - the console's grey
-ramp is identical in all ten (`SpritePaletteTable.TrackPalette`), which is why one baked track can serve
-them all.
+mirror with them).  The baked `Tracks/<id>.prefab` assets are Editor inspection copies only: their mesh,
+materials and `Scenery Objects` children follow the same builders as the runtime path, but a race never
+trusts their baked mesh.  The HUD's *own* pictures keep the track palette they were baked with - the
+console's grey ramp is identical in all ten (`SpritePaletteTable.TrackPalette`), which is why one baked
+track can serve them all.
 
 The scene's bootstrap (`GameBootstrap` + `SimulationRunner` + `InputRouter`) used to sit **on the race's
 content root**, so `GameBootstrap.Awake`'s duplicate-instance `Destroy(gameObject)` - which fires

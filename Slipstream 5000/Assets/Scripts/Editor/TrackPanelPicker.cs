@@ -29,7 +29,6 @@ namespace Slipstream.Editor
             window.Show();
         }
 
-        MeshRenderer _renderer;
         TrackMeshResult _built;
         MaterialFile _materials;
         string _track = "can";
@@ -38,6 +37,7 @@ namespace Slipstream.Editor
         int _triangle = -1;
         int _vertex = -1;
         Vector3[] _outline = new Vector3[0];
+        bool _adopted;
         readonly List<Hit> _stack = new List<Hit>();
 
         /// <summary>One surface the click ray crosses, named by the panel it belongs to.</summary>
@@ -60,15 +60,30 @@ namespace Slipstream.Editor
 
         void OnGUI()
         {
+            if (!_adopted) AdoptSceneTrack();
             EditorGUILayout.LabelField("Track", EditorStyles.boldLabel);
+            int current = TrackIndex(_track);
+            int picked = EditorGUILayout.Popup("track", current, ContentRequirements.TrackNames);
+            if (picked != current)
+            {
+                _track = ContentRequirements.TrackNames[picked].ToLowerInvariant();
+                ResetPick();
+                _loadState = "press \"Rebuild identity\"";
+            }
             using (new EditorGUILayout.HorizontalScope())
             {
-                _track = EditorGUILayout.TextField("track name", _track);
                 if (GUILayout.Button("Rebuild identity", GUILayout.Width(150f))) Rebuild();
+                if (GUILayout.Button("Use scene track", GUILayout.Width(150f))) AdoptSceneTrack(true);
+                using (new EditorGUI.DisabledScope(Application.isPlaying))
+                {
+                    if (GUILayout.Button("Show in scene", GUILayout.Width(150f))) ShowInScene();
+                }
             }
             EditorGUILayout.LabelField("identity", _loadState);
             EditorGUILayout.HelpBox("Click a face of the track in the Scene view.  The panel shown below is " +
-                                    "the one the original's data draws there.", MessageType.Info);
+                                    "the one the original's data draws there.  \"Show in scene\" builds the " +
+                                    "chosen track in the open scene without entering Play Mode (the preview " +
+                                    "object is marked not to save).", MessageType.Info);
 
             if (_vertex < 0)
             {
@@ -264,18 +279,148 @@ namespace Slipstream.Editor
 
         MeshRenderer Target()
         {
-            if (_renderer != null) return _renderer;
-            foreach (var candidate in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            var hydrator = TargetHydrator();
+            return hydrator != null ? hydrator.GetComponent<MeshRenderer>() : null;
+        }
+
+        TrackMeshHydrator TargetHydrator()
+        {
+            TrackMeshHydrator fallback = null;
+            foreach (var candidate in SceneHydrators())
             {
                 var filter = candidate.GetComponent<MeshFilter>();
-                if (filter != null && filter.sharedMesh != null &&
-                    filter.sharedMesh.name.ToLowerInvariant().Contains(".trd"))
-                {
-                    _renderer = candidate;
-                    break;
-                }
+                var mesh = candidate.BuiltMesh != null ? candidate.BuiltMesh
+                                                       : (filter != null ? filter.sharedMesh : null);
+                if (mesh == null) continue;
+                string id = candidate.AssetId ?? "";
+                if (id.StartsWith(_track + ".", StringComparison.OrdinalIgnoreCase)) return candidate;
+                if (fallback == null) fallback = candidate;
             }
-            return _renderer;
+            return fallback;
+        }
+
+        /// <summary>
+        /// Every hydrator in the active scene, including the DontSave preview object this window makes
+        /// (FindObjectsByType et al. do not see those).
+        /// </summary>
+        static IEnumerable<TrackMeshHydrator> SceneHydrators()
+        {
+            var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            foreach (var candidate in Resources.FindObjectsOfTypeAll<TrackMeshHydrator>())
+            {
+                if (candidate == null) continue;
+                var scene = candidate.gameObject.scene;
+                if (!scene.IsValid() || scene != active) continue;
+                yield return candidate;
+            }
+        }
+
+        static int TrackIndex(string track)
+        {
+            for (int i = 0; i < ContentRequirements.TrackNames.Length; i++)
+                if (string.Equals(ContentRequirements.TrackNames[i], track, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            return 0;
+        }
+
+        void ResetPick()
+        {
+            _built = null;
+            _materials = null;
+            _submesh = -1;
+            _triangle = -1;
+            _vertex = -1;
+            _outline = new Vector3[0];
+            _stack.Clear();
+        }
+
+        /// <summary>
+        /// Adopts the track the open scene already shows (the runtime race track in Play Mode, or a
+        /// baked track prefab in the Editor) so the picker's identity matches the mesh being clicked.
+        /// </summary>
+        void AdoptSceneTrack(bool force = false)
+        {
+            _adopted = true;
+            var hydrator = TargetHydrator();
+            if (hydrator == null) return;
+            string id = hydrator.AssetId ?? "";
+            string name = id.EndsWith(".trd", StringComparison.OrdinalIgnoreCase)
+                ? id.Substring(0, id.Length - 4) : id;
+            if (string.IsNullOrEmpty(name)) return;
+            if (force || !string.Equals(name, _track, StringComparison.OrdinalIgnoreCase))
+            {
+                _track = name.ToLowerInvariant();
+                ResetPick();
+            }
+            if (hydrator.Built != null && hydrator.BuiltMesh != null)
+            {
+                _built = hydrator.Built;
+                _materials = hydrator.Materials;
+                _loadState = hydrator.Built.Corners + " corners, " + hydrator.Built.Groups.Count + " groups, " +
+                             hydrator.Built.Panels + " panels (scene track)";
+            }
+        }
+
+        /// <summary>
+        /// Builds the chosen track as a temporary scene object through the same runtime hydrator a
+        /// race uses, so a track can be inspected and picked in the Scene view without Play Mode.
+        /// The object is marked DontSave, so it never dirties or lands in the scene file.
+        /// </summary>
+        void ShowInScene()
+        {
+            if (!ContentPreview.EnsureStarted(null))
+            {
+                _loadState = "no content source";
+                return;
+            }
+            var host = FindPreview();
+            if (host == null)
+            {
+                host = new GameObject("Track preview");
+                host.hideFlags = HideFlags.DontSave;
+            }
+            host.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            host.transform.localScale = Vector3.one;
+            var hydrator = host.GetComponent<TrackMeshHydrator>();
+            if (hydrator == null) hydrator = host.AddComponent<TrackMeshHydrator>();
+            hydrator.Configure(_track + ".trd", _track + ".mat", _track + ".pal");
+            hydrator.ForceRuntimePath = true;
+            hydrator.LoadContentAsync().GetAwaiter().GetResult();
+            MarkDontSave(host.transform);
+            if (hydrator.BuiltMesh == null)
+            {
+                _loadState = "scene preview failed: " + hydrator.LastProblem;
+                return;
+            }
+            ResetPick();
+            _built = hydrator.Built;
+            _materials = hydrator.Materials;
+            _loadState = hydrator.Built.Corners + " corners, " + hydrator.Built.Groups.Count + " groups, " +
+                         hydrator.Built.Panels + " panels (scene preview)";
+            Selection.activeGameObject = host;
+            SceneView.RepaintAll();
+        }
+
+        GameObject FindPreview()
+        {
+            GameObject found = null;
+            foreach (var candidate in SceneHydrators())
+            {
+                if (candidate.gameObject.name != "Track preview") continue;
+                if (found == null)
+                {
+                    found = candidate.gameObject;
+                    continue;
+                }
+                DestroyImmediate(candidate.gameObject);
+            }
+            return found;
+        }
+
+        static void MarkDontSave(Transform transform)
+        {
+            transform.gameObject.hideFlags = HideFlags.DontSave;
+            for (int i = 0; i < transform.childCount; i++) MarkDontSave(transform.GetChild(i));
         }
 
         static bool Pick(MeshRenderer meshRenderer, Ray worldRay, out int submesh, out int triangle, out float best)
@@ -335,10 +480,25 @@ namespace Slipstream.Editor
         /// </summary>
         void Rebuild()
         {
-            _built = null;
-            _materials = null;
-            _vertex = -1;
-            _outline = new Vector3[0];
+            if (!ContentPreview.EnsureStarted(null))
+            {
+                _loadState = "no content source";
+                return;
+            }
+            var hydrator = TargetHydrator();
+            string hydratorTrack = hydrator != null ? hydrator.AssetId ?? "" : "";
+            if (hydrator != null && hydrator.Built != null && hydrator.BuiltMesh != null &&
+                hydratorTrack.StartsWith(_track + ".", StringComparison.OrdinalIgnoreCase))
+            {
+                ResetPick();
+                _built = hydrator.Built;
+                _materials = hydrator.Materials;
+                _loadState = _built.Corners + " corners, " + _built.Groups.Count + " groups, " + _built.Panels +
+                             " panels (scene track)";
+                return;
+            }
+
+            ResetPick();
             _loadState = "loading " + _track + " ...";
             try
             {
@@ -387,6 +547,17 @@ namespace Slipstream.Editor
 
         static byte[] Read(string root, string track, string extension)
         {
+            var store = ContentRuntime.Store;
+            if (store != null)
+            {
+                ContentId id;
+                if (ContentId.TryParse(track + extension.ToLowerInvariant(), out id))
+                {
+                    byte[] bytes;
+                    ContentProblem problem;
+                    if (store.TryRead(id, out bytes, out problem)) return bytes;
+                }
+            }
             foreach (string file in new[] { "SLIPCD.RES", "SLIPSTRM.RES" })
             {
                 string path = Path.Combine(root, "res", "game", file);
