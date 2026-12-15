@@ -35,21 +35,43 @@ using System.Collections.Generic;
 
 namespace Slipstream.Content
 {
-    /// <summary>One polygon of a strip fill: slot numbers into the block, and which of the two colours it takes.</summary>
+    /// <summary>One polygon of a strip fill: slot numbers into the block, its material and its ramp step.</summary>
     public readonly struct TrackPatternPass
     {
         public TrackPatternPass(bool border, params int[] slots)
         {
             Border = border;
+            MaterialName = border ? TrackPatternTable.BorderMaterialName : null;
+            Offset = 0;
+            Slots = slots;
+        }
+
+        /// <summary>
+        /// A pass drawn in a material looked up by name (`materialName` null = the panel's own record),
+        /// with a step inside that record's ramp (`offset` 0, +1 or -1).  Mode 0x90 uses it for its
+        /// second panel-material pass (colour - 1) and its three "SDRoadLine" passes.
+        /// </summary>
+        public TrackPatternPass(string materialName, int offset, params int[] slots)
+        {
+            Border = materialName != null && materialName == TrackPatternTable.BorderMaterialName;
+            MaterialName = materialName;
+            Offset = offset;
             Slots = slots;
         }
 
         /// <summary>True when the pass is filled with the block's second material (SDYellow), not the panel's.</summary>
         public bool Border { get; }
 
+        /// <summary>The .MAT record name the pass is drawn in, or null for the panel's own material.</summary>
+        public string MaterialName { get; }
+
+        /// <summary>A step inside that record's shade ramp: -1, 0 or +1 (FUN_0001A1C8's colour / colour-1).</summary>
+        public int Offset { get; }
+
         public IReadOnlyList<int> Slots { get; }
 
-        public override string ToString() => (Border ? "border " : "body ") + Slots.Count + " slots";
+        public override string ToString() => (MaterialName ?? "body") + (Offset != 0 ? " " + Offset.ToString("+0;-0") : "") +
+                                             " " + Slots.Count + " slots";
     }
 
     /// <summary>
@@ -91,6 +113,13 @@ namespace Slipstream.Content
         public const string BorderMaterialName = "SDYellow";
 
         /// <summary>
+        /// The second material of mode 0x90 (`FUN_0004147E`): the three road-line passes take their
+        /// colour from the .MAT record named "SDRoadLine" (`FUN_0003F15C` at 0x3F17A stores its index in
+        /// `[0x3EFB0]` and its +0x50 byte in `[0x3EFBF]`).
+        /// </summary>
+        public const string RoadLineMaterialName = "SDRoadLine";
+
+        /// <summary>
         /// How thick a span is, as a fraction of the panel's own lambda0 extent.  The original draws it
         /// one pixel wide on a 320x200 screen, which for a full-width panel is about this fraction; a
         /// *baked* mesh cannot be one pixel wide at every distance, so the thickness is the one
@@ -109,9 +138,23 @@ namespace Slipstream.Content
             Spans = spans;
             _slots = new float[blockSize][];
             _resolving = new bool[blockSize];
+            var names = new List<string>();
+            for (int i = 0; i < passes.Length; i++)
+            {
+                if (passes[i].Border) UsesBorder = true;
+                if (!string.IsNullOrEmpty(passes[i].MaterialName) && !names.Contains(passes[i].MaterialName))
+                    names.Add(passes[i].MaterialName);
+            }
+            PassMaterialNames = names;
         }
 
         public byte Mode { get; }
+
+        /// <summary>True when at least one pass takes the SDYellow border material.</summary>
+        public bool UsesBorder { get; }
+
+        /// <summary>The named .MAT records the passes draw in (SDYellow, SDRoadLine), in table order.</summary>
+        public IReadOnlyList<string> PassMaterialNames { get; }
 
         /// <summary>How many corners the panel of this mode must have; the block's first slots are those corners.</summary>
         public int CornerCount { get; }
@@ -201,6 +244,10 @@ namespace Slipstream.Content
                 case 0x84: return Mode84;
                 case 0x85: return Mode85;
                 case 0x8D: return Mode8D;
+                case 0x90: return Mode90;
+                case 0x91: return Mode91;
+                case 0x92: return Mode92;
+                case 0x93: return Mode93;
                 default: return null;
             }
         }
@@ -534,6 +581,82 @@ namespace Slipstream.Content
             {
                 new TrackPatternSpan(0, 1, 0), new TrackPatternSpan(1, 2, 0), new TrackPatternSpan(2, 3, 0),
                 new TrackPatternSpan(3, 0, 0), new TrackPatternSpan(4, 5, 0),
+            });
+
+        /// <summary>
+        /// Mode 0x90 (`FUN_0004147E`): LONDON's road panel.  A *high* mode built from the 56-slot block at
+        /// `0x4159C` (descriptor `0x415AC`: 4 corners, 56 slots, words from `0x415B0`) and five passes, all
+        /// drawn with `EBP = 4` slots and no spans:
+        /// `0x4159C` (0,4,9,3) in the panel's material at its current shade (`FUN_0001A1C8` -> EAX),
+        /// `0x415A4` (4,1,2,9) in the panel's material one ramp step lower (EBX = colour - 1),
+        /// `0x41584` (19,30,35,24), `0x4158C` (40,45,26,15) and `0x41594` (20,31,55,50) in the named record
+        /// "SDRoadLine" (`[0x3EFB0]`, colour from `FUN_0001A1C8`, its +0x50 byte passed to `FUN_0003F53B` as
+        /// the stipple base).  Beyond a projected depth of 0x1656C0 (`CMP EAX,0x1656C0`) the far branch fills
+        /// the panel flat in the panel's own ramp (`FUN_0001A290` + `FUN_00019F0A`); the port bakes the near
+        /// form at every distance like the other strip modes.  The five passes tile the quad exactly
+        /// (checked by sampling in TrackMeshTests).
+        /// </summary>
+        static readonly TrackPatternTable Mode90 = new TrackPatternTable(
+            0x90, 4, 56,
+            Words("ffff ffff ffff ffff ffff ffff ffff ffff 0000 0001 0000 0004 0000 0005 0001 0004" +
+                  " 0001 0007 0002 0003 0003 0009 0003 000a 0002 0009 0002 000c 0006 000b 0006 000e" +
+                  " 000f 000e 0010 000e 0011 000e 0012 000e 000e 000b 0014 000e 0015 000e 0016 000e" +
+                  " 0017 000e 0008 000d 0008 0019 001a 0019 001b 0019 001c 0019 001d 0019 000d 0019" +
+                  " 001f 0019 0020 0019 0021 0019 0022 0019 0006 000f 000f 0024 000f 0025 000f 0026" +
+                  " 000f 0027 0008 001a 001a 0029 001a 002a 001a 002b 001a 002c 000b 0014 0014 002e" +
+                  " 0014 002f 0014 0030 0014 0031 000d 001f 001f 0033 001f 0034 001f 0035 001f 0036"),
+            new[]
+            {
+                new TrackPatternPass(null, 0, 0, 4, 9, 3),
+                new TrackPatternPass(null, -1, 4, 1, 2, 9),
+                new TrackPatternPass(RoadLineMaterialName, 0, 19, 30, 35, 24),
+                new TrackPatternPass(RoadLineMaterialName, 0, 40, 45, 26, 15),
+                new TrackPatternPass(RoadLineMaterialName, 0, 20, 31, 55, 50),
+            },
+            new TrackPatternSpan[0]);
+
+        /// <summary>
+        /// Mode 0x91 (`FUN_00041690`): a wire mode, LONDON's edge panels' outline.  Block descriptor at
+        /// `0x416E6` (4 corners, 4 slots, words from `0x416EA` = eight 0xFFFF) and the span table at
+        /// `0x416D4` (count 4): the quad's four edges (0,1)(1,2)(2,3)(3,0), in the panel's own ink
+        /// (`FUN_0001A1C8`), no pass.  Nothing is drawn past a projected depth of 0x129DA00
+        /// (`CMP EAX,0x129DA00`; the port keeps the near form).
+        /// </summary>
+        static readonly TrackPatternTable Mode91 = new TrackPatternTable(
+            0x91, 4, 4,
+            Words("ffff ffff ffff ffff ffff ffff ffff ffff"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 1, 0), new TrackPatternSpan(1, 2, 0),
+                new TrackPatternSpan(2, 3, 0), new TrackPatternSpan(3, 0, 0),
+            });
+
+        /// <summary>
+        /// Mode 0x92 (`FUN_000416FA`): a triangle wire mode - block at `0x41746` (3 corners, 3 slots, words
+        /// from `0x4174A` = six 0xFFFF), span table at `0x4173C` (count 2): edges (0,1)(1,2), panel ink.
+        /// </summary>
+        static readonly TrackPatternTable Mode92 = new TrackPatternTable(
+            0x92, 3, 3,
+            Words("ffff ffff ffff ffff ffff ffff"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 1, 0), new TrackPatternSpan(1, 2, 0),
+            });
+
+        /// <summary>
+        /// Mode 0x93 (`FUN_00041756`): the triangle wire mode that draws the two edges to corner 2 - block
+        /// at `0x417A2` (3 corners, 3 slots, words from `0x417A6` = six 0xFFFF), span table at `0x41798`
+        /// (count 2): edges (0,2)(1,2), panel ink.
+        /// </summary>
+        static readonly TrackPatternTable Mode93 = new TrackPatternTable(
+            0x93, 3, 3,
+            Words("ffff ffff ffff ffff ffff ffff"),
+            new TrackPatternPass[0],
+            new[]
+            {
+                new TrackPatternSpan(0, 2, 0), new TrackPatternSpan(1, 2, 0),
             });
 
         /// <summary>Reads a transcribed word array: four hex digits per word, whitespace separated.</summary>

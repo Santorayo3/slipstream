@@ -636,13 +636,14 @@ panel whose record names a picture is its sprite (the `0x02` count on CHICAGO's 
 pattern) - `TrackMeshBuilder.PatternFor` and `LightFor` return null for those panels, and the body
 corners carry the panel's texture coordinates.
 
-## The wire modes: `+0x09` `0x80`, `0x81`, `0x82`, `0x84`, `0x85`, `0x8C`, `0x8D` (the cage of lines)
+## The wire modes: `+0x09` `0x80`, `0x81`, `0x82`, `0x84`, `0x85`, `0x8C`, `0x8D`, `0x91`–`0x93` (the cage of lines)
 
-Seven high modes are one twenty-instruction routine: check the panel's depth, build the block from the
-descriptor (`FUN_0003F3C4`), take the panel's own ink and draw the records through `FUN_00019F48`.
-None of them calls `FUN_0003F53B`, and as *high* modes they get no fill from the walker either - so
-each draws **lines and nothing else**, and whatever lies behind the panel shows between them.  Mode
-`0x8D` (`FUN_000401C6`) is TOKYO's cage over the street:
+Ten high modes are one twenty-instruction routine: check the panel's depth (`CMP EAX,0x129DA00 / JG`
+returns for all of them), build the block from the descriptor (`FUN_0003F3C4`), take the panel's own
+ink (`FUN_0001A1C8`) and draw the records through `FUN_00019F48`.  None of them calls
+`FUN_0003F53B`, and as *high* modes they get no fill from the walker either - so each draws **lines
+and nothing else**, and whatever lies behind the panel shows between them.  Mode `0x8D`
+(`FUN_000401C6`) is TOKYO's cage over the street:
 
 ```
 000401c6  3d 00da2901    CMP EAX,0x129DA00      ; the panel's projected depth (FUN_00019354)
@@ -664,7 +665,7 @@ each draws **lines and nothing else**, and whatever lies behind the panel shows 
 00040202  e8 d9f2ffff    CALL FUN_0003F4E0      ; release the block
 ```
 
-The seven tables (the block words are the descriptors verbatim, two per slot; a corner's own entry is
+The ten tables (the block words are the descriptors verbatim, two per slot; a corner's own entry is
 `0xFFFF`, and a slot after the corners is the midpoint of the two it names):
 
 | mode | routine | block | lines |
@@ -675,6 +676,9 @@ The seven tables (the block words are the descriptors verbatim, two per slot; a 
 | `0x84` | `0x4023A` | `0x4028A`: 3 corners, 5 slots - `s3=mid(0,1)`, `s4=mid(0,2)` | `0x4027C`, 3: `(0,1)(1,2)(3,4)` |
 | `0x85` | `0x402A2` (0x84's block) | as `0x84` | `0x402E4`, 3: `(0,2)(1,2)(3,4)` |
 | `0x8D` | `0x401C6` | `0x4021E`: 4 corners, 6 slots - `s4=mid(0,1)`, `s5=mid(2,3)` | `0x40208`, 5: the border `(0,1)(1,2)(2,3)(3,0)` and the bar `(4,5)` |
+| `0x91` | `0x41690` | `0x416E6`: 4 corners, 4 slots (words from `0x416EA`: eight `0xFFFF`) | `0x416D4`, 4: `(0,1)(1,2)(2,3)(3,0)` - LONDON's `SDCage` edge quads |
+| `0x92` | `0x416FA` | `0x41746`: 3 corners, 3 slots (words from `0x4174A`: six `0xFFFF`) | `0x4173C`, 2: `(0,1)(1,2)` - LONDON's `SDCage` triangle |
+| `0x93` | `0x41756` | `0x417A2`: 3 corners, 3 slots (words from `0x417A6`: six `0xFFFF`) | `0x41798`, 2: `(0,2)(1,2)` - LONDON's other `SDCage` triangle edge pair |
 
 Modes `0x80`/`0x81` name *later* slots as parents (`s4=mid(0,5)`).  The block allows it because a slot
 is projected on demand from its parents (`FUN_0001D039`), the same recursive order the ceiling lights'
@@ -686,21 +690,95 @@ block needs.
 (NEWYORK 39+34, HAWAII 5+3, EGYPT 4, TOKYO 2, CAVE 2), `0x80` is AMAZON 8 and EGYPT 7, `0x8C` EGYPT 2
 and `0x82` HAWAII 2; no shipped track uses `0x81`, which is in the code all the same.
 
-**The port.**  `TrackPatternTable.Mode8D`/`Mode84`/`Mode85`/`Mode80`/`Mode81`/`Mode82` transcribe those
-tables (`0x8C` as `0x80`'s copy) and `Lambda` resolves the forward references (cycle-checked).  A high
-mode already got no body from `TrackMeshBuilder` (`+0x09 >= 0x80` skips the panel's own polygon); each
-span becomes a thin quad in the panel's plane, exactly like the strip modes' dashes and with the same
-presentation thickness (`TrackPatternTable.SpanThickness`), in the record's unshaded ink
-(`Group(material, covered, 0)`), so `Cage` is palette 173 and reads as brown bars with the towers and
-the sky between them.  The far branch is not reproduced: as with the strip modes, the port draws the
-near form at every distance (a documented choice).
+**The port.**  `TrackPatternTable.Mode8D`/`Mode84`/`Mode85`/`Mode80`/`Mode81`/`Mode82`/`Mode91`/`Mode92`/`Mode93`
+transcribe those tables (`0x8C` as `0x80`'s copy) and `Lambda` resolves the forward references
+(cycle-checked).  A high mode already got no body from `TrackMeshBuilder` (`+0x09 >= 0x80` skips the
+panel's own polygon); each span becomes a thin quad in the panel's plane, exactly like the strip modes'
+dashes and with the same presentation thickness (`TrackPatternTable.SpanThickness`), in the record's
+unshaded ink (`Group(material, covered, 0)`), so `Cage` is palette 173 and reads as brown bars with the
+towers and the sky between them.  The far branch is not reproduced: as with the strip modes, the port
+draws the near form at every distance (a documented choice).
 `TrackMeshTests.TheWireModesDrawTheirLinesAndNoFill` pins every table's slots and lines and checks that
-TOKYO's `Cage` reaches the mesh as span quads only, never as the panel's polygon.
+TOKYO's `Cage` reaches the mesh as span quads only, never as the panel's polygon.  In LONDON the
+`SDCage` wire panels are 17 of `0x91` (16 vertices = four spans), 1 of `0x92` and 4 of `0x93` (8
+vertices each); the other 1 of the 18 `0x91` panels is skipped by the gate.
 
-Still unread in this family: `0x8E` (`0x40396`), `0x90` (`0x4147E` - TOKYO's 51 road-light strips and
-LONDON's 25), `0x91`/`0x92`/`0x93` (`0x41690`/`0x416FA`/`0x41756` - LONDON's 22 `SDCage` panels), and the
-low modes `0x02`..`0x06` and `0x1E`.  A low mode *is* filled by the walker, so the port draws such a
-panel's flat body and misses only the lines on it.
+Still unread in this family: `0x8E` (`0x40396`, TOKYO's 51 road-light strips).
+
+## The road panel: `+0x09` mode `0x90` (`FUN_0004147E`)
+
+LONDON's 25 road panels (material 39 `TrackFloor1`, `+0x09` 0x90) run a *high* mode with five passes
+out of a 56-slot block - it never calls `FUN_00019F48` and has no spans.  (TOKYO's 51 panels also carry
+`+0x09` 0x90, but all 51 are wide panels whose records resolve textures, so the walker blits the sprite
+and never reaches the mode dispatch.)
+
+```
+0004147e  3d c0561600    CMP EAX,0x1656C0          ; beyond this projected depth the far branch fills
+00041483  7f ...         JG  ...                   ; the panel flat in the panel's own ramp:
+                                                  ; FUN_0001A290 + FUN_00019F0A with EBP = 4
+...
+MOV EDI,0x415AC         ; descriptor: 4 corners, 56 slots (words from 0x415B0)
+CALL FUN_0003F3C4       ; project the block, or give up
+MOV EDX,[0x3F061]       ; the panel's material index
+MOV EAX,[0x3F07C]       ; the depth the ink is fogged by
+CALL FUN_0001A1C8       ; EAX = panel colour, EBX = EAX - 1, ECX = EAX + 1
+MOV [0x3F070],AX        ; pass 1's colour
+MOV [0x3F068],BX        ; pass 2's colour (the panel's ramp one step lower)
+MOV EDX,[0x3EFB0]       ; the named record "SDRoadLine" (FUN_0003F15C at 0x3F17A)
+CALL FUN_0001A1C8       ; passes 3-5 take this colour; its +0x50 byte is [0x3EFBF]
+MOV [0x41582],AX
+```
+
+The five passes (all with `EBP = 4` slots; each is followed by `FUN_0003F5A7` to finish its stipple):
+
+| pass | pass table | slots | material | colour |
+|---:|---|---|---|---|
+| 1 | `0x4159C` | `(0,4,9,3)` | panel material (`[0x3F061]`) | `FUN_0001A1C8` EAX (constant shade 0.25) |
+| 2 | `0x415A4` | `(4,1,2,9)` | panel material | EAX - 1 (`EBX`, clamped to the record's +0x50 byte below the base) |
+| 3 | `0x41584` | `(19,30,35,24)` | `SDRoadLine` (`[0x3EFB0]`) | `FUN_0001A1C8` of `SDRoadLine`; its +0x50 byte goes to `FUN_0003F53B` as stipple base |
+| 4 | `0x4158C` | `(40,45,26,15)` | `SDRoadLine` | as pass 3 |
+| 5 | `0x41594` | `(20,31,55,50)` | `SDRoadLine` | as pass 3 |
+
+The descriptor at `0x415AC` is 4 corners and 56 slots (words at `0x415B0`..`0x4168F`, transcribed
+verbatim in `TrackPatternTable.Mode90`); the five passes tile the quad (sampled in
+`TrackMeshTests.EveryStripModesPassesTileThePanel`).  They *overlap* where the original relies on paint
+order: pass 2's road-line strip (`v = 0.484..0.516`, `x = 0.125..0.875`) lies over the two panel halves
+(passes 0 and 1, `x <= 0.5` and `x >= 0.5`), 3.4% of the quad.  `FUN_0003F15C` stores the named materials'
+indices in globals initialised to 0 before its `FUN_0001A024` lookup, so a library without the name
+draws in record 0; LONDON.MAT holds it at record 47 (`SDRoadLine`).
+
+**The port.**  `TrackPatternTable.Mode90` holds the block and the five passes with their material name
+and ramp step (`TrackPatternPass.MaterialName`/`Offset`): passes 1-2 in the panel's record (offset 0 and
+-1), passes 3-5 in `SDRoadLine`, which `TrackMeshBuilder` resolves by name (`PassMaterial`, falling
+back to record 0 as the original does).  The far branch is not reproduced - the near form is baked at
+every distance like the other strip modes.  In LONDON's mesh each of the 25 mode-0x90 panels emits 20
+vertices (5 passes x 4 slots) in three groups: `TrackFloor1` offset 0, `TrackFloor1` offset -1 and
+`SDRoadLine` offset 0 (`TrackMeshTests.TheLondonRoadPanelModeDrawsItsPassesInThePanelAndRoadLineMaterials`).
+Because the passes overlap, the later passes are leaned towards the camera by pass index
+(`TrackMeshBuilder.PassQuadsLean`, 0.01 world units per pass: pass 1 = 0.01, the road-line group =
+4 x 0.01), while spans keep their larger `SpanQuadsLean`; that reproduces the original's painter order
+without moving a vertex (the earlier attempt used the span lean on pass 1 and fought the road line).
+
+## The procedural noise fill: walker fill mode 4 (`shift != 0`)
+
+A flat record whose `shift` (+0x1E / runtime +0x2C) is non-zero is not painted one palette index: the
+walker's `FUN_0001BA7D` sets `[0x18210] = 4` at 0x1BBC1, `FUN_0001AE47` dispatches mode 4 to
+`FUN_000312D4`, and `FUN_000313CC` writes `FUN_0001CCE9`'s truncated ramp index plus
+`(LCG & ((1 << shift) - 1))` per pixel (see [mat.md](./mat.md), "`shift` is also the procedural noise
+mask").  This applies to every flat panel on such a record - including a flat panel whose record also
+names a texture, because the texture path needs the panel's bit 15 - and to a **low mode's body**; the
+high modes' constant-colour passes (`FUN_00019F0A`) do not take it.  LONDON's `ground` (shift 2, mask 3,
+12 panels) is the one that surfaced the gap; TOKYO's 93 `Pavement` panels (shift 1), EGYPT's 36 `stone`
+(shift 2), LONDON's 23 `Branch Wall`, CAN's `TrackOuter1`/`DamSide`, HAWAII's `Concrete`/`TrackOuter1`
+and others use it too.
+
+**The port.**  `TrackMeshBuilder.Group` sets `TrackMeshGroup.NoiseMask = (1 << shift) - 1` for a flat
+shaded group whose record has a shift; `TrackMaterialBuilder` writes it to `PaletteLit._NoiseMask`, and
+the shader computes `floor(ramp) + floor(hash * (mask + 1))` - the same base index and uniform range,
+clamped to the palette rather than to the ramp (the loader already subtracted the mask from the top).
+The verifier checks it as `ProceduralNoiseFill` (group mask and built `_NoiseMask`) on every track and
+notes the shift in the material table; `TrackMeshTests.AFlatRecordWithAShiftGetsTheProceduralNoiseFill`
+pins LONDON's mask 3 and TOKYO's mask 1.
 
 ## The road cells: `+0x09` mode `0x8F` (`FUN_0003FA5C`)
 
@@ -873,8 +951,15 @@ Written down rather than guessed - each of these was a plausible reading that th
 * **NEWYORK's one panel word** (`0x8048` at box `0x125c` panel 4, above).
 * **the entry order inside a panel list**: the walker keys panels by their file offset, not their
   order, so the reader keeps file order and claims nothing about draw order.
-* **the panel's texture** is a name in the `.MAT` record with a `*` in it (`nrtri*.spr`); which `.SPR`
-  of a family a panel uses, and how the factor words in the record apply, is the texture pass.
+* **the panel's texture** is a name in the `.MAT` record with a `*` in it (`nrtri*.spr`).  **Decoded
+  2026-12-15:** `FUN_0001E2F3` resolves the 12-byte field at load into four LOD slots (`+0x40..+0x4C`):
+  an exact name fills all four; `prefix*.ext` (the `*` must be followed by NUL or `.`, 0x1E365) tries
+  `prefix0.ext`..`prefix3.ext`, each member filling its own and higher slots, then `prefix.ext` fills
+  the rest; `FUN_0001A342` picks `[+0x40 + 4 * detail]` with the detail word `[0x33CCA]` (0..3,
+  initialised to 3 at `0x492F2`).  The port's `TextureFamily.Resolve` still picks a member by loose
+  prefix match instead of the slot rule (wrong on NORWAY's `nrriv*.spr` and CAN's `canbkd*.spr`) —
+  [../track-verifier.md](../track-verifier.md) checks every panel against the slot rule.  **Still
+  open:** how the four factor words in the record apply to a textured panel.
 
 ## Reader
 

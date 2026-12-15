@@ -1349,6 +1349,17 @@ the same light grey as the deck (20..22), not the ramp's base 9.  `TrackMeshBuil
 paints a low mode's body at 0.95 (just under the ramp's top, so the stipple carries the neighbour) and
 `_FillShade` carries it to the material; the same test asserts the plane is inside 20..22.
 
+**Ground noise and overlapping passes (2026-12-15).**  The "noise pattern" of the original's flat fills
+is its **walker fill mode 4** (`FUN_0001BA7D` at 0x1BBC1 sets `[0x18210] = 4` when the material record's
+`shift` is non-zero; `FUN_000312D4`/`FUN_000313CC` add a per-pixel LCG draw masked by `(1 << shift) - 1`
+to the truncated ramp index).  `TrackMeshGroup.NoiseMask` carries the mask and `PaletteLit._NoiseMask`
+renders `floor(ramp) + floor(hash * (mask + 1))`; LONDON's `ground` (shift 2, mask 3) and 300+ panels on
+the other tracks take it, and `TrackMeshVerifier` checks it as `ProceduralNoiseFill` on every track.
+Mode 0x90's overlapping passes (road line over the panel halves) are ordered by
+`TrackMeshBuilder.PassQuadsLean` (0.01 world units per pass, below `SpanQuadsLean`), which removed the
+z-fighting the previous equal-depth coincident passes showed; see
+`TrackMeshTests.TheLondonRoadPanelModeDrawsItsPassesInThePanelAndRoadLineMaterials`.
+
 **The struts lean over their background (2026-12-11).**  With the plane light again the bridge's struts
 fought it: the original paints a span *after* the surface it belongs to and has no depth buffer, so the
 line always overwrites, while the port has two coincident triangles and a span's

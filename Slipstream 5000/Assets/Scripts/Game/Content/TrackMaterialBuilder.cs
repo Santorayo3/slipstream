@@ -81,6 +81,7 @@ namespace Slipstream.Game
                 // neighbours (TrackMeshGroup.IsShadedFill); a high mode's passes keep the constant shade
                 flat.SetFloat("_ShadedFill", group.IsShadedFill ? 1f : 0f);
                 flat.SetFloat("_FillShade", group.FillShade);
+                flat.SetFloat("_NoiseMask", group.NoiseMask);
                 if (group.IsCeilingLight)
                 {
                     // a light pattern is a palette ramp, not one fixed colour: the base the record's +0x10
@@ -95,18 +96,11 @@ namespace Slipstream.Game
                         flat.SetFloat("_UseLightBlink", 1f);
                         flat.SetFloat("_LightLit", group.PaletteTop);
                     }
-                    // the quads sit on the roof panel's bilinear surface, the panel is drawn as a fan of
-                    // its corners: lean them towards the camera by that gap in *world* units, so they win
-                    // the tie against the roof and still lose it against a wall in front of them
-                    flat.SetFloat("_ViewDepthBias", TrackMeshBuilder.LightQuadsLean);
                 }
-                if (group.IsSpan)
-                {
-                    // a span is painted over the panel it belongs to (the original has no depth buffer and
-                    // simply overwrites) - lean it by a world distance, because half a paint step is far
-                    // below one quantum of the depth buffer at track distances
-                    flat.SetFloat("_ViewDepthBias", TrackMeshBuilder.SpanQuadsLean);
-                }
+                // a span, a light quad or a later strip pass leans towards the camera by a world distance
+                // (the original has no depth buffer and simply paints later), so it wins the coincidence
+                // and still loses to a wall in front of it
+                if (group.ViewDepthBias != 0f) flat.SetFloat("_ViewDepthBias", group.ViewDepthBias);
                 flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                 flat.SetFloat("_UsePanelData", 1f);
                 built[i] = flat;

@@ -18,6 +18,7 @@
     <Compile Include="SyntheticContent.cs" />
     <Compile Include="ResArchiveTests.cs" />
     <Compile Include="TrackTests.cs" />
+    <Compile Include="OriginalTrackRulesTests.cs" />
     <Compile Include="TrackTreeTests.cs" />
     <Compile Include="CameraTests.cs" />
     <Compile Include="AnnotationTests.cs" />
@@ -42,8 +43,10 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ResArchive.cs" Link="Content\ResArchive.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackData.cs" Link="Content\TrackData.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackGeometry.cs" Link="Content\TrackGeometry.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\OriginalTrackRules.cs" Link="Content\OriginalTrackRules.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackVisibility.cs" Link="Content\TrackVisibility.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackTree.cs" Link="Content\TrackTree.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackScenery.cs" Link="Content\TrackScenery.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\CameraFile.cs" Link="Content\CameraFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\AnnotationFile.cs" Link="Content\AnnotationFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\PaletteFile.cs" Link="Content\PaletteFile.cs" />

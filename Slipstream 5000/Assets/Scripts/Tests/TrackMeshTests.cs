@@ -1026,7 +1026,7 @@ namespace Slipstream.Tests
         [Test]
         public void EveryStripModesPassesTileThePanel()
         {
-            foreach (byte mode in new byte[] { 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B })
+            foreach (byte mode in new byte[] { 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x90 })
             {
                 var table = TrackPatternTable.For(mode);
                 Assert.IsNotNull(table, "mode 0x" + mode.ToString("x2") + " is transcribed");
@@ -1208,6 +1208,24 @@ namespace Slipstream.Tests
             AssertWeights(triangle.Lambda(6), 0.75f, 0f, 0.25f);
             AssertWeights(triangle.Lambda(8), 0.25f, 0f, 0.75f);
 
+            // LONDON's three wire modes: 0x91 outlines a quad, 0x92 and 0x93 two edges of a triangle
+            var outline = TrackPatternTable.For(0x91);
+            Assert.IsNotNull(outline, "mode 0x91 is transcribed");
+            Assert.AreEqual(4, outline.CornerCount);
+            Assert.AreEqual(4, outline.BlockSize);
+            Assert.AreEqual(0, outline.Passes.Count);
+            Assert.AreEqual("0-1 1-2 2-3 3-0", Spans(outline), "the quad's four edges");
+            var edge92 = TrackPatternTable.For(0x92);
+            Assert.IsNotNull(edge92, "mode 0x92 is transcribed");
+            Assert.AreEqual(3, edge92.CornerCount);
+            Assert.AreEqual(0, edge92.Passes.Count);
+            Assert.AreEqual("0-1 1-2", Spans(edge92), "0x92 closes edges 0-1 and 1-2");
+            var edge93 = TrackPatternTable.For(0x93);
+            Assert.IsNotNull(edge93, "mode 0x93 is transcribed");
+            Assert.AreEqual(3, edge93.CornerCount);
+            Assert.AreEqual(0, edge93.Passes.Count);
+            Assert.AreEqual("0-2 1-2", Spans(edge93), "0x93 closes edges 0-2 and 1-2");
+
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
 
             // and in TOKYO's own mesh the cage is those lines: every vertex of the record's group carries a
@@ -1232,6 +1250,139 @@ namespace Slipstream.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// Mode 0x90 (`FUN_0004147E`), LONDON's road panel: a high mode with a 56-slot block and five
+        /// passes, the first two in the panel's own material (the second one ramp step lower, `EBX =
+        /// colour - 1`) and the last three in the named record "SDRoadLine".  In LONDON's mesh the 25 drawn
+        /// panels each emit 20 vertices (five four-slot passes) in three groups - TrackFloor1 at offset 0,
+        /// TrackFloor1 at offset -1 and SDRoadLine - and the road-line group holds triangles.
+        /// </summary>
+        [Test]
+        public void TheLondonRoadPanelModeDrawsItsPassesInThePanelAndRoadLineMaterials()
+        {
+            var road = TrackPatternTable.For(0x90);
+            Assert.IsNotNull(road, "mode 0x90 is transcribed");
+            Assert.AreEqual(4, road.CornerCount);
+            Assert.AreEqual(56, road.BlockSize);
+            Assert.AreEqual(5, road.Passes.Count);
+            Assert.AreEqual(0, road.Spans.Count);
+            Assert.IsFalse(road.UsesBorder, "mode 0x90 has no SDYellow pass");
+            Assert.AreEqual(1, road.PassMaterialNames.Count);
+            Assert.AreEqual(TrackPatternTable.RoadLineMaterialName, road.PassMaterialNames[0]);
+            Assert.IsNull(road.Passes[0].MaterialName, "the first pass is the panel's own material");
+            Assert.AreEqual(0, road.Passes[0].Offset);
+            Assert.IsNull(road.Passes[1].MaterialName, "the second pass is the panel's own material too");
+            Assert.AreEqual(-1, road.Passes[1].Offset, "one ramp step below the first pass (FUN_0001A1C8's EBX)");
+            for (int p = 2; p < 5; p++)
+            {
+                Assert.AreEqual(TrackPatternTable.RoadLineMaterialName, road.Passes[p].MaterialName, "pass " + p);
+                Assert.AreEqual(0, road.Passes[p].Offset, "pass " + p);
+            }
+            for (int slot = 0; slot < road.BlockSize; slot++)
+            {
+                var lambda = road.Lambda(slot);
+                float sum = 0f;
+                for (int j = 0; j < road.CornerCount; j++)
+                {
+                    Assert.That(lambda[j], Is.InRange(-1e-5f, 1f + 1e-5f), "slot " + slot + " weight " + j);
+                    sum += lambda[j];
+                }
+                Assert.That(sum, Is.EqualTo(1f).Within(1e-5f), "slot " + slot);
+            }
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("LONDON");
+            try
+            {
+                int roadLineGroup = -1;
+                bool lowered = false;
+                for (int g = 0; g < built.Groups.Count; g++)
+                {
+                    var group = built.Groups[g];
+                    if (string.Equals(group.MaterialName, TrackPatternTable.RoadLineMaterialName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        roadLineGroup = g;
+                        Assert.AreEqual(0, group.PaletteOffset, "the road lines take SDRoadLine's own colour");
+                    }
+                    if (group.MaterialName == "TrackFloor1" && group.PaletteOffset == -1 && group.TriangleCount > 0 &&
+                        Math.Abs(group.ViewDepthBias - TrackMeshBuilder.PassQuadsLean) < 1e-6f)
+                        lowered = true;
+                }
+                Assert.GreaterOrEqual(roadLineGroup, 0, "SDRoadLine is a group of its own in the mesh");
+                Assert.Greater(built.Groups[roadLineGroup].TriangleCount, 0, "the road-line passes reach the mesh");
+                Assert.IsTrue(lowered, "the second pass is a TrackFloor1 ramp -1 group leaning by one pass step");
+                // pass 2 lies over the two halves (passes 0 and 1), and the original paints later passes
+                // over earlier ones: pass 1 leans by one pass step, the road-line group (passes 2-4) by four
+                Assert.That(built.Groups[roadLineGroup].ViewDepthBias,
+                            Is.EqualTo(4f * TrackMeshBuilder.PassQuadsLean).Within(1e-6f),
+                            "the road-line passes lean past the panel halves they overlap");
+                Assert.Less(built.Groups[roadLineGroup].ViewDepthBias, TrackMeshBuilder.SpanQuadsLean,
+                            "and still stay behind a span painted after its passes");
+
+                var verticesPerPanel = new Dictionary<int, int>();
+                foreach (var source in built.CornerSources)
+                {
+                    if (source.Unknown09 != 0x90) continue;
+                    int count;
+                    verticesPerPanel.TryGetValue(source.PanelId, out count);
+                    verticesPerPanel[source.PanelId] = count + 1;
+                }
+                Assert.AreEqual(25, verticesPerPanel.Count, "LONDON has 25 drawn mode 0x90 panels");
+                foreach (var pair in verticesPerPanel)
+                    Assert.AreEqual(20, pair.Value, "five four-slot passes on panel " + pair.Key);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// A flat record with a non-zero shift is filled with the original's procedural noise
+        /// (`FUN_0001BA7D` sets `[0x18210] = 4` at 0x1BBC1 when material +0x2C != 0, and `FUN_000312D4`
+        /// masks a per-pixel LCG draw by `(1 &lt;&lt; shift) - 1` and adds it to the truncated ramp index).
+        /// LONDON's material 45 "ground" has shift 2: its 12 flat panels carry `_NoiseMask` 3 (noise
+        /// +0..3 over the ramp's base 16), and the 93 Tokyo `Pavement` panels carry mask 1.
+        /// </summary>
+        [Test]
+        public void AFlatRecordWithAShiftGetsTheProceduralNoiseFill()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("LONDON");
+            try
+            {
+                TrackMeshGroup ground = null;
+                foreach (var group in built.Groups)
+                    if (group.MaterialName == "ground") ground = group;
+                Assert.IsNotNull(ground, "LONDON's ground material is a group of the mesh");
+                Assert.AreEqual(3, ground.NoiseMask, "shift 2 -> mask (1 << 2) - 1 = 3");
+                Assert.IsTrue(ground.IsShadedFill, "the noise fill still takes its base colour from the panel shade");
+                var palette = PaletteFile.ParseTrackPalette(Entry("LONDON", ".PAL"), "LONDON.PAL").Value;
+                var material = TrackMaterialBuilder.Build(new[] { ground }, palette, "LONDON", null)[0];
+                Assert.AreEqual(3f, material.GetFloat("_NoiseMask"), "the material carries the mask to PaletteLit");
+
+                var floor = built.Groups.FirstOrDefault(g => g.MaterialName == "TrackFloor1");
+                Assert.IsNotNull(floor, "LONDON's TrackFloor1 group");
+                Assert.AreEqual(0, floor.NoiseMask, "shift 0 = the ordinary flat fill, no noise");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+
+            var tokyo = BuildTrack("TOKYO");
+            try
+            {
+                var pavement = tokyo.Groups.FirstOrDefault(g => g.MaterialName == "Pavement");
+                Assert.IsNotNull(pavement, "TOKYO's Pavement group");
+                Assert.AreEqual(1, pavement.NoiseMask, "TOKYO's Pavement has shift 1 -> mask 1");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tokyo.Mesh);
             }
         }
 

@@ -63,8 +63,35 @@ edges of the road.
 
 That is why every track palette's entries 0..186 are a grey ramp: the flat surfaces are shaded *inside
 the palette*, and the artist picked the two ends per material.  `TrackMeshBuilder.ShadeIndex` is the
-colour formula and `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it; the stipple pattern and
-the border passes are **not transcribed yet**.
+colour formula and `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it; the strip modes' pass
+and span tables are transcribed in `TrackPatternTable`, and the shifted flat fill below is the other
+procedural texture.
+
+### `shift` is also the procedural noise mask (walker fill mode 4)
+
+The record's `shift` (+0x1E, runtime +0x2C) does more than round the ramp's top.  On the walker's flat
+fill path `FUN_0001BA7D` stores `[0x18210] = 4` when `[mat + 0x2C] != 0` (0x1BBC1; otherwise mode 0 is
+a solid fill via `FUN_0002D1CF`), and `FUN_0001AE47` dispatches mode 4 to `FUN_000312D4`:
+
+```c
+mask  = (1 << shift) - 1;           /* FUN_000312D4: 0x313c4 */
+state = 0x5a4a;                     /* the 16-bit LCG seed, shared with FUN_0002D614 */
+for each pixel, left to right across the scanlines:
+    state = ((state + 1) >> 1) ^ ((state + 1) & 1 ? 0xb400 : 0);
+    pixel = (byte)state & mask;      /* the base colour from FUN_0001CCE9 is added by the pixel loop */
+```
+
+`FUN_000313CC` writes `truncated ramp index + (state & mask)`: the colour is `FUN_0001CCE9`'s
+`base + ((top - base) * shade >> 14)`, which truncates, and the per-pixel value is one uniform draw in
+`0..mask`.  That is why the loader subtracts `(1 << shift) - 1` from the ramp's top: the base colour
+plus the largest noise draw reaches the record's original green byte.  LONDON's material 45 `ground`
+(R=16, G=19, shift 2) therefore has top 16 and fills its 12 flat panels with palette entries 16..19;
+TOKYO's `Pavement` (shift 1) mixes 226/227; CAN's `TrackOuter1` bridge body mixes its truncated shade
+with +0 or +1.  The noise applies to the walker's flat fill and a low mode's body, not to the
+constant-colour strip passes (`FUN_00019F0A`).  The port carries the mask as
+`TrackMeshGroup.NoiseMask` / `PaletteLit._NoiseMask` and picks the same uniform `0..mask` range with a
+per-pixel hash (the original's exact sequential LCG is presentation-only in a rasteriser); the verifier
+checks it as `ProceduralNoiseFill` on every track.
 
 ### The runtime table (0x54 bytes per material, built by `FUN_00018D0F`)
 
@@ -102,7 +129,8 @@ puVar4[0x14] = *(byte *)(src + 0x12);           /* runtime +0x50 = B        */
 ```
 
 So the shade is the green channel with its distance from red clamped, rounded down for the shift the
-renderer applies.  `Grass T` = (186, 196, 3), shift 3: the table holds 189, not 196.
+renderer applies.  `Grass T` = (186, 196, 3), shift 3: the table holds 189, not 196.  The same `shift`
+is the procedural noise mask of the walker's flat fill (fill mode 4, `FUN_000312D4`, above).
 
 ## Proof (state, not a picture)
 

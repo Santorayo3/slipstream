@@ -617,7 +617,8 @@ namespace Slipstream.Editor
                         material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
                                                 report, group.TextureId, TrackMeshBuilder.LayerDepthBias,
                                                 group.PaletteTop, group.PaletteOffset, group.IsShadedFill,
-                                                group.FillShade, group.IsCeilingLight, group.IsLightPulse);
+                                                group.FillShade, group.IsCeilingLight, group.IsLightPulse,
+                                                group.NoiseMask, group.ViewDepthBias);
                         byName[key] = material;
                     }
                     slots[i] = material;
@@ -1004,7 +1005,7 @@ namespace Slipstream.Editor
                                      Texture2D lut, BakeReport report, string textureId = null,
                                      float layerDepthBias = 0f, int paletteTop = -1, int paletteOffset = 0,
                                      bool shadedFill = false, float fillShade = 0f, bool lightPattern = false,
-                                     bool lightPulse = false)
+                                     bool lightPulse = false, int noiseMask = 0, float viewDepthBias = 0f)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -1053,6 +1054,7 @@ namespace Slipstream.Editor
                 // neighbours (TrackMeshGroup.IsShadedFill); a high mode's passes keep the constant shade
                 material.SetFloat("_ShadedFill", shadedFill ? 1f : 0f);
                 material.SetFloat("_FillShade", fillShade);
+                material.SetFloat("_NoiseMask", noiseMask);
             }
             if (lightPattern)
             {
@@ -1068,17 +1070,10 @@ namespace Slipstream.Editor
                     material.SetFloat("_UseLightBlink", 1f);
                     material.SetFloat("_LightLit", paletteTop);
                 }
-                // they sit on the roof panel's bilinear surface while the panel is drawn as a fan of its
-                // corners, so they are leaned by that gap in world units (TrackMeshBuilder.LightQuadsLean)
-                material.SetFloat("_ViewDepthBias", TrackMeshBuilder.LightQuadsLean);
+                if (viewDepthBias <= 0f) viewDepthBias = TrackMeshBuilder.LightQuadsLean;
             }
-            else if (paletteOffset != 0)
-            {
-                // a strip fill's span is painted over the panel it belongs to, so it is leaned by a world
-                // distance too (TrackMeshBuilder.SpanQuadsLean) - half a paint step is inside one quantum
-                // of the depth buffer at track distances
-                material.SetFloat("_ViewDepthBias", TrackMeshBuilder.SpanQuadsLean);
-            }
+            // a span, a light quad or a later strip pass leans towards the camera by a world distance
+            if (viewDepthBias != 0f) material.SetFloat("_ViewDepthBias", viewDepthBias);
             material.SetFloat("_LayerDepthBias", layerDepthBias);
 
             string folder = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value);

@@ -31,7 +31,8 @@ namespace Slipstream.Game
         public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null,
                               int overlayOrder = 0, bool isCovered = false, bool isOverlayLayer = false,
                               int paletteTop = -1, int paletteOffset = 0, bool isCeilingLight = false,
-                              bool isShadedFill = false, float fillShade = 0f, bool isLightPulse = false)
+                              bool isShadedFill = false, float fillShade = 0f, bool isLightPulse = false,
+                              int noiseMask = 0, float viewDepthBias = 0f)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
@@ -46,6 +47,8 @@ namespace Slipstream.Game
             OverlayOrder = overlayOrder;
             IsCovered = isCovered;
             IsOverlayLayer = isOverlayLayer;
+            NoiseMask = noiseMask;
+            ViewDepthBias = viewDepthBias;
         }
 
         /// <summary>The panel's +0x0A value: the .MAT record index.</summary>
@@ -66,13 +69,14 @@ namespace Slipstream.Game
         /// <summary>
         /// A step inside that ramp, applied to the shaded index: +1 or -1 for the spans of a strip fill
         /// (`FUN_00040FAA` draws them with `[0x3f06c]`/`[0x3f068]`, measured 8 and 6 around a body of 7 on
-        /// TrackFloor1), and 0 for every ordinary surface.
+        /// TrackFloor1), -1 for mode 0x90's second pass (`EBX = colour - 1`), and 0 for every ordinary surface.
         /// </summary>
         public int PaletteOffset { get; }
 
         /// <summary>
-        /// True when this group is a strip fill's **span** geometry (`PaletteOffset` +1/-1): a line painted
-        /// over the panel it belongs to, so the material leans it towards the camera by
+        /// True when this group carries a ramp step (`PaletteOffset` +1/-1): a strip fill's **span** line
+        /// painted over the panel it belongs to, or mode 0x90's stepped pass (which only gets the same depth
+        /// bias, no geometry move), so the material leans it towards the camera by
         /// <see cref="TrackMeshBuilder.SpanQuadsLean"/> to settle the coincidence.
         /// </summary>
         public bool IsSpan => PaletteOffset != 0;
@@ -117,6 +121,18 @@ namespace Slipstream.Game
         /// the ramp's top and lets the stipple carry the neighbour.
         /// </summary>
         public float FillShade { get; }
+        /// <summary>
+        /// The procedural noise mask of a walker fill (`FUN_000312D4`, fill mode 4): `(1 &lt;&lt; shift) - 1`
+        /// from the record's +0x1E for a flat surface whose record has a non-zero shift, else 0.  The
+        /// original adds one LCG draw masked by this to the truncated ramp index, per pixel.
+        /// </summary>
+        public int NoiseMask { get; }
+        /// <summary>
+        /// World units the material leans towards the camera in the depth test (TrackMeshBuilder.
+        /// SpanQuadsLean for a strip's span or LightQuadsLean for a light quad, and the small pass-order
+        /// step for overlapping strip passes).  Zero for an ordinary panel.
+        /// </summary>
+        public float ViewDepthBias { get; }
         /// <summary>
         /// The record's texture family resolved to one archive entry ("candk11.spr"), or null when the
         /// record names no texture and the panel is a flat palette surface.
@@ -319,6 +335,16 @@ namespace Slipstream.Game
         /// so this constant is above all of them with room for the depth quantisation underneath.
         /// </summary>
         public const float SpanQuadsLean = 0.08f;
+        /// <summary>
+        /// How far each strip-fill pass leans towards the camera, in **world units**, per pass index.
+        /// The original draws a strip mode's passes sequentially (`FUN_0003F53B` loop) and has no depth
+        /// buffer, so a later pass overwrites an earlier one where they overlap - mode 0x90's road-line
+        /// strip (pass 2) lies over both panel halves (passes 0 and 1).  The port's passes are coincident
+        /// triangles in different materials, so they fight without a lean; 0.01 world units per pass puts
+        /// pass 1 at 0.01 and the road-line group (passes 2-4, the highest order of the group) at 0.04,
+        /// still below <see cref="SpanQuadsLean"/> so spans painted after their passes keep winning.
+        /// </summary>
+        public const float PassQuadsLean = 0.01f;
         /// <summary>
         /// The mesh UV channel that carries a panel's paint order - its position in its box's panel list,
         /// 0 for the first panel the box draws.  The track shaders read it as `TEXCOORD1.x` and lean the
@@ -626,8 +652,8 @@ namespace Slipstream.Game
             // A strip panel (TrackPatternTable) needs two more colour slots of its material: its spans are
             // drawn in the panel's colour stepped by +1 or -1 inside the same shade ramp, so the group key
             // carries that offset (`_PaletteOffset` in PaletteLit.shader).  An ordinary panel is offset 0.
-            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse, bool AllowTexture), int>();
-            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse), int>();
+            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse, bool AllowTexture, float Bias), int>();
+            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse, float Bias), int>();
             var groupMaterials = new List<int>();
             var groupOffsets = new List<int>();
             var groupLights = new List<bool>();
@@ -636,6 +662,8 @@ namespace Slipstream.Game
             var groupFills = new List<float>();
             var groupTextures = new List<string>();
             var groupCovered = new List<bool>();
+            var groupNoiseMasks = new List<int>();
+            var groupViewDepthBiases = new List<float>();
             int corners = 0, panels = 0, skipped = 0, clamped = 0;
             var placements = new List<KeyValuePair<TrackSlot, TrackBoxGeometry>>();
             HashSet<TrackPanel> coveredPanels;
@@ -648,12 +676,13 @@ namespace Slipstream.Game
             int borderMaterial = FindBorderMaterial(materials);
 
             int Group(int material, bool covered, int offset, bool light = false, bool shaded = false,
-                      float fillShade = 0f, bool pulse = false, bool allowTexture = false)
+                      float fillShade = 0f, bool pulse = false, bool allowTexture = false,
+                      float viewDepthBias = 0f)
             {
                 // Only the panel's own fill is shaded, and only when no picture is blitted over it.
                 bool filled = shaded && fillShade > 0f && offset == 0 && !light;
                 var variant = (material, covered, offset, light, shaded && offset == 0 && !light, filled, pulse,
-                               allowTexture);
+                               allowTexture, viewDepthBias);
                 if (groupOfVariant.TryGetValue(variant, out int existing)) return existing;
                 string textureName = material >= 0 && materials != null
                     ? materials.Materials[material].TextureName : null;
@@ -667,7 +696,7 @@ namespace Slipstream.Game
                 // in the unshaded group, or one record would end up with two identical materials
                 if (textureId != null && variant.Item5)
                 {
-                    var unshaded = (material, covered, offset, light, false, false, pulse, allowTexture);
+                    var unshaded = (material, covered, offset, light, false, false, pulse, allowTexture, viewDepthBias);
                     if (groupOfVariant.TryGetValue(unshaded, out existing))
                     {
                         groupOfVariant.Add(variant, existing);
@@ -675,7 +704,14 @@ namespace Slipstream.Game
                     }
                     variant = unshaded;
                 }
-                var byTexture = (material, textureId, offset, light, variant.Item5, variant.Item6, pulse);
+                int noiseMask = 0;
+                if (variant.Item5 && offset == 0 && !light && textureId == null && materials != null &&
+                    material >= 0 && material < materials.Count)
+                {
+                    int shift = materials.Materials[material].Shift;
+                    if (shift > 0) noiseMask = (1 << (shift & 31)) - 1;
+                }
+                var byTexture = (material, textureId, offset, light, variant.Item5, variant.Item6, pulse, viewDepthBias);
                 if (!groupOfTexture.TryGetValue(byTexture, out int group))
                 {
                     group = groupMaterials.Count;
@@ -688,6 +724,8 @@ namespace Slipstream.Game
                     groupPulse.Add(pulse);
                     groupShaded.Add(variant.Item5);
                     groupFills.Add(variant.Item6 ? fillShade : 0f);
+                    groupNoiseMasks.Add(noiseMask);
+                    groupViewDepthBiases.Add(viewDepthBias);
                     drawnOfGroup.Add(0);
                     overlayOfGroup.Add(0);
                     coveredOfGroup.Add(0);
@@ -757,15 +795,29 @@ namespace Slipstream.Game
                                       panel.HasWideEntries);
                     if (pattern != null)
                     {
-                        // the border passes take the block's second material, the spans the panel's +-1
-                        Group(borderMaterial, false, 0);
+                        // A border pass takes the block's second material (SDYellow), a named pass its own
+                        // record (mode 0x90's "SDRoadLine"), a panel-material pass with a step its panel's
+                        // ramp offset, and the spans the panel's +-1.
+                        for (int p = 0; p < pattern.Passes.Count; p++)
+                        {
+                            var pass = pattern.Passes[p];
+                            float passLean = p * PassQuadsLean;
+                            if (pass.MaterialName != null)
+                                Group(PassMaterial(pass, borderMaterial, materials), false, pass.Offset,
+                                      false, false, 0f, false, false, passLean);
+                            else if (pass.Offset != 0)
+                                Group(material, coveredPanel, pass.Offset, false, false, 0f, false,
+                                      panel.HasWideEntries, passLean);
+                        }
                         for (int s = 0; s < pattern.Spans.Count; s++)
-                            Group(material, coveredPanel, pattern.Spans[s].Offset);
+                            Group(material, coveredPanel, pattern.Spans[s].Offset, false, false, 0f, false, false,
+                                  SpanQuadsLean);
                     }
                     if (lights != null)
                     {
                         int lightMaterial = FindRecord(materials, lights.MaterialName);
-                        Group(lightMaterial >= 0 ? lightMaterial : material, false, 0, true, false, 0f, lights.Pulse);
+                        Group(lightMaterial >= 0 ? lightMaterial : material, false, 0, true, false, 0f, lights.Pulse,
+                              false, LightQuadsLean);
                     }
 
                     panelGroup[panel] = group;
@@ -922,7 +974,8 @@ namespace Slipstream.Game
 
                         int lightRecord = FindRecord(materials, lights.MaterialName);
                         if (lightRecord < 0) lightRecord = material;
-                        int lightGroup = Group(lightRecord, false, 0, true, false, 0f, lights.Pulse);
+                        int lightGroup = Group(lightRecord, false, 0, true, false, 0f, lights.Pulse, false,
+                                               LightQuadsLean);
                         tintByGroup[lightGroup] = new Color32(255, 255, 255, 255);
                         // the block projects the descriptor's four corners; a fifth corner of the panel is
                         // not part of the pattern (FUN_0003F32A never looks at it)
@@ -1004,7 +1057,16 @@ namespace Slipstream.Game
                         for (int passIndex = 0; passIndex < pattern.Passes.Count; passIndex++)
                         {
                             var pass = pattern.Passes[passIndex];
-                            int passGroup = pass.Border ? Group(borderMaterial, false, 0) : group;
+                            float passLean = passIndex * PassQuadsLean;
+                            int passGroup;
+                            if (pass.MaterialName != null)
+                                passGroup = Group(PassMaterial(pass, borderMaterial, materials), false, pass.Offset,
+                                                  false, false, 0f, false, false, passLean);
+                            else if (pass.Offset != 0)
+                                passGroup = Group(material, coveredPanel, pass.Offset, false, false, 0f, false,
+                                                  panel.HasWideEntries, passLean);
+                            else
+                                passGroup = group;
                             tintByGroup[passGroup] = new Color32(255, 255, 255, 255);
                             int passFirst = at;
                             for (int s = 0; s < pass.Slots.Count; s++)
@@ -1034,7 +1096,8 @@ namespace Slipstream.Game
                             var side = Vector3.Cross(normal, delta);
                             if (side.sqrMagnitude < 1e-10f) continue;
                             side = side.normalized * half;
-                            int spanGroup = Group(material, coveredPanel, span.Offset);
+                            int spanGroup = Group(material, coveredPanel, span.Offset, false, false, 0f, false, false,
+                                                  SpanQuadsLean);
                             tintByGroup[spanGroup] = new Color32(255, 255, 255, 255);
                             int spanFirst = at;
                             var paint = new Vector2(panelIndex + 0.5f, 0f);
@@ -1113,7 +1176,8 @@ namespace Slipstream.Game
                 int order = rankOfGroup[g];
                 groups.Add(new TrackMeshGroup(material, name, paletteIndex, groupTextures[g], order, coveredOfGroup[g] > 0,
                                             overlayOfGroup[g] * 2 > drawnOfGroup[g], paletteTop, groupOffsets[g],
-                                            isLight, groupShaded[g], groupFills[g], groupPulse[g])
+                                            isLight, groupShaded[g], groupFills[g], groupPulse[g],
+                                            groupNoiseMasks[g], groupViewDepthBiases[g])
                            { TriangleCount = triangles[g].Count / 3 });
                 submeshes.Add(triangles[g]);
             }
@@ -1148,7 +1212,7 @@ namespace Slipstream.Game
         /// </summary>
         public static TrackPatternTable PatternFor(TrackPanel panel, MaterialFile materials, int borderMaterial)
         {
-            if (panel == null || borderMaterial < 0) return null;
+            if (panel == null) return null;
             // `FUN_0003948c` sends a wide panel with a picture through `FUN_00019e0d` (the texture
             // blit) and never reaches the mode dispatch `FUN_0003f2c8`: a panel that shows a sprite
             // draws that picture, not a fill pattern over it.  Only flat panels (or wide ones whose
@@ -1156,7 +1220,23 @@ namespace Slipstream.Game
             if (HasTexture(panel, materials)) return null;
             var pattern = TrackPatternTable.For(panel.Unknown09);
             if (pattern == null || panel.Indices.Count < pattern.CornerCount) return null;
+            // A pattern with border passes still needs the SDYellow record; mode 0x90 has none (it uses
+            // "SDRoadLine", which the original treats as record 0 when the library lacks it).
+            if (pattern.UsesBorder && borderMaterial < 0) return null;
             return pattern;
+        }
+
+        /// <summary>
+        /// The material a named pass draws in.  `FUN_0003F15C` stores 0 in each named-material global
+        /// before its lookup and only overwrites on success, so a missing name falls back to record 0,
+        /// while SDYellow keeps the port's existing "no border record, no pattern" rule.
+        /// </summary>
+        static int PassMaterial(TrackPatternPass pass, int borderMaterial, MaterialFile materials)
+        {
+            if (pass.MaterialName == null) return 0;
+            if (pass.Border) return borderMaterial >= 0 ? borderMaterial : 0;
+            int found = FindRecord(materials, pass.MaterialName);
+            return found >= 0 ? found : 0;
         }
 
         /// <summary>
