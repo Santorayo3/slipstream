@@ -507,12 +507,12 @@ namespace Slipstream.Editor
                 if (!graph.Ok) { _loadState = "TRD: " + graph.Problem; return; }
                 var scenery = TrackScenery.Parse(Read(root, _track, ".TRD"), _track + ".TRD");
                 if (!scenery.Ok) { _loadState = "TRD scenery: " + scenery.Problem; return; }
-                var geometry = TrackGeometry.Parse(Read(root, _track, ".TRC"),
-                                                   TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
-                                                   _track + ".TRC");
-                if (!geometry.Ok) { _loadState = "TRC: " + geometry.Problem; return; }
                 var materials = MaterialFile.Parse(Read(root, _track, ".MAT"), _track + ".MAT");
                 if (!materials.Ok) { _loadState = "MAT: " + materials.Problem; return; }
+                var geometry = TrackGeometry.Parse(Read(root, _track, ".TRC"),
+                                                   TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
+                                                   _track + ".TRC", materials.Value);
+                if (!geometry.Ok) { _loadState = "TRC: " + geometry.Problem; return; }
                 var palette = PaletteFile.ParseTrackPalette(Read(root, _track, ".PAL"), _track + ".PAL");
 
                 var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value,

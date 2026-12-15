@@ -379,9 +379,14 @@ namespace Slipstream.Content
         public short YHi { get; }
         public short ZLo { get; }
         public short ZHi { get; }
+        /// <summary>
+        /// The raw word at box+0x16: the visibility gate `FUN_00039a6e` tests against the frame's view mask
+        /// ([0x33EF0]) - `box+0x16 &amp; mask`, plus the 0x8 layer rule in <see cref="TrackVisibility"/>.
+        /// </summary>
+        public ushort Visibility { get; }
 
         public TrackBox(int offset, ushort id, ushort next, ushort meshOffset, ushort sceneryPanels,
-                        short xLo, short xHi, short yLo, short yHi, short zLo, short zHi)
+                        short xLo, short xHi, short yLo, short yHi, short zLo, short zHi, ushort visibility = 0)
         {
             Offset = offset;
             Id = id;
@@ -394,6 +399,7 @@ namespace Slipstream.Content
             YHi = yHi;
             ZLo = zLo;
             ZHi = zHi;
+            Visibility = visibility;
         }
 
         public float WorldXLo => XLo * 64f / 65536f;
@@ -458,6 +464,9 @@ namespace Slipstream.Content
             if (!Contains(offset))
                 return ContentResult<TrackBox>.Fail(ContentError.BoxOutOfRange,
                     "a box at 0x" + offset.ToString("x") + " is outside the " + _bytes.Length + "-byte entry");
+            ushort visibility = offset + 0x18 <= _bytes.Length
+                ? (ushort)TrackSlotGraph.U16(_bytes, offset + 0x16)
+                : (ushort)0;
             return ContentResult<TrackBox>.Success(new TrackBox(
                 offset,
                 (ushort)TrackSlotGraph.U16(_bytes, offset + 0x00),
@@ -469,7 +478,8 @@ namespace Slipstream.Content
                 (short)TrackSlotGraph.U16(_bytes, offset + 0x0C),
                 (short)TrackSlotGraph.U16(_bytes, offset + 0x0E),
                 (short)TrackSlotGraph.U16(_bytes, offset + 0x10),
-                (short)TrackSlotGraph.U16(_bytes, offset + 0x12)));
+                (short)TrackSlotGraph.U16(_bytes, offset + 0x12),
+                visibility));
         }
 
     }

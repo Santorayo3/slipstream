@@ -806,6 +806,8 @@ namespace Slipstream.Tests
                         Is.EqualTo("driver3.spr"), "the driver label follows its DRIVERn picture");
             Assert.That(SpritePaletteTable.SourceFor(ContentId.Parse("nycl01.spr")),
                         Is.EqualTo("newyork.pal"), "track scenery uses the track palette");
+            Assert.That(SpritePaletteTable.SourceFor(ContentId.Parse("hawcld1a.spr")),
+                        Is.EqualTo("hawaii.pal"), "HAWAII's cloud pictures use its track palette");
             Assert.That(SpritePaletteTable.SourceFor(ContentId.Parse("smkblk1.spr")),
                         Is.Null, "generic effects take the scene's track palette");
         }

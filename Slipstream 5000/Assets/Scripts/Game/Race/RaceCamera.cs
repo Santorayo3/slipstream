@@ -68,6 +68,14 @@ namespace Slipstream.Game
             set => chaseSpringDistance = value;
         }
 
+        void Awake()
+        {
+            var atmosphere = GetComponent<RaceAtmosphere>();
+            if (atmosphere == null) atmosphere = gameObject.AddComponent<RaceAtmosphere>();
+            if (atmosphere.ViewCamera == null) atmosphere.ViewCamera = GetComponent<Camera>();
+            if (atmosphere.Session == null) atmosphere.Session = session;
+        }
+
         /// <summary>Selects a view exactly as FUN_00044054 / 0x43ED8 do: the mode, then the name for two frames.</summary>
         public void Select(RaceViewMode next)
         {

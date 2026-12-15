@@ -113,6 +113,69 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void HawaiiHasItsTwoListsFromTheExecutable()
+        {
+            // 0x4345A: wildcard A (count 2, handles 0..1 at 0x433C6), B (count 7, handles 2..8 at
+            // 0x433CA), C (count 8, handles 9..16 at 0x433D8); speed 0x80; near list at 0x433EA (count 3),
+            // far list at 0x433FC (count 15); static list at 0x43458 (count 0).
+            TrackSky sky = TrackSky.ForTrack("HAWAII");
+            Assert.IsNotNull(sky);
+            Assert.AreEqual(0x80, sky.ScrollSpeed);
+            Assert.AreEqual(-1, sky.BackgroundIndex, "the HAWCLD pictures carry transparent index 0");
+            Assert.AreEqual(3, sky.Cells.Count, "the near list at 0x433EA");
+            Assert.AreEqual(15, sky.FarCells.Count, "the far list at 0x433FC");
+            Assert.AreEqual(0, sky.StaticCells.Count, "the zero word at 0x43458");
+
+            var near = new[]
+            {
+                ("hawcld1a.spr", 0x0000, 0x0D00),
+                ("hawcld2a.spr", 0x3000, 0x0D00),
+                ("hawcld1a.spr", 0x8000, 0x0A00),
+            };
+            for (int i = 0; i < near.Length; i++)
+            {
+                Assert.AreEqual(near[i].Item1, sky.Cells[i].SpriteId, "near record " + i);
+                Assert.AreEqual(near[i].Item2, sky.Cells[i].Azimuth, "near record " + i + " azimuth");
+                Assert.AreEqual(near[i].Item3, sky.Cells[i].Elevation, "near record " + i + " elevation");
+            }
+
+            var far = new[]
+            {
+                ("hawcld1b.spr", 0x0000, 0x0200), ("hawcld2b.spr", 0x2000, 0x0200),
+                ("hawcld3b.spr", 0x4000, 0x0200), ("hawcld4b.spr", 0x6000, 0x0200),
+                ("hawcld5b.spr", 0x8000, 0x0200), ("hawcld6b.spr", 0xA000, 0x0200),
+                ("hawcld7b.spr", 0xC000, 0x0200), ("hawcld1c.spr", 0x1000, 0x0700),
+                ("hawcld2c.spr", 0x3000, 0x0720), ("hawcld3c.spr", 0x5000, 0x0740),
+                ("hawcld4c.spr", 0x7000, 0x0700), ("hawcld5c.spr", 0x9000, 0x0720),
+                ("hawcld6c.spr", 0xB000, 0x0740), ("hawcld7c.spr", 0xD000, 0x0680),
+                ("hawcld8c.spr", 0xF000, 0x06B0),
+            };
+            for (int i = 0; i < far.Length; i++)
+            {
+                Assert.AreEqual(far[i].Item1, sky.FarCells[i].SpriteId, "far record " + i);
+                Assert.AreEqual(far[i].Item2, sky.FarCells[i].Azimuth, "far record " + i + " azimuth");
+                Assert.AreEqual(far[i].Item3, sky.FarCells[i].Elevation, "far record " + i + " elevation");
+            }
+
+            string path = Archive();
+            if (path == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            using (var archive = ResArchive.Open(path).Value)
+            {
+                var all = new List<SkyCell>(sky.Cells);
+                all.AddRange(sky.FarCells);
+                foreach (var cell in all)
+                {
+                    var read = archive.Read(ContentId.Parse(cell.SpriteId));
+                    Assert.IsTrue(read.Ok, cell.SpriteId + ": " + read.Problem);
+                    var parsed = SpriteFile.Parse(read.Value, cell.SpriteId);
+                    Assert.IsTrue(parsed.Ok, cell.SpriteId + ": " + parsed.Problem);
+                    Assert.AreEqual(0, parsed.Value.TransparentIndex,
+                        cell.SpriteId + " is a cut-out picture whose background is transparent index 0");
+                }
+            }
+        }
+
+        [Test]
         public void TheAnglesProduceTheDirectionVectorsTheGameHolds()
         {
             TrackSky sky = TrackSky.ForTrack("CAN");

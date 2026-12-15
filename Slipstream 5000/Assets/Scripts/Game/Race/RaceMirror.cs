@@ -47,7 +47,7 @@ namespace Slipstream.Game
 {
     [AddComponentMenu("Slipstream/Race mirror")]
     [DisallowMultipleComponent]
-    [DefaultExecutionOrder(110)] // after RaceCamera and the billboards, before the cameras render
+    [DefaultExecutionOrder(120)] // after RaceCamera, the billboards and RaceAtmosphere, before rendering
     public sealed class RaceMirror : MonoBehaviour
     {
         // ---- the box (0x58BA0..0x58BB4: EAX, EBX, ECX, EDX = left, top, right, bottom) ----------
@@ -278,6 +278,9 @@ namespace Slipstream.Game
             }
 
             if (!_cameraConfigured) ConfigureCamera();
+            mirror.clearFlags = view.clearFlags;
+            mirror.backgroundColor = view.backgroundColor;
+            mirror.farClipPlane = view.farClipPlane;
 
             Vector3 position;
             Quaternion rotation;

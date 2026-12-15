@@ -640,6 +640,7 @@ correction was caught.
 | the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the filled turned quad the vanish bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
 | rear-view mirror box | implemented (§14) — `RaceMirror` renders the scene into a 90×47 `RenderTexture` from the main view's eye turned 180° about its up axis with the original's fixed focal (64 px), and the scene carries the box, its one-pixel frame and the centred `Rear` label at (210,99)-(301,147) anchored bottom-right |
+| view mask, underwater far clip and fog | implemented (§17) — `RaceAtmosphere` follows the current box layer mask, fills the underwater background with the `UnderSea` palette colour, applies the 14.89-unit far clip and the decoded fog curve per panel/face in `PaletteLit`/`PaletteTexturedLit`, and toggles scenery by its mask bit |
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
 
@@ -794,11 +795,28 @@ The fourteen pictures are 45..111 px wide and 11..19 px tall (the distant skylin
 "Sky" record.  The far list drifts with `[0x1295C]` (an eighth of the near step), the near list with
 `[0x12958]`; `0x12BB6` paints the far list first, then the static one (`0x12CE6`), then the near list.
 
-**What the Unity port implements.**  `TrackSky` transcribes CAN's and NEWYORK's tables (the near list,
-`FarCells` and `StaticCells`) and the drift rule; `RaceSession.Step` advances the accumulators with the
-frame's `DeltaScale`; `RaceClouds` puts each picture on a dome at the record's direction and turns it by
-its layer's whole-part angle (near `SkyNearAngle`, far `SkyFarAngle`, static none), in `0x12BB6`'s
-order (far, static, near).  The pictures are drawn at the pixel size the race screen gives them (a
+**HAWAII's list (transcribed).**  Its init routine is `0x4345A`: it loads `hawcld*A.spr` (count 2) into
+handles 0..1 at `0x433C6`, the seven `hawcld*B.spr` (count 7) into handles 2..8 at `0x433CA`, and the
+eight `hawcld*C.spr` (count 8) into handles 9..16 at `0x433D8`, then calls `FUN_0001298E` with speed
+`0x80`, the table at `0x433E8` and the empty static list at `0x43458`.  The near list at `0x433EA` has
+three records; the far list at `0x433FC` has fifteen (the seven B clouds on the horizon `0x0200` at
+`0x2000` steps, then the eight C clouds at `0x0680..0x0740`).  The HAWCLD pictures carry transparent
+index 0, so they are cut-outs rather than opaque sky-coloured rectangles; there is no sky-index key.
+
+| layer | # | picture | azimuth | elevation |
+|---|---|---|---|---|
+| near | 0 | `HAWCLD1A` | `0x0000` | `0x0D00` |
+| near | 1 | `HAWCLD2A` | `0x3000` | `0x0D00` |
+| near | 2 | `HAWCLD1A` | `0x8000` | `0x0A00` |
+| far | 0..6 | `HAWCLD1B`..`HAWCLD7B` | `0x0000, 0x2000, ..., 0xC000` | `0x0200` |
+| far | 7..14 | `HAWCLD1C,2C,3C,4C,5C,6C,7C,8C` | `0x1000, 0x3000, 0x5000, 0x7000, 0x9000, 0xB000, 0xD000, 0xF000` | `0x0700, 0x0720, 0x0740, 0x0700, 0x0720, 0x0740, 0x0680, 0x06B0` |
+
+**What the Unity port implements.**  `TrackSky` transcribes CAN's, HAWAII's and NEWYORK's tables (the
+near list, `FarCells` and `StaticCells`) and the drift rule; `RaceSession.Step` advances the
+accumulators with the frame's `DeltaScale`; `RaceClouds` puts each picture on a dome at the record's
+direction and turns it by its layer's whole-part angle (near `SkyNearAngle`, far `SkyFarAngle`, static
+none), in `0x12BB6`'s order (far, static, near).  The pictures are drawn at the pixel size the race
+screen gives them (a
 pixel subtends `R/256`) and with the blit rectangle's bottom-centre on the projected point, exactly as
 `0x1A421` builds it, so their angular size and anchor are the original's; the port's field of view is
 its own (Tier B), so the composition on screen differs.
@@ -1639,3 +1657,44 @@ watch over `0x52EDC..0x52F0C` shows the whole cycle:
 
 and voice 12's descriptor moves as it should (`+0x08` past the sample's start, `+0x1C` down from
 `0xB5A9`).  The comment's life is 4.3 M polls ≈ 4.3 s, the length of a 46 505-byte `.SMP`.
+
+## 17. The underwater layer (view mask, far clip and fog)
+
+The original has no Unity-style fog setting and no per-track fog table.  The only non-zero fog call
+in the executable is HAWAII's underwater branch: when the eye is in a slot whose box visibility word
+(`box+0x16`, masked to `0x5F`) is **exactly** `0x10`, the track draw callback (`FUN_0003aa60`)
+
+* fills the viewport with the `UnderSea` material's base palette index (HAWAII 164, 8-bit
+  `(4,65,113)`), replacing the sky/cloud callback;
+* sets the far clip to `0xEE480` = 14.892578125 world units (`FUN_00018ad9`);
+* enables `FUN_000195f1(0x3B920, 0x8EF80, 0)`: fog start 3.72265625, end 8.935546875, target shade 0;
+* gates boxes with `FUN_00039a6e` (`(boxWord & mask) != 0`, plus the bit-8 rule) and scenery objects
+  with `FUN_00037931` (`word[obj+0x36] & mask != 0`).
+
+When `FUN_000383f8`/`FUN_00038524` finds no slot at the cockpit eye (the panel plane test rejects it
+while the bounds still overlap, as in HAWAII's tunnel entrance), the mask remains the initial
+`0xFFFF`, `FUN_00039c58` skips its first pass, and the non-underwater branch of `FUN_0003aa60` runs
+`FUN_000375e3` with the default callbacks - drawing every layer, including the tunnel boxes whose
+word is `0x9`.  The port mirrors this by returning 0 from `TrackModel.FindSlotAt` and keeping
+`TrackVisibility.NoSlotMask` in `RaceAtmosphere`.
+
+Even with a slot found (mask `0x1` at HAWAII's tunnel approach), `FUN_00039c58` first calls
+`FUN_00039e67` for the current slot, whose portal recursion draws the connected neighbour boxes
+regardless of their visibility word (HAWAII `0x1BCC`'s portal `0x8879` reaches the tunnel box
+`0x89B5`, word `0x9`, and continues down the tunnel).  The port follows the same portal panel links
+per camera in `RaceAtmosphere.CollectPortalSlots`/`TryPortalRect`, clipping each child by the projected
+parent portal rectangle; see [formats/trc-geometry.md](./formats/trc-geometry.md), "Portals".
+
+The fog factor is `FUN_0001c57e` (0 below start, `(depth - start) * 0x4000 / (end - start)` between,
+`0x4000` beyond end) evaluated at the minimum projected corner depth of the panel or shape face
+(`FUN_00019354`; per panel via `FUN_0003f2c8`, per shape face via `FUN_0001cce9`).  Flat palette
+fills blend their shade towards 0 before walking the material ramp; textured fills do not call the
+fog, but the far clip and mask still apply to them.  All other callers of `FUN_000195f1` pass start
+0, i.e. fog off.
+
+The port implements this in `RaceAtmosphere` and the track/shape shaders, with the decoded tests and
+constants in `TrackVisibility`/`UnderwaterFog`; the implementation is described in
+[formats/trc-geometry.md](./formats/trc-geometry.md), "The draw mask and the underwater fog".  The
+main view and the rear-view mirror each recompute the per-panel and per-face depths for their own
+camera (`RaceAtmosphere.OnCameraPreRender`), and the mirror copies the view's clear mode, background
+and far clip.

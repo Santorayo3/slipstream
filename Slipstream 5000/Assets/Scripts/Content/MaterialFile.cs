@@ -140,6 +140,15 @@ namespace Slipstream.Content
         public int Version { get; }
         public IReadOnlyList<MaterialRecord> Materials { get; }
 
+        /// <summary>The index of the first record with <paramref name="name"/> (case-insensitive), or -1.</summary>
+        public int IndexOf(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return -1;
+            for (int i = 0; i < Materials.Count; i++)
+                if (string.Equals(Materials[i].Name, name, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+
         /// <summary>The first record with <paramref name="name"/> (case-insensitive), or null.</summary>
         public MaterialRecord? Find(string name)
         {

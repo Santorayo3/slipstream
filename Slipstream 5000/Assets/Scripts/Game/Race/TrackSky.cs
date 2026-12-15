@@ -18,10 +18,10 @@
 // (sin(az) cos(el), sin(el), cos(az) cos(el)) in 2.14 (0x4000 = 1.0); the per-frame accumulator simply
 // adds to the azimuth.
 //
-// This file transcribes CAN (Arizona, game id 6: the six cloud pictures) and NEWYORK (game id 10: the
-// fourteen NYCL skyline pictures on the near list and the sun on the far list).  The other tracks'
-// tables are in the same executable and are named in the document; they are not transcribed yet, so
-// they answer null rather than a guess.
+// This file transcribes CAN (Arizona, game id 6: the six cloud pictures), HAWAII (game id 2: three near
+// clouds and fifteen far horizon pictures) and NEWYORK (game id 10: the fourteen NYCL skyline pictures
+// on the near list and the sun on the far list).  The other tracks' tables are in the same executable
+// and are named in the document; they are not transcribed yet, so they answer null rather than a guess.
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -157,6 +157,42 @@ namespace Slipstream.Game
             0xB8,
             new[] { new SkyCell("nysuns.spr", 0x5000, 0x0000) });
 
+        /// <summary>
+        /// HAWAII, game id 2: `0x4345A` loads `hawcld*A.spr` into handles 0..1 (`0x433C6`, count 2), the
+        /// seven `hawcld*B.spr` into handles 2..8 (`0x433CA`) and the eight `hawcld*C.spr` into handles
+        /// 9..16 (`0x433D8`), then hands `FUN_0001298E` speed 0x80, the table at `0x433E8` (its near list
+        /// has three records at `0x433EA`, the far list fifteen at `0x433FC`) and the empty static list at
+        /// `0x43458`.  The pictures carry transparent index 0 (their header), so no opaque sky index has to
+        /// be keyed out: BackgroundIndex is -1.
+        /// </summary>
+        public static readonly TrackSky Hawaii = new TrackSky(
+            new[]
+            {
+                new SkyCell("hawcld1a.spr", 0x0000, 0x0D00),
+                new SkyCell("hawcld2a.spr", 0x3000, 0x0D00),
+                new SkyCell("hawcld1a.spr", 0x8000, 0x0A00),
+            },
+            0x80,
+            -1,
+            new[]
+            {
+                new SkyCell("hawcld1b.spr", 0x0000, 0x0200),
+                new SkyCell("hawcld2b.spr", 0x2000, 0x0200),
+                new SkyCell("hawcld3b.spr", 0x4000, 0x0200),
+                new SkyCell("hawcld4b.spr", 0x6000, 0x0200),
+                new SkyCell("hawcld5b.spr", 0x8000, 0x0200),
+                new SkyCell("hawcld6b.spr", 0xA000, 0x0200),
+                new SkyCell("hawcld7b.spr", 0xC000, 0x0200),
+                new SkyCell("hawcld1c.spr", 0x1000, 0x0700),
+                new SkyCell("hawcld2c.spr", 0x3000, 0x0720),
+                new SkyCell("hawcld3c.spr", 0x5000, 0x0740),
+                new SkyCell("hawcld4c.spr", 0x7000, 0x0700),
+                new SkyCell("hawcld5c.spr", 0x9000, 0x0720),
+                new SkyCell("hawcld6c.spr", 0xB000, 0x0740),
+                new SkyCell("hawcld7c.spr", 0xD000, 0x0680),
+                new SkyCell("hawcld8c.spr", 0xF000, 0x06B0),
+            });
+
         /// <summary>The sky for a track's archive name ("CAN", "NORWAY", ...), or null when it has none.</summary>
         public static TrackSky ForTrack(string dataName)
         {
@@ -164,6 +200,7 @@ namespace Slipstream.Game
             switch (dataName.ToUpperInvariant())
             {
                 case "CAN": return Can;
+                case "HAWAII": return Hawaii;
                 case "NEWYORK": return NewYork;
                 default: return null;
             }

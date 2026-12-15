@@ -82,6 +82,56 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// `PaletteLit`'s `_ShipLit` fog samples a face's min-corner depth (`FUN_0001cce9` calls
+        /// `FUN_00019354` once per face), so every corner of a drawn face has to carry the same face id
+        /// in TEXCOORD2.x and every triangle has to stay inside one face.
+        /// </summary>
+        [Test]
+        public void EveryCornerCarriesItsDrawnFaceId()
+        {
+            string archive = Archive();
+            if (archive == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var shape = ShpFile.Parse(Entry("RACER0", ".SHP"), "RACER0.SHP");
+            Assert.IsTrue(shape.Ok, shape.Problem?.ToString());
+            var materials = MaterialFile.Parse(Entry("CARS", ".MAT"), "CARS.MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+
+            var built = ShpMeshBuilder.Build(shape.Value, materials.Value, "RACER0.SHP");
+            try
+            {
+                Vector2[] faces = built.Mesh.uv3;
+                Assert.IsNotNull(faces);
+                Assert.AreEqual(built.Mesh.vertexCount, faces.Length);
+
+                int next = 0;
+                for (int i = 0; i < faces.Length; i++)
+                {
+                    int id = Mathf.RoundToInt(faces[i].x);
+                    Assert.AreEqual(id, faces[i].x, 1e-4f, "a face id is a whole number");
+                    Assert.That(id, Is.EqualTo(next).Or.EqualTo(next - 1), "face ids run in face order");
+                    if (id == next) next++;
+                }
+                Assert.AreEqual(shape.Value.Faces.Count - built.CoincidentFaces, next, "one id per drawn face");
+
+                for (int sub = 0; sub < built.Mesh.subMeshCount; sub++)
+                {
+                    int[] triangles = built.Mesh.GetTriangles(sub);
+                    for (int t = 0; t + 2 < triangles.Length; t += 3)
+                    {
+                        int a = Mathf.RoundToInt(faces[triangles[t]].x);
+                        Assert.AreEqual(a, Mathf.RoundToInt(faces[triangles[t + 1]].x));
+                        Assert.AreEqual(a, Mathf.RoundToInt(faces[triangles[t + 2]].x));
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
         static int CountWithFaces(IReadOnlyList<ShpMeshGroup> groups)
         {
             int n = 0;

@@ -129,26 +129,40 @@ The boxes themselves are reached through the .TRD's group table, not through the
 [track.md](./track.md), "the scenery a group draws".  Both lists are drawn for every slot the renderer
 draws, in that order - which is why a slot's *second* list panel is painted after its first list's.
 
-### `+0x0A` is the panel's material
+### `+0x0A` is a key into the name table, remapped to the `.MAT` record at load
 
-Measured as an index into the track's own `.MAT` library ([mat.md](./mat.md)):
+The panel word is **not** a `.MAT` index.  It is the id that selects a record in the `.TRC`'s own
+name table (the record's `+0x10` word), and the loader remaps every panel from that name to the
+track's `.MAT` library (`FUN_00038b31`, corrected 2026-12-15):
 
-| track | highest `+0x0A` | `.MAT` records | track | highest `+0x0A` | `.MAT` records |
-|---|---|---|---|---|---|
-| AMAZON | 38 | 39 | NORWAY | 49 | 50 |
-| CAN | 57 | 60 | TOKYO | 97 | 99 |
-| CAVE | 54 | 55 | LONDON | 115 | 118 |
-| CHICAGO | 75 | 77 | HAWAII | 76 | 78 |
-| EGYPT | 54 | 57 | NEWYORK | 71 (one panel 32 840) | 72 |
+```
+FUN_00038b31  loop over the box table (`TRC+0x06`), both panel lists of every box:
+  FUN_00038b9f  panels: DX = word[panel+0x0A] & 0x7fff
+                FUN_00038c03: scan name records for word[record+0x10] == DX
+                if found: ESI = record name; DX = FUN_0001a024(name) (case-insensitive
+                          lookup of the 16-byte name in the active .MAT runtime table)
+                          if that lookup fails, set bit 15
+                if no record: set bit 15
+                store DX back into word[panel+0x0A]
+  after the panels: for each name record, FUN_0001a024(record name) -> word[record+0x10]
+                = the .MAT index (or left unchanged when the name is absent)
+FUN_0003948c  when a panel word has bit 15 set (`TEST DX,0x8000; XOR EDX,EDX`) it uses
+              material 0.
+```
 
-The counts sit one to three above the highest index actually used, the way a library holds records the
-track does not place.  The names are the track's surfaces - NORWAY's records are `Dummy`,
-`Rock 1 Bottom`, `TrackFloor1`, `TrackWall1`, `TrackRoof1`, `Tunnel1/2`, `Grass T`, ... - and the flat /
-wide split follows the record's texture field, exactly as the two layouts above require.
+Names are the track's surfaces - NORWAY's records are `Dummy`, `Rock 1 Bottom`, `TrackFloor1`,
+`TrackWall1`, `TrackRoof1`, `Tunnel1/2`, `Grass T`, ... - and the flat / wide split follows the
+resolved record's texture field, exactly as the two layouts above require.  Nine of the ten tracks
+happen to have `.TRC` keys equal to the `.MAT` indices; **HAWAII does not**: its name table has
+`HAWVOLCANO3B` at key 31 (.MAT record 30) and `HAWVOLCANO3T` at key 32 (.MAT record 31), so 760 of
+its 933 panels change material on the remap.  In particular box `0x32c6` panel 5 (offset `0x3497`)
+holds key `31`, which resolves to `HawVolcano3B` (the rock wall, `hawvl3b*.spr`), not material 31
+`hawVolcano3T` (the tree-line silhouette, `hawvl3T*.spr`).
 
-The one value in the ten tracks that is not an index is **NEWYORK's box `0x125c`, panel 4**: it holds
-`0x8048` (32 840) where its six neighbours hold 43.  Nothing is claimed about it; the reader records it
-and the mesh falls back to record 0 (the host test pins it, so a different archive is noticed).
+**NEWYORK's box `0x125c`, panel 4** holds `0x8048` (32 840): bit 15 is masked, key `0x48` (72) has no
+name-table record, so the loader sets bit 15 again and `FUN_0003948c` uses material 0.  The reader
+records the raw word when no `.MAT` is supplied (the host test pins the outlier) and the resolved
+index when one is.
 
 The count is 3 or 4 on 7 712 of the 9 568 panels in the shipped tracks (triangles and quads), and the
 culling walker uses the first four entry words as a quad's corners: it takes the centre as
@@ -161,13 +175,14 @@ The pool end (`+0x08`) starts the track's texture/scenery names:
 
 ```
 +0x00 u16  count
-+0x02      count x { char[16] name; u16 0 }       18 bytes each
++0x02      count x { char[16] name; u16 material key }       18 bytes each
 ```
 
-`2 + 18 * count` accounts for **every byte** from the pool end to EOF on all ten tracks (tail 0), which
-is the structural proof for both the header word and the record stride.  NORWAY has 40 (`DUMMY`,
-`ROCK 2 BOTTOM`, `ROCK2TOP`, `ROCK 1 BOTTOM`, `ROCK1TOP`, `WATER TRRF`, `TRACKWALL1`, ...), CAN 52,
-CHICAGO 32, TOKYO 76.
+The last word is the key a panel's `+0x0A` holds for that surface (the `+0x10` word the remap pass
+above searches; an earlier reading called it zero).  `2 + 18 * count` accounts for **every byte** from
+the pool end to EOF on all ten tracks (tail 0), which is the structural proof for both the header word
+and the record stride.  NORWAY has 40 (`DUMMY`, `ROCK 2 BOTTOM`, `ROCK2TOP`, `ROCK 1 BOTTOM`, `ROCK1TOP`,
+`WATER TRRF`, `TRACKWALL1`, ...), CAN 52, CHICAGO 32, TOKYO 76.
 
 ## A surface laid on another (the decals)
 
@@ -757,14 +772,104 @@ far branch is not reproduced (the port draws the near form at every distance, li
 `TrackMeshTests.TheRoadCellsAreSixteenQuadsOfTheBlockOverTheShadedBody` pins the block, the 16 states,
 NEWYORK's group colours and the shaded body.
 
+## The draw mask and the underwater fog
+
+The box record carries a visibility word at `box+0x16`, just past its six bounds.  `FUN_00039c58`
+first sets the frame mask `[0x33EF0] = 0xFFFF`; `FUN_00039d5a` then takes the box of the slot the eye
+is in (`FUN_000383f8`/`FUN_00038524`: bounds plus the panel plane test) and replaces it with
+`word[box+0x16] & 0x5F` when a slot is found.  If **no** slot contains the eye, `FUN_000383f8`
+returns 0 and `39c58` takes its early exit; the non-underwater branch of `FUN_0003aa60` then calls
+`FUN_000375e3` a second time with the default `FUN_00039a6e`/`FUN_00037931` callbacks, so the mask
+stays `0xFFFF` and every box and scenery object passes.  That is what exposes HAWAII's tunnel boxes
+`0x89b5`/`0x8AA4` (`word 0x9`) from the surface tunnel entrance: the cockpit-height eye falls outside
+box `0x87FF`'s `SDCage` plane test even though the bounds contain it.  With a slot found, the track
+drawer gates:
+
+* a slot's box on `FUN_00039a6e`: `(boxWord & mask) != 0` **and** not
+  `((mask & 0x08) == 0 && (boxWord & 0x08) != 0)` (`TrackVisibility.IsVisible`);
+* a scenery object on `FUN_00037931`: `word[obj+0x36] & mask != 0`
+  (`TrackVisibility.IsObjectVisible`, `TrackSceneryVisibility`).
+
+Only HAWAII has more than one layer: its route boxes move through the surface mask `0x01` and the
+underwater sequence `0x09`, `0x08`, `0x18`, `0x10`, `0x14`, `0x1C`, and its `hawship.shp` object has
+`0x10` while its palms and stand have `0x01`.  Every other track's reachable boxes carry a single bit
+that every mask there sets.
+
+### Portals (`FUN_00039e67`)
+
+The mask gate is not the only way a slot box is drawn.  Before the scenery pass `FUN_00039c58` calls
+`FUN_00039e67` for the current slot.  That routine draws the current slot's box and walks its three
+neighbours: each slot stores, beside the neighbour offset, the offset of a **portal panel** in its own
+box (`slot+0x06/+0x0A/+0x0E`; the panel has `flags & 1` and `material 0`, `Dummy`, e.g. HAWAII slot
+`0x1BCC`'s portals are `0x8879` to `0xC86` and `0x8865` to `0x1BAA`).  When a portal panel is in front
+of the camera and not clipped away, `39e67` recursively calls itself for the neighbour, without testing
+that neighbour's box visibility word against the mask, clipping the recursion to the portal's screen
+rectangle and skipping the immediate parent slot.  This is how HAWAII's tunnel boxes `0x89B5`/`0x8AA4`
+(`word 0x9`) are drawn from the surface approach slot `0x1BCC` (`mask 0x1`): the chain is reached through
+the portal panels, not through the box gate.  `FUN_00039a6e`/`FUN_0003a491` still gate the other slots
+with the mask.
+
+`TrackModel` builds these portal links (`TrackPortal`, `PortalsFrom`) with the world quad of each portal
+panel, and `RaceAtmosphere` follows them per camera from the current slot through the clipped portal
+screen rectangles (`TryPortalRect`), marking the reached slots visible in the panel data texture in
+addition to the usual mask test.
+
+### The underwater branch (`FUN_0003aa60`)
+
+When the mask is **exactly** `0x10`, the track draw callback takes its underwater branch:
+
+* the viewport is filled with the base palette index of the track's `UnderSea` `.MAT` record
+  (`FUN_0003984e` -> `FUN_0001a165` -> `FUN_0002cc14`); on HAWAII that record is index 164, whose
+  palette colour is raw `(1,16,28)` = 8-bit `(4,65,113)`;
+* the sky/cloud callback is replaced by that fill;
+* the far clip is set with `FUN_00018ad9(0xEE480)` = `14.892578125` world units, and
+  `FUN_0003a491` saves/restores the clip and fog around each object;
+* the fog is set with `FUN_000195f1(0x3B920, 0x8EF80, 0)`: start `3.72265625`, end `8.935546875`
+  (both 16.16 world units), target shade `0`.
+
+`FUN_0001c57e(depth)` turns a projected view depth into a factor in `0..0x4000`: 0 up to the start,
+`(depth - start) * 0x4000 / (end - start)` between, `0x4000` from the end on.  `FUN_0001a290`,
+`FUN_0001a1c8`, `FUN_0001cce9` and `FUN_0001c4b6` blend the shade towards the target with
+`shade += ((target - shade) * factor) >> 14`, then walk the `.MAT` record's ramp; the distance is the
+**minimum projected depth over the panel's or face's corners** (`FUN_00019354`, cached per vertex;
+`FUN_0003f2c8` stores the panel result at `[0x3F07C]` and draws the panel through the mode callback).
+A shape face takes its own min-corner depth once per face (`FUN_0001cce9`).  Textured fills never
+call a fog routine, so they keep their picture, but the far clip and the mask still clip them.
+
+No other call site of `FUN_000195f1` enables fog: every race/menu caller passes `EAX = 0` (start = 0,
+which turns `FUN_0001c57e` off).  The Unity port therefore has no Unity fog and no invented per-track
+fog: it reproduces this one rule for any track that has an underwater layer.
+
+### The port
+
+`TrackVisibility` and `UnderwaterFog` (`Content/TrackVisibility.cs`) hold the decoded tests and
+constants.  `TrackMeshBuilder` places each panel instance with a `TrackPanelInstance` (box visibility
+and world corners) and writes its id into the mesh's `uv3` (shader `TEXCOORD2.x`).  `TrackModel`
+implements `FUN_00038524`'s bounds plus panel-plane containment, `FindSlotAt` returns 0 when no box
+contains the eye, and `RaceAtmosphere` starts each frame with `TrackVisibility.NoSlotMask` (0xFFFF):
+a found slot replaces it with the slot box word `& 0x5F`, while no slot keeps every layer visible.
+`RaceAtmosphere` also toggles `TrackSceneryVisibility`, the `UnderSea` clear colour and the far
+clip, and writes one `RGBAFloat` 1D texture consumed by the track shaders:
+
+* `PaletteLit` / `PaletteTexturedLit` sample the panel's **visibility** (G) and `clip` hidden panels;
+* flat fills in `PaletteLit` multiply the shade by `(1 - fog)` before the ramp, with the fog factor
+  taken at the panel's minimum corner view depth; `PaletteTexturedLit` clips visibility but never
+  fogs the texture;
+* `ShpMeshBuilder` writes each drawn face's id into `uv3`; `RaceAtmosphere` fills a second texture
+  with each face's min-corner fog factor and passes it per renderer with a `MaterialPropertyBlock`
+  (`_UseShapeFog`, `_SlipShapeOffset`), which `PaletteLit`'s `_ShipLit` branch samples; meshes without
+  face ids keep a per-fragment depth fallback;
+* `RaceAtmosphere.OnCameraPreRender` recomputes both data textures for the main view and for
+  `RaceMirror`'s camera so the mirror fogs by its own eye, and `RaceMirror` copies the clear mode,
+  background and far clip from the view camera every frame.
+
 ## What is *not* decoded
 
 Written down rather than guessed - each of these was a plausible reading that the data refuted:
 
 * **`+0x08`** and the meaning of its flag bits (which bits say what); `+0x09` is the fill mode (above).
-* **the header word at `+0x0A`** and the box words at `+0x14` and `+0x16` (the second is the slot's
-  visibility gate - `word[box+0x16] & word[0x33EF0]` in `FUN_00039a6e` - and is 0x0001 or 0x0021 on
-  every box NEWYORK's groups reach, so every one of them draws).
+* **the header word at `+0x0A`** and the box word at `+0x14` (the box's visibility word at `+0x16`
+  is decoded above: `FUN_00039a6e` tests it against the frame mask `[0x33EF0]`).
 * **NEWYORK's one panel word** (`0x8048` at box `0x125c` panel 4, above).
 * **the entry order inside a panel list**: the walker keys panels by their file offset, not their
   order, so the reader keeps file order and claims nothing about draw order.

@@ -66,6 +66,13 @@ Shader "Slipstream/PaletteLit"
         // NDC offset is a world distance that grows with the square of the depth, which draws the lights
         // over walls (TrackMeshBuilder.LightQuadsLean).
         _ViewDepthBias ("Lean towards the camera (world units)", Float) = 0
+        // Track meshes carry a placed panel id in TEXCOORD2.x; the global panel texture holds that panel's
+        // visibility (g) and fog factor (r) (TrackAtmosphere).  Shapes and crafts leave this off.
+        _UsePanelData ("Use per-panel visibility and fog", Range(0,1)) = 0
+        // .SHP meshes carry the face id in TEXCOORD2.x; RaceAtmosphere writes each face's min-corner fog
+        // factor (FUN_0001cce9's FUN_00019354) into the global shape texture and sets this per renderer.
+        _UseShapeFog ("Use per-face shape fog data", Range(0,1)) = 0
+        _SlipShapeOffset ("Shape fog face offset", Float) = 0
     }
     SubShader
     {
@@ -97,6 +104,16 @@ Shader "Slipstream/PaletteLit"
             float _ViewDepthBias;
             fixed4 _Tint;
             float _Ambient;
+            float _UsePanelData;
+            sampler2D _SlipPanelData;
+            float _SlipPanelWidth;
+            float _SlipFogActive;
+            float _SlipFogStart;
+            float _SlipFogEnd;
+            float _UseShapeFog;
+            float _SlipShapeOffset;
+            sampler2D _SlipShapeData;
+            float _SlipShapeWidth;
 
             struct appdata
             {
@@ -105,6 +122,8 @@ Shader "Slipstream/PaletteLit"
                 fixed4 color : COLOR;
                 // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
                 float4 paint : TEXCOORD1;
+                // x = the placed panel's id in TrackMeshResult.PanelInstances
+                float2 panel : TEXCOORD2;
             };
 
             // The strip fills (the tunnel floor and the start line) are geometry, not a shader pattern: the
@@ -118,6 +137,8 @@ Shader "Slipstream/PaletteLit"
                 fixed4 color : COLOR;
                 // y = the ceiling light's state index (TrackLightTable), unused on other surfaces
                 float4 paint : TEXCOORD2;
+                float2 panel : TEXCOORD3;
+                float viewDepth : TEXCOORD4;
                 UNITY_FOG_COORDS(1)
             };
 
@@ -146,12 +167,22 @@ Shader "Slipstream/PaletteLit"
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
                 o.paint = v.paint;
+                o.panel = v.panel;
+                o.viewDepth = -mul(UNITY_MATRIX_MV, v.vertex).z;
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
 
             fixed4 frag (v2f i) : SV_Target
             {
+                float panelFog = 0.0;
+                if (_UsePanelData > 0.5)
+                {
+                    float2 data = tex2D(_SlipPanelData,
+                        float2((i.panel.x + 0.5) / max(_SlipPanelWidth, 1.0), 0.5)).rg;
+                    clip(data.y - 0.5);
+                    panelFog = data.x * _SlipFogActive;
+                }
                 fixed4 lut;
                 if (_UseLightPulse > 0.5)
                 {
@@ -195,6 +226,22 @@ Shader "Slipstream/PaletteLit"
                     // from.  The per-pixel normal is the Gouraud face's interpolated vertex normal.
                     float term = saturate(normalize(i.worldNormal).y);
                     float shade = saturate(_ShipShade + _ShipGain * term);
+                    if (_SlipFogActive > 0.5)
+                    {
+                        float shapeFog;
+                        if (_UseShapeFog > 0.5)
+                        {
+                            shapeFog = tex2D(_SlipShapeData,
+                                float2((_SlipShapeOffset + i.panel.x + 0.5) /
+                                       max(_SlipShapeWidth, 1.0), 0.5)).r;
+                        }
+                        else
+                        {
+                            shapeFog = saturate((i.viewDepth - _SlipFogStart) /
+                                                max(_SlipFogEnd - _SlipFogStart, 1e-5));
+                        }
+                        shade *= (1.0 - shapeFog);
+                    }
                     float index = floor(_PaletteIndex + (_PaletteTop - _PaletteIndex) * shade + 1e-4);
                     index = clamp(index, _PaletteIndex, _PaletteTop);
                     lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));
@@ -215,6 +262,7 @@ Shader "Slipstream/PaletteLit"
                         float shade = _FillShade > 0.0
                             ? _FillShade
                             : saturate(-normalize(i.worldNormal).y);
+                        shade *= (1.0 - saturate(panelFog));
                         float ramp = _PaletteIndex + (_PaletteTop - _PaletteIndex) * shade;
                         // The fill is not one colour: its scanline writer (`FUN_0002D614`) walks the index
                         // ramp with error-diffused runs, so a panel is a *stipple* of neighbouring ramp
@@ -233,7 +281,8 @@ Shader "Slipstream/PaletteLit"
                         // not move it.  A strip fill's spans step one entry inside the same ramp
                         // (`[0x3f06c]`/`[0x3f068]` in FUN_00040FAA - measured 8 and 6 around
                         // TrackFloor1's 7), applied after the shade, which is where the original does it.
-                        index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * _Shade + 1e-4);
+                        float shade = _Shade * (1.0 - saturate(panelFog));
+                        index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * shade + 1e-4);
                     }
                     index = clamp(index, _PaletteIndex, _PaletteTop);
                     index = clamp(index + _PaletteOffset, 0.0, 255.0);

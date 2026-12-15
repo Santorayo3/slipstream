@@ -302,6 +302,9 @@ namespace Slipstream.Game
             var positions = new Vector3[corners];
             var normals = new Vector3[corners];
             var uvs = new Vector2[corners];
+            // x = the drawn face's index in face order; the track fog samples a per-face depth factor
+            // with it (`PaletteLit`'s `_ShipLit` path, `FUN_0001cce9`'s per-face `FUN_00019354`).
+            var faces = new Vector2[corners];
             var colors = new Color32[corners];
             for (int i = 0; i < corners; i++) colors[i] = new Color32(255, 255, 255, 255);
             var cornerGroups = new int[corners];
@@ -309,6 +312,7 @@ namespace Slipstream.Game
             for (int g = 0; g < triangles.Length; g++) triangles[g] = new List<int>(64);
 
             int at = 0;
+            int faceId = 0;
             for (int f = 0; f < shape.Faces.Count; f++)
             {
                 if (!drawn[f]) continue;
@@ -336,9 +340,11 @@ namespace Slipstream.Game
                     else uvs[at] = Vector2.zero;
 
                     cornerGroups[at] = face.TextureCoordinates != null ? groupOfFace[f] : -1;
+                    faces[at] = new Vector2(faceId, 0f);
                     at++;
                 }
 
+                faceId++;
                 var list = triangles[groupOfFace[f]];
                 for (int v = 1; v + 1 < face.VertexCount; v++)
                 {
@@ -353,6 +359,7 @@ namespace Slipstream.Game
             mesh.vertices = positions;
             mesh.normals = normals;
             mesh.uv = uvs;
+            mesh.uv3 = faces;
             // white: a textured .SHP group multiplies its picture by the vertex colour
             mesh.colors32 = colors;
             int submeshes = 0;

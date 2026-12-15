@@ -171,8 +171,10 @@ interpreter at the selector-relative offset.
   `+0x02` is a vertex pool (`u16 count` + 6-byte `i16 x,y,z` in 1/1024 units) and its `+0x04` a panel
   list, not the sibling chain the first reading assumed; 8 850 panels parse across the ten tracks and
   every corner indexes its own pool.  The panel payload is `count` u16 indices **followed by** `count`
-  (u, v) pairs - two arrays, not `(index, u, v)` records - and the panel's `+0x0A` is the index of its
-  `.MAT` record.  A track mesh is baked for all ten tracks (`TrackMeshBuilder` -> one Mesh per `.TRD`,
+  (u, v) pairs - two arrays, not `(index, u, v)` records - and the panel's `+0x0A` is a **key into the
+  `.TRC` name table** that the loader remaps by name to the track's `.MAT` record (`FUN_00038b31`); that
+  remap changes 760 HAWAII panels (its `.TRC` key order differs from `.MAT`).  A track mesh is baked for
+  all ten tracks (`TrackMeshBuilder` -> one Mesh per `.TRD`,
   `Assets/Generated/Tracks/<track>.trd.prefab`, preview scene `35_TrackPreview`); only `+0x09`, the flag
   bits and NEWYORK's one out-of-range panel stay undecoded.  The header is 0x0C bytes, not 0x12.
 * `.TRK` - **done** (2026-12-08, [trk.md](./trk.md)): not scenery meshes but the **tree the renderer

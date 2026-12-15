@@ -143,17 +143,23 @@ namespace Slipstream.Content
     public sealed class TrackBoxGeometry
     {
         public TrackBoxGeometry(int boxOffset, TrackVertexPool pool, IReadOnlyList<TrackPanel> panels,
-                                IReadOnlyList<TrackPanel> sceneryPanels = null)
+                                IReadOnlyList<TrackPanel> sceneryPanels = null, int visibility = 0)
         {
             BoxOffset = boxOffset;
             Pool = pool;
             Panels = panels;
             SceneryPanels = sceneryPanels ?? EmptyPanels;
+            Visibility = visibility;
         }
 
         static readonly TrackPanel[] EmptyPanels = new TrackPanel[0];
 
         public int BoxOffset { get; }
+        /// <summary>
+        /// The raw word at box+0x16: the visibility gate `FUN_00039a6e` tests against the frame's view
+        /// mask (`[0x33EF0]`), masked to 0x5F by `0x39d5a`.
+        /// </summary>
+        public int Visibility { get; }
         public TrackVertexPool Pool { get; }
 
         /// <summary>
@@ -192,22 +198,40 @@ namespace Slipstream.Content
         }
     }
 
+    /// <summary>One name-table record: the surface name and the panel material key that selects it.</summary>
+    public readonly struct TrackNameRecord
+    {
+        public TrackNameRecord(string name, int materialKey)
+        {
+            Name = name;
+            MaterialKey = materialKey;
+        }
+
+        public string Name { get; }
+
+        /// <summary>The word a panel's material field holds to name this surface (name table +0x10).</summary>
+        public int MaterialKey { get; }
+    }
+
     /// <summary>The geometry of one track: the header, the box pool, and the texture name table.</summary>
     public sealed class TrackGeometry
     {
         public const int HeaderBytes = 0x0C;
 
-        /// <summary>char[16] + u16 per texture name, after the box pool's end word.</summary>
+        /// <summary>char[16] name + u16 material key per record, after the box pool's end word.</summary>
         public const int NameRecordBytes = 18;
 
         TrackGeometry(int size, int format, int boxPoolEnd, int headerWords,
-                      IReadOnlyDictionary<int, TrackBoxGeometry> boxes, IReadOnlyList<string> names)
+                      IReadOnlyDictionary<int, TrackBoxGeometry> boxes, IReadOnlyList<TrackNameRecord> nameRecords)
         {
             Size = size;
             Format = format;
             BoxPoolEnd = boxPoolEnd;
             Unknown0A = headerWords;
             Boxes = boxes;
+            NameRecords = nameRecords;
+            var names = new List<string>(nameRecords.Count);
+            for (int i = 0; i < nameRecords.Count; i++) names.Add(nameRecords[i].Name);
             Names = names;
         }
 
@@ -223,6 +247,9 @@ namespace Slipstream.Content
 
         /// <summary>The track's texture/scenery names (DUMMY, ROCK 2 BOTTOM, TRACKWALL1, ...).</summary>
         public IReadOnlyList<string> Names { get; }
+
+        /// <summary>The name table with the material key each panel holds for that surface.</summary>
+        public IReadOnlyList<TrackNameRecord> NameRecords { get; }
 
         /// <summary>Every panel of both lists of every parsed box (8 850 list-A panels over the ten shipped tracks).</summary>
         public int PanelCount
@@ -252,7 +279,8 @@ namespace Slipstream.Content
         /// `<see cref="TrackSlotGraph"/>` gives every slot's box offset, and a box is parsed once.
         /// </summary>
         public static ContentResult<TrackGeometry> Parse(byte[] bytes, IReadOnlyList<int> boxOffsets,
-                                                         string label = "track geometry")
+                                                         string label = "track geometry",
+                                                         MaterialFile materials = null)
         {
             if (bytes == null)
                 return ContentResult<TrackGeometry>.Fail(ContentError.TooShort, "no bytes", label);
@@ -273,10 +301,24 @@ namespace Slipstream.Content
 
             int headerWord = U16(bytes, 0x0A);
 
-            var names = new List<string>();
             var nameTable = ReadNames(bytes, poolEnd, label);
             if (!nameTable.Ok) return ContentResult<TrackGeometry>.Fail(nameTable.Problem);
-            names.AddRange(nameTable.Value);
+            var nameRecords = nameTable.Value;
+            Dictionary<int, int> materialByKey = null;
+            if (materials != null)
+            {
+                materialByKey = new Dictionary<int, int>();
+                for (int i = 0; i < nameRecords.Count; i++)
+                {
+                    var record = nameRecords[i];
+                    if (materialByKey.ContainsKey(record.MaterialKey)) continue;
+                    int index = materials.IndexOf(record.Name);
+                    // FUN_00038b9f sets bit 15 when a key has no name-table record or its name is not
+                    // in the .MAT, and the renderer's first act with a material word is `TEST DX,0x8000`
+                    // + `XOR EDX,EDX` - material 0.
+                    materialByKey[record.MaterialKey] = index >= 0 ? index : 0;
+                }
+            }
 
             var boxes = new Dictionary<int, TrackBoxGeometry>();
             if (boxOffsets != null)
@@ -304,34 +346,64 @@ namespace Slipstream.Content
                         : ReadPanels(bytes, sceneryOffset, poolEnd, pool.Value.Count, label, box);
                     if (!scenery.Ok) return ContentResult<TrackGeometry>.Fail(scenery.Problem);
 
-                    boxes[box] = new TrackBoxGeometry(box, pool.Value, panels.Value, scenery.Value);
+                    IReadOnlyList<TrackPanel> panelList = panels.Value;
+                    IReadOnlyList<TrackPanel> sceneryList = scenery.Value;
+                    if (materialByKey != null)
+                    {
+                        panelList = RemapMaterials(panelList, materialByKey);
+                        sceneryList = RemapMaterials(sceneryList, materialByKey);
+                    }
+                    int visibility = box + 0x18 <= bytes.Length ? U16(bytes, box + 0x16) : 0;
+                    boxes[box] = new TrackBoxGeometry(box, pool.Value, panelList, sceneryList, visibility);
                 }
             }
 
             return ContentResult<TrackGeometry>.Success(
-                new TrackGeometry(size, format, poolEnd, headerWord, boxes, names));
+                new TrackGeometry(size, format, poolEnd, headerWord, boxes, nameRecords));
         }
 
-        static ContentResult<List<string>> ReadNames(byte[] bytes, int poolEnd, string label)
+        static IReadOnlyList<TrackPanel> RemapMaterials(IReadOnlyList<TrackPanel> panels,
+                                                        Dictionary<int, int> materialByKey)
+        {
+            var mapped = new List<TrackPanel>(panels.Count);
+            for (int i = 0; i < panels.Count; i++)
+            {
+                var panel = panels[i];
+                int key = panel.MaterialIndex & 0x7FFF;
+                int material;
+                if (!materialByKey.TryGetValue(key, out material)) material = 0;
+                if (material == panel.MaterialIndex)
+                {
+                    mapped.Add(panel);
+                    continue;
+                }
+                mapped.Add(new TrackPanel(panel.Offset, panel.Kind, panel.NormalX, panel.NormalY, panel.NormalZ,
+                                          panel.Flags, panel.Unknown09, material, panel.Indices,
+                                          panel.TextureCoordinates));
+            }
+            return mapped;
+        }
+
+        static ContentResult<List<TrackNameRecord>> ReadNames(byte[] bytes, int poolEnd, string label)
         {
             if (poolEnd + 2 > bytes.Length)
-                return ContentResult<List<string>>.Fail(ContentError.SizeMismatch,
+                return ContentResult<List<TrackNameRecord>>.Fail(ContentError.SizeMismatch,
                     "no room for the name table at 0x" + poolEnd.ToString("x"), label);
 
             int count = U16(bytes, poolEnd);
             if (poolEnd + 2 + count * NameRecordBytes != bytes.Length)
-                return ContentResult<List<string>>.Fail(ContentError.SizeMismatch,
+                return ContentResult<List<TrackNameRecord>>.Fail(ContentError.SizeMismatch,
                     "the name table says " + count + " names, which needs " +
                     (2 + count * NameRecordBytes) + " bytes, but " + (bytes.Length - poolEnd) +
                     " follow the box pool", label);
 
-            var names = new List<string>(count);
+            var names = new List<TrackNameRecord>(count);
             for (int i = 0; i < count; i++)
             {
                 int at = poolEnd + 2 + i * NameRecordBytes;
-                names.Add(Ascii(bytes, at, 16));
+                names.Add(new TrackNameRecord(Ascii(bytes, at, 16), U16(bytes, at + 16)));
             }
-            return ContentResult<List<string>>.Success(names);
+            return ContentResult<List<TrackNameRecord>>.Success(names);
         }
 
         static ContentResult<TrackVertexPool> ReadPool(byte[] bytes, int offset, int poolEnd, string label, int box)

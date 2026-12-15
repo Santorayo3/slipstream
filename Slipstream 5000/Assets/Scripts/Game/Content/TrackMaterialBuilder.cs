@@ -57,6 +57,7 @@ namespace Slipstream.Game
                     // (TEXCOORD1, TrackMeshBuilder.PaintChannel): the material supplies the size of one
                     // step, not a rank of its own.
                     material.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
+                    material.SetFloat("_UsePanelData", 1f);
                     built[i] = material;
                     continue;
                 }
@@ -107,6 +108,7 @@ namespace Slipstream.Game
                     flat.SetFloat("_ViewDepthBias", TrackMeshBuilder.SpanQuadsLean);
                 }
                 flat.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
+                flat.SetFloat("_UsePanelData", 1f);
                 built[i] = flat;
             }
             return built;

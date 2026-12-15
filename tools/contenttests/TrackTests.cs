@@ -282,11 +282,12 @@ namespace ContentTests
         }
 
         /// <summary>
-        /// The panel word at +0x0A is the index of the .MAT record the panel is drawn with: every value on
-        /// nine of the ten tracks is below that track's material count, and 4 793 of the 4 812 wide
-        /// (textured) panels name a record that carries a texture - the wide/flat split is the texture.
-        /// NEWYORK's box 0x125c panel 4 holds 0x8048 (32 840), the one value in the ten tracks that is not
-        /// an index, so the reader records it verbatim and consumers range-check it.
+        /// The panel word at +0x0A is a key into the .TRC name table, and the loader remaps it to the
+        /// .MAT index of the surface with that name (FUN_00038b31 / FUN_00038b9f): every panel then
+        /// names a real .MAT record, every wide panel names one with a texture except five, and HAWAII's
+        /// box 0x32c6 panel 5 (raw key 31) becomes HawVolcano3B (material 30) rather than material 31
+        /// HawVolcano3T.  A key with no table record or no .MAT name falls back to material 0 (the
+        /// original sets bit 15, which FUN_0003948c turns into DX=0).
         /// </summary>
         [Fact]
         public void ThePanelMaterialIndexNamesARecordInTheTracksOwnMaterialLibrary()
@@ -295,25 +296,27 @@ namespace ContentTests
             if (TestContent.Skipped(path)) return;
 
             int panels = 0, outliers = 0, wideWithoutTexture = 0;
-            string outlier = "", detail = "";
+            int seenHawaiiPanel = 0;
+            string detail = "";
             foreach (string trackName in ContentRequirements.TrackNames)
             {
                 var graph = TrackSlotGraph.Parse(TestContent.ReadEntry(path, trackName, ".TRD")).Value;
-                var geometry = TrackGeometry.Parse(TestContent.ReadEntry(path, trackName, ".TRC"),
-                                                   CollectBoxes(graph), trackName + ".TRC").Value;
                 var libraries = MaterialFile.Parse(TestContent.ReadEntry(path, trackName, ".MAT"), trackName + ".MAT");
                 Assert.True(libraries.Ok, trackName + ".MAT: " + libraries.Problem);
                 var materials = libraries.Value;
+                var geometry = TrackGeometry.Parse(TestContent.ReadEntry(path, trackName, ".TRC"),
+                                                   CollectBoxes(graph), trackName + ".TRC", materials).Value;
+                foreach (var nameRecord in geometry.NameRecords)
+                    Assert.True(materials.IndexOf(nameRecord.Name) >= 0,
+                                trackName + ": name table record '" + nameRecord.Name + "' has no .MAT record");
 
                 foreach (var box in geometry.Boxes.Values)
                     foreach (var panel in box.Panels)
                     {
                         panels++;
-                        if (panel.MaterialIndex >= materials.Count)
+                        if (panel.MaterialIndex < 0 || panel.MaterialIndex >= materials.Count)
                         {
                             outliers++;
-                            outlier = trackName + " box 0x" + box.BoxOffset.ToString("x") + " panel: " +
-                                      panel.MaterialIndex;
                             continue;
                         }
                         if (!panel.HasWideEntries) continue;
@@ -322,14 +325,42 @@ namespace ContentTests
                             wideWithoutTexture++;
                             detail += " " + trackName + "=" + panel.MaterialIndex;
                         }
+                        if (trackName == "HAWAII" && panel.Offset == 0x3497)
+                        {
+                            seenHawaiiPanel++;
+                            Assert.Equal(30, panel.MaterialIndex);
+                            Assert.Equal("HawVolcano3B", materials.Materials[panel.MaterialIndex].Name);
+                        }
                     }
             }
 
             Assert.Equal(8850, panels);
-            Assert.Equal(1, outliers);
-            Assert.Contains("NEWYORK", outlier);
-            Assert.Contains("32840", outlier);
-            Assert.Equal(19, wideWithoutTexture);
+            Assert.Equal(0, outliers);
+            Assert.Equal(1, seenHawaiiPanel);
+            Assert.Equal(5, wideWithoutTexture);
+        }
+
+        /// <summary>
+        /// The name table records carry the panel material key at +0x10.  HAWAII's list has keys 31
+        /// and 32 on HAWVOLCANO3B and HAWVOLCANO3T (the .MAT order is 30/31), so the raw word cannot
+        /// be used as a .MAT index; NEWYORK's 0x8048 loses bit 15 and names key 72, which is not in
+        /// its table, and reads as material 0 after the loader sets bit 15 again.
+        /// </summary>
+        [Fact]
+        public void TheNameTableMapsPanelKeysToSurfaceNames()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            var hawaii = TrackGeometry.Parse(TestContent.ReadEntry(path, "HAWAII", ".TRC"),
+                                             new List<int>(), "HAWAII.TRC").Value;
+            Assert.Contains(hawaii.NameRecords, r => r.Name == "HAWVOLCANO3B" && r.MaterialKey == 31);
+            Assert.Contains(hawaii.NameRecords, r => r.Name == "HAWVOLCANO3T" && r.MaterialKey == 32);
+
+            var newYork = TrackGeometry.Parse(TestContent.ReadEntry(path, "NEWYORK", ".TRC"),
+                                              new List<int> { 0x125c }, "NEWYORK.TRC").Value;
+            var panel = newYork.Boxes[0x125c].Panels[4];
+            Assert.Equal(0x8048, panel.MaterialIndex);
         }
 
         /// <summary>
@@ -521,6 +552,71 @@ namespace ContentTests
                     Assert.True(box.Ok, track + " slot 0x" + slot.Offset.ToString("x") + ": " + box.Problem);
                 }
             }
+        }
+
+        /// <summary>
+        /// Box +0x16 is the draw-mask word: HAWAII is the track whose surface and sea-floor route layers
+        /// carry 0x1, 0x8, 0x9, 0x10, 0x14, 0x18 and 0x1C, and the 0x10 layer is the underwater view
+        /// (FUN_0003aa60).  TrackVisibility holds the original's two gates (FUN_00039a6e for boxes,
+        /// FUN_00037931 for objects) and UnderwaterFog the exact FUN_0001c57e curve.
+        /// </summary>
+        [Fact]
+        public void HawaiisBoxesCarryTheLayerMaskAndTheUnderwaterFogCurve()
+        {
+            string path = TestContent.Archive();
+            if (TestContent.Skipped(path)) return;
+
+            var trd = TestContent.ReadEntry(path, "HAWAII", ".TRD");
+            var trc = TestContent.ReadEntry(path, "HAWAII", ".TRC");
+            var graph = TrackSlotGraph.Parse(trd, "HAWAII.TRD").Value;
+            var boxes = TrackBoxTable.Parse(trc, "HAWAII.TRC").Value;
+
+            int underwater = 0;
+            int surface = 0;
+            foreach (var slot in graph.Slots)
+            {
+                if (slot.BoxOffset == 0) continue;
+                var box = boxes.BoxAt(slot.BoxOffset).Value;
+                Assert.NotEqual(0, box.Visibility);
+                if ((box.Visibility & TrackVisibility.MaskBits) == TrackVisibility.Underwater) underwater++;
+                if ((box.Visibility & TrackVisibility.MaskBits) == 1) surface++;
+            }
+            Assert.True(underwater > 10, "HAWAII has a sea-floor route layer (0x10), got " + underwater);
+            Assert.True(surface > 5, "HAWAII has a surface route layer (0x1), got " + surface);
+
+            var boxAt0x5f89 = boxes.BoxAt(0x5F89);
+            Assert.True(boxAt0x5f89.Ok);
+            Assert.Equal((ushort)0x0010, boxAt0x5f89.Value.Visibility);
+            var boxAt0x3843 = boxes.BoxAt(0x3843);
+            Assert.True(boxAt0x3843.Ok);
+            Assert.Equal((ushort)0x1010, boxAt0x3843.Value.Visibility);
+            Assert.Equal(0x10, TrackVisibility.ViewMask(0x1010));
+
+            // FUN_00039a6e's gate, including its bit-8 rule
+            Assert.True(TrackVisibility.IsVisible(0x0010, 0x10));
+            Assert.True(TrackVisibility.IsVisible(0x1010, 0x10));
+            Assert.True(TrackVisibility.IsVisible(0x0014, 0x10));
+            Assert.False(TrackVisibility.IsVisible(0x0018, 0x10), "bit 8 excludes it when the mask lacks 8");
+            Assert.False(TrackVisibility.IsVisible(0x0001, 0x10));
+            Assert.False(TrackVisibility.IsVisible(0x0009, 0x01), "mask 1 lacks bit 8");
+            Assert.True(TrackVisibility.IsVisible(0x0009, 0x09));
+            Assert.True(TrackVisibility.IsObjectVisible(0x10, 0x10));
+            Assert.False(TrackVisibility.IsObjectVisible(0x01, 0x10));
+
+            // FUN_0001c57e: 0 up to start, 0x4000 from end, linear between (truncated)
+            Assert.Equal(0, UnderwaterFog.FactorRaw(UnderwaterFog.StartRaw - 1));
+            Assert.Equal(0, UnderwaterFog.FactorRaw(UnderwaterFog.StartRaw));
+            Assert.Equal(0x4000, UnderwaterFog.FactorRaw(UnderwaterFog.EndRaw));
+            Assert.Equal(0x4000, UnderwaterFog.FactorRaw(UnderwaterFog.EndRaw + 1));
+            int mid = (UnderwaterFog.StartRaw + UnderwaterFog.EndRaw) / 2;
+            Assert.InRange(UnderwaterFog.FactorRaw(mid), 0x1FFF, 0x2001);
+            Assert.Equal(0x2000, UnderwaterFog.FactorRaw(UnderwaterFog.StartRaw + (UnderwaterFog.EndRaw - UnderwaterFog.StartRaw) / 2));
+
+            // the shade blend towards [0x18238] = 0, then the ramp index
+            Assert.Equal(0x3333, UnderwaterFog.ApplyShade(0x3333, 0));
+            Assert.Equal(0, UnderwaterFog.ApplyShade(0x3333, 0x4000));
+            Assert.Equal(7, UnderwaterFog.ShadeIndex(4, 18, 0x1000, 0));
+            Assert.Equal(4, UnderwaterFog.ShadeIndex(4, 18, 0x1000, 0x4000));
         }
 
         [Fact]

@@ -568,12 +568,12 @@ namespace Slipstream.Editor
                 var scenery = TrackScenery.Parse(trdBytes, trackId.FileName);
                 if (!scenery.Ok) { report.Problems.Add(trackId.Value + ": " + scenery.Problem); continue; }
 
-                var geometry = TrackGeometry.Parse(trcBytes, TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
-                                                   geometryId.FileName);
-                if (!geometry.Ok) { report.Problems.Add(trackId.Value + ": " + geometry.Problem); continue; }
-
                 var materials = MaterialFile.Parse(matBytes, materialId.FileName);
                 if (!materials.Ok) { report.Problems.Add(trackId.Value + ": " + materials.Problem); continue; }
+
+                var geometry = TrackGeometry.Parse(trcBytes, TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
+                                                   geometryId.FileName, materials.Value);
+                if (!geometry.Ok) { report.Problems.Add(trackId.Value + ": " + geometry.Problem); continue; }
 
                 var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette,
                                                    trackId.FileName,

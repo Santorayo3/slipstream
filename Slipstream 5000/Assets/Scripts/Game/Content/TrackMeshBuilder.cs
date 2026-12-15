@@ -159,7 +159,7 @@ namespace Slipstream.Game
     public sealed class TrackCornerSource
     {
         public TrackCornerSource(int slotIndex, int slotOffset, int boxOffset, int panelIndex, int panelOffset,
-                                 int cornerIndex, int materialIndex, byte flags, byte unknown09)
+                                 int cornerIndex, int materialIndex, byte flags, byte unknown09, int panelId = -1)
         {
             SlotIndex = slotIndex;
             SlotOffset = slotOffset;
@@ -170,6 +170,7 @@ namespace Slipstream.Game
             MaterialIndex = materialIndex;
             Flags = flags;
             Unknown09 = unknown09;
+            PanelId = panelId;
         }
 
         /// <summary>The slot's position in the placed set (<see cref="TrackMeshBuilder.Placements"/>).</summary>
@@ -188,13 +189,52 @@ namespace Slipstream.Game
         public int MaterialIndex { get; }
         public byte Flags { get; }
         public byte Unknown09 { get; }
+        /// <summary>The placed panel's index in <see cref="TrackMeshResult.PanelInstances"/>.</summary>
+        public int PanelId { get; }
+    }
+
+    /// <summary>
+    /// One placed panel: the box visibility word the original gates it with, the material/box identity and
+    /// the panel's own world corners.  The runtime atmosphere computes the per-panel visibility
+    /// (`FUN_00039a6e`) and the panel's fog depth (`FUN_00019354` takes the nearest corner).
+    /// </summary>
+    public sealed class TrackPanelInstance
+    {
+        public TrackPanelInstance(int id, int slotIndex, int slotOffset, int boxOffset, int boxVisibility,
+                                  int panelIndex, int panelOffset, int materialIndex, bool textured, Vector3[] corners)
+        {
+            Id = id;
+            SlotIndex = slotIndex;
+            SlotOffset = slotOffset;
+            BoxOffset = boxOffset;
+            BoxVisibility = boxVisibility;
+            PanelIndex = panelIndex;
+            PanelOffset = panelOffset;
+            MaterialIndex = materialIndex;
+            IsTextured = textured;
+            Corners = corners ?? new Vector3[0];
+        }
+
+        public int Id { get; }
+        public int SlotIndex { get; }
+        public int SlotOffset { get; }
+        public int BoxOffset { get; }
+        /// <summary>The .TRC box's raw word at +0x16 (the box visibility gate).</summary>
+        public int BoxVisibility { get; }
+        public int PanelIndex { get; }
+        public int PanelOffset { get; }
+        public int MaterialIndex { get; }
+        public bool IsTextured { get; }
+        /// <summary>The panel's main polygon corners in world units, in file order.</summary>
+        public IReadOnlyList<Vector3> Corners { get; }
     }
 
     public sealed class TrackMeshResult
     {
         public TrackMeshResult(Mesh mesh, IReadOnlyList<TrackMeshGroup> groups, int slots, int panels, int corners,
                                int skippedPanels, int clampedPanels,
-                               IReadOnlyList<TrackCornerSource> cornerSources = null)
+                               IReadOnlyList<TrackCornerSource> cornerSources = null,
+                               IReadOnlyList<TrackPanelInstance> panelInstances = null)
         {
             Mesh = mesh;
             Groups = groups;
@@ -204,12 +244,15 @@ namespace Slipstream.Game
             SkippedPanels = skippedPanels;
             ClampedPanels = clampedPanels;
             CornerSources = cornerSources ?? new TrackCornerSource[0];
+            PanelInstances = panelInstances ?? new TrackPanelInstance[0];
         }
 
         public Mesh Mesh { get; }
         public IReadOnlyList<TrackMeshGroup> Groups { get; }
         /// <summary>One entry per mesh corner, in the mesh's own vertex order (empty when not asked for).</summary>
         public IReadOnlyList<TrackCornerSource> CornerSources { get; }
+        /// <summary>One entry per drawn panel, in the order the mesh builder placed them.</summary>
+        public IReadOnlyList<TrackPanelInstance> PanelInstances { get; }
         /// <summary>How many slots with a box were placed.</summary>
         public int Slots { get; }
         /// <summary>How many panels were turned into triangles.</summary>
@@ -789,7 +832,9 @@ namespace Slipstream.Game
             var uvs = new Vector2[corners];
             var colors = new Color32[corners];
             var paintOrder = new List<Vector2>(corners);    // TEXCOORD1.x: the panel's index in its box
+            var panelChannel = new Vector2[corners];        // TEXCOORD2.x: the placed panel's runtime id
             var cornerSources = new TrackCornerSource[corners];
+            var panelInstances = new List<TrackPanelInstance>();
             var slotIndices = new Dictionary<TrackSlot, int>();
             var placedSlots = Placements(graph, scenery);
             for (int i = 0; i < placedSlots.Count; i++) slotIndices[placedSlots[i]] = i;
@@ -835,6 +880,17 @@ namespace Slipstream.Game
                     // on - the river and the bank over it are coincident in the original too (y = 16.000 in
                     // CAN's slot 0x1d32), and the original separates them by painting order, not by lifting
                     // one of them (docs/formats/trc-geometry.md, "a surface laid on another").
+                    int panelId = panelInstances.Count;
+                    var panelCornerPositions = new Vector3[n];
+                    for (int v = 0; v < n; v++)
+                    {
+                        var vertex = box.Pool.Vertices[panel.Indices[v]];
+                        panelCornerPositions[v] = new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
+                                                              originZ + vertex.WorldZ);
+                    }
+                    panelInstances.Add(new TrackPanelInstance(panelId, slotIndex, slot.Offset, box.BoxOffset,
+                                                              box.Visibility, panelIndex, panel.Offset, material,
+                                                              groupTextures[group] != null, panelCornerPositions));
                     int first = at;
                     if (lights != null)
                     {
@@ -858,9 +914,9 @@ namespace Slipstream.Game
                         int panelFirst = at;
                         for (int v = 0; v < n; v++)
                         {
-                            Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, cornerPos[v],
-                                normal, Vector2.zero, tintByGroup[group], new Vector2(panelIndex, 0f), slotIndex, slot,
-                                panelIndex, panel, v, material);
+                            Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
+                                cornerPos[v], normal, Vector2.zero, tintByGroup[group], new Vector2(panelIndex, 0f),
+                                panelId, slotIndex, slot, panelIndex, panel, v, material);
                         }
                         Triangulate(triangles[group], positions, panelFirst, n, normal);
 
@@ -887,9 +943,9 @@ namespace Slipstream.Game
                             for (int s = 0; s < quad.Slots.Count; s++)
                             {
                                 var position = PatternPoint(lights, quad.Slots[s], lightCorner, lightCorner.Length);
-                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, position,
-                                    normal, Vector2.zero, tintByGroup[lightGroup], paint, slotIndex, slot,
-                                    panelIndex, panel, quad.Slots[s], material);
+                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
+                                    position, normal, Vector2.zero, tintByGroup[lightGroup], paint, panelId,
+                                    slotIndex, slot, panelIndex, panel, quad.Slots[s], material);
                             }
                             // A quad is emitted as two triangles wound with the panel's own normal.  Ear
                             // clipping cannot be trusted here: it falls back to the file order when it cannot
@@ -937,10 +993,10 @@ namespace Slipstream.Game
                                 Vector2 uv = panel.HasWideEntries && v < panel.TextureCoordinates.Count
                                     ? TextureCoordinate(panel.TextureCoordinates[v])
                                     : Vector2.zero;
-                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources,
+                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
                                     new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
                                                 originZ + vertex.WorldZ),
-                                    normal, uv, tintByGroup[group], new Vector2(panelIndex, 0f),
+                                    normal, uv, tintByGroup[group], new Vector2(panelIndex, 0f), panelId,
                                     slotIndex, slot, panelIndex, panel, v, material);
                             }
                             Triangulate(triangles[group], positions, bodyFirst, n, normal);
@@ -957,9 +1013,9 @@ namespace Slipstream.Game
                                 var lambda = pattern.Lambda(slotNumber);
                                 var position = Vector3.zero;
                                 for (int j = 0; j < patternCorners; j++) position += cornerPos[j] * lambda[j];
-                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, position,
-                                    normal, Vector2.zero, tintByGroup[passGroup], new Vector2(panelIndex, 0f),
-                                    slotIndex, slot, panelIndex, panel, slotNumber, material);
+                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
+                                    position, normal, Vector2.zero, tintByGroup[passGroup], new Vector2(panelIndex, 0f),
+                                    panelId, slotIndex, slot, panelIndex, panel, slotNumber, material);
                             }
                             Triangulate(triangles[passGroup], positions, passFirst, pass.Slots.Count, normal);
                         }
@@ -984,9 +1040,9 @@ namespace Slipstream.Game
                             var paint = new Vector2(panelIndex + 0.5f, 0f);
                             var quad = new[] { from - side, to - side, to + side, from + side };
                             for (int q = 0; q < 4; q++)
-                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, quad[q],
-                                    normal, Vector2.zero, tintByGroup[spanGroup], paint, slotIndex, slot, panelIndex,
-                                    panel, span.From, material);
+                                Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
+                                    quad[q], normal, Vector2.zero, tintByGroup[spanGroup], paint, panelId,
+                                    slotIndex, slot, panelIndex, panel, span.From, material);
                             Triangulate(triangles[spanGroup], positions, spanFirst, 4, normal);
                         }
                         continue;
@@ -1010,9 +1066,10 @@ namespace Slipstream.Game
                         }
                         else uvs[at] = Vector2.zero;
                         paintOrder.Add(new Vector2(panelIndex, 0f));
+                        panelChannel[at] = new Vector2(panelId, 0f);
                         cornerSources[at] = new TrackCornerSource(slotIndex, slot.Offset, slot.BoxOffset, panelIndex,
                                                                  panel.Offset, v, material, panel.Flags,
-                                                                 panel.Unknown09);
+                                                                 panel.Unknown09, panelId);
                         at++;
                     }
 
@@ -1068,13 +1125,15 @@ namespace Slipstream.Game
             mesh.uv = uvs;
             mesh.colors32 = colors;
             mesh.uv2 = paintOrder.ToArray();
+            mesh.uv3 = panelChannel;
 
             mesh.subMeshCount = Math.Max(1, submeshes.Count);
             for (int i = 0; i < submeshes.Count; i++) mesh.SetTriangles(submeshes[i], i);
             if (submeshes.Count == 0) mesh.SetTriangles(new int[0], 0);
             mesh.RecalculateBounds();
 
-            return new TrackMeshResult(mesh, groups, placements.Count, panels, corners, skipped, clamped, cornerSources);
+            return new TrackMeshResult(mesh, groups, placements.Count, panels, corners, skipped, clamped,
+                                       cornerSources, panelInstances);
         }
 
         /// <summary>
@@ -1193,18 +1252,20 @@ namespace Slipstream.Game
         }
 
         static void Put(ref int at, Vector3[] positions, Vector3[] normals, Vector2[] uvs, Color32[] colors,
-                        List<Vector2> paintOrder, TrackCornerSource[] cornerSources, Vector3 position,
-                        Vector3 normal, Vector2 uv, Color32 tint, Vector2 paint, int slotIndex, TrackSlot slot,
-                        int panelIndex, TrackPanel panel, int cornerIndex, int material)
+                        List<Vector2> paintOrder, TrackCornerSource[] cornerSources, Vector2[] panelChannel,
+                        Vector3 position, Vector3 normal, Vector2 uv, Color32 tint, Vector2 paint, int panelId,
+                        int slotIndex, TrackSlot slot, int panelIndex, TrackPanel panel, int cornerIndex,
+                        int material)
         {
             positions[at] = position;
             normals[at] = normal;
             uvs[at] = uv;
             colors[at] = tint;
             paintOrder.Add(paint);
+            panelChannel[at] = new Vector2(panelId, 0f);
             cornerSources[at] = new TrackCornerSource(slotIndex, slot.Offset, slot.BoxOffset, panelIndex,
                                                       panel.Offset, cornerIndex, material, panel.Flags,
-                                                      panel.Unknown09);
+                                                      panel.Unknown09, panelId);
             at++;
         }
 

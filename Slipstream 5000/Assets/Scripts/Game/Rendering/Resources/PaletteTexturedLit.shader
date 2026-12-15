@@ -20,6 +20,9 @@ Shader "Slipstream/PaletteTexturedLit"
         // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
         // the order the original's drawer paints them in; no vertex moves.
         _LayerDepthBias ("Layer depth bias per paint step", Float) = 0
+        // Track meshes carry a placed panel id in TEXCOORD2.x; the global panel texture's g says whether
+        // the current view mask draws that box (TrackVisibility).
+        _UsePanelData ("Use per-panel visibility", Range(0,1)) = 0
     }
     SubShader
     {
@@ -46,6 +49,9 @@ Shader "Slipstream/PaletteTexturedLit"
             float _LayerDepthBias;
             fixed4 _Tint;
             float _Ambient;
+            float _UsePanelData;
+            sampler2D _SlipPanelData;
+            float _SlipPanelWidth;
 
             struct appdata
             {
@@ -55,6 +61,8 @@ Shader "Slipstream/PaletteTexturedLit"
                 fixed4 color : COLOR;
                 // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
                 float4 paint : TEXCOORD1;
+                // x = the placed panel's id in TrackMeshResult.PanelInstances
+                float2 panel : TEXCOORD2;
             };
 
             struct v2f
@@ -63,6 +71,7 @@ Shader "Slipstream/PaletteTexturedLit"
                 float2 uv : TEXCOORD0;
                 float3 worldNormal : TEXCOORD1;
                 fixed4 color : COLOR;
+                float2 panel : TEXCOORD3;
                 UNITY_FOG_COORDS(2)
             };
 
@@ -83,12 +92,19 @@ Shader "Slipstream/PaletteTexturedLit"
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
+                o.panel = v.panel;
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
 
             fixed4 frag (v2f i) : SV_Target
             {
+                if (_UsePanelData > 0.5)
+                {
+                    float visible = tex2D(_SlipPanelData,
+                        float2((i.panel.x + 0.5) / max(_SlipPanelWidth, 1.0), 0.5)).g;
+                    clip(visible - 0.5);
+                }
                 fixed4 tex = tex2D(_MainTex, i.uv);
                 // The original's blitter skips a pixel whose index is the sprite's transparent one
                 // (docs/formats/spr.md, header +0x08; 0xFFFF means the picture is opaque).  SpriteTexture

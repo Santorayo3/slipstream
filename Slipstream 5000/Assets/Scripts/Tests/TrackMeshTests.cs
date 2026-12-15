@@ -59,11 +59,12 @@ namespace Slipstream.Tests
             Assert.IsTrue(graph.Ok, graph.Problem?.ToString());
             var scenery = TrackScenery.Parse(trd, name + ".TRD");
             Assert.IsTrue(scenery.Ok, scenery.Problem?.ToString());
-            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"),
-                                               TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value), name + ".TRC");
-            Assert.IsTrue(geometry.Ok, geometry.Problem?.ToString());
             var materials = MaterialFile.Parse(Entry(name, ".MAT"), name + ".MAT");
             Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"),
+                                               TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value), name + ".TRC",
+                                               materials.Value);
+            Assert.IsTrue(geometry.Ok, geometry.Problem?.ToString());
             var palette = PaletteFile.ParseTrackPalette(Entry(name, ".PAL"), name + ".PAL");
             Assert.IsTrue(palette.Ok, palette.Problem?.ToString());
 
@@ -91,11 +92,12 @@ namespace Slipstream.Tests
             Assert.IsTrue(graph.Ok, graph.Problem?.ToString());
             var scenery = TrackScenery.Parse(trd, name + ".TRD");
             Assert.IsTrue(scenery.Ok, scenery.Problem?.ToString());
-            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"),
-                                               TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value), name + ".TRC");
-            Assert.IsTrue(geometry.Ok, geometry.Problem?.ToString());
             var materials = MaterialFile.Parse(Entry(name, ".MAT"), name + ".MAT");
             Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+            var geometry = TrackGeometry.Parse(Entry(name, ".TRC"),
+                                               TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value), name + ".TRC",
+                                               materials.Value);
+            Assert.IsTrue(geometry.Ok, geometry.Problem?.ToString());
 
             keptPanels = 0;
             keptCorners = 0;
@@ -645,10 +647,10 @@ namespace Slipstream.Tests
                 var offsets = new List<int>();
                 foreach (var slot in graph.Value.Slots)
                     if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
-                var geometry = TrackGeometry.Parse(Entry(track, ".TRC"), offsets, track + ".TRC");
-                if (!geometry.Ok) continue;
                 var materials = MaterialFile.Parse(Entry(track, ".MAT"), track + ".MAT");
                 Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+                var geometry = TrackGeometry.Parse(Entry(track, ".TRC"), offsets, track + ".TRC", materials.Value);
+                if (!geometry.Ok) continue;
                 int border = TrackMeshBuilder.FindBorderMaterial(materials.Value);
 
                 var boxes = new HashSet<int>();
@@ -745,7 +747,9 @@ namespace Slipstream.Tests
                 var offsets = new List<int>();
                 foreach (var slot in graph.Value.Slots)
                     if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
-                var geometry = TrackGeometry.Parse(Entry(track, ".TRC"), offsets, track + ".TRC");
+                var materials = MaterialFile.Parse(Entry(track, ".MAT"), track + ".MAT");
+                Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+                var geometry = TrackGeometry.Parse(Entry(track, ".TRC"), offsets, track + ".TRC", materials.Value);
                 if (!geometry.Ok) continue;
 
                 var boxes = new HashSet<int>();
@@ -2003,6 +2007,38 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// HAWAII's panel material words are keys into the .TRC name table, not .MAT indices
+        /// (FUN_00038b31/FUN_00038b9f): box 0x32c6 panel 5's key 31 is HAWVOLCANO3B, which is .MAT
+        /// record 30, while the thin top edge's key 32 is HAWVOLCANO3T, .MAT record 31.  Reading the
+        /// word as a .MAT index swapped the rock wall and the tree-silhouette strip.
+        /// </summary>
+        [Test]
+        public void HawaiisVolcanoPanelsTakeTheirMaterialsFromTheNameTable()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var graph = TrackSlotGraph.Parse(Entry("HAWAII", ".TRD"), "HAWAII.TRD").Value;
+            var scenery = TrackScenery.Parse(Entry("HAWAII", ".TRD"), "HAWAII.TRD").Value;
+            var materials = MaterialFile.Parse(Entry("HAWAII", ".MAT"), "HAWAII.MAT").Value;
+            var geometry = TrackGeometry.Parse(Entry("HAWAII", ".TRC"),
+                TrackMeshBuilder.BoxOffsets(graph, scenery), "HAWAII.TRC", materials).Value;
+
+            var box = geometry.Boxes[0x32c6];
+            var wall = box.Panels.First(p => p.Offset == 0x3497);
+            Assert.AreEqual(30, wall.MaterialIndex);
+            Assert.AreEqual("HawVolcano3B", materials.Materials[wall.MaterialIndex].Name);
+            Assert.AreEqual("hawvl3b*.spr", materials.Materials[wall.MaterialIndex].TextureName);
+
+            var edge = box.Panels.First(p => p.Offset == 0x33e3);
+            Assert.AreEqual(31, edge.MaterialIndex);
+            Assert.AreEqual("hawVolcano3T", materials.Materials[edge.MaterialIndex].Name);
+            Assert.AreEqual("hawvl3T*.spr", materials.Materials[edge.MaterialIndex].TextureName);
+
+            Assert.IsTrue(geometry.NameRecords.Any(r => r.Name == "HAWVOLCANO3B" && r.MaterialKey == 31));
+            Assert.IsTrue(geometry.NameRecords.Any(r => r.Name == "HAWVOLCANO3T" && r.MaterialKey == 32));
+        }
+
+        /// <summary>
         /// The object hierarchy: one child per record, at the anchor (record position + lift), the
         /// record's rotation and 2^exponent scale, with a `TrackSceneryBillboard` only on the objects
         /// whose `+0x38` says so.  HAWAII is the track with billboards - its palms.  The shapes are
@@ -2367,6 +2403,58 @@ namespace Slipstream.Tests
                 var materials = TrackMaterialBuilder.Build(new[] { pulse }, palette, "CHICAGO", null);
                 Assert.AreEqual(1f, materials[0].GetFloat("_UseLightPulse"));
                 Assert.AreEqual(0f, materials[0].GetFloat("_UseLightBlink"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        /// <summary>
+        /// The atmosphere's per-panel channel: every corner carries a placed panel id (TEXCOORD2.x on the
+        /// mesh and <see cref="TrackCornerSource.PanelId"/>), one panel instance per drawn panel, and
+        /// HAWAII's panels carry the box visibility words the mask gates (0x10 / 0x1010 underwater boxes
+        /// among the surface 0x1 ones).
+        /// </summary>
+        [Test]
+        public void EveryCornerCarriesItsPlacedPanelAndTheBoxVisibilityWord()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var built = BuildTrack("HAWAII");
+            try
+            {
+                Assert.AreEqual(built.Panels, built.PanelInstances.Count);
+                Assert.AreEqual(built.Corners, built.CornerSources.Count);
+                Assert.AreEqual(built.Corners, built.Mesh.uv3.Length);
+                for (int corner = 0; corner < built.Corners; corner++)
+                {
+                    var source = built.CornerSources[corner];
+                    Assert.That(source.PanelId, Is.InRange(0, built.PanelInstances.Count - 1));
+                    Assert.AreEqual(source.PanelId, Mathf.RoundToInt(built.Mesh.uv3[corner].x));
+                    var panel = built.PanelInstances[source.PanelId];
+                    Assert.AreEqual(source.BoxOffset, panel.BoxOffset);
+                    Assert.AreEqual(source.PanelOffset, panel.PanelOffset);
+                    Assert.GreaterOrEqual(panel.Corners.Count, 3);
+                    Assert.AreEqual(panel, built.PanelInstances[panel.Id]);
+                }
+
+                Assert.IsTrue(built.PanelInstances.Any(p => (p.BoxVisibility & 0x10) != 0),
+                              "HAWAII has underwater-layer panels");
+                Assert.IsTrue(built.PanelInstances.Any(p => TrackVisibility.IsVisible(p.BoxVisibility, 0x10)));
+                Assert.IsTrue(built.PanelInstances.Any(p => TrackVisibility.IsVisible(p.BoxVisibility, 0x01)));
+                Assert.IsFalse(built.PanelInstances.Any(p => TrackVisibility.IsVisible(p.BoxVisibility, 0x10) &&
+                                                             (p.BoxVisibility & 0x01) != 0),
+                               "a surface box is not drawn from the underwater layer");
+
+                var undersea = MaterialFile.Parse(Entry("HAWAII", ".MAT"), "HAWAII.MAT").Value.Find("UnderSea");
+                Assert.IsTrue(undersea.HasValue, "HAWAII.MAT names the underwater background material");
+                Assert.AreEqual(164, undersea.Value.ShadeBase);
+                var palette = PaletteFile.ParseTrackPalette(Entry("HAWAII", ".PAL"), "HAWAII.PAL").Value;
+                Assert.IsTrue(palette.TryComponent(164, out byte r, out byte g, out byte b));
+                Assert.AreEqual(1, r);
+                Assert.AreEqual(16, g);
+                Assert.AreEqual(28, b);
             }
             finally
             {

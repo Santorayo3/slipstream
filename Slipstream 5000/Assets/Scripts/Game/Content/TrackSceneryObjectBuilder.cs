@@ -95,6 +95,8 @@ namespace Slipstream.Game
                 host.transform.SetParent(parent, false);
                 host.transform.localPosition = PositionOf(entity);
                 host.transform.localRotation = RotationOf(entity);
+                var visibility = host.AddComponent<TrackSceneryVisibility>();
+                visibility.VisibilityMask = entity.VisibilityMask;
 
                 var shape = shapes != null ? shapes(entity.Shape) : default;
                 float scale = 1f;

@@ -34,11 +34,17 @@ namespace Slipstream.Game
 
         bool _enabled;
         string _builtTrack = "";
+        readonly List<TrackSceneryVisibility> _sceneryVisibility = new List<TrackSceneryVisibility>();
 
         public Mesh BuiltMesh { get; private set; }
         public IReadOnlyList<TrackMeshGroup> Groups { get; private set; }
         public TrackMeshResult Built { get; private set; }
         public MaterialFile Materials { get; private set; }
+        public PaletteFile Palette { get; private set; }
+        /// <summary>The "UnderSea" material's base palette index (HAWAII: 164), or -1 when absent.</summary>
+        public int UnderwaterPaletteIndex { get; private set; } = -1;
+        /// <summary>The .PAL colour at <see cref="UnderwaterPaletteIndex"/> (the underwater clear colour).</summary>
+        public Color32 UnderwaterColor { get; private set; }
         public ContentProblem LastProblem { get; private set; }
 
         /// <summary>Forces the shipping path in the Editor - used by AssetPipelineTests and the viewer.</summary>
@@ -176,7 +182,7 @@ namespace Slipstream.Game
             }
 
             var geometry = TrackGeometry.Parse(trcBytes, TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
-                                               TrackId(id, ".trc"));
+                                               TrackId(id, ".trc"), materials.Value);
             if (!geometry.Ok)
             {
                 LastProblem = geometry.Problem;
@@ -191,6 +197,17 @@ namespace Slipstream.Game
             BuiltMesh = built.Mesh;
             Groups = built.Groups;
             Materials = materials.Value;
+            Palette = palette.Value;
+            UnderwaterPaletteIndex = -1;
+            UnderwaterColor = new Color32(0, 0, 0, 255);
+            var undersea = materials.Value.Find("UnderSea");
+            if (undersea.HasValue && undersea.Value.ShadeBase >= 0 &&
+                palette.Value.TryComponent(undersea.Value.ShadeBase, out byte ur, out byte ug, out byte ub))
+            {
+                UnderwaterPaletteIndex = undersea.Value.ShadeBase;
+                UnderwaterColor = new Color32(PaletteFile.ToEightBit(ur), PaletteFile.ToEightBit(ug),
+                                              PaletteFile.ToEightBit(ub), 255);
+            }
             _builtTrack = id.Value;
 
             var filter = GetComponent<MeshFilter>();
@@ -222,6 +239,7 @@ namespace Slipstream.Game
         {
             // the container is rebuilt on every ShowTrack (a scene keeps the object across tracks), and a
             // track that names no objects - NORWAY, CAN, TOKYO, CAVE, AMAZON - still ends up without one
+            _sceneryVisibility.Clear();
             for (int i = transform.childCount - 1; i >= 0; i--)
             {
                 var child = transform.GetChild(i);
@@ -271,7 +289,23 @@ namespace Slipstream.Game
             var problems = new List<string>();
             int placed = TrackSceneryObjectBuilder.Fill(container.transform, scenery, ShapeFor, problems);
             foreach (string problem in problems) Debug.LogWarning("TrackMeshHydrator: " + problem + " on " + name, this);
+            _sceneryVisibility.AddRange(container.GetComponentsInChildren<TrackSceneryVisibility>(true));
             Debug.Log("TrackMeshHydrator: " + label + " -> " + placed + " scenery object(s) (" + DescribeObjects(scenery) + ")", this);
+        }
+
+        /// <summary>
+        /// Applies the frame's view mask ([0x33EF0]) to the scenery objects: `FUN_00037931` draws an
+        /// object only when `word[obj+0x36] &amp; mask` is non-zero.
+        /// </summary>
+        public void ApplyViewMask(int viewMask)
+        {
+            for (int i = 0; i < _sceneryVisibility.Count; i++)
+            {
+                var visibility = _sceneryVisibility[i];
+                if (visibility == null) continue;
+                bool visible = (visibility.VisibilityMask & viewMask) != 0;
+                if (visibility.gameObject.activeSelf != visible) visibility.gameObject.SetActive(visible);
+            }
         }
 
         static string DescribeObjects(TrackScenery scenery)

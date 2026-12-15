@@ -142,9 +142,11 @@ record (0x46 bytes):
 
 `FUN_00037931` is the whole draw, and it goes through the crafts' own shape drawer:
 
-1. `word[record+0x36] & word[0x33EF0]` must be non-zero or the object is skipped.  All 76 shipped
-   records carry a bit that mask has set when they are reached (NEWYORK's four are `0x0001` and the
-   boxes there set `0x0001`/`0x0021`), so the port draws them all.
+1. `word[record+0x36] & word[0x33EF0]` must be non-zero or the object is skipped.  The port gates
+   every scenery object this way (`TrackSceneryVisibility`, toggled by `TrackMeshHydrator.ApplyViewMask`
+   from `RaceAtmosphere.ViewMask`): NEWYORK's four carry `0x0001` and the boxes there set
+   `0x0001`/`0x0021`, while HAWAII's `hawship.shp` carries `0x10` and is therefore drawn only in the
+   underwater layer; the palms and stand carry `0x01` and vanish when the mask becomes `0x10`.
 2. The anchor is turned into camera space through the group's own lattice (`FUN_00019746`, the pool
    `FUN_0003775f` fills), and the object's screen radius (`FUN_0001a9a4`: `(cull radius << 8) / depth`,
    `0x7FFFFFFF` once the radius passes the depth) has to exceed `[0x33CF2]`.  That is a sub-pixel cull;
@@ -181,11 +183,11 @@ only through the graph and through the groups' runs.  A slot record:
 +0x00 u16  type (0..31 seen across the ten tracks; NORWAY uses 0..13, LONDON up to 31)
 +0x02 u16  box offset - relative to [0x33D44], the .TRC blob
 +0x04 u16  neighbour 0 slot offset (0 = none)
-+0x06 u16  neighbour 0 mesh offset
++0x06 u16  neighbour 0 portal panel offset (a panel in this slot's box)
 +0x08 u16  neighbour 1 slot offset
-+0x0A u16  neighbour 1 mesh offset
++0x0A u16  neighbour 1 portal panel offset
 +0x0C u16  neighbour 2 slot offset
-+0x0E u16  neighbour 2 mesh offset
++0x0E u16  neighbour 2 portal panel offset
 +0x10 u16  zero
 +0x12 i32  origin x, 16.16
 +0x16 i32  origin y, 16.16
@@ -223,8 +225,10 @@ Measured on all ten tracks with the reader in
 * the word at `+0x06` is **not** a format gate: HAWAII's `.TRC` carries `0x2EEA` and its boxes parse
   with the same layout as the other nine.  The reader records the word and validates the structure
   instead;
-* the name table after the pool end is `u16 count` + count x 18-byte names, and it accounts for
-  **every byte** from the pool end to EOF on all ten tracks.
+* the name table after the pool end is `u16 count` + count x 18-byte records (`char[16] name; u16
+  material key`), and it accounts for **every byte** from the pool end to EOF on all ten tracks.  The
+  key is what a panel's `+0x0A` holds; the loader remaps it by name to the `.MAT` index
+  ([trc-geometry.md](./trc-geometry.md), "`+0x0A` is a key into the name table").
 
 Box record (offsets relative to `[0x33D44]`):
 
@@ -239,9 +243,32 @@ Box record (offsets relative to `[0x33D44]`):
 +                                               bound is `value * 64 / 65536`
 ```
 
-`FUN_00038524` tests a position against those six bounds after subtracting the slot's origin; the
-harness's own slot walker in `tools/recomp32/runtime32.c` (`slots_dump`, `auto_in_slot`) reads
-exactly these fields, which is why the same numbers appear in the driver's route dump.
+`FUN_00038524` tests a position against those six bounds after subtracting the slot's origin, then
+against the planes of the box's first-list panels (`flags &amp; 0x40 == 0`: signed distance from the
+first pool corner along the panel normal at least `-256`); the harness's own slot walker in
+`tools/recomp32/runtime32.c` (`slots_dump`, `auto_in_slot`) reads the bounds fields, which is why the
+same numbers appear in the driver's route dump.
+
+The slot's box also carries the **visibility word** used by the frame's draw mask: `word[box+0x16]`
+(see [trc-geometry.md](./trc-geometry.md), "The draw mask and the underwater fog", and
+`TrackVisibility`).  It is read as a `u16` just past the six bounds and is **not** part of the 0x14
+bytes the six-fields reader consumes; `FUN_00039c58` starts the frame's mask `[0x33EF0]` at
+`0xFFFF`, `FUN_00039d5a` replaces it with the current slot's word `& 0x5F` when a slot is found, and
+`FUN_00039a6e` draws a box only when
+
+```
+(boxWord & mask) != 0
+and not ((mask & 0x08) == 0 and (boxWord & 0x08) != 0)
+```
+
+When `FUN_000383f8` finds no slot at the eye, the mask stays `0xFFFF` and the second track pass in
+`FUN_0003aa60` draws every box and scenery object (this is why HAWAII's tunnel is visible at the
+entrance even though its boxes carry `0x9`; see
+[trc-geometry.md](./trc-geometry.md), "The draw mask and the underwater fog").
+
+HAWAII is the only track with more than one layer: its route boxes carry the surface mask `0x01`
+and the underwater sequence `0x09`/`0x08`/`0x18`/`0x10`/`0x14`/`0x1C`; all other shipped boxes carry
+one layer bit (e.g. NEWYORK's `0x0001`/`0x0021`) and draw on every mask reachable there.
 
 `+0x02` and `+0x04` were both read as "next box / mesh offset" until the geometry was decoded.  They
 are a **vertex pool** (`u16 count` + `count` x 6-byte `i16 x,y,z` in 1/1024 units) and a **panel
