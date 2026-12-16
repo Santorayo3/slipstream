@@ -106,8 +106,9 @@ with it is not established.
 A jet or fan node fills bank 1 with its own meshes (`RACER1J0`..`J3`, `RACER1F0`, `RACER1F1`) and
 leaves the other three empty; `DRONE` fills banks 1 and 2 only.  The `u16` at `+0x0C` of a positioned
 record is `0x12` on all 88 of them; neither pass reads it.  **What the slots mean** - bank 1 is a node's
-level-of-detail chain at falling triangle counts, bank 2 the other screen's chain, banks 3/4 the crash
-fragments - is "The banks are levels of detail" below.
+level-of-detail chain at falling triangle counts, bank 2 the shadow chain (`FUN_00011EEC`, the vehicle
+shadows - [../race-screen.md](../race-screen.md) section 18), banks 3/4 the crash fragments - is "The
+banks are levels of detail" below.
 
 **The mount tail.**  On each of the ten racers the root carries six records: `lasl`, `lasr` (a pair
 mirrored in x on all ten), `weap`, `head` and `smok` with a position each, and one empty slot.
@@ -149,7 +150,13 @@ that distance":
   six reachable levels - which is exactly how many slots each file fills.
 * The second chain `FUN_00011EEC` does the same with the record's `+0x9C` (header `+0x48`: `63440,
   195200, 3904000, 0`) and reads **bank 2** at `record + 0x4C + 2*i`; it is registered at view `+0x40`
-  by `FUN_00026F03` and used by the garage (`0x4A306`) and the showroom (`0x46A94`).
+  by `FUN_00026F03`.  Bank 2 is the **vehicle shadow** chain: `FUN_00011EEC` is the entity's second
+  draw body, called per frame for every entity in the scene pass's shadow list and painted flat black
+  (palette index 0) onto the road plane under the craft - see [../race-screen.md](../race-screen.md),
+  "The vehicle shadows".  Its meshes are simplified copies of the craft (`RACER0S` 50 vertices / 24
+  faces, `RACER0SS` 14/8, `RACER0SD` 7/4; `DRONES` 20/12, `DRONESS` 18/10 - the drone's nearly flat,
+  which is why its sheet reads as a silhouette).  `FUN_0004A306` is the spawner that creates the
+  timer-spawned entities (`DRONE.ART`, body `0x4A399`, the same second draw body) - not a garage.
 * `FUN_00012183` picks a **random** record out of banks 3 and 4 - the positioned banks - and the debris
   spawner `FUN_0004F81F` draws it with body `0x1FB0C`.  Those eight small meshes (`R0FRG00`.. and so
   on) are the crash fragments, never part of the ship.

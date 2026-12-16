@@ -143,6 +143,7 @@ namespace Slipstream.Game
         Transform[] _crafts;
         Transform[] _craftHeads;
         Renderer[][] _craftRenderers;
+        CraftShadow[] _craftShadows;
         Transform _cockpit;
         Vector3 _forward = Vector3.forward;
 
@@ -260,6 +261,9 @@ namespace Slipstream.Game
         void OnDestroy()
         {
             if (_runner != null) _runner.Attach(null);
+            if (_craftShadows != null)
+                for (int i = 0; i < _craftShadows.Length; i++)
+                    if (_craftShadows[i] != null) _craftShadows[i].Destroy();
             if (_hostStarted || _machine != null) MachineHost.Stop();
             _hostStarted = false;
             _machine = null;
@@ -536,6 +540,7 @@ namespace Slipstream.Game
                 _crafts = new Transform[EntityRecordTable.Records];
                 _craftHeads = new Transform[EntityRecordTable.Records];
                 _craftRenderers = new Renderer[EntityRecordTable.Records][];
+                _craftShadows = new CraftShadow[EntityRecordTable.Records];
             }
 
             int records = Mathf.Min(State.Drivers.Count, Slipstream.Sim.DriverRecordTable.MaxRecords);
@@ -556,6 +561,9 @@ namespace Slipstream.Game
                 _crafts[entity] = go.transform;
                 _craftHeads[entity] = FindAnchor(go.transform, "head");
                 _craftRenderers[entity] = go.GetComponentsInChildren<Renderer>(true);
+                // the vehicle shadow: the model's bank-2 silhouette (docs/race-screen.md,
+                // "The vehicle shadows"); a model without one simply has none
+                _craftShadows[entity] = CraftShadow.Attach(model, null);
                 if (player)
                 {
                     _cockpit = _craftHeads[entity];
@@ -940,6 +948,14 @@ namespace Slipstream.Game
                         if (renderer != null) renderer.enabled = ShowOwnCraft;
                 else if (!player)
                     craft.gameObject.SetActive(showOpponents);
+
+                var shadow = _craftShadows != null ? _craftShadows[entity] : null;
+                if (shadow != null)
+                {
+                    bool shown = player ? ShowOwnCraft : showOpponents;
+                    shadow.SetVisible(shown);
+                    if (shown) shadow.Place(craft, _track);
+                }
             }
 
             if (PlayerEntity >= 0)

@@ -320,9 +320,9 @@ cannot close it again.  The caller then re-uploads the portrait's and the backgr
   `0x46c1e`) and the port draws bank 1 slot 0 from the `.ART` assembly, like the race.  The port's
   silhouette in the window measures **135 x 89** at the 10.72° yaw the original was measured at, the
   original's **142 x 79**; the size and the centre agree to a few pixels, so the distance, the focal and
-  the projection centre are right, but the 10 px height difference is not explained - art.md's remark
-  that the showroom uses the *second* chain (`FUN_00011EEC`, bank 2: `RACER<n>S/SS/SD`) is the thing to
-  settle first.
+  the projection centre are right, but the 10 px height difference is not explained - the second chain
+  `FUN_00011EEC` (bank 2: `RACER<n>S/SS/SD`) is the vehicle shadow chain ([../race-screen.md](../race-screen.md)
+  section 18) and the showroom's use of it is the thing to settle first.
 * **The fans and the jet pods.**  `FUN_00046dd1` winds the nodes tagged `fan1..4` and `jet1..4` off the
   ping-pong angle `[0x46f9e]` (0..0x4000, `[0x46fa2]` = twice the step, `[0x46fa0]` the direction) and
   `FUN_00011e06` stores the node's own angle at `+0x10a`.  Which axis that angle turns the node about

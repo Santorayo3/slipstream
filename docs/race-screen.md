@@ -1698,3 +1698,89 @@ constants in `TrackVisibility`/`UnderwaterFog`; the implementation is described 
 main view and the rear-view mirror each recompute the per-panel and per-face depths for their own
 camera (`RaceAtmosphere.OnCameraPreRender`), and the mirror copies the view's clear mode, background
 and far clip.
+
+## 18. The vehicle shadows
+
+Every car in the race is drawn a **second time as its own shadow** from a second draw body on its
+entity.  The car setup registers it with `FUN_00026F03` (`entity+0x40 = FUN_00011EEC`, its spare word
+`+0x44 = 0`), the same call the spawned `DRONE` objects get (`FUN_0004A306`), and nothing else on the
+entity list carries one.
+
+**The dispatch.**  The scene pass keeps a shadow list: a count at `0x33EF2` and up to ten `u16`
+handles at `0x33EF4`.  `FUN_000397B1` walks a scene object's four sub-lists and calls `FUN_000397FB`,
+which takes the node's entity handle (`node+0x34`), asks `FUN_00026F15` for the entity's second draw
+body (`entity+0x40`), and appends the handle once when that body is non-zero (and there are fewer
+than 10 entries).  `FUN_0003977A` then draws the list: it pushes `EBP`, calls `FUN_0001DC13` /
+`FUN_0001DBBE` around the loop, and for each handle calls `FUN_00026B84` -> `entity+0x40`.
+
+`FUN_0003977A` is reached from two places: `FUN_0003948C` (the route panel walker) after a panel
+whose flags have **bit 1** set (`panel+0x08 & 2`, the panels that "receive" the shadow) has been
+filled, and from `FUN_00039738` (the same, per scenery panel).  Right before the shadow list is
+drawn the panel's plane is installed in the pen: `FUN_0001A198` yields the flat colour (palette
+index **0**, the black), `FUN_00021FAB` / `FUN_00019746` supply the plane's anchor and `FUN_0001AB34`
+the plane through `[0x188B8..C0]` and normal `[0x188C4..CC]` (`FUN_0001ABB5` takes the pen down again
+afterwards).  `FUN_0001AB34` only accepts the plane when the normal's part
+along the projection direction reaches **`0x200`** of the 14-bit unit (it stores
+`0x40000000 / (dot(-V, D) >> 14)` in `0x188B4`, and only when `dot(-V, D) >= 0x200`; otherwise the
+carry is set and the shadow is skipped) - a wall cannot receive one.  `NORWAY` panel 0, the wall
+whose normal is `(-16375, 475, -198)`, is on the wrong side of that gate; the road panels of the
+route list (`flags & 0x05 == 0`, bit 1 set) pass it.  So the shadows are **decal-like: drawn once
+per shadow-receiving panel, onto that panel's own plane**.
+
+**What `FUN_00011EEC` draws.**  Not the ship's own mesh: the model record's *second* LOD chain - the
+`.ART` node's bank 2 (`art.md`: `RACERnS` / `RACERnSS` / `RACERnSD`, `DRONES` / `DRONESS`), picked by
+its own thresholds at record `+0x9C` (`.ART` header `+0x48`: 63440, 195200, 3904000) and the handle
+`word[node + 0x4C + 2*slot]` (`FUN_00011ED3`), then handed to `FUN_00025EFD`.  Those meshes are
+simplified copies of the craft (`RACER0S`: 50 vertices, 24 faces; the `DRONE`'s `DRONESS` is already
+almost flat: 18 vertices, 10 faces, a sheet plus one fin).  `FUN_00025EFD` draws every face flat with
+palette index 0: no texture and none of the mesh's material names are ever looked up.
+
+The transform: `FUN_00011EEC` takes the entity's view position (`FUN_0002701E`), the entity's
+attitude matrix (`entity+0x48`) and multiplies it with the camera's (`FUN_00026FDC` -> `FUN_0002298F`
+into `0x2700C`, copied into the pen at `0x25C54`), so the copy is oriented exactly like the craft and
+positioned at the craft's origin.  `FUN_00025EFD` then draws it through the ordinary flat polygon
+pen (`FUN_00019F1F` -> `FUN_0001BA18`/`FUN_0001C30A` -> `FUN_0001AE47`), and there the projection
+happens: `FUN_0001CC70` moves every vertex **along the view's vertical** to the pen's plane
+(`P' = P + V * dot(P - B0, D) / (V . D)`) and rejects a vertex behind it (carry set).  That plane is
+the road panel's from the preceding step, so the copy is flattened onto the road: **the shadow is
+the craft's bank-2 copy rotated with the craft and pressed onto the plane of the road panel it is
+drawn on**.
+
+**Measured** (Single Race Arizona, fixture `build32/race.slips32`, the frame whose mirror is
+`build32/tmp-fb9.ppm`, 0'56"25): the shadow of the `DRONE` entity handle `0x10FE` was drawn with
+`DRONESS` (mesh record at `0x96E910`, 18 vertices).  Its 18 transformed vertices read out of the
+pen's vertex store (`[0x18884]`) at poll 103 960 700:
+`(16301,-35382,272407)`, `(17165,-35374,272585)`, ... - the craft's own view-space x and z
+(`craft attitude x camera attitude`, translation = the craft's view position `(16759,-8652,276920)`)
+with y on **one plane**, `view_y = 0.00097*view_x + 0.0423*view_z - 46934` (fit residual < 1 LSB),
+0.405 world units below the craft's origin - the road, sloping with the track.  The black pixels of
+the mirror box (`build32/tmp-mirror.png`) are that fill: palette index 0.
+
+**The port.**  `CraftShadow` (`Game/Race/CraftShadow.cs`) reads the model's `.ART`, takes the root
+node's bank-2 slot 0 (the `RACERnS`/`DRONES` mesh), builds its vertices at the mesh builder's 1/64
+and fans every face, and `RaceSession` places one per craft: an unlit black material, vertices =
+`craftTransform * local` projected **along the world's vertical onto the plane of the road panel
+under the craft**, re-uploaded each frame.  Like the original's LOD choice the port draws slot 0
+only.
+
+The plane is `TrackModel.TryFindShadowPlane`: the craft's slot (`FindSlotAt`), then the route-list
+panels of that slot's box that satisfy the original's gates - `flags & 0x05 == 0` (the walker's own
+gate), bit 1 set (the branch that reaches `FUN_00039738`) and `normal.y >= 0x200`
+(`FUN_0001AB34`'s test, which keeps walls out) - ranked by the **vertical distance** below the craft
+(`d * 0x4000 / normal.y`), so the road directly under the craft wins over a banked embankment that
+happens to be nearer along its own normal.  `CraftShadow.ProjectOntoPlane` then does the original's
+move: x and z stay, the height becomes the plane's (`P - up * dot(P - anchor, normal) / normal.y`).
+Measured on `CAN`: the drone's recorded position resolves to slot `0x1ED4` and the plane
+`(-36, 16377, 469)` 0.4048 world units below it, the same plane the pen's vertices described.
+Only when the track offers no such panel under the craft (the port's `FindSlotAt` gives up above the
+slot cell) does the port fall back to `CraftShadow.PlaneDrop`'s horizontal plane `craft.y - 0.405`.
+
+Before the plane lookup the port used that horizontal plane everywhere; on a banked section, whose
+road surface is steep, the flat plane cut through the road and the part above it looked like a
+shadow painted on a wall.  Following the road's own plane removes that: the shadow now lies on the
+surface the craft is over, whatever its slope.
+
+The original writes the shadow once per receiving panel (so a silhouette that spans two panels is
+drawn on both planes and overpainted by whichever panel comes later in the draw order); the port
+writes it once, on the single plane found above, and does not clip it to that panel's polygon - the
+original does not clip either, its plane test only rejects a vertex behind the plane.

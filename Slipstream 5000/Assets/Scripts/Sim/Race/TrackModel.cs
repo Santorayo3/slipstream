@@ -195,6 +195,56 @@ namespace Slipstream.Sim
             return true;
         }
 
+        /// <summary>
+        /// The road plane under a point for the vehicle shadows (docs/race-screen.md section 18).
+        /// The original draws the shadows on the panels that receive them - a route-list panel whose
+        /// flags have bit 1 set, the branch FUN_0003948C takes into FUN_00039738 - and projects the
+        /// shadow vertices along the world's vertical onto that panel's plane (FUN_0001CC70).  This
+        /// returns the plane whose intersection with the vertical line through the point is the
+        /// highest one below it: bit 1 set, an upward normal (a vertical wall has no vertical
+        /// projection - FUN_0001AB34 rejects a plane whose normal has less than 0x200 of the 14-bit
+        /// vertical), the point at or above it.  The vertical distance is what ranks the panels, so a
+        /// banked embankment beside the road cannot take the shadow from the road under the craft.
+        /// The anchor is world 16.16 and the normal the panel's own 14-bit words (0x4000 = 1.0).
+        /// </summary>
+        public bool TryFindShadowPlane(int slotOffset, int x, int y, int z, out TrackVector3 anchor,
+                                       out TrackVector3 normal)
+        {
+            anchor = default;
+            normal = default;
+            TrackSlot slot;
+            if (slotOffset == 0 || !_slots.TryGetValue(slotOffset, out slot) || slot.BoxOffset == 0) return false;
+            TrackBoxGeometry geometry;
+            if (!_geometry.Boxes.TryGetValue(slot.BoxOffset, out geometry)) return false;
+
+            int rx = x - slot.Origin.RawX;
+            int ry = y - slot.Origin.RawY;
+            int rz = z - slot.Origin.RawZ;
+            long best = long.MaxValue;
+            for (int i = 0; i < geometry.Panels.Count; i++)
+            {
+                TrackPanel panel = geometry.Panels[i];
+                // the route list's own gate (FUN_0003948C: flags & 0x05 == 0) and the branch that
+                // reaches FUN_00039738: flags bit 1 set; then FUN_0001AB34's dot(-V, D) >= 0x200,
+                // the test that keeps a wall (NORWAY panel 0, normal y 475) from taking a shadow
+                if ((panel.Flags & 0x05) != 0 || (panel.Flags & 0x02) == 0 || panel.NormalY < 0x200) continue;
+                if (panel.Indices.Count == 0) continue;
+                TrackPoint corner = geometry.Pool.Vertices[panel.Indices[0]];
+                long dx = (long)rx - ((long)corner.X << 6);
+                long dy = (long)ry - ((long)corner.Y << 6);
+                long dz = (long)rz - ((long)corner.Z << 6);
+                long distance = (dx * panel.NormalX + dy * panel.NormalY + dz * panel.NormalZ) >> 14;
+                if (distance <= 0) continue;
+                long drop = (distance << 14) / panel.NormalY;                // along the world vertical
+                if (drop >= best) continue;
+                best = drop;
+                anchor = new TrackVector3(slot.Origin.RawX + (corner.X << 6), slot.Origin.RawY + (corner.Y << 6),
+                                          slot.Origin.RawZ + (corner.Z << 6));
+                normal = new TrackVector3(panel.NormalX, panel.NormalY, panel.NormalZ);
+            }
+            return best != long.MaxValue;
+        }
+
         /// <summary>The six bounds of FUN_00038524 without its panel plane test.</summary>
         bool InBounds(int slotOffset, int x, int y, int z, out TrackSlot slot)
         {

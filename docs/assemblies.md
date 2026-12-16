@@ -38,7 +38,8 @@ All are choices of the port, not readings of the file, and all are testable:
    with the measurement in the comment, not a claim about the format.
 3. **Bank 1's slot 0 is the hull.**  The four banks are not four parts of one model: bank 1 is the
    node's level-of-detail chain (nearest first, `FUN_00011E2F` picks the slot from the header's
-   `+0x28` distances), bank 2 is the chain the garage and showroom draw, and banks 3/4 are the crash
+   `+0x28` distances), bank 2 is the shadow chain (`FUN_00011EEC`, the vehicle shadows - also the body
+   the garage and showroom draw), and banks 3/4 are the crash
    fragments a debris record picks from at random ([art.md](./formats/art.md), "The banks are levels of
    detail").  The port has the headroom and wants the detail, so every node draws slot 0 and nothing
    else - `ShipAssemblyBuilder.HighestDetail`.  Bank 2 was measured on the way: `RACER0`'s first
@@ -109,7 +110,8 @@ prefab when it exists and a bare hydrator otherwise, so the scene opens either w
   i.e. 3.6% of the tunnel's width; the earlier 1/64 root made every craft sixteen times too big.
 
 * **Which bank is the visible hull.**  Answered 2026-12-12: a race draws bank 1's distance-selected
-  slot, the garage and showroom draw bank 2, and banks 3/4 are the crash fragments - see
+  slot, bank 2 is the shadow chain (`FUN_00011EEC`; the garage/showroom draw it too), and banks 3/4
+  are the crash fragments - see
   [art.md](./formats/art.md), "The banks are levels of detail".  The port draws bank 1 slot 0 on every
   node and no level of detail at all; `ShipLodTests` pins both the ladder (466, 270, 118, 66, 38, 22
   triangles on `RACER0`) and that the built hull is the detailed one.  The placements stay decoded in

@@ -1004,8 +1004,9 @@ Editor.**
   totals (47 nodes, 253 names, 88 positioned records, 60 mounts), the mirrored mounts, the dump
   comparison and the rejections.  **What the banks are** was answered on 2026-12-12: bank 1 is the
   node's level-of-detail chain - nearest slot first, picked by `FUN_00011E2F` from the header's `+0x28`
-  distances, `RACER0` falling 466, 270, 118, 66, 38, 22 triangles - bank 2 the chain the garage and
-  showroom draw, banks 3/4 the crash fragments.  The port draws bank 1's slot 0 only
+  distances, `RACER0` falling 466, 270, 118, 66, 38, 22 triangles - bank 2 the shadow chain
+  (`FUN_00011EEC`, also the chain the garage and showroom draw; see race-screen.md section 18),
+  banks 3/4 the crash fragments.  The port draws bank 1's slot 0 only
   ([assemblies.md](assemblies.md), [formats/art.md](formats/art.md) "The banks are levels of detail").
 * **The second executable (2026-12-08)** - `PLAYGDV.EXE`, the `.GDV` cutscene player, is an LE
   module of its own (`SLIP.BAT`: `logo.exe`, `playgdv intro.gdv`, `slipstrm 5000`); the same
