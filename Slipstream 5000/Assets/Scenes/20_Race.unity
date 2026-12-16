@@ -475,7 +475,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 455660137b2651648953b639bbdb80e6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.RaceSession
-  trackId: 2
+  trackId: 8
   bootMode: 18
   trackObject: {fileID: 0}
   useOriginalMachine: 1
