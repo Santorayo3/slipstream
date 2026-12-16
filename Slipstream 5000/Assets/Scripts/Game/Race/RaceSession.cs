@@ -259,6 +259,9 @@ namespace Slipstream.Game
             if (useOriginalMachine && StartMachineBoot()) return;
             LoadTraceOrSpawn();
             CreateCrafts();
+
+            if (launch != null && launch.Music != null)
+                launch.Music.Play(MusicTracks.PickRace());
         }
 
         void OnDestroy()

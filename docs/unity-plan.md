@@ -1648,7 +1648,10 @@ tables and the built groups.
    the driver through the play block at `0x7950a`, read once per original frame (the module clears
    and re-registers its voice table inside every frame) and played at the volume the original's own
    distance rule gives.  Every source plays into the **Sound** group of `Assets/Audio/MainMixer`, so
-   Sound and Music can be balanced separately; no music is played (the MIDI path is deferred).
+   Sound and Music can be balanced separately.  The music is [formats/hmp.md](./formats/hmp.md)'s
+   runtime path: `MusicPlayer` reads the user's `.HMP` entry, renders it with MeltySynth and a
+   General MIDI SoundFont into the mixer's **Music** group (the front end plays `intro.hmp`, a race
+   one of `ingame2/3/4/6.hmp`).
    `docs/race-screen.md` section 15 has the tables, the id map and the call sites, and
    `docs/race-sounds.md` is the checklist of every sound a race can make.  Two rules were read
    wrong at first and are what made a played race silent apart from its engine: a race's listener
@@ -1971,8 +1974,9 @@ in Play Mode on the Single Race fixture (`RaceLoadingPlayModeTests`).
 * Ship models, track scenery, sprites, explosions, the cockpit, the HUD art, the mirror, the track
   map, the damage gauges.
 * Palette fades/flashes; the intro/attract visuals.
-* Audio: `.SMP` â†’ `AudioClip`, a mixer (SFX/UI), voice limits, 3D panning; music playback is
-  deferred (the `.HMP` sequences already export to General MIDI - [formats/hmp.md](./formats/hmp.md)).
+* Audio: `.SMP` â†’ `AudioClip`, a mixer (SFX/UI), voice limits, 3D panning; music is played from
+  the `.HMP` entries at runtime through MeltySynth and an MIT SoundFont
+  ([formats/hmp.md](./formats/hmp.md)).
 * Dynamic resolution, aspect policy, cockpit layout, pixel-perfect option, the 60 fps budget.
 * An `authentic` visual mode (320Ã—200 render, point filtering, no AA) and a `native` mode.
 

@@ -1,5 +1,6 @@
 using Slipstream.Sim;
 using UnityEngine;
+using UnityEngine.Audio;
 using UnityEngine.SceneManagement;
 
 namespace Slipstream.Game
@@ -17,6 +18,12 @@ namespace Slipstream.Game
 
         public SimulationRunner Runner { get; private set; }
         public InputRouter Input { get; private set; }
+
+        /// <summary>The runtime music player on this object (it survives every scene load).</summary>
+        public MusicPlayer Music { get; private set; }
+
+        /// <summary>The Music group of Assets/Audio/MainMixer the music player routes into.</summary>
+        [SerializeField] AudioMixerGroup musicGroup;
 
         /// <summary>
         /// The race the front end asked for, in the original's own words
@@ -65,6 +72,10 @@ namespace Slipstream.Game
             Input = GetComponent<InputRouter>();
             if (Input == null) Input = gameObject.AddComponent<InputRouter>();
             Input.enabled = true;
+
+            Music = GetComponent<MusicPlayer>();
+            if (Music == null) Music = gameObject.AddComponent<MusicPlayer>();
+            Music.MusicGroup = musicGroup;
         }
 
         void OnDestroy()

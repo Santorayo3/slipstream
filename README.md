@@ -474,3 +474,11 @@ the emitter's design and the survey it is based on.
 *Slipstream 5000* is Â© The Software Refinery Ltd / Gremlin Interactive.  The game data in
 `res/game/` is not part of this repository.  The copied tooling and reference code are
 MIT-licensed; see [reference/tubular-recomp/LICENSE](reference/tubular-recomp/LICENSE).
+
+The soundtrack is played from the user's own `.HMP` entries, never from a copy of it.  The two
+pieces that render it are MIT-licensed and carry their notices in the repository: MeltySynth
+([`Assets/Scripts/Game/Music/MeltySynth/LICENSE.txt`](Slipstream%205000/Assets/Scripts/Game/Music/MeltySynth/LICENSE.txt))
+and the MuseScore_General SoundFont
+([`Assets/StreamingAssets/Music/MuseScore_General_License.md`](Slipstream%205000/Assets/StreamingAssets/Music/MuseScore_General_License.md),
+FluidR3 by Frank Wen / FluidR3Mono by Michael Cowgill / MuseScore_General by S. Christian
+Collins); the SoundFont's `.sf2` itself is fetched by `tools/fetch-soundfont.ps1`.

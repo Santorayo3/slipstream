@@ -112,3 +112,43 @@ on its own `FF 2F 00`; the structural half does not depend on the reference.
 
 The `.BNK` entries (`DRUM`, `MELODIC`, 5 404 bytes each) are AdLib instrument banks for the FM
 driver, not part of a General MIDI arrangement, so they are not read.
+
+## Playing the sequences at runtime
+
+The port does not ship anything derived from the music: the seven `.HMP` entries stay in the
+user's `SLIPCD.RES` and `MusicPlayer`
+([`Assets/Scripts/Game/Music/MusicPlayer.cs`](../../Slipstream%205000/Assets/Scripts/Game/Music/MusicPlayer.cs))
+reads the entry from the content store (`ContentRuntime`), renders it with
+[MeltySynth](https://github.com/sinshu/meltysynth) (MIT, vendored under
+`Assets/Scripts/Game/Music/MeltySynth`) through a General MIDI SoundFont, and routes the result
+into the `Music` group of `Assets/Audio/MainMixer` (the `MusicVolume` parameter).
+
+* **The arrangement** - `HmpFile.ToStandardMidi(true)` is the same format-1 file as the export,
+  except that the two loop controllers stay controller events (`B0 6E vv` / `B0 6F vv`) instead
+  of the `Loop start` / `Loop end` text markers.  (The text markers are what `hmi2mid` writes
+  and what the exported `.mid` files carry; the hashes above are of that variant.)
+* **Looping** - the driver loops at CC111: it jumps back to the CC110 before it and repeats that
+  section for ever.  Measured on the translation, not assumed: `build32\slipstrm32.exe` run from
+  the race fixture (`--state build32\race.slips32`) with the OPL2 write stream logged
+  (`SLIP_OPLLOG=<file>`), its writes from poll 66 118 041 onward recur byte for byte every
+  55 924 467 polls (55.925 s) to the end of the 402 M-poll run.  That period is 6711 HMI ticks -
+  `INGAME3`'s first section, CC110 at tick 2 to CC111 = 129 at tick 6713, at 120 ticks a second.
+  The sections after it (CC111 = 131, 133) never play: the run ends four loop iterations later
+  still in the first one.  That is MeltySynth's `MidiFileLoopType.IncredibleMachine` with
+  `Play(loop: true)`: the CC110 is the loop start, the CC111 the loop end, and the sequencer
+  jumps back to the last loop start.  `WIN` and `LOSE` carry no loop controllers (their branch
+  counts are zero), so they play once.
+* **Which sequence** - the front end plays `INTRO.HMP` (FUN_00055dfa, string at `0x54092`);
+  a race picks one of the four `INGAME` entries from the table at `0x5801a` (FUN_00057a79).  The
+  port's choice (`MusicTracks.PickRace`) draws from the presentation's own generator, so it does
+  not consume the simulation's random stream.
+* **The SoundFont** - `MuseScore_General.sf2` (MIT: (c) Frank Wen's FluidR3, Michael Cowgill's
+  FluidR3Mono conversion, S. Christian Collins' MuseScore_General; licence, readme, changelog and
+  sample-source table are next to it) in `Assets/StreamingAssets/Music`.  It is 206 MiB, so
+  `.gitignore` keeps the `.sf2` out of the repository and
+  [`tools/fetch-soundfont.ps1`](../../tools/fetch-soundfont.ps1) downloads it.  MeltySynth reads
+  16-bit SF2 only - no SF3/Ogg sample data - and ignores the SF2's modulator list.
+* **What is not reproduced** - the rest of the branch table (the CC109/CC110 value 255, the
+  CC113/CC114/CC121 callbacks, the CC103/CC104 controller-restore mask).  The measured run
+  stayed in the CC111 = 129 loop for all 402 M polls, so nothing in the port depends on them;
+  they are not implemented and stay open.

@@ -148,6 +148,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 187fd7c56c7c3c049b4de111709ad480, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.GameBootstrap
+  musicGroup: {fileID: 1912500866477106480, guid: 2127d58f4a5247046b027779423b65ca, type: 2}
 --- !u!4 &475371801
 Transform:
   m_ObjectHideFlags: 0

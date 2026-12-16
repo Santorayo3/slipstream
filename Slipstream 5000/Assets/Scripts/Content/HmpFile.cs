@@ -94,7 +94,7 @@ namespace Slipstream.Content
         static readonly byte[] TempoEvent = { 0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20 };
 
         HmpFile(string label, int trackCount, int timeBase, int ticksPerSecond, int songDuration,
-                HmpTrack[] tracks)
+                HmpTrack[] tracks, byte[] source, int[] dataStart, int[] dataEnd)
         {
             Label = label;
             TrackCount = trackCount;
@@ -102,12 +102,19 @@ namespace Slipstream.Content
             TicksPerSecond = ticksPerSecond;
             SongDuration = songDuration;
             Tracks = tracks;
+            _source = source;
+            _dataStart = dataStart;
+            _dataEnd = dataEnd;
 
             int included = 0;
             for (int i = 0; i < tracks.Length; i++)
                 if (tracks[i].IsGeneralMidi) included++;
             GeneralMidiTrackCount = included;
         }
+
+        readonly byte[] _source;
+        readonly int[] _dataStart;
+        readonly int[] _dataEnd;
 
         public string Label { get; }
         public int TrackCount { get; }
@@ -157,6 +164,8 @@ namespace Slipstream.Content
                     "the end-of-tracks pointer 0x" + dataEnd.ToString("x") + " is outside the header..file range", label);
 
             var tracks = new HmpTrack[trackCount];
+            var trackDataStart = new int[trackCount];
+            var trackDataEnd = new int[trackCount];
             int position = HeaderBytes;
             for (int index = 0; index < trackCount; index++)
             {
@@ -185,10 +194,12 @@ namespace Slipstream.Content
                 int eventCount, noteCount;
                 long ticks;
                 ContentProblem problem = ReadEvents(bytes, position + TrackHeaderBytes, position + length,
-                                                    index, timeBase, ticksPerSecond,
+                                                    index, timeBase, ticksPerSecond, false,
                                                     out midiEvents, out eventCount, out noteCount, out ticks);
                 if (problem != null) return ContentResult<HmpFile>.Fail(problem);
 
+                trackDataStart[index] = position + TrackHeaderBytes;
+                trackDataEnd[index] = position + length;
                 tracks[index] = new HmpTrack(index, channel, length, priority, devices,
                                              eventCount, noteCount, ticks, midiEvents);
                 position += length;
@@ -200,14 +211,25 @@ namespace Slipstream.Content
                     dataEnd.ToString("x") + " end pointer", label);
 
             return ContentResult<HmpFile>.Success(
-                new HmpFile(label, trackCount, timeBase, ticksPerSecond, songDuration, tracks));
+                new HmpFile(label, trackCount, timeBase, ticksPerSecond, songDuration, tracks,
+                            bytes, trackDataStart, trackDataEnd));
         }
 
         /// <summary>
         /// The General MIDI arrangement as a Standard MIDI File: format 1, the HMI time base as the
         /// division, the conductor's tempo (120 BPM), and one MTrk per included HMP track.
         /// </summary>
-        public byte[] ToStandardMidi()
+        public byte[] ToStandardMidi() => ToStandardMidi(false);
+
+        /// <summary>
+        /// The arrangement as a Standard MIDI File.  With <paramref name="keepLoopControllers"/>
+        /// the two HMI loop controllers stay controller events - CC110 (loop start) and CC111
+        /// (loop end), with the values the original sends - instead of the `Loop start`/`Loop end`
+        /// text markers <see cref="ToStandardMidi()"/> writes; a sequencer that recognises them
+        /// (MeltySynth's `IncredibleMachine` loop type) then loops where the original driver loops.
+        /// Every other event is the same.
+        /// </summary>
+        public byte[] ToStandardMidi(bool keepLoopControllers)
         {
             if (!HasGeneralMidiArrangement)
                 throw new InvalidOperationException("'" + Label + "' has no General MIDI tracks to export");
@@ -225,7 +247,8 @@ namespace Slipstream.Content
 
             foreach (var track in included)
             {
-                var chunk = new List<byte>(track.MidiEvents.Length + 32);
+                byte[] events = keepLoopControllers ? LoopTrackEvents(track) : track.MidiEvents;
+                var chunk = new List<byte>(events.Length + 32);
                 if (track.Number == 0) chunk.AddRange(TempoEvent);
 
                 string name = NameFor(track);
@@ -237,7 +260,7 @@ namespace Slipstream.Content
                     chunk.Add((byte)name.Length);
                     chunk.AddRange(Encoding.ASCII.GetBytes(name));
                 }
-                chunk.AddRange(track.MidiEvents);
+                chunk.AddRange(events);
 
                 output.AddRange(Encoding.ASCII.GetBytes("MTrk"));
                 WriteBigEndian32(output, chunk.Count);
@@ -245,6 +268,18 @@ namespace Slipstream.Content
             }
 
             return output.ToArray();
+        }
+
+        /// <summary>One track's events read again with CC110/CC111 kept as controller events.</summary>
+        byte[] LoopTrackEvents(HmpTrack track)
+        {
+            byte[] events;
+            ContentProblem problem = ReadEvents(_source, _dataStart[track.Number], _dataEnd[track.Number],
+                                                track.Number, TimeBase, TicksPerSecond, true,
+                                                out events, out _, out _, out _);
+            if (problem != null)
+                throw new InvalidOperationException("'" + Label + "': " + problem);
+            return events;
         }
 
         /// <summary>The track name hmi2mid uses: the device letters and, for a part track, its priority.</summary>
@@ -282,7 +317,7 @@ namespace Slipstream.Content
         /// emitted event carries an explicit status byte.
         /// </summary>
         static ContentProblem ReadEvents(byte[] bytes, int start, int end, int trackIndex,
-                                         int timeBase, int ticksPerSecond,
+                                         int timeBase, int ticksPerSecond, bool keepLoopControllers,
                                          out byte[] midi, out int eventCount, out int noteCount, out long ticks)
         {
             var output = new List<byte>(end - start);
@@ -354,14 +389,17 @@ namespace Slipstream.Content
                     int controller = bytes[data];
                     if (controller == 110 || controller == 111)
                     {
-                        EmitText(output, Delta(pending, ref remainder, timeBase, ticksPerSecond),
-                                 controller == 110 ? "Loop start" : "Loop end");
-                        pending = 0;
-                        position = data + 2;
-                        eventCount++;
-                        continue;
+                        if (!keepLoopControllers)
+                        {
+                            EmitText(output, Delta(pending, ref remainder, timeBase, ticksPerSecond),
+                                     controller == 110 ? "Loop start" : "Loop end");
+                            pending = 0;
+                            position = data + 2;
+                            eventCount++;
+                            continue;
+                        }
                     }
-                    if (controller >= 102 && controller <= 119)
+                    else if (controller >= 102 && controller <= 119)
                     {
                         position = data + 2;
                         continue;

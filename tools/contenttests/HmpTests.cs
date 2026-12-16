@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Security.Cryptography;
 using Slipstream.Content;
 using Xunit;
@@ -148,6 +148,121 @@ namespace ContentTests
             AssertProblem(bad, ContentError.BadFormat);
         }
 
+        [Theory]
+        [InlineData("INTRO", 22)]
+        [InlineData("INGAME2", 8)]
+        [InlineData("INGAME3", 7)]
+        [InlineData("INGAME4", 8)]
+        [InlineData("INGAME6", 8)]
+        [InlineData("WIN", 0)]
+        [InlineData("LOSE", 0)]
+        public void TheRuntimeArrangementKeepsTheLoopControllersAsEvents(string name, int markers)
+        {
+            var source = Read(name);
+            if (source == null) return;
+
+            var hmp = HmpFile.Parse(source, name + ".HMP").Value;
+            byte[] text = hmp.ToStandardMidi();
+            byte[] runtime = hmp.ToStandardMidi(true);
+
+            int found = 0;
+            for (int track = 0; track < hmp.GeneralMidiTrackCount; track++)
+            {
+                var exported = Events(text, track);
+                var kept = Events(runtime, track);
+
+                int keptAt = 0;
+                for (int i = 0; i < exported.Count; i++)
+                {
+                    var e = exported[i];
+                    if (e.Text == "Loop start" || e.Text == "Loop end")
+                    {
+                        var cc = kept[keptAt++];
+                        Assert.Equal(0xB0, cc.Status);
+                        Assert.Equal(e.Text == "Loop start" ? 110 : 111, cc.Data1);
+                        Assert.Equal(e.Tick, cc.Tick);
+                        if (cc.Data1 == 110) Assert.Equal(255, cc.Data2);   // the driver's loop count
+                        found++;
+                        continue;
+                    }
+                    Assert.Equal(e.Tick, kept[keptAt].Tick);
+                    Assert.Equal(e.Status, kept[keptAt].Status);
+                    Assert.Equal(e.Data1, kept[keptAt].Data1);
+                    Assert.Equal(e.Data2, kept[keptAt].Data2);
+                    keptAt++;
+                }
+                Assert.Equal(kept.Count, keptAt);
+            }
+
+            // the loop controllers each entry carries: INGAME3 ends on a CC110 loop start with no
+            // CC111 after it, so its controllers do not pair up
+            Assert.Equal(markers, found);
+            if (markers > 0) Assert.NotEqual(text.Length, runtime.Length);
+        }
+
+        readonly struct SmfEvent
+        {
+            public SmfEvent(long tick, int status, int data1, int data2, string text)
+            {
+                Tick = tick; Status = status; Data1 = data1; Data2 = data2; Text = text;
+            }
+
+            public long Tick { get; }
+            public int Status { get; }
+            public int Data1 { get; }
+            public int Data2 { get; }
+            public string Text { get; }
+        }
+
+        /// <summary>One MTrk chunk of a Standard MIDI File, as events in the order they are written.</summary>
+        static System.Collections.Generic.List<SmfEvent> Events(byte[] smf, int track)
+        {
+            int at = 14;
+            for (int i = 0; i < track; i++) at += 8 + BigEndian32(smf, at + 4);
+            int end = at + 8 + BigEndian32(smf, at + 4);
+            int p = at + 8;
+            long tick = 0;
+            int running = 0;
+            var list = new System.Collections.Generic.List<SmfEvent>();
+
+            while (p < end)
+            {
+                long delta = 0;
+                int shift = 0;
+                while (true)
+                {
+                    byte b = smf[p++];
+                    delta |= (long)(b & 0x7F) << shift;
+                    shift += 7;
+                    if ((b & 0x80) == 0) break;
+                }
+                tick += delta;
+
+                int status = smf[p];
+                if (status >= 0x80) { p++; running = status; }
+                else status = running;
+
+                if (status == 0xFF)
+                {
+                    int type = smf[p++];
+                    int length = smf[p++];
+                    string text = type == 0x01
+                        ? System.Text.Encoding.ASCII.GetString(smf, p, length)
+                        : null;
+                    p += length;
+                    list.Add(new SmfEvent(tick, status, type, 0, text));
+                }
+                else
+                {
+                    int count = ((status & 0xF0) == 0xC0 || (status & 0xF0) == 0xD0) ? 1 : 2;
+                    int data1 = smf[p++];
+                    int data2 = count == 2 ? smf[p++] : 0;
+                    list.Add(new SmfEvent(tick, status, data1, data2, null));
+                }
+            }
+            return list;
+        }
+
         static void AssertProblem(byte[] bytes, ContentError expected)
         {
             var parsed = HmpFile.Parse(bytes);
@@ -172,3 +287,5 @@ namespace ContentTests
             (bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3];
     }
 }
+
+

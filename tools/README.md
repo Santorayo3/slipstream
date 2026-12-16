@@ -633,6 +633,9 @@ SLIP_SOUNDLOG=1                              # the sound module's play pass: eve
                                              #   resolves distances against (`sfxlistener:`), one line
                                              #   per pass - the oracle side of RaceAudio, see
                                              #   docs/race-sounds.md
+SLIP_OPLLOG=build32\opl.bin                   # every OPL2 register write as {u64 poll, u16 port, u8
+                                             #   value}: the music driver's stream, replayed to see
+                                             #   where it loops (docs/formats/hmp.md)
 SLIP_ENTRY_SET=build32\es.txt                 # write every body start entered, one hex line each,
                                              #   at exit (see "Coverage", below)
 SLIP_SIM_SNAPSHOT=build32\s.simrec:1000000    # write the simulation-state stream (record every

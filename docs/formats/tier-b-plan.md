@@ -134,8 +134,10 @@ track that lists device 0) as a format-1 SMF at 120 BPM, and `ContentBaker.Expor
 seven files to `Assets/Generated/Music/`.  The conversion is byte-identical to the MIT `hmi2mid`
 reference with its `0x308` base moved to `0x388`; the hashes are pinned in `HmpTests`.
 
-**What is left**: the Unity side does not *play* MIDI yet - the files are there to listen to and
-arrange with; a runtime sequencer (or an offline render to `AudioClip`) is a later step.
+**Played at runtime.**  `MusicPlayer` (`Assets/Scripts/Game/Music/MusicPlayer.cs`) reads the
+entry from the content store and renders it with MeltySynth and a General MIDI SoundFont; the loop
+rule the original driver follows was measured on the translation (see the section at the end of
+[hmp.md](./hmp.md)).  The `.mid` files are still there for listening to and arranging with.
 
 ## `.SMP` - sound samples (980 entries, 0x1A6E8 for `REFINERY.SMP`) - **done, [smp.md](./smp.md)**
 

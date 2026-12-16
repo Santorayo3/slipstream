@@ -132,6 +132,10 @@ namespace Slipstream.Game
         {
             Instance = this;
 
+            var bootstrap = GameBootstrap.Instance;
+            if (bootstrap != null && bootstrap.Music != null)
+                bootstrap.Music.Play(MusicTracks.Intro);
+
             if (startMenu == null || raceTypeMenu == null)
             {
                 Debug.LogError("MenuController: both menu screens have to be assigned", this);

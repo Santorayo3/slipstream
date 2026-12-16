@@ -19,6 +19,11 @@ Slipstream 5000/[Uu]ser[Ss]ettings/
 Slipstream 5000/Assets/Generated/
 Slipstream 5000/Assets/Generated.meta
 
+# The General MIDI SoundFont the runtime music player renders the .HMP sequences with
+# (MuseScore_General.sf2, MIT - tools/fetch-soundfont.ps1 downloads it): 206 MiB, so the file is
+# local; its licence and readme files stay tracked next to it.
+Slipstream 5000/Assets/StreamingAssets/Music/*.sf2
+
 /res/
 *.log
 # Decompilation output: rebuild with tools/ghidra/run-ghidra-32bit.ps1

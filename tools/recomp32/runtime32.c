@@ -508,6 +508,27 @@ void mem_write_n(uint32_t a, unsigned n, uint64_t v)
  * evidence a card model has to answer. */
 static long g_port_trace;
 
+/* SLIP_OPLLOG=path writes every OPL2 register write as {u64 poll, u16 port, u8 value} so
+ * the music driver's stream can be replayed and compared (the loop policy question). */
+static FILE *g_opl_log;
+static int g_opl_log_open;
+
+static void opl_log_write(uint16_t port, uint8_t value)
+{
+    unsigned char rec[11];
+    if (!g_opl_log_open) {
+        const char *path = getenv("SLIP_OPLLOG");
+        g_opl_log_open = 1;
+        if (path && *path) g_opl_log = fopen(path, "wb");
+    }
+    if (!g_opl_log) return;
+    memcpy(rec, &g_polls, 8);
+    rec[8] = (unsigned char)(port & 0xff);
+    rec[9] = (unsigned char)(port >> 8);
+    rec[10] = value;
+    fwrite(rec, 1, sizeof(rec), g_opl_log);
+}
+
 /* set by a host that steps the machine frame by frame (recomp32.h) */
 void (*g_frame_hook)(void);
 /* set by a host that must be able to stop the guest from any poll site (recomp32.h) */
@@ -553,7 +574,7 @@ void port_out(uint16_t port, uint8_t value)
 {
     g_io_out++;
     g_port_hits[port & 0xffff]++;
-    if (port == 0x388 || port == 0x389) opl_out(port, value);
+    if (port == 0x388 || port == 0x389) { opl_out(port, value); opl_log_write(port, value); }
     else if (sb16_has_port(port)) sb16_out(port, value);
     else if (dma_has_port(port)) dma_out(port, value);
     else if (vga_has_port(port)) vga_out(port, value);
