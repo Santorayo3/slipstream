@@ -1649,9 +1649,11 @@ tables and the built groups.
    and re-registers its voice table inside every frame) and played at the volume the original's own
    distance rule gives.  Every source plays into the **Sound** group of `Assets/Audio/MainMixer`, so
    Sound and Music can be balanced separately.  The music is [formats/hmp.md](./formats/hmp.md)'s
-   runtime path: `MusicPlayer` reads the user's `.HMP` entry, renders it with MeltySynth and a
-   General MIDI SoundFont into the mixer's **Music** group (the front end plays `intro.hmp`, a race
-   one of `ingame2/3/4/6.hmp`).
+   runtime path: `MusicPlayer` reads the user's `.HMP` entry, plays it with `HmiSequencer` (the
+   HMI driver's branch loops, branch jumps and controller 119 trigger) and renders it with
+   MeltySynth and a General MIDI SoundFont into the mixer's **Music** group (the front end plays
+   `intro.hmp`, a race one of `ingame2/3/4/6.hmp`; the vehicle panel jumps the front end to the
+   craft's theme branch - `VehicleThemes`, `MusicPlayer.SetTheme`).
    `docs/race-screen.md` section 15 has the tables, the id map and the call sites, and
    `docs/race-sounds.md` is the checklist of every sound a race can make.  Two rules were read
    wrong at first and are what made a played race silent apart from its engine: a race's listener

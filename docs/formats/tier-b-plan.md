@@ -135,9 +135,12 @@ seven files to `Assets/Generated/Music/`.  The conversion is byte-identical to t
 reference with its `0x308` base moved to `0x388`; the hashes are pinned in `HmpTests`.
 
 **Played at runtime.**  `MusicPlayer` (`Assets/Scripts/Game/Music/MusicPlayer.cs`) reads the
-entry from the content store and renders it with MeltySynth and a General MIDI SoundFont; the loop
-rule the original driver follows was measured on the translation (see the section at the end of
-[hmp.md](./hmp.md)).  The `.mid` files are still there for listening to and arranging with.
+entry from the content store and renders it with MeltySynth and a General MIDI SoundFont; the
+sequencing is `HmiSequencer`, a transcription of the original driver's song handler (HMI waits,
+the branch table's loops and branch jumps, the controller 119 trigger the front end's craft
+themes arrive on).  The branch table also showed the entries are section collections - `INTRO` is
+eleven themes (ten crafts + the default), a race four - see the sections at the end of
+[hmp.md](./hmp.md).  The `.mid` files are still there for listening to and arranging with.
 
 ## `.SMP` - sound samples (980 entries, 0x1A6E8 for `REFINERY.SMP`) - **done, [smp.md](./smp.md)**
 

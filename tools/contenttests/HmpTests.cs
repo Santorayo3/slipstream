@@ -200,6 +200,63 @@ namespace ContentTests
             if (markers > 0) Assert.NotEqual(text.Length, runtime.Length);
         }
 
+        [Theory]
+        [InlineData("INTRO", "BF 81 BE 83 BD 85 BC 87 BB 89 BA 8B B9 8D B8 8F B7 91 B6 93 B5 95")]
+        [InlineData("INGAME2", "BE 81 BD 83 BC 85 BB 87")]
+        [InlineData("INGAME3", "BE 81 BD 83 BC 85 BB 87")]
+        [InlineData("INGAME4", "BF 81 BE 83 BD 85 BC 87")]
+        [InlineData("INGAME6", "BE 81 BD 83 BC 85 BB 87")]
+        [InlineData("WIN", "")]
+        [InlineData("LOSE", "")]
+        public void TheBranchTableCarriesTheLoopAndThemeRecords(string name, string expectedIds)
+        {
+            var source = Read(name);
+            if (source == null) return;
+
+            var hmp = HmpFile.Parse(source, name + ".HMP").Value;
+
+            // the conductor has no branches; every part carries the same ids in the same order:
+            // the loop ids (0x81, 0x83, ..) and the themes - INTRO's ten craft themes 0xB5..0xBE
+            // plus the default 0xBF, a race's four
+            var ids = new System.Text.StringBuilder();
+            foreach (var record in hmp.Branches(1))
+            {
+                if (ids.Length > 0) ids.Append(' ');
+                ids.Append(record.Id.ToString("X2"));
+            }
+            Assert.Equal(expectedIds, ids.ToString());
+
+            int perTrack = expectedIds.Length == 0 ? 0 : expectedIds.Split(' ').Length;
+            Assert.Empty(hmp.Branches(0));
+            for (int track = 1; track < hmp.TrackCount; track++)
+            {
+                var other = hmp.Branches(track);
+                Assert.Equal(perTrack, other.Count);
+                for (int i = 0; i < perTrack; i++) Assert.Equal(hmp.Branches(1)[i].Id, other[i].Id);
+            }
+            if (perTrack == 0) return;
+
+            // a record's fields: the offset is inside the track, the loop count starts at 0 (CC109
+            // writes it at run time) and the controller list is controller 119 pairs
+            foreach (var record in hmp.Branches(1))
+            {
+                Assert.InRange(record.Offset, 0, hmp.Tracks[1].ByteLength - HmpFile.TrackHeaderBytes);
+                Assert.Equal(0, record.LoopCount);
+                Assert.Equal(0, record.Cc.Count % 2);
+                for (int i = 0; i < record.Cc.Count; i += 2) Assert.Equal(0x77, record.Cc[i]);
+            }
+
+            // the default theme's record opens on the entry's first section marker
+            if (name == "INTRO")
+            {
+                HmpBranch first = hmp.Branches(1)[0];
+                Assert.Equal(0xBF, first.Id);
+                Assert.Equal(0x4F, first.Offset);
+                Assert.Equal(2, first.Cc.Count);
+                Assert.Equal(0, first.Cc[1]);
+            }
+        }
+
         readonly struct SmfEvent
         {
             public SmfEvent(long tick, int status, int data1, int data2, string text)

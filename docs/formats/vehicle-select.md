@@ -224,7 +224,11 @@ The craft centre is `(x + w / 2, y + h / 2)` of the FR1 rectangle (`0x45ec6`).
   `(31,14)-(287,183)` through the original's off-centre projection (`VehicleModelView` writes the
   projection matrix: focal 256, centre `(159, 98 + rowOffset)`), the material ramps resolved through the
   picture's own palette (`ShipAssemblyHydrator.PaletteOverride`), and the voice line played from sound
-  bank 2.
+  bank 2;
+* the **craft theme** ([hmp.md](./hmp.md), "The craft themes"): the panel's opening (`0x45D37`) names
+  the craft's theme branch (`FUN_00055EFC(zone)` → table `0x55F24`, `VehicleThemes`) and Cancel
+  (`0x46172`) names the default one (`0x3F`); the driver jumps `INTRO.HMP` to that branch at its next
+  controller 119 trigger, so the ten craft themes and the default are the eleven sections of one entry.
 
 Verified: `VehicleTests` pins the `.ZON` format and two measured zones, the ten craft rectangles and
 their four frames, the one-ink title, the labels landing in the panel's slots and button pictures, the

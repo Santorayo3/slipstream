@@ -41,8 +41,8 @@ release's fixed header size; the MIT `hmi2mid` converter targets a revision whos
 ```
 
 The events tile `[header+12, header+length)` exactly and end on `FF 2F 00`; the last track ends
-exactly at the `0x20` pointer.  The remaining bytes are a trailer (six zero bytes on `WIN`/`LOSE`,
-a small 24-byte-record table on the others) and are not part of the music; they are not read.
+exactly at the `0x20` pointer.  The remaining bytes are the branch table (§ below) - six zero
+bytes on `WIN`/`LOSE` (no records) and the records plus their controller lists on the others.
 
 ### Waits and events
 
@@ -113,42 +113,136 @@ on its own `FF 2F 00`; the structural half does not depend on the reference.
 The `.BNK` entries (`DRUM`, `MELODIC`, 5 404 bytes each) are AdLib instrument banks for the FM
 driver, not part of a General MIDI arrangement, so they are not read.
 
+## The branch table
+
+After the last track's events the entry carries the driver's branch table; `HmpFile.Parse` reads it
+into `HmpFile.Branches(track)`.  The record is the HMIBranch of NBlood's `hmpplay.h`:
+
+```
+at the header's 0x20 end pointer
+  counts    one byte per track: how many records the track has
+  records   sum(counts) * 24 bytes, in track order
+  cc lists  the pairs the records' cc offsets point at
+```
+
+| offset | size | field |
+|---:|---:|---|
+| 0x00 | 4 | byte offset into the track's event data (from its first delta) where the branch resumes |
+| 0x04 | 1 | id: the number controllers 109..121 name the branch by |
+| 0x05 | 1 | patch: the program the driver sends on entry when `ccrestore[108]` is set |
+| 0x06 | 1 | loop count: 255 = always, 0 = never, otherwise the repeats left (the file carries 0; CC109 writes it at run time) |
+| 0x07 | 1 | controller count: bytes the cc offset reads (`{controller, value}` pairs) |
+| 0x08 | 4 | pad, the same value as the cc offset in these entries |
+| 0x0C | 4 | cc offset: byte offset into the entry of the controller list |
+| 0x10 | 8 | reserved (0) |
+
+Measured (the ids in file order; every part carries the same list, the conductor carries none):
+
+| entry | records per part | ids |
+|---|---:|---|
+| `INTRO.HMP` | 22 | BF 81 BE 83 BD 85 BC 87 BB 89 BA 8B B9 8D B8 8F B7 91 B6 93 B5 95 |
+| `INGAME2.HMP` | 8 | BE 81 BD 83 BC 85 BB 87 |
+| `INGAME3.HMP` | 8 | BE 81 BD 83 BC 85 BB 87 |
+| `INGAME4.HMP` | 8 | BF 81 BE 83 BD 85 BC 87 |
+| `INGAME6.HMP` | 8 | BE 81 BD 83 BC 85 BB 87 |
+| `WIN.HMP`, `LOSE.HMP` | 0 | - |
+
+The `0x81`, `0x83`, .. ids are the **loop** records; `0xB5`..`0xBF` are **themes**.  `INTRO.HMP` is
+not one piece but eleven sections - ten craft themes (0xB5..0xBE) and the default (0xBF) - and each
+race entry carries four (0xBB..0xBE; `INGAME4` 0xBC..0xBF).  Every record's controller list is one
+controller 119 pair (`77 vv`), and the restore mask is all zero (the header bytes 0x300..0x387), so
+a branch sends no controller on entry.
+
+## The HMI sequencer
+
+`HmiSequencer` ([`Assets/Scripts/Game/Music/HmiSequencer.cs`](../../Slipstream%205000/Assets/Scripts/Game/Music/HmiSequencer.cs))
+is a transcription of the original driver's song handler (FUN_0006794E..; the reference
+implementation is NBlood's `source/hmpplay/src/hmpplay.cpp`, `HMISongHandler` /
+`HMIBranchToSongLocation` / `HMISetTrackState`).  It emits the sequence through `MidiOut`;
+`MusicPlayer` forwards that to MeltySynth's `Synthesizer`.
+
+* **The clock** - a wait is an HMI variable-length number (seven bits a byte, the byte with the
+  high bit set ends it - the opposite of an SMF's) counted in ticks at the header's
+  ticks-per-second.  The handler ticks per sample: `accumulator += ticksPerSecond` per sample,
+  a tick runs whenever it passes the sample rate (NBlood: `song_timeraccum += song_timerrate`).
+* **The controllers** (0xB0):
+  * 109 / 115 set the loop count of the record their value names to the byte **six past the
+    controller event** (`B0 6D 81` is followed by `B0 6E FF`, so the count is 255);
+  * 111 / 112 (117 / 118 for the track alone) count that loop count down - 255 and 0 do not
+    count - and while it is not zero jump every live track to the record of that id;
+  * 114 (all tracks) and 121 (the one) branch there; 119 calls the game's trigger callback with
+    its value; 103 / 104 fill the controller-restore mask; 108, 110, 113, 116 and 120 do nothing;
+  * everything else - notes, program changes, controllers, bends - is General MIDI and goes on.
+* **Loops** - the jump lands at the record's offset, which is the delta right behind the CC110
+  (loop start) event of the section, so the section repeats for ever.  110's value 255 is not a
+  count the driver reads: it is only what CC109's `[6]` picks up.
+* **Theme jumps** - `JumpToBranch(id)` is the game's 0x624F2: every live track is set to the
+  offset of the record with that id and its first delta.  It is what the trigger callback does
+  when the front end has named a theme (below).
+
+## The craft themes
+
+The per-vehicle music is not a file per craft: it is the theme sections of `INTRO.HMP`.
+
+* `FUN_00055EFC(zone)` - called with the craft's zone when the vehicle panel opens (0x45D37,
+  after the fade) and with 0 when the panel is cancelled (0x46172) - reads the table at
+  `0x55F24` (zones 1..10: `38 3B 37 3A 3E 35 3C 39 3D 36`, 0x3F for 0) and hands
+  `[0x5408C]` (the front-end sequence's handle) and that value to `FUN_00011038`, which stores
+  them as the driver's pending branch (0x79504 / 0x79580).  `VehicleThemes` carries the table
+  as branch ids (`0x80 | value`).
+* The driver's **trigger callback** (0x10F08, registered for every controller 119 value by
+  0x10F44 / 0x622AC) applies it: for a 119 value with `value & 0x7F < 4`, if the pending branch
+  is set and the song matches, it calls 0x624F2 with it and clears the pending branch.  So the
+  theme changes at the song's next controller 119, not at the click - INTRO's section up to
+  its first 119 is silent of triggers for up to 3.75 s (450 ticks).
+* Measured on the sequencer (HmiSequencerTests): a jump to a theme restarts every track at its
+  record offset wherever in the song it happens - the six seconds after a jump to 0xB5 at 10 s
+  and at 20 s are the same stream - and the theme sections are what the craft table names.
+* The races have their own theme changes: every 10 s `FUN_00051F85` picks an entry of the
+  per-song 8-dword sequence at 0x59366.. (`{0x3E, 0x3C, 0x3B, 0x3D, ...}`), the driver gets its
+  id (0x59143 / 0x5916B) and the sequence jumps there (the same 0x624F2 path).  Not reproduced
+  yet: what `FUN_00051F85` returns is not read.  The port plays a race sequence from the top of
+  its tracks - its first section (theme 0xBE on INGAME2/3/6, 0xBF on INGAME4) - and does not
+  jump.
+
 ## Playing the sequences at runtime
 
 The port does not ship anything derived from the music: the seven `.HMP` entries stay in the
 user's `SLIPCD.RES` and `MusicPlayer`
 ([`Assets/Scripts/Game/Music/MusicPlayer.cs`](../../Slipstream%205000/Assets/Scripts/Game/Music/MusicPlayer.cs))
-reads the entry from the content store (`ContentRuntime`), renders it with
-[MeltySynth](https://github.com/sinshu/meltysynth) (MIT, vendored under
-`Assets/Scripts/Game/Music/MeltySynth`) through a General MIDI SoundFont, and routes the result
-into the `Music` group of `Assets/Audio/MainMixer` (the `MusicVolume` parameter).
+reads the entry from the content store (`ContentRuntime`), plays it with `HmiSequencer` and
+renders what it emits with [MeltySynth](https://github.com/sinshu/meltysynth) (MIT, vendored under
+`Assets/Scripts/Game/Music/MeltySynth`) through a General MIDI SoundFont, routing the result into
+the `Music` group of `Assets/Audio/MainMixer` (the `MusicVolume` parameter).
 
-* **The arrangement** - `HmpFile.ToStandardMidi(true)` is the same format-1 file as the export,
-  except that the two loop controllers stay controller events (`B0 6E vv` / `B0 6F vv`) instead
-  of the `Loop start` / `Loop end` text markers.  (The text markers are what `hmi2mid` writes
-  and what the exported `.mid` files carry; the hashes above are of that variant.)
-* **Looping** - the driver loops at CC111: it jumps back to the CC110 before it and repeats that
-  section for ever.  Measured on the translation, not assumed: `build32\slipstrm32.exe` run from
-  the race fixture (`--state build32\race.slips32`) with the OPL2 write stream logged
+* **Looping** - measured on the translation, not assumed: `build32\slipstrm32.exe` run from the
+  race fixture (`--state build32\race.slips32`) with the OPL2 write stream logged
   (`SLIP_OPLLOG=<file>`), its writes from poll 66 118 041 onward recur byte for byte every
-  55 924 467 polls (55.925 s) to the end of the 402 M-poll run.  That period is 6711 HMI ticks -
-  `INGAME3`'s first section, CC110 at tick 2 to CC111 = 129 at tick 6713, at 120 ticks a second.
-  The sections after it (CC111 = 131, 133) never play: the run ends four loop iterations later
-  still in the first one.  That is MeltySynth's `MidiFileLoopType.IncredibleMachine` with
-  `Play(loop: true)`: the CC110 is the loop start, the CC111 the loop end, and the sequencer
-  jumps back to the last loop start.  `WIN` and `LOSE` carry no loop controllers (their branch
-  counts are zero), so they play once.
+  55 924 467 polls (55.925 s) to the end of the 402 M-poll run.  That period is 6711 HMI ticks:
+  `INGAME3`'s first section.  The sequencer repeats the same period to the tick
+  (`HmiSequencerTests` measures 6711 between every fourteenth controller 119 trigger of
+  `INGAME3`), and `WIN`/`LOSE`, which have no branch records, end on their last track.
 * **Which sequence** - the front end plays `INTRO.HMP` (FUN_00055dfa, string at `0x54092`);
   a race picks one of the four `INGAME` entries from the table at `0x5801a` (FUN_00057a79).  The
   port's choice (`MusicTracks.PickRace`) draws from the presentation's own generator, so it does
   not consume the simulation's random stream.
+* **The themes** - `MusicPlayer.SetTheme(branchId)` is the original's theme select
+  (`FUN_00055EFC`): it sets the pending branch and the sequencer jumps at the next controller
+  119.  `VehicleScreen` calls it with `VehicleThemes.ForZone(SelectedZone)` when the vehicle
+  panel opens and `MusicPlayer.ClearTheme()` (the default theme, branch 0xBF) when the panel is
+  cancelled.
 * **The SoundFont** - `MuseScore_General.sf2` (MIT: (c) Frank Wen's FluidR3, Michael Cowgill's
   FluidR3Mono conversion, S. Christian Collins' MuseScore_General; licence, readme, changelog and
   sample-source table are next to it) in `Assets/StreamingAssets/Music`.  It is 206 MiB, so
   `.gitignore` keeps the `.sf2` out of the repository and
   [`tools/fetch-soundfont.ps1`](../../tools/fetch-soundfont.ps1) downloads it.  MeltySynth reads
   16-bit SF2 only - no SF3/Ogg sample data - and ignores the SF2's modulator list.
-* **What is not reproduced** - the rest of the branch table (the CC109/CC110 value 255, the
-  CC113/CC114/CC121 callbacks, the CC103/CC104 controller-restore mask).  The measured run
-  stayed in the CC111 = 129 loop for all 402 M polls, so nothing in the port depends on them;
-  they are not implemented and stay open.
+* **The arrangement export** - `HmpFile.ToStandardMidi` still writes the General MIDI SMF the
+  editor exports (`Slipstream > Export music as MIDI`); its `ToStandardMidi(true)` variant, with
+  the loop controllers left as controller events for MeltySynth's `MidiFileSequencer`, is no
+  longer on the runtime path.
+* **What is not reproduced** - the race's own theme progression (the 10 s `FUN_00051F85` pick,
+  above), the controller-restore mask / patch on branch entry (ccrestore is zero in every
+  shipped entry, and the sequencer sends the record's controller list when it is set), and the
+  branch records of a track that lacks the id jumped to (the original scans off the end of the
+  record list; the sequencer leaves that track where it is, which no shipped theme hits).

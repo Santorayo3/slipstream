@@ -1,19 +1,18 @@
 // The original's music, played from the user's own files.
 //
 // The seven .HMP entries in the CD archive are HMI sequences of General MIDI events
-// (docs/formats/hmp.md).  The port reads the entry out of the content store, converts it to a
-// Standard MIDI File in memory (HmpFile.ToStandardMidi - CC110/CC111 kept as the loop controllers
-// the original driver reads) and renders it with MeltySynth, a GM SoundFont synthesizer, so the
-// soundtrack plays on whatever bank the player's build carries instead of the OPL2 chip's FM
-// voices.  The compositions are still the original's and stay in the user's archive; only the
-// SoundFont (MuseScore_General.sf2, MIT) is shipped, in StreamingAssets/Music.
+// (docs/formats/hmp.md).  The port reads the entry out of the content store, plays it with
+// HmiSequencer - a transcription of the original driver's song handler: HMI waits, the branch
+// table's loop counts and branch jumps, the game's controller 119 trigger - and renders what it
+// emits with MeltySynth, a GM SoundFont synthesizer, so the soundtrack plays on whatever bank the
+// player's build carries instead of the OPL2 chip's FM voices.  The compositions are still the
+// original's and stay in the user's archive; only the SoundFont (MuseScore_General.sf2, MIT) is
+// shipped, in StreamingAssets/Music.
 //
-// The loop rule is the driver's, measured on the translation: a CC111 (loop end) jumps back to
-// the CC110 (loop start) before it and repeats for as long as the sequence plays - CC110's value
-// 255 is the infinite count the HMI branch table carries.  That is MeltySynth's
-// MidiFileLoopType.IncredibleMachine with Play(loop: true).  The branch table's other records
-// (the CC109 loop counts and the CC113/CC114 callbacks) are not reproduced: the game never
-// registered a callback, and the driver went round the loop endlessly (docs/formats/hmp.md).
+// The front end's eight themes are sections of INTRO.HMP, not separate files: the vehicle panel
+// names its craft's branch id (VehicleThemes, table 0x55F24) with SetTheme, the driver holds it
+// until the next controller 119 trigger and then jumps every track to the branch record of that
+// id.  ClearTheme is the same call with the default id (0x3F).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -63,7 +62,8 @@ namespace Slipstream.Game
         public bool Ready => _sequencer != null;
 
         readonly object _gate = new object();
-        MidiFileSequencer _sequencer;
+        HmiSequencer _sequencer;
+        Synthesizer _synth;
         AudioClip _clip;
         AudioSource _source;
         float[] _left;
@@ -71,7 +71,7 @@ namespace Slipstream.Game
         bool _playing;
 
         string _wanted;
-        bool _wantedLoop = true;
+        int _pendingTheme = -1;
         Task<Engine> _load;
         string _loadError;
 
@@ -84,19 +84,32 @@ namespace Slipstream.Game
         /// Plays the sequence named by a content id ("intro.hmp", "ingame2.hmp", ...).  The
         /// SoundFont is loaded on first use, so a scene with no music pays nothing.
         /// </summary>
-        public void Play(string hmpId, bool loop = true)
+        public void Play(string hmpId)
         {
             _wanted = hmpId;
-            _wantedLoop = loop;
+            _pendingTheme = -1;
 
             if (_sequencer != null) { ApplyWanted(); return; }
             EnsureLoaded();
         }
 
+        /// <summary>
+        /// Names the HMI branch the sequence should jump to at its next controller 119 trigger
+        /// (the original's FUN_00055EFC: the vehicle panel's theme select).
+        /// </summary>
+        public void SetTheme(int branchId)
+        {
+            lock (_gate) { _pendingTheme = branchId; }
+        }
+
+        /// <summary>The default theme: the branch id 0x55EFC passes when the panel closes (0x3F).</summary>
+        public void ClearTheme() => SetTheme(VehicleThemes.Default);
+
         /// <summary>Stops whatever plays, and forgets what was asked for.</summary>
         public void Stop()
         {
             _wanted = null;
+            _pendingTheme = -1;
             lock (_gate)
             {
                 _playing = false;
@@ -152,9 +165,30 @@ namespace Slipstream.Game
             }
 
             _load = null;
-            _sequencer = new MidiFileSequencer(engine.Synthesizer);
+            _synth = engine.Synthesizer;
+            _sequencer = new HmiSequencer(_synth.SampleRate);
+            _sequencer.MidiOut = OnMidiOut;
+            _sequencer.Trigger = OnTrigger;
             EnsureAudio();
             if (_wanted != null) ApplyWanted();
+        }
+
+        void OnMidiOut(int channel, int command, int data1, int data2)
+        {
+            _synth.ProcessMidiMessage(channel, command, data1, data2);
+        }
+
+        /// <summary>
+        /// The driver's trigger callback (0x10F08): a controller 119 value below 4 applies the
+        /// pending theme - the jump every track takes to that branch record.
+        /// </summary>
+        void OnTrigger(int value)
+        {
+            if (value >= HmiSequencer.TriggerValueLimit) return;
+            int id = _pendingTheme;
+            if (id < 0) return;
+            _pendingTheme = -1;
+            _sequencer.JumpToBranch(id);
         }
 
         void EnsureAudio()
@@ -179,21 +213,23 @@ namespace Slipstream.Game
             string id = _wanted;
             if (string.IsNullOrEmpty(id)) { Stop(); return; }
 
-            MidiFile midi = BuildMidi(id);
-            if (midi == null) { Stop(); return; }
+            HmpFile hmp = LoadHmp(id);
+            if (hmp == null) { Stop(); return; }
 
             lock (_gate)
             {
-                _sequencer.Play(midi, _wantedLoop);
+                _pendingTheme = -1;
+                _synth.Reset();
+                _sequencer.Play(hmp);
                 _playing = true;
             }
 
             if (_source != null && !_source.isPlaying) _source.Play();
-            Status = "playing " + id + (_wantedLoop ? " (loop)" : "");
+            Status = "playing " + id;
         }
 
-        /// <summary>The .HMP entry as a MeltySynth MIDI file with the HMI loop controllers kept.</summary>
-        MidiFile BuildMidi(string id)
+        /// <summary>The .HMP entry out of the content store.</summary>
+        HmpFile LoadHmp(string id)
         {
             if (!ContentRuntime.Ready)
             {
@@ -232,8 +268,7 @@ namespace Slipstream.Game
 
             try
             {
-                byte[] smf = parsed.Value.ToStandardMidi(true);
-                return new MidiFile(new MemoryStream(smf), MidiFileLoopType.IncredibleMachine);
+                return parsed.Value;
             }
             catch (Exception e)
             {
@@ -247,7 +282,7 @@ namespace Slipstream.Game
         {
             lock (_gate)
             {
-                if (!_playing || _sequencer == null)
+                if (!_playing || _sequencer == null || _synth == null)
                 {
                     Array.Clear(data, 0, data.Length);
                     return;
@@ -260,7 +295,8 @@ namespace Slipstream.Game
                     _right = new float[frames];
                 }
 
-                _sequencer.Render(_left.AsSpan(0, frames), _right.AsSpan(0, frames));
+                _sequencer.Advance(frames);
+                _synth.Render(_left.AsSpan(0, frames), _right.AsSpan(0, frames));
 
                 for (int i = 0; i < frames; i++)
                 {

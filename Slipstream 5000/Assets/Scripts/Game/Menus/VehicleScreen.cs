@@ -511,6 +511,12 @@ namespace Slipstream.Game
             Level = GreyTarget;
             ApplyLevel();
 
+            // 0x45D37: with the fade done the craft's theme is named (FUN_00055EFC(zone)); the HMI
+            // driver jumps the front-end sequence to that branch at the next controller 119.
+            var bootstrap = GameBootstrap.Instance;
+            if (bootstrap != null && bootstrap.Music != null)
+                bootstrap.Music.SetTheme(VehicleThemes.ForZone(SelectedZone));
+
             if (!_art.TryBuildPanel(SelectedZone, out _panel, out var problem))
             {
                 Debug.LogError("VehicleScreen: the panel for zone " + SelectedZone + " failed: " + problem, this);
@@ -532,6 +538,11 @@ namespace Slipstream.Game
 
         void BeginCancel()
         {
+            // 0x46172: Cancel answers FUN_00055EFC(0) before the panel zooms out - the default theme.
+            var bootstrap = GameBootstrap.Instance;
+            if (bootstrap != null && bootstrap.Music != null)
+                bootstrap.Music.ClearTheme();
+
             HoverSlot = -1;
             ZoomLevel = GreyTarget;
             ApplyZoom();

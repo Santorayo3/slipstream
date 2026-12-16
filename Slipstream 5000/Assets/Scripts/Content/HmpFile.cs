@@ -65,6 +65,39 @@ namespace Slipstream.Content
     }
 
     /// <summary>
+    /// One record of a track's HMI branch table (docs/formats/hmp.md): where the branch resumes,
+    /// its id, the loop count the driver counts down and the controllers it sends on entry.
+    /// </summary>
+    public sealed class HmpBranch
+    {
+        internal HmpBranch(int track, int offset, int id, int patch, int loopCount, int ccOffset, byte[] cc)
+        {
+            Track = track;
+            Offset = offset;
+            Id = id;
+            Patch = patch;
+            LoopCount = loopCount;
+            CcOffset = ccOffset;
+            Cc = cc ?? new byte[0];
+        }
+
+        /// <summary>The track the record belongs to.</summary>
+        public int Track { get; }
+        /// <summary>Byte offset into the track's event data (from the first delta) where playback resumes.</summary>
+        public int Offset { get; }
+        /// <summary>The branch's id: the value controllers 109..121 name it by.</summary>
+        public int Id { get; }
+        /// <summary>The program the driver sends on entry when <c>ccrestore[108]</c> is set (0 in every shipped entry).</summary>
+        public int Patch { get; }
+        /// <summary>How often the loop is taken: 0 not at all, 255 always, otherwise the repeats left.</summary>
+        public int LoopCount { get; }
+        /// <summary>Offset of the controller list in the entry.</summary>
+        public int CcOffset { get; }
+        /// <summary>The entry's controller list: <c>{controller, value}</c> pairs.</summary>
+        public IReadOnlyList<byte> Cc { get; }
+    }
+
+    /// <summary>
     /// An HMI "HMIMIDIP" sequence.  <see cref="Parse"/> validates the source and converts every track;
     /// <see cref="ToStandardMidi"/> assembles the General MIDI arrangement as a format-1 SMF.
     /// </summary>
@@ -76,6 +109,8 @@ namespace Slipstream.Content
         public const int HeaderBytes = 0x388;
         /// <summary>The table entry in front of every track: number, byte length, channel.</summary>
         public const int TrackHeaderBytes = 12;
+        /// <summary>The branch record's size: offset, id, patch, loop count, cc count, pad, cc offset, two reserved.</summary>
+        public const int BranchRecordBytes = 24;
         /// <summary>The device table's capacity leaves room for 38 tracks before the table starts.</summary>
         public const int MaxTrackCount = (HeaderBytes - 0x80) / 20;
 
@@ -94,7 +129,7 @@ namespace Slipstream.Content
         static readonly byte[] TempoEvent = { 0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20 };
 
         HmpFile(string label, int trackCount, int timeBase, int ticksPerSecond, int songDuration,
-                HmpTrack[] tracks, byte[] source, int[] dataStart, int[] dataEnd)
+                HmpTrack[] tracks, byte[] source, int[] dataStart, int[] dataEnd, HmpBranch[][] branches)
         {
             Label = label;
             TrackCount = trackCount;
@@ -105,6 +140,7 @@ namespace Slipstream.Content
             _source = source;
             _dataStart = dataStart;
             _dataEnd = dataEnd;
+            _branches = branches;
 
             int included = 0;
             for (int i = 0; i < tracks.Length; i++)
@@ -115,6 +151,23 @@ namespace Slipstream.Content
         readonly byte[] _source;
         readonly int[] _dataStart;
         readonly int[] _dataEnd;
+        readonly HmpBranch[][] _branches;
+
+        /// <summary>One track's branch table, in the order the entry carries it (empty when it has none).</summary>
+        public IReadOnlyList<HmpBranch> Branches(int track)
+        {
+            if (track < 0 || track >= TrackCount) throw new ArgumentOutOfRangeException(nameof(track));
+            return _branches[track];
+        }
+
+        /// <summary>
+        /// The entry's bytes and a track's event bytes in them, for a player that reads the tracks
+        /// as they are (HmiSequencer) instead of the converted Standard MIDI File.
+        /// </summary>
+        public byte[] SourceBytes => _source;
+        public int TrackDataStart(int track) => _dataStart[track];
+        public int TrackDataEnd(int track) => _dataEnd[track];
+
 
         public string Label { get; }
         public int TrackCount { get; }
@@ -210,9 +263,55 @@ namespace Slipstream.Content
                     "the tracks end at 0x" + position.ToString("x") + ", not at the 0x" +
                     dataEnd.ToString("x") + " end pointer", label);
 
+            // The branch table follows the tracks: one count byte per track, the 24-byte records
+            // those counts sum to, then the controller lists the records point into.
+            if (dataEnd + trackCount > bytes.Length)
+                return Fail(ContentError.BadHeader,
+                    "the branch table's " + trackCount + " track counts leave the entry", label);
+
+            int branchTotal = 0;
+            var branchCounts = new int[trackCount];
+            for (int track = 0; track < trackCount; track++)
+            {
+                branchCounts[track] = bytes[dataEnd + track];
+                branchTotal += branchCounts[track];
+            }
+
+            int branchRecord = dataEnd + trackCount;
+            if (branchTotal > (bytes.Length - branchRecord) / BranchRecordBytes)
+                return Fail(ContentError.BadHeader,
+                    "the " + branchTotal + " branch records leave the entry", label);
+
+            var branches = new HmpBranch[trackCount][];
+            for (int track = 0; track < trackCount; track++)
+            {
+                branches[track] = new HmpBranch[branchCounts[track]];
+                int dataLength = trackDataEnd[track] - trackDataStart[track];
+                for (int k = 0; k < branchCounts[track]; k++, branchRecord += BranchRecordBytes)
+                {
+                    int offset = ReadU32(bytes, branchRecord);
+                    int id = bytes[branchRecord + 4];
+                    int patch = bytes[branchRecord + 5];
+                    int loopCount = bytes[branchRecord + 6];
+                    int ccCount = bytes[branchRecord + 7];
+                    int ccOffset = ReadU32(bytes, branchRecord + 12);
+                    if (offset < 0 || offset > dataLength)
+                        return Fail(ContentError.BadHeader,
+                            "track " + track + ": branch " + k + " offsets 0x" + offset.ToString("x") +
+                            " outside the track's " + dataLength + " event bytes", label);
+                    if (ccCount > 0xFF || ccOffset < 0 || ccOffset > bytes.Length - ccCount)
+                        return Fail(ContentError.BadHeader,
+                            "track " + track + ": branch " + k + "'s controller list leaves the entry", label);
+
+                    var cc = new byte[ccCount];
+                    Array.Copy(bytes, ccOffset, cc, 0, ccCount);
+                    branches[track][k] = new HmpBranch(track, offset, id, patch, loopCount, ccOffset, cc);
+                }
+            }
+
             return ContentResult<HmpFile>.Success(
                 new HmpFile(label, trackCount, timeBase, ticksPerSecond, songDuration, tracks,
-                            bytes, trackDataStart, trackDataEnd));
+                            bytes, trackDataStart, trackDataEnd, branches));
         }
 
         /// <summary>
