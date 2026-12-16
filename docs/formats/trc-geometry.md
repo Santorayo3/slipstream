@@ -104,7 +104,7 @@ The 318 quads that are not rectangles carry a cropped texture (CHICAGO's `11901/
 the data: a generator that emitted quads would only ever produce rectangles.
 
 A **flat** panel (bit 15 clear) carries indices and no texture coordinates - it is shaded with the
-material's RGB.  That is the wide/flat split: 4 793 of the 4 812 wide panels name a `.MAT` record whose
+record's palette shade ramp (see below).  That is the wide/flat split: 4 793 of the 4 812 wide panels name a `.MAT` record whose
 texture field is set, and the 19 that do not are the exception, not the rule.
 
 ### The second panel list (`box+0x06`)
@@ -260,12 +260,29 @@ per-panel fact, and the same material pair can be ordered both ways in different
 `TRNCFloor1`/`TRNCFloor2` overlap 6 times one way and 5 the other; the bank lies before the floor in box
 `0x4842` and after it in box `0x1134`).  So `TrackMeshBuilder` writes each panel's index into the mesh
 (`TEXCOORD1.x`, `TrackMeshBuilder.PaintChannel`) and the track shaders lean the fragment towards the
-camera by `index * LayerDepthBias` in clip space; the depth test then resolves a coincident pair exactly
-as the file paints it.
+camera by `index * LayerDepthBias` in the depth they write (`SV_Depth`, in NDC units); the depth test
+then resolves a coincident pair exactly as the file paints it.
 
-The lean must be *towards* the camera, and on a reversed-Z target that means *adding* to clip z - the
-first version subtracted and pushed the later panel behind the earlier one, which is what hid CAN's sand
-bar (`TRNCBank`, the box's 10th panel) under the river (its 2nd).
+The lean must be *towards* the camera, and on a reversed-Z target that means *adding* to the stored
+depth - the first version subtracted and pushed the later panel behind the earlier one, which is what
+hid CAN's sand bar (`TRNCBank`, the box's 10th panel) under the river (its 2nd).
+
+**Two slots of one group place the same polygon.**  A box pair can carry the same wall twice: LONDON's
+slot 0x50c2 (box 0xc) puts a wide panel 0 (`0x8004`, `lonbank*.spr`) where slot 0x5216 (box 0x8865) puts
+a flat panel 0 (`0x0004`, RightBank's shade ramp with mode 0x07 spans) - the same four world corners and
+normal (-190, 0, -16383).  The original draws both (no dedupe across slots - `FUN_0003a597` keys by slot
+offset) and has no depth buffer, so the last one painted wins; the group's tree walk decides which
+(`FUN_000273c8`, front side: child B, value, child A).  Their per-box panel index is 0 for both, so the
+paint index cannot separate them and the depth test fought (and the flat panel's spans, leaned by
+`SpanQuadsLean`, sat in front of the wide panel).  `TrackMeshBuilder.CoincidentRecesses` orders an
+identical-polygon cluster inside one scenery group by `TrackScenery.SlotDrawRank` then panel index and
+steps every earlier panel back by `DuplicatePanelRecess` (0.10 world units = `SpanQuadsLean` + 0.02) in
+`TEXCOORD2.y` (`panel.y`); both track shaders add that world distance to the fragment's interpolated
+view depth before writing its device depth (`SV_Depth`; `SlipTrackDepth` in `PaletteLit.shader`), so the
+last-drawn panel wins deterministically and the earlier one's spans end 2 cm behind it.  Pairs that cross
+groups keep the paint order (the port does not walk the `.TRK` group order).  Measured on the shipped
+tracks: LONDON recesses 2 panels, TOKYO 16, CAVE 6, AMAZON
+60; CHICAGO, CAN, EGYPT, HAWAII, NEWYORK and NORWAY none.
 
 **A rank never moves a vertex.**  The original composes every corner as `(i16 pool value << 6) + slot
 origin` in 16.16 (`FUN_00038709` adds `[0x33D70..78]`, which `FUN_00039ACA`/`FUN_00039E67` set from the
@@ -352,38 +369,34 @@ drawn at all.
   sampling.
 * **A flat panel is a shade, not a colour.**  A `.MAT` record's bytes at +0x10/+0x11 are the two ends of
   a ramp of *palette indices*, and the renderer paints an untextured panel with an index inside it:
-  `FUN_0001a290` does `EAX = mat[+0x14] - mat[+0x10]; MUL BP; SHRD AX,DX,0xe; ADD EAX,mat[+0x10]`
-  (`0x1a313`..`0x1a321`).  Measured in the running game (fill probe, tools/README.md), the track's shade
-  is **0x1000** - the fog is off from the race (`[0x18228] = 0`) - so a flat panel is `base + (top-base)/4`:
-  `TrackFloor1` (4..18) fills with **7** and `SDYellow` (80..92) with **83** ([mat.md](./mat.md) "the shade
-  ramp").  TrackMeshBuilder.ShadeIndex is that formula and
-  `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it.
-* **A panel the walker fills itself takes its shade from its own normal, and its fill is dithered.**
-  `+0x09 < 0x80` is the *low* half of the mode dispatch (`0x39510`/`0x395A8`): the walker projects and
-  clips the panel and then fills it through `FUN_00019DD8` -> `FUN_0001DFA8`, which is **not** the flat
-  filler `FUN_0001D1CF`.  Its colour comes from `FUN_0001CE38` (`0x1CEA6`..`0x1CEDC`):
-  `shade = max(0, -(n . L))`, `colour = base + ((top - base) * shade >> 14)`, where `n` is the panel's
-  (or the corner's) normal and `L` is the light at `[0x181F7]+0x18/+0x1C/+0x20` - `FUN_00034CAA` puts the
-  track's light straight up, so `shade = saturate(-n.y)`.  A `.TRC` panel's normal points *into* the
-  solid, which is why a floor is the lit surface and a roof is not.  `FUN_0002D614` then writes the
-  colour: it walks the ramp between the edge colours and lays each entry down in **error-diffused runs**,
-  so the surface is a stipple of neighbouring ramp indices, not one colour.  Measured in the original on
-  CAN's bridge (`TrackOuter1`, ramp 9..22, deck normal `(0, -0.98, 0.05)`): 8-bit **105, 109 and 117** -
-  indices 20, 21 and 22, with 22 (the ramp's top) the majority, exactly `9 + 13 * 0.98 = 21.7`.  A *high*
-  mode (0x86..0x8B, the strip fills below) has no such base - it paints its passes at the mode's constant
-  `[0x1825C]` = 0x1000 (0.25) - so the two fills are two materials
-  (`TrackMeshGroup.IsShadedFill`, `_ShadedFill` in `PaletteLit.shader`) and
-  `TheBridgeTakesTheShadedFillAndItsLinesDoNot` holds the split.
-* **A low mode's body takes its colour from the projection, not from the panel normal.**  The walker loads
-  the panel's normal into AX/BX/CX (`0x394d3`..`0x394db`) but then calls the projection at `0x394e6`, which
-  clobbers those registers, and the fill at `0x395b2` is entered with whatever is left.  So the shade of a
-  `+0x09` mode 1..0x7F panel's own polygon cannot be recomputed from the record.  What it *shows* is
-  measured on CAN's bridge: the mode `0x07` panels (box `0x2E40`, normal `(0, 0, 1)`, which no flat shade
-  could light) are the same light grey as the deck beside them - 20, 21 and 22 of `TrackOuter1`'s 9..22
-  ramp, like the deck, not the base 9.  `TrackMeshBuilder.LowModeBodyShade` (0.95, just under the top, so
-  the fill's stipple carries the neighbour) is that value, and it goes to the material as
-  `_FillShade` through `TrackMeshGroup.FillShade`.
-* **A flat panel is drawn as three polygons plus a six-row stipple.**  `FUN_0001a1c8` returns the shade and
+  `FUN_0001a290` / `FUN_0001A1C8` do `EAX = mat[+0x14] - mat[+0x10]; MUL BP; SHRD AX,DX,0xe; ADD EAX,mat[+0x10]`
+  (`0x1a313`..`0x1a321`).  `BP` is a shade in 2.14 computed **per slot** from the slot's `+0x20`
+  light flag (`FUN_00039ACA` loads it at `0x39ADA` and calls `FUN_00039427`): ambient = `0x1000 * flag >> 14`
+  and diffuse = `0x4000 * flag >> 14`, published through `FUN_00019560`/`FUN_00019571` whose `FUN_0001958F`
+  renormalises the pair to 0x4000.  A full-light slot (`0x4000`) settles at ambient **3128 (0xC38)** /
+  diffuse **13255 (0x33C7)**; a dark slot (`0x0000`) is 0/0.  A flat fill takes `FUN_0001C4B6`: `Factor16`
+  is a fixed shade, all-zero factors return ambient + diffuse, otherwise `Factor18` scales ambient and
+  `Factor1A` scales the diffuse term from the panel normal against the light (the light is straight up
+  at `[0x181F8]+0x18..20 = (0, 0xC000, 0)`, a signed -1.0, and the dot is negated, so the term is
+  `max(0, n.y)`); `Factor1C`'s third term is zero on this path.  A high mode's passes/spans use only the
+  slot's diffuse shade (`FUN_0001A1C8`); a low mode's spans step the flat-fill index by ±1
+  (`FUN_0001A98C`) and return the record's B byte (+0x12, runtime +0x50) when they fall below the ramp's
+  base.  `TrackShading` holds the integer arithmetic, `TrackMeshBuilder` bakes flat and diffuse shades
+  into `TEXCOORD3` (mesh.uv4 x/y), and `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` /
+  `TheSlotLightAndMaterialFactorsSetTheBakedBrightness` pin it.
+* **The walker's own fill is one palette index (mode 4 adds procedural noise).**  `+0x09 < 0x80` is the
+  *low* half of the mode dispatch (`0x39510`/`0x395A8`): the walker projects and clips the panel and
+  fills it through `FUN_00019DD8` -> `FUN_0001DFA8`.  For an untextured record the path calls
+  `FUN_0001CCE9` once (its flat shade from `FUN_0001C4B6` plus the slot light), stores the single index in
+  `[0x18218]` and fills the polygon solid with `FUN_0002D1CF`; only a material shift turns that into fill
+  mode 4 (`FUN_000312D4` adds a masked LCG draw in 0..`(1<<shift)-1` per pixel), and only the
+  `0x4000` branch of `FUN_0001DFA8` builds per-corner colours through `FUN_0001CE38`.  A *high* mode
+  (0x86..0x8F) paints its passes at the slot's diffuse shade instead, so the two fills are two material
+  groups (`TrackMeshGroup.IsShadedFill`/`UsesFlatFillShade`, `_UseBakedShade`/`_FlatShadeSource` in
+  `PaletteLit.shader`).  CAN's `TrackOuter1` has all four factors zero, so both the pitched deck and the
+  vertical mode-0x07 girder plane take ambient + diffuse and paint at the top of the 9..22 ramp (the
+  measured 20..22 / 8-bit 105, 109, 117), not the old constant 0x1000.
+* **A flat panel is drawn as three polygons plus a six-row span pattern.**  `FUN_0001a1c8` returns the shade and
   its two neighbours (`0x1a27b`/`0x1a27c`), and the mode's routine fills the panel body, then a loop over
   the mode's own table (`0x410b8` for mode 9, `0x40bbc` for 6, `0x4124c` for 0x0A, `0x40dd8` for 0x87/0x88)
   calls `0x19f48` with colour+1 or colour-1 per record - a procedural stipple mapped onto the panel's
@@ -462,8 +475,10 @@ exactly.
 The first two passes take the block's **second material** and the third the panel's.  The second
 material is looked up by name: `FUN_0001A05F` compares four dwords of each 0x54-byte runtime entry
 against a constant, and on every strip panel of a CAN race the index it stores in `[0x3F034]` is
-**15 = "SDYellow"** (ramp 80..92, so index 83 at the measured shade).  The spans alternate the panel
-colour `+1` and `-1` (`[0x3F06C]`/`[0x3F068]`, measured 8 and 6 around TrackFloor1's 7).
+**15 = "SDYellow"** (ramp 80..92: diffuse shade 13255 gives palette 89, flat ambient+diffuse gives 91).
+The spans alternate the panel colour `+1` and `-1` (`[0x3F06C]`/`[0x3F068]`, measured 8 and 6 around
+TrackFloor1's 7 in the old fill probe; with the slot light the flat fill index is 17 and the spans step
+to 16/18 or fall to record B when the base is crossed).
 
 A span is painted **over** the surface it belongs to - the walker fills the panel or its passes first
 and the mode's `FUN_00019F48` loop draws the lines afterwards - and the original has no depth buffer, so
@@ -759,6 +774,18 @@ Because the passes overlap, the later passes are leaned towards the camera by pa
 4 x 0.01), while spans keep their larger `SpanQuadsLean`; that reproduces the original's painter order
 without moving a vertex (the earlier attempt used the span lean on pass 1 and fought the road line).
 
+The lean is applied **per fragment** to the interpolated view depth and written as `SV_Depth`
+(`SlipTrackDepth` in `PaletteLit.shader` and `PaletteTexturedLit.shader`).  The earlier vertex-shader
+version scaled the view-space position along its own ray, but skipped a vertex behind the eye: the three
+mode-0x90 road-line passes of a panel under the camera have one end behind the eye (their depth range is
+about -0.2 to +1.5), so near the eye they lost their lean and were cut off behind the panel half they
+cross (the half's own pass 1 is leaned 0.01).  The fragment path gives every visible fragment the same
+world lean, keeps the rasterized screen shape unchanged (no position is scaled), and also makes the
+duplicate-panel recess exact where a polygon crosses the camera plane.  Measured on the paused LONDON
+camera standing on slot 0x1a90 (box 0x7afe panel 2, `TrackFloor1`, mode 0x90): before the change the
+near halves of the lane stripes stopped at the panel's pass-0/pass-1 diagonal; after it they run the
+full dash.
+
 ## The procedural noise fill: walker fill mode 4 (`shift != 0`)
 
 A flat record whose `shift` (+0x1E / runtime +0x2C) is non-zero is not painted one palette index: the
@@ -811,10 +838,10 @@ loop      8 times (ECX = 0..7):
 0003faf2  CALL FUN_0003F4E0     ; release the block
 ```
 
-* **The body.**  `FUN_0003F53B` with `EDX = -1` is the same code path the low modes use: it takes
-  `FUN_0001A711`'s shaded ink from the panel's normal (`FUN_0001CE38`, exactly an ordinary panel's
-  fill) and then stipples it (`FUN_0001AB34`/`FUN_0001ABB5`).  So a 0x8F panel is *a normal shaded
-  panel with 16 quads painted on it* - the road is solid, not sky.
+* **The body.**  `FUN_0003F53B` with `EDX = -1` is the same code path the low modes use: it runs
+  `FUN_0001A711`/`FUN_0001BA7D`'s flat fill (`FUN_0001CCE9`: slot light and material factors, same as an
+  ordinary panel's fill).  So a 0x8F panel is *a normal flat-filled panel with 16 quads painted on it* -
+  the road is solid, not sky.
 * **The colours** are the two ends of the record `FUN_0001A024` finds by the name **"SDFloorLight"**
   (`0x3EFE4`; `FUN_0001A165` reads its runtime `+0x10`/`+0x14` at load into `0x3EFF1`/`0x3EFF5`):
   NEWYORK.MAT record 1, ramp 132..143 = `(23,14,2)` dark brown to `(45,31,15)` orange - the dashed
@@ -844,7 +871,8 @@ loop      8 times (ECX = 0..7):
 names `"SDFloorLight"`; `TrackMeshBuilder` looks that record up in the track's `.MAT` and gives the
 light group the record's own base and top (`PaletteIndex`/`PaletteTop`, so NEWYORK's cells are 132/143
 and the ceiling lights' base is no longer the hard-coded CAN value 18), paints the body in the panel's
-material as the shaded fill (`TrackLightTable.ShadedBody`, `FillShade` 0 = from the normal) and puts
+material as the walker's flat fill (`TrackLightTable.ShadedBody`, `UsesFlatFillShade` with the slot
+light baked into `TEXCOORD3`) and puts
 each quad's state in `TEXCOORD1.y` for the same `_UseLightBlink` path in `PaletteLit.shader`.  The
 far branch is not reproduced (the port draws the near form at every distance, like the other modes).
 `TrackMeshTests.TheRoadCellsAreSixteenQuadsOfTheBlockOverTheShadedBody` pins the block, the 16 states,

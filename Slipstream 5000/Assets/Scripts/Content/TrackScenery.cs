@@ -121,10 +121,13 @@ namespace Slipstream.Content
         /// <summary>The cull word of a node that draws its value without a visibility test.</summary>
         public const int LeafWord = 0xFFFF;
 
-        TrackScenery(IReadOnlyList<TrackSlot> slots, IReadOnlyList<TrackSceneryObject> objects)
+        TrackScenery(IReadOnlyList<TrackSlot> slots, IReadOnlyList<TrackSceneryObject> objects,
+                     IReadOnlyDictionary<int, int> slotDrawRank, IReadOnlyDictionary<int, int> slotGroup)
         {
             Slots = slots;
             Objects = objects;
+            SlotDrawRank = slotDrawRank;
+            SlotGroup = slotGroup;
         }
 
         /// <summary>
@@ -133,6 +136,19 @@ namespace Slipstream.Content
         /// record is instead reached from the route.
         /// </summary>
         public IReadOnlyList<TrackSlot> Slots { get; }
+
+        /// <summary>
+        /// Each slot's position in the order the original's **front-side** tree walk draws its group's
+        /// slots (`FUN_000273c8`): child B, then the node's own value, then child A.  `FUN_000193ff` is
+        /// the direction test that picks the branch order; its argument is the node's direction word
+        /// against the eye, so a camera looking at the subtree's front takes this order (`JNC` after the
+        /// call).  A slot named twice keeps its first position (`FUN_0003a597`).  A slot only the driving
+        /// graph names is absent.
+        /// </summary>
+        public IReadOnlyDictionary<int, int> SlotDrawRank { get; }
+
+        /// <summary>The group record offset that first draws each slot, keyed like <see cref="SlotDrawRank"/>.</summary>
+        public IReadOnlyDictionary<int, int> SlotGroup { get; }
 
         /// <summary>
         /// The .SHP objects the groups name, each offset once: a tree node whose type is not 2 names one
@@ -160,6 +176,9 @@ namespace Slipstream.Content
             var objects = new List<TrackSceneryObject>();
             var drawn = new HashSet<int>();
             var nodeSeen = new HashSet<int>();
+            var drawRank = new Dictionary<int, int>();
+            var slotGroup = new Dictionary<int, int>();
+            var orderSeen = new HashSet<int>();
 
             ContentProblem problem = null;
             foreach (var group in table.Value.Groups)
@@ -191,10 +210,28 @@ namespace Slipstream.Content
                     }
                     AddSlot(trd, at, slots, drawn);
                 }
+                if (problem != null) continue;
+
+                // the same group in the order `FUN_000273c8` walks it from the front side of its own
+                // directions (`FUN_000193ff` returns "front" and the walk takes `JNC` to child B first)
+                if (group.Value06 != 0)
+                {
+                    int nextRank = 0;
+                    WalkTreeDrawOrder(trd, group, group.Value06, 2, orderSeen, drawRank, slotGroup, ref nextRank);
+                }
+                else if (group.ObjectOffset == 0 && group.SlotRunOffset != 0)
+                {
+                    int at = group.SlotRunOffset + 2;
+                    if (orderSeen.Add(at))
+                    {
+                        drawRank[at] = 0;
+                        slotGroup[at] = group.Offset;
+                    }
+                }
             }
             if (problem != null) return ContentResult<TrackScenery>.Fail(problem);
 
-            return ContentResult<TrackScenery>.Success(new TrackScenery(slots, objects));
+            return ContentResult<TrackScenery>.Success(new TrackScenery(slots, objects, drawRank, slotGroup));
         }
 
         /// <summary>
@@ -262,6 +299,31 @@ namespace Slipstream.Content
                 if (childA != 0) pending.Push(childA);
             }
             return null;
+        }
+
+        /// <summary>
+        /// `FUN_000273c8`'s front-side order: child B, the node's own value, child A.  The direction test
+        /// `FUN_000193ff` sets CF when the node's direction word points away from the eye, which makes the
+        /// walker fall through into the child-A-first branch; a camera looking at the subtree's front takes
+        /// the other branch (`JNC 0x27427`).  Only slots get a rank - the duplicates a box's panel
+        /// carries across slots are ordered by this, and an object is not a panel.
+        /// </summary>
+        static void WalkTreeDrawOrder(byte[] trd, TrackGroup group, int tree, int node,
+                                      HashSet<int> orderSeen, Dictionary<int, int> drawRank,
+                                      Dictionary<int, int> slotGroup, ref int nextRank)
+        {
+            int at = tree + node;
+            int childA = I32(trd, at);
+            int childB = I32(trd, at + 4);
+            int value = I32(trd, at + 8);
+            int type = U16(trd, at + 0x0C);
+            if (childB != 0) WalkTreeDrawOrder(trd, group, tree, childB, orderSeen, drawRank, slotGroup, ref nextRank);
+            if (value != 0 && type == NodeTypeSlot && orderSeen.Add(value))
+            {
+                drawRank[value] = nextRank++;
+                slotGroup[value] = group.Offset;
+            }
+            if (childA != 0) WalkTreeDrawOrder(trd, group, tree, childA, orderSeen, drawRank, slotGroup, ref nextRank);
         }
 
         /// <summary>

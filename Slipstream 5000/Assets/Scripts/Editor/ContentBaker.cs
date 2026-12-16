@@ -608,7 +608,7 @@ namespace Slipstream.Editor
                     string label = group.MaterialName + (group.IsDecal ? " (overlay " + group.OverlayOrder + ")" : "") +
                                    (group.PaletteOffset == 0 ? "" : " (" + group.PaletteOffset.ToString("+0;-0") + ")") +
                                    (group.IsShadedFill ? " (shaded)" : "") +
-                                   (group.FillShade > 0f ? " (lit body)" : "") +
+                                   (group.UsesFlatFillShade && !group.IsShadedFill ? " (flat shade)" : "") +
                                    (group.IsCeilingLight ? (group.IsLightPulse ? " (pulse)" : " (pattern)") : "");
                     string key = label + (string.IsNullOrEmpty(group.TextureId) ? "" : " [" + group.TextureId + "]");
                     Material material;
@@ -616,8 +616,9 @@ namespace Slipstream.Editor
                     {
                         material = BakeMaterial(paletteId, materialId, label, group.PaletteIndex, lut,
                                                 report, group.TextureId, TrackMeshBuilder.LayerDepthBias,
-                                                group.PaletteTop, group.PaletteOffset, group.IsShadedFill,
-                                                group.FillShade, group.IsCeilingLight, group.IsLightPulse,
+                                                group.PaletteTop, group.PaletteOffset,
+                                                group.UsesFlatFillShade, group.PaletteBelow,
+                                                group.IsCeilingLight, group.IsLightPulse,
                                                 group.NoiseMask, group.ViewDepthBias);
                         byName[key] = material;
                     }
@@ -1004,8 +1005,9 @@ namespace Slipstream.Editor
         static Material BakeMaterial(ContentId paletteId, ContentId materialId, string name, int paletteIndex,
                                      Texture2D lut, BakeReport report, string textureId = null,
                                      float layerDepthBias = 0f, int paletteTop = -1, int paletteOffset = 0,
-                                     bool shadedFill = false, float fillShade = 0f, bool lightPattern = false,
-                                     bool lightPulse = false, int noiseMask = 0, float viewDepthBias = 0f)
+                                     bool usesFlatFillShade = false, int paletteBelow = 0,
+                                     bool lightPattern = false, bool lightPulse = false, int noiseMask = 0,
+                                     float viewDepthBias = 0f)
         {
             // A .MAT record that names a texture family gets the baked picture; the rest stay flat
             // palette surfaces (docs/formats/trc-geometry.md, "the texture pass").
@@ -1042,18 +1044,16 @@ namespace Slipstream.Editor
             if (lut != null) material.SetTexture("_MainTex", lut);
             material.SetFloat("_PaletteIndex", paletteIndex);
             // a track record's bytes are a shade ramp, not a colour: the panel is painted with an index
-            // inside [base, top] chosen by its normal (TrackMeshBuilder.ShadeIndex).  A .SHP solid has no
-            // ramp - paletteTop is -1 - and keeps the scene-light shading.
+            // inside [base, top] chosen by the baked slot-light shade (TrackShading.ShadeIndex).  A .SHP
+            // solid has no ramp - paletteTop is -1 - and keeps the scene-light shading.
             if (paletteTop >= paletteIndex)
             {
                 material.SetFloat("_PaletteTop", paletteTop);
                 material.SetFloat("_PaletteOffset", paletteOffset);
+                material.SetFloat("_PaletteBelow", paletteBelow);
                 material.SetFloat("_UseShadeRamp", 1f);
-                material.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
-                // the walker's own fill takes its shade from the panel normal and stipples the ramp
-                // neighbours (TrackMeshGroup.IsShadedFill); a high mode's passes keep the constant shade
-                material.SetFloat("_ShadedFill", shadedFill ? 1f : 0f);
-                material.SetFloat("_FillShade", fillShade);
+                material.SetFloat("_UseBakedShade", 1f);
+                material.SetFloat("_FlatShadeSource", usesFlatFillShade ? 1f : 0f);
                 material.SetFloat("_NoiseMask", noiseMask);
             }
             if (lightPattern)

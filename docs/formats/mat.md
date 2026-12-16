@@ -47,10 +47,15 @@ untextured panel by picking an index inside the ramp:
 0x1a321  ADD EAX,mat[+0x10]                ; + the base
 ```
 
-The shade is a constant of the track mode: measured in the running game with the fill probe
-(`SLIP_FILL_LOG`, tools/README.md), the fog is off during the race (`[0x18228] = 0`), so the fill keeps
-`[0x1825c]` = **0x1000** and the index is simply `base + (top - base)/4`.  Logged at two depths on two
-materials: `TrackFloor1` (4..18) → **7** and `SDYellow` (80..92) → **83**.
+The shade is **not** one constant of the track mode: `FUN_00039ACA` loads the slot's `+0x20` light flag
+at `0x39ADA` and calls `FUN_00039427`, which scales the base ambient (`0x1000`) and diffuse (`0x4000`)
+by it and renormalises through `FUN_00019560`/`FUN_00019571`/`FUN_0001958F`.  A full-light slot
+(`0x4000`) settles at ambient 3128 (0xC38) / diffuse 13255 (0x33C7); a dark slot (`0x0000`) is 0/0.
+`FUN_0001C4B6` combines those with the record's factors and the panel normal (`max(0, n.y)` against the
+straight-up light) for the walker's flat fill, while a high mode's passes use only the diffuse shade
+(`FUN_0001A1C8`).  Logged examples: CAN's `TrackFloor1` (4..18, factors zero) gets **17** for a flat
+fill at full light and **15** for a high-mode pass; `SDYellow` (80..92) gets **91** and **89**; a dark
+slot leaves `TrackRoof1` at **2**.
 
 `FUN_0001a1c8` returns more than that one colour: it also hands back `colour - 1` (0x1a27b) and
 `colour + 1` (0x1a27c), and the mode's filler draws the panel as three polygons plus a **stipple** of
@@ -62,7 +67,7 @@ are drawn with a **second material** (`[0x3f034]`, measured = 15 `SDYellow`) and
 edges of the road.
 
 That is why every track palette's entries 0..186 are a grey ramp: the flat surfaces are shaded *inside
-the palette*, and the artist picked the two ends per material.  `TrackMeshBuilder.ShadeIndex` is the
+the palette*, and the artist picked the two ends per material.  `TrackShading.ShadeIndex` is the
 colour formula and `TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp` holds it; the strip modes' pass
 and span tables are transcribed in `TrackPatternTable`, and the shifted flat fill below is the other
 procedural texture.
@@ -86,8 +91,7 @@ for each pixel, left to right across the scanlines:
 `0..mask`.  That is why the loader subtracts `(1 << shift) - 1` from the ramp's top: the base colour
 plus the largest noise draw reaches the record's original green byte.  LONDON's material 45 `ground`
 (R=16, G=19, shift 2) therefore has top 16 and fills its 12 flat panels with palette entries 16..19;
-TOKYO's `Pavement` (shift 1) mixes 226/227; CAN's `TrackOuter1` bridge body mixes its truncated shade
-with +0 or +1.  The noise applies to the walker's flat fill and a low mode's body, not to the
+TOKYO's `Pavement` (shift 1) mixes 226/227.  The noise applies to the walker's flat fill and a low mode's body, not to the
 constant-colour strip passes (`FUN_00019F0A`).  The port carries the mask as
 `TrackMeshGroup.NoiseMask` / `PaletteLit._NoiseMask` and picks the same uniform `0..mask` range with a
 per-pixel hash (the original's exact sequential LCG is presentation-only in a rasteriser); the verifier

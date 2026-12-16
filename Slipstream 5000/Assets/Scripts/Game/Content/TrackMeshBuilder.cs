@@ -25,14 +25,108 @@ using UnityEngine;
 
 namespace Slipstream.Game
 {
+    /// <summary>
+    /// The flat-fill shade the original computes from a slot's light and a material's factors
+    /// (`FUN_00039427`, `FUN_0001C4B6`, `FUN_0001CCE9`).  Values are 2.14 fixed point (0x4000 = 1.0).
+    /// </summary>
+    public static class TrackShading
+    {
+        public const int Scale = 0x4000;
+        public const int AmbientBase = 0x1000;   // [0x33E48], set by FUN_00034CAA
+        public const int DiffuseBase = 0x4000;   // [0x33E4C], set by FUN_00034CAA
+
+        static void Normalize(ref int ambient, ref int diffuse)
+        {
+            int sum = ambient + diffuse;
+            if (sum <= Scale) return;
+            int k = 0x10000000 / sum;
+            diffuse = (int)(((long)diffuse * k) >> 14);
+            ambient = (int)(((long)ambient * k) >> 14);
+        }
+
+        /// <summary>
+        /// The per-slot ambient/diffuse the walker installs (`FUN_00039427` called with the slot's
+        /// +0x20 word): ambient = 0x1000*flags >> 14, diffuse = 0x4000*flags >> 14, each published
+        /// through `FUN_00019560`/`FUN_00019571`, whose `FUN_0001958F` renormalises the pair to 0x4000.
+        /// A slot drawn repeatedly settles at a fixed point (0x4000 -> 3128/13255, the state measured in a
+        /// race frame); starting from the cleared state and iterating gives the same canonical pair.
+        /// </summary>
+        public static void SlotLight(int slotFlags, out int ambient, out int diffuse)
+        {
+            int flags = slotFlags & 0xFFFF;
+            int a = 0, d = 0, pa = -1, pd = -1;
+            for (int i = 0; i < 32; i++)
+            {
+                if (a == pa && d == pd) break;
+                pa = a; pd = d;
+                int nextA = (int)(((long)AmbientBase * flags >> 14) & 0xFFFF);
+                a = nextA;
+                Normalize(ref a, ref d);
+                int nextD = (int)(((long)DiffuseBase * flags >> 14) & 0xFFFF);
+                d = nextD;
+                Normalize(ref a, ref d);
+            }
+            ambient = a;
+            diffuse = d;
+        }
+
+        /// <summary>
+        /// The walker's flat-fill shade (`FUN_0001C4B6` with the light dot from `FUN_0001CCE9`).
+        /// Factor16 is a fixed shade; with all three factors zero the shade is ambient + diffuse;
+        /// otherwise Factor18 scales ambient and Factor1A scales the diffuse term from the panel normal
+        /// against the track light.  The view record's light is `[0x181F8]+0x18..20 = (0, 0xC000, 0)`
+        /// (signed -1.0 in 2.14), and the code negates the dot, so the diffuse term is `max(0, n.y)`;
+        /// Factor1C multiplies a third term that is zero on the flat-fill path.
+        /// </summary>
+        public static int FlatFillShade(MaterialRecord record, int normalY, int ambient, int diffuse)
+        {
+            if (record.Factor16 != 0) return record.Factor16;
+            if (record.Factor18 == 0 && record.Factor1A == 0 && record.Factor1C == 0)
+                return ambient + diffuse;
+            long shade = 0;
+            if (record.Factor18 != 0)
+                shade += ((long)record.Factor18 * ambient) >> 14;
+            if (record.Factor1A != 0 && normalY > 0)
+            {
+                long diffuseTerm = ((long)normalY * diffuse) >> 14;
+                if (diffuseTerm > 0)
+                    shade += ((long)record.Factor1A * diffuseTerm) >> 14;
+            }
+            if (shade > Scale) shade = Scale;
+            return (int)shade;
+        }
+
+        /// <summary>The ramp index `base + (((top - base) * shade) >> 14)` (0x1A313..0x1A321).</summary>
+        public static int ShadeIndex(int baseIndex, int topIndex, int shade)
+        {
+            int delta = topIndex - baseIndex;
+            if (delta <= 0) return baseIndex;
+            return baseIndex + (int)(((long)delta * shade) >> 14);
+        }
+
+        /// <summary>
+        /// A span/pass steps one ramp entry from the flat or diffuse index.  Below the ramp's base the
+        /// original returns the record's B byte (`FUN_0001A98C` / `FUN_0001A1C8`); high-mode passes clamp
+        /// above the top, low-mode spans do not (`clampTop` false).
+        /// </summary>
+        public static int OffsetIndex(int index, int offset, int baseIndex, int topIndex, int belowIndex,
+                                      bool clampTop)
+        {
+            int value = index + offset;
+            if (value < baseIndex) return belowIndex;
+            if (clampTop && value > topIndex) return topIndex;
+            return value < 0 ? 0 : value > 255 ? 255 : value;
+        }
+    }
+
     /// <summary>One material slot of a built track mesh: a .MAT record and the palette entry it samples.</summary>
     public sealed class TrackMeshGroup
     {
         public TrackMeshGroup(int materialIndex, string materialName, int paletteIndex, string textureId = null,
                               int overlayOrder = 0, bool isCovered = false, bool isOverlayLayer = false,
                               int paletteTop = -1, int paletteOffset = 0, bool isCeilingLight = false,
-                              bool isShadedFill = false, float fillShade = 0f, bool isLightPulse = false,
-                              int noiseMask = 0, float viewDepthBias = 0f)
+                              bool isShadedFill = false, bool usesFlatFillShade = false, int paletteBelow = 0,
+                              bool isLightPulse = false, int noiseMask = 0, float viewDepthBias = 0f)
         {
             MaterialIndex = materialIndex;
             MaterialName = materialName;
@@ -42,7 +136,8 @@ namespace Slipstream.Game
             IsCeilingLight = isCeilingLight;
             IsLightPulse = isLightPulse;
             IsShadedFill = isShadedFill;
-            FillShade = fillShade;
+            UsesFlatFillShade = usesFlatFillShade;
+            PaletteBelow = paletteBelow;
             TextureId = textureId;
             OverlayOrder = overlayOrder;
             IsCovered = isCovered;
@@ -95,32 +190,29 @@ namespace Slipstream.Game
         public bool IsLightPulse { get; }
 
         /// <summary>
-        /// True when the panels of this group are *shaded* fills: the walker's own fill
-        /// (`FUN_00019DD8` -> `FUN_0001DFA8` -> `FUN_0001CE38`, an ordinary panel or a low mode's body),
-        /// whose colour comes from the panel's normal against the track's light and is then **dithered**
-        /// across the neighbouring ramp entries by the scanline writer `FUN_0002D614`.  A high mode
-        /// (0x86..0x8B) paints its passes at the mode's constant shade instead (`[0x1825c]`, 0x1000), so
-        /// those groups are not shaded - the two cannot share a material.
-        ///
-        /// Measured: CAN's bridge (`TrackOuter1`, ramp 9..22) is pitched `n = (0, -1, 0)` in the data and
-        /// the original paints it with 20, 21 and 22 (8-bit 105, 109, 117) in a per-pixel stipple, i.e.
-        /// shade 1.0 - `saturate(-n.y)`.  The constant 0.25 that the strip modes use would give 12 (60).
+        /// True when the panels of this group are the walker's own flat fill (`FUN_00019DD8` ->
+        /// `FUN_0001DFA8` -> `FUN_0001CCE9`): an ordinary panel or a low mode's body.  Its colour is the
+        /// single palette index computed from the material's factors and the slot's ambient/diffuse in
+        /// the per-vertex shade channel, optionally plus the material-shift noise fill.  A high mode
+        /// (0x86..0x8F) paints its passes at the slot's diffuse shade instead, so those groups are not
+        /// shaded - the two cannot share a material.
         /// </summary>
         public bool IsShadedFill { get; }
 
         /// <summary>
-        /// The shade a <see cref="IsShadedFill"/> group is painted at, or 0 when the shader takes it from
-        /// the panel normal (`saturate(-normal.y)`, the track's light being straight up).
-        ///
-        /// A **low mode's body** (`+0x09` 1..0x7F) cannot take it from the normal: the walker loads the
-        /// panel normal at `0x394d3`..`0x394db` and then clobbers AX/BX with `CALL 0x193FF` at `0x394e6`
-        /// before the fill at `0x395b2`, so the colour those fills take comes from the projection, not from
-        /// the panel.  Its measured result on CAN's bridge (`TrackOuter1`, ramp 9..22, mode 0x07, normal
-        /// `(0, 0, 1)`) is the same light grey as the deck beside it - the original shows 20, 21 and 22
-        /// (8-bit 105, 109, 117) there, not the ramp's base - so the port paints those bodies just under
-        /// the ramp's top and lets the stipple carry the neighbour.
+        /// True when this group's baked shade is the flat-fill value (`TrackShading.FlatFillShade`,
+        /// channel x): every ordinary/low-mode body and the spans of a low mode (which step from the body
+        /// index, `FUN_0001A98C`).  False for a high mode's passes/spans, which use the slot's diffuse
+        /// shade (`FUN_0001A1C8`, channel y).
         /// </summary>
-        public float FillShade { get; }
+        public bool UsesFlatFillShade { get; }
+
+        /// <summary>
+        /// The material record's B byte (+0x12, runtime +0x50), returned when a span/pass step lands
+        /// below the ramp's base (`FUN_0001A98C` / `FUN_0001A1C8`).
+        /// </summary>
+        public int PaletteBelow { get; }
+
         /// <summary>
         /// The procedural noise mask of a walker fill (`FUN_000312D4`, fill mode 4): `(1 &lt;&lt; shift) - 1`
         /// from the record's +0x1E for a flat surface whose record has a non-zero shift, else 0.  The
@@ -288,13 +380,6 @@ namespace Slipstream.Game
         public const float DirectionScale = 1f / 16384f;
 
         /// <summary>
-        /// The shade a **low mode's body** is painted at (`+0x09` 1..0x7F, see
-        /// <see cref="TrackMeshGroup.FillShade"/>): just under the ramp's top, which is where the original's
-        /// bridge sits - its stipple is 21 and 22 of TrackOuter1's 9..22 ramp (8-bit 109 and 117).
-        /// </summary>
-        public const float LowModeBodyShade = 0.95f;
-
-        /// <summary>
         /// How far one step of the paint order leans towards the camera *in the depth buffer*, in NDC units.
         /// The original has no depth buffer: two coincident surfaces are settled by which panel is painted
         /// last, and the mesh reproduces that by carrying each panel's index in its box's panel list (the
@@ -346,40 +431,28 @@ namespace Slipstream.Game
         /// </summary>
         public const float PassQuadsLean = 0.01f;
         /// <summary>
+        /// How far the earlier-drawn panel of two **identical** polygons (the same world corners) is
+        /// recessed behind the later one, in world units, when the two come from different slots of one
+        /// scenery group (LONDON slot 0x50c2 box 0xc panel 0 and slot 0x5216 box 0x8865 panel 0 are the same
+        /// wall; the original's front-side tree walk draws 0x5216 first and 0x50c2 later, so the wide
+        /// textured 0x50c2 covers the flat 0x5216 and its mode 0x07 spans).  The original has no depth
+        /// buffer and shows the later draw only; the port's per-box paint index is 0 for both (and the
+        /// earlier panel's spans lean <see cref="SpanQuadsLean"/> forward), so the earlier duplicate is
+        /// recessed by this much: SpanQuadsLean plus 0.02 so even its spans end 2 cm behind the winner.
+        /// </summary>
+        public const float DuplicatePanelRecess = SpanQuadsLean + 0.02f;
+        /// <summary>
         /// The mesh UV channel that carries a panel's paint order - its position in its box's panel list,
         /// 0 for the first panel the box draws.  The track shaders read it as `TEXCOORD1.x` and lean the
         /// fragment towards the camera by `x * _LayerDepthBias`.
         /// </summary>
         public const int PaintChannel = 1;
-
         /// <summary>
-        /// The shade the renderer paints a flat panel with, in 2.14.  Measured in the running game at a
-        /// race frame (`SLIP_FILL_LOG`, see tools/README.md): with the fog off (`[0x18228] = 0`) the fill
-        /// keeps `FUN_0001c57e`'s returned fraction at 0 and takes the shade from `[0x1825c]`, which the
-        /// track pass leaves at 0x1000 - the diffuse half of `FUN_00034caa`'s (0x4000, 0x1000) after
-        /// `FUN_0001958f` renormalises it.  Logged colours confirm it on two materials at two depths:
-        /// TrackFloor1 (ramp 4..18) fills with 7 and SDYellow (80..92) with 83, both = base + (top-base)/4.
+        /// The mesh UV channel that carries the original's per-panel shades in 2.14: x is the flat-fill
+        /// shade (`TrackShading.FlatFillShade`), y is the slot's diffuse shade (`TrackShading.SlotLight`),
+        /// both 0..0x4000.  PaletteLit reads it as TEXCOORD3.
         /// </summary>
-        public const int Shade = 0x1000;
-
-        /// <summary>
-        /// The palette index a flat panel is painted with.  `FUN_0001a290`/`FUN_0001a1c8` lerp the record's
-        /// ramp by the panel's shade, truncating the product:
-        /// <code>
-        ///   0x1a313  EAX = mat[+0x14] - mat[+0x10]     ; the ramp's top minus its base
-        ///   0x1a319  MUL BP                            ; BP = the shade, 0..0x4000
-        ///   0x1a31c  SHRD AX,DX,0xe                    ; >> 14
-        ///   0x1a321  ADD EAX,mat[+0x10]                ; + the base
-        /// </code>
-        /// The two neighbours (0x1a27b EBX = colour - 1, 0x1a27c ECX = colour + 1) are what the filler mixes
-        /// over the panel's spans; that pattern is not transcribed yet (docs/formats/mat.md).
-        /// </summary>
-        public static int ShadeIndex(int baseIndex, int topIndex)
-        {
-            int delta = topIndex - baseIndex;
-            if (delta <= 0) return baseIndex;
-            return baseIndex + (delta * Shade >> 14);
-        }
+        public const int ShadeChannel = 3;
 
         /// <summary>
         /// The panel's texture coordinate as Unity samples it.  The panel's V counts down the picture from
@@ -620,6 +693,99 @@ namespace Slipstream.Game
         }
 
         /// <summary>
+        /// The depth recess each duplicate panel takes behind the one the original paints last, keyed by
+        /// <see cref="PanelKey"/>: panels that are the same polygon (the same world corners) and are placed
+        /// by two or more slots of one scenery group are ordered by that group's front-side tree walk
+        /// (<see cref="TrackScenery.SlotDrawRank"/>), then by panel index in the box; every panel before the
+        /// last steps back by <see cref="DuplicatePanelRecess"/>, so the original's last draw wins without
+        /// the depth test fighting.  A slot only the graph names, or a duplicate that crosses groups, keeps
+        /// the per-box paint order alone.
+        /// </summary>
+        static Dictionary<long, float> CoincidentRecesses(
+            IReadOnlyList<KeyValuePair<TrackSlot, TrackBoxGeometry>> placements, TrackScenery scenery,
+            MaterialFile materials)
+        {
+            var recesses = new Dictionary<long, float>();
+            if (scenery == null || placements == null) return recesses;
+
+            var byPolygon = new Dictionary<string, List<Duplicate>>(StringComparer.Ordinal);
+            for (int p = 0; p < placements.Count; p++)
+            {
+                var slot = placements[p].Key;
+                var box = placements[p].Value;
+                int group, rank;
+                if (!scenery.SlotGroup.TryGetValue(slot.Offset, out group) ||
+                    !scenery.SlotDrawRank.TryGetValue(slot.Offset, out rank)) continue;
+                for (int panelIndex = 0; panelIndex < box.PanelCount; panelIndex++)
+                {
+                    var panel = box.PanelAt(panelIndex);
+                    if (panel.Indices.Count < 3 ||
+                        !IsDrawn(panel, materials, box.IsSceneryPanel(panelIndex))) continue;
+                    string key = PolygonKey(slot, box, panel);
+                    List<Duplicate> list;
+                    if (!byPolygon.TryGetValue(key, out list)) byPolygon[key] = list = new List<Duplicate>(2);
+                    list.Add(new Duplicate
+                    {
+                        SlotOffset = slot.Offset,
+                        PanelIndex = panelIndex,
+                        Group = group,
+                        Rank = rank,
+                    });
+                }
+            }
+
+            foreach (var list in byPolygon.Values)
+            {
+                if (list.Count < 2) continue;
+                bool sameGroup = true, differentSlots = false;
+                for (int i = 1; i < list.Count; i++)
+                {
+                    if (list[i].Group != list[0].Group) sameGroup = false;
+                    if (list[i].SlotOffset != list[0].SlotOffset) differentSlots = true;
+                }
+                if (!sameGroup || !differentSlots) continue;
+                list.Sort((a, b) => a.Rank != b.Rank
+                    ? a.Rank.CompareTo(b.Rank)
+                    : a.PanelIndex.CompareTo(b.PanelIndex));
+                for (int i = 0; i + 1 < list.Count; i++)
+                    recesses[PanelKey(list[i].SlotOffset, list[i].PanelIndex)] =
+                        (list.Count - 1 - i) * DuplicatePanelRecess;
+            }
+            return recesses;
+        }
+
+        struct Duplicate
+        {
+            public int SlotOffset;
+            public int PanelIndex;
+            public int Group;
+            public int Rank;
+        }
+
+        /// <summary>
+        /// A placed slot panel's world polygon as an order-independent key: perpendiculars of the pool
+        /// unit (1/1024 world units), so two slots that place the same corners on the same plane - their
+        /// origins and pool words differ - hash alike.
+        /// </summary>
+        static string PolygonKey(TrackSlot slot, TrackBoxGeometry box, TrackPanel panel)
+        {
+            var corners = new string[panel.Indices.Count];
+            for (int i = 0; i < corners.Length; i++)
+            {
+                var vertex = box.Pool.Vertices[panel.Indices[i]];
+                corners[i] = Quantize(slot.Origin.X + vertex.WorldX) + "," +
+                             Quantize(slot.Origin.Y + vertex.WorldY) + "," +
+                             Quantize(slot.Origin.Z + vertex.WorldZ);
+            }
+            Array.Sort(corners, StringComparer.Ordinal);
+            return string.Join("|", corners);
+        }
+
+        static int Quantize(double value) => (int)Math.Round(value * 1024.0);
+
+        static long PanelKey(int slotOffset, int panelIndex) => ((long)slotOffset << 32) | (uint)panelIndex;
+
+        /// <summary>
         /// The boxes a .TRC has to be parsed for: every placed slot's `slot+0x02`, once each, in the order
         /// the slots name them - the list <see cref="TrackGeometry.Parse"/> takes, since the box pool has no
         /// fixed stride and the only way in is the slots.
@@ -652,14 +818,15 @@ namespace Slipstream.Game
             // A strip panel (TrackPatternTable) needs two more colour slots of its material: its spans are
             // drawn in the panel's colour stepped by +1 or -1 inside the same shade ramp, so the group key
             // carries that offset (`_PaletteOffset` in PaletteLit.shader).  An ordinary panel is offset 0.
-            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse, bool AllowTexture, float Bias), int>();
-            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset, bool Light, bool Shaded, bool Filled, bool Pulse, float Bias), int>();
+            var groupOfVariant = new Dictionary<(int Material, bool Covered, int Offset, bool Light, bool Shaded, bool FlatShade, bool Pulse, bool AllowTexture, float Bias), int>();
+            var groupOfTexture = new Dictionary<(int Material, string Texture, int Offset, bool Light, bool Shaded, bool FlatShade, bool Pulse, float Bias), int>();
             var groupMaterials = new List<int>();
             var groupOffsets = new List<int>();
             var groupLights = new List<bool>();
             var groupPulse = new List<bool>();
             var groupShaded = new List<bool>();
-            var groupFills = new List<float>();
+            var groupFlatShade = new List<bool>();
+            var groupPaletteBelow = new List<int>();
             var groupTextures = new List<string>();
             var groupCovered = new List<bool>();
             var groupNoiseMasks = new List<int>();
@@ -676,13 +843,13 @@ namespace Slipstream.Game
             int borderMaterial = FindBorderMaterial(materials);
 
             int Group(int material, bool covered, int offset, bool light = false, bool shaded = false,
-                      float fillShade = 0f, bool pulse = false, bool allowTexture = false,
+                      bool flatShade = false, bool pulse = false, bool allowTexture = false,
                       float viewDepthBias = 0f)
             {
                 // Only the panel's own fill is shaded, and only when no picture is blitted over it.
-                bool filled = shaded && fillShade > 0f && offset == 0 && !light;
-                var variant = (material, covered, offset, light, shaded && offset == 0 && !light, filled, pulse,
-                               allowTexture, viewDepthBias);
+                bool shadedFill = shaded && offset == 0 && !light;
+                var variant = (Material: material, Covered: covered, Offset: offset, Light: light, Shaded: shadedFill,
+                               FlatShade: flatShade, Pulse: pulse, AllowTexture: allowTexture, Bias: viewDepthBias);
                 if (groupOfVariant.TryGetValue(variant, out int existing)) return existing;
                 string textureName = material >= 0 && materials != null
                     ? materials.Materials[material].TextureName : null;
@@ -694,9 +861,11 @@ namespace Slipstream.Game
                     ? resolveTexture(textureName, covered) : null;
                 // a textured panel blits its picture, so the record's shade ramp never runs on it: keep it
                 // in the unshaded group, or one record would end up with two identical materials
-                if (textureId != null && variant.Item5)
+                if (textureId != null && variant.Shaded)
                 {
-                    var unshaded = (material, covered, offset, light, false, false, pulse, allowTexture, viewDepthBias);
+                    var unshaded = variant;
+                    unshaded.Shaded = false;
+                    unshaded.FlatShade = false;
                     if (groupOfVariant.TryGetValue(unshaded, out existing))
                     {
                         groupOfVariant.Add(variant, existing);
@@ -705,13 +874,15 @@ namespace Slipstream.Game
                     variant = unshaded;
                 }
                 int noiseMask = 0;
-                if (variant.Item5 && offset == 0 && !light && textureId == null && materials != null &&
+                if (variant.Shaded && offset == 0 && !light && textureId == null && materials != null &&
                     material >= 0 && material < materials.Count)
                 {
                     int shift = materials.Materials[material].Shift;
                     if (shift > 0) noiseMask = (1 << (shift & 31)) - 1;
                 }
-                var byTexture = (material, textureId, offset, light, variant.Item5, variant.Item6, pulse, viewDepthBias);
+                var byTexture = (Material: material, Texture: textureId, Offset: offset, Light: light,
+                                 Shaded: variant.Shaded, FlatShade: variant.FlatShade, Pulse: pulse,
+                                 Bias: viewDepthBias);
                 if (!groupOfTexture.TryGetValue(byTexture, out int group))
                 {
                     group = groupMaterials.Count;
@@ -722,8 +893,9 @@ namespace Slipstream.Game
                     groupOffsets.Add(offset);
                     groupLights.Add(light);
                     groupPulse.Add(pulse);
-                    groupShaded.Add(variant.Item5);
-                    groupFills.Add(variant.Item6 ? fillShade : 0f);
+                    groupShaded.Add(variant.Shaded);
+                    groupFlatShade.Add(variant.FlatShade);
+                    groupPaletteBelow.Add(material >= 0 && materials != null ? materials.Materials[material].Blue : 0);
                     groupNoiseMasks.Add(noiseMask);
                     groupViewDepthBiases.Add(viewDepthBias);
                     drawnOfGroup.Add(0);
@@ -788,10 +960,7 @@ namespace Slipstream.Game
                     // mode 0x8F is the exception among the high modes: it fills the panel body itself (its
                     // first call is the walker's shaded fill, TrackLightTable.ShadedBody)
                     bool shadedFill = lowMode || (lights != null && lights.ShadedBody);
-                    // a low mode's body cannot take its shade from the panel normal (see
-                    // TrackMeshBuilder.LowModeBodyShade); an ordinary panel's can
-                    float fillShade = panel.Unknown09 > 0 && lowMode ? LowModeBodyShade : 0f;
-                    int group = Group(material, coveredPanel, 0, false, shadedFill, fillShade, false,
+                    int group = Group(material, coveredPanel, 0, false, shadedFill, shadedFill, false,
                                       panel.HasWideEntries);
                     if (pattern != null)
                     {
@@ -804,20 +973,20 @@ namespace Slipstream.Game
                             float passLean = p * PassQuadsLean;
                             if (pass.MaterialName != null)
                                 Group(PassMaterial(pass, borderMaterial, materials), false, pass.Offset,
-                                      false, false, 0f, false, false, passLean);
+                                      false, false, false, false, false, passLean);
                             else if (pass.Offset != 0)
-                                Group(material, coveredPanel, pass.Offset, false, false, 0f, false,
+                                Group(material, coveredPanel, pass.Offset, false, false, false, false,
                                       panel.HasWideEntries, passLean);
                         }
                         for (int s = 0; s < pattern.Spans.Count; s++)
-                            Group(material, coveredPanel, pattern.Spans[s].Offset, false, false, 0f, false, false,
-                                  SpanQuadsLean);
+                            Group(material, coveredPanel, pattern.Spans[s].Offset, false, false, lowMode, false,
+                                  false, SpanQuadsLean);
                     }
                     if (lights != null)
                     {
                         int lightMaterial = FindRecord(materials, lights.MaterialName);
-                        Group(lightMaterial >= 0 ? lightMaterial : material, false, 0, true, false, 0f, lights.Pulse,
-                              false, LightQuadsLean);
+                        Group(lightMaterial >= 0 ? lightMaterial : material, false, 0, true, false, false,
+                              lights.Pulse, false, LightQuadsLean);
                     }
 
                     panelGroup[panel] = group;
@@ -884,13 +1053,15 @@ namespace Slipstream.Game
             var uvs = new Vector2[corners];
             var colors = new Color32[corners];
             var paintOrder = new List<Vector2>(corners);    // TEXCOORD1.x: the panel's index in its box
-            var panelChannel = new Vector2[corners];        // TEXCOORD2.x: the placed panel's runtime id
+            var panelChannel = new Vector2[corners];        // TEXCOORD2: x runtime id, y recess (world units)
+            var shadeChannel = new Vector2[corners];        // TEXCOORD3: x flat-fill shade, y diffuse shade (2.14)
             var cornerSources = new TrackCornerSource[corners];
             var panelInstances = new List<TrackPanelInstance>();
             var slotIndices = new Dictionary<TrackSlot, int>();
             var placedSlots = Placements(graph, scenery);
             for (int i = 0; i < placedSlots.Count; i++) slotIndices[placedSlots[i]] = i;
             var tintByGroup = new Color32[groupMaterials.Count];
+            var recesses = CoincidentRecesses(placements, scenery, materials);
 
             int at = 0;
             foreach (var placement in placements)
@@ -907,6 +1078,9 @@ namespace Slipstream.Game
                     int n = panel.Indices.Count;
                     if (n < 3 || !IsDrawn(panel, materials, box.IsSceneryPanel(panelIndex))) continue;
 
+                    float recess = 0f;
+                    recesses.TryGetValue(PanelKey(slot.Offset, panelIndex), out recess);
+
                     int material = panel.MaterialIndex;
                     if (materials == null || material < 0 || material >= materials.Count) material = 0;
                     bool coveredPanel = coveredPanels.Contains(panel);
@@ -914,10 +1088,12 @@ namespace Slipstream.Game
                     var lights = LightFor(panel, materials);
                     bool lowMode = panel.Unknown09 < 0x80;
                     bool shadedFill = lowMode || (lights != null && lights.ShadedBody);
-                    float fillShade = panel.Unknown09 > 0 && lowMode ? LowModeBodyShade : 0f;
-                    int group = Group(material, coveredPanel, 0, false, shadedFill, fillShade, false,
-                                      panel.HasWideEntries);
                     var record = materials != null ? materials.Materials[material] : default(MaterialRecord);
+                    TrackShading.SlotLight(slot.Flags, out int ambientShade, out int diffuseShade);
+                    int flatShade = TrackShading.FlatFillShade(record, panel.NormalY, ambientShade, diffuseShade);
+                    var shade = new Vector2(flatShade, diffuseShade);
+                    int group = Group(material, coveredPanel, 0, false, shadedFill, shadedFill, false,
+                                      panel.HasWideEntries);
                     // A textured panel shows its picture, not the record's colour, so its vertex colour is
                     // white (the textured shader multiplies by it).  A flat panel takes its palette index
                     // from the record's ramp in the shader, so its vertex colour is white too - the record's
@@ -967,14 +1143,15 @@ namespace Slipstream.Game
                         for (int v = 0; v < n; v++)
                         {
                             Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
-                                cornerPos[v], normal, Vector2.zero, tintByGroup[group], new Vector2(panelIndex, 0f),
-                                panelId, slotIndex, slot, panelIndex, panel, v, material);
+                                shadeChannel, cornerPos[v], normal, Vector2.zero, tintByGroup[group],
+                                new Vector2(panelIndex, 0f), shade, panelId, slotIndex, slot, panelIndex, panel,
+                                v, material, recess);
                         }
                         Triangulate(triangles[group], positions, panelFirst, n, normal);
 
                         int lightRecord = FindRecord(materials, lights.MaterialName);
                         if (lightRecord < 0) lightRecord = material;
-                        int lightGroup = Group(lightRecord, false, 0, true, false, 0f, lights.Pulse, false,
+                        int lightGroup = Group(lightRecord, false, 0, true, false, false, lights.Pulse, false,
                                                LightQuadsLean);
                         tintByGroup[lightGroup] = new Color32(255, 255, 255, 255);
                         // the block projects the descriptor's four corners; a fifth corner of the panel is
@@ -997,8 +1174,9 @@ namespace Slipstream.Game
                             {
                                 var position = PatternPoint(lights, quad.Slots[s], lightCorner, lightCorner.Length);
                                 Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
-                                    position, normal, Vector2.zero, tintByGroup[lightGroup], paint, panelId,
-                                    slotIndex, slot, panelIndex, panel, quad.Slots[s], material);
+                                    shadeChannel, position, normal, Vector2.zero, tintByGroup[lightGroup], paint,
+                                    shade, panelId, slotIndex, slot, panelIndex, panel, quad.Slots[s], material,
+                                    recess);
                             }
                             // A quad is emitted as two triangles wound with the panel's own normal.  Ear
                             // clipping cannot be trusted here: it falls back to the file order when it cannot
@@ -1047,10 +1225,10 @@ namespace Slipstream.Game
                                     ? TextureCoordinate(panel.TextureCoordinates[v])
                                     : Vector2.zero;
                                 Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
-                                    new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
-                                                originZ + vertex.WorldZ),
-                                    normal, uv, tintByGroup[group], new Vector2(panelIndex, 0f), panelId,
-                                    slotIndex, slot, panelIndex, panel, v, material);
+                                    shadeChannel, new Vector3(originX + vertex.WorldX, originY + vertex.WorldY,
+                                                              originZ + vertex.WorldZ),
+                                    normal, uv, tintByGroup[group], new Vector2(panelIndex, 0f), shade, panelId,
+                                    slotIndex, slot, panelIndex, panel, v, material, recess);
                             }
                             Triangulate(triangles[group], positions, bodyFirst, n, normal);
                         }
@@ -1061,9 +1239,9 @@ namespace Slipstream.Game
                             int passGroup;
                             if (pass.MaterialName != null)
                                 passGroup = Group(PassMaterial(pass, borderMaterial, materials), false, pass.Offset,
-                                                  false, false, 0f, false, false, passLean);
+                                                  false, false, false, false, false, passLean);
                             else if (pass.Offset != 0)
-                                passGroup = Group(material, coveredPanel, pass.Offset, false, false, 0f, false,
+                                passGroup = Group(material, coveredPanel, pass.Offset, false, false, false, false,
                                                   panel.HasWideEntries, passLean);
                             else
                                 passGroup = group;
@@ -1076,8 +1254,9 @@ namespace Slipstream.Game
                                 var position = Vector3.zero;
                                 for (int j = 0; j < patternCorners; j++) position += cornerPos[j] * lambda[j];
                                 Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
-                                    position, normal, Vector2.zero, tintByGroup[passGroup], new Vector2(panelIndex, 0f),
-                                    panelId, slotIndex, slot, panelIndex, panel, slotNumber, material);
+                                    shadeChannel, position, normal, Vector2.zero, tintByGroup[passGroup],
+                                    new Vector2(panelIndex, 0f), shade, panelId, slotIndex, slot, panelIndex, panel,
+                                    slotNumber, material, recess);
                             }
                             Triangulate(triangles[passGroup], positions, passFirst, pass.Slots.Count, normal);
                         }
@@ -1096,16 +1275,16 @@ namespace Slipstream.Game
                             var side = Vector3.Cross(normal, delta);
                             if (side.sqrMagnitude < 1e-10f) continue;
                             side = side.normalized * half;
-                            int spanGroup = Group(material, coveredPanel, span.Offset, false, false, 0f, false, false,
-                                                  SpanQuadsLean);
+                            int spanGroup = Group(material, coveredPanel, span.Offset, false, false, lowMode, false,
+                                                  false, SpanQuadsLean);
                             tintByGroup[spanGroup] = new Color32(255, 255, 255, 255);
                             int spanFirst = at;
                             var paint = new Vector2(panelIndex + 0.5f, 0f);
                             var quad = new[] { from - side, to - side, to + side, from + side };
                             for (int q = 0; q < 4; q++)
                                 Put(ref at, positions, normals, uvs, colors, paintOrder, cornerSources, panelChannel,
-                                    quad[q], normal, Vector2.zero, tintByGroup[spanGroup], paint, panelId,
-                                    slotIndex, slot, panelIndex, panel, span.From, material);
+                                    shadeChannel, quad[q], normal, Vector2.zero, tintByGroup[spanGroup], paint,
+                                    shade, panelId, slotIndex, slot, panelIndex, panel, span.From, material, recess);
                             Triangulate(triangles[spanGroup], positions, spanFirst, 4, normal);
                         }
                         continue;
@@ -1129,7 +1308,8 @@ namespace Slipstream.Game
                         }
                         else uvs[at] = Vector2.zero;
                         paintOrder.Add(new Vector2(panelIndex, 0f));
-                        panelChannel[at] = new Vector2(panelId, 0f);
+                        panelChannel[at] = new Vector2(panelId, recess);
+                        shadeChannel[at] = shade;
                         cornerSources[at] = new TrackCornerSource(slotIndex, slot.Offset, slot.BoxOffset, panelIndex,
                                                                  panel.Offset, v, material, panel.Flags,
                                                                  panel.Unknown09, panelId);
@@ -1176,8 +1356,8 @@ namespace Slipstream.Game
                 int order = rankOfGroup[g];
                 groups.Add(new TrackMeshGroup(material, name, paletteIndex, groupTextures[g], order, coveredOfGroup[g] > 0,
                                             overlayOfGroup[g] * 2 > drawnOfGroup[g], paletteTop, groupOffsets[g],
-                                            isLight, groupShaded[g], groupFills[g], groupPulse[g],
-                                            groupNoiseMasks[g], groupViewDepthBiases[g])
+                                            isLight, groupShaded[g], groupFlatShade[g], groupPaletteBelow[g],
+                                            groupPulse[g], groupNoiseMasks[g], groupViewDepthBiases[g])
                            { TriangleCount = triangles[g].Count / 3 });
                 submeshes.Add(triangles[g]);
             }
@@ -1190,6 +1370,7 @@ namespace Slipstream.Game
             mesh.colors32 = colors;
             mesh.uv2 = paintOrder.ToArray();
             mesh.uv3 = panelChannel;
+            mesh.uv4 = shadeChannel;
 
             mesh.subMeshCount = Math.Max(1, submeshes.Count);
             for (int i = 0; i < submeshes.Count; i++) mesh.SetTriangles(submeshes[i], i);
@@ -1333,16 +1514,17 @@ namespace Slipstream.Game
 
         static void Put(ref int at, Vector3[] positions, Vector3[] normals, Vector2[] uvs, Color32[] colors,
                         List<Vector2> paintOrder, TrackCornerSource[] cornerSources, Vector2[] panelChannel,
-                        Vector3 position, Vector3 normal, Vector2 uv, Color32 tint, Vector2 paint, int panelId,
-                        int slotIndex, TrackSlot slot, int panelIndex, TrackPanel panel, int cornerIndex,
-                        int material)
+                        Vector2[] shadeChannel, Vector3 position, Vector3 normal, Vector2 uv, Color32 tint,
+                        Vector2 paint, Vector2 shade, int panelId, int slotIndex, TrackSlot slot, int panelIndex,
+                        TrackPanel panel, int cornerIndex, int material, float recess = 0f)
         {
             positions[at] = position;
             normals[at] = normal;
             uvs[at] = uv;
             colors[at] = tint;
             paintOrder.Add(paint);
-            panelChannel[at] = new Vector2(panelId, 0f);
+            panelChannel[at] = new Vector2(panelId, recess);
+            shadeChannel[at] = shade;
             cornerSources[at] = new TrackCornerSource(slotIndex, slot.Offset, slot.BoxOffset, panelIndex,
                                                       panel.Offset, cornerIndex, material, panel.Flags,
                                                       panel.Unknown09, panelId);

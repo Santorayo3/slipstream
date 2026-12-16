@@ -38,7 +38,7 @@
 // The green shade is what the loader computes: `delta = G - R` (a byte subtraction); a negative delta
 // or one above 0x70 becomes 0x70; the entry stores `R + delta - (2^shift - 1)`, the rounding-down
 // the renderer's shift by `shift` needs.  So +0x10 and +0x14 are the two ends of a *palette ramp*: the
-// renderer picks an index between them (FUN_0001a290, see TrackMeshBuilder.ShadeIndex), which is why
+// renderer picks an index between them (FUN_0001a290, see TrackShading.ShadeIndex), which is why
 // CAN's TrackFloor1 (4 -> 18) is a grey floor and not a "dark green" one.  The three source bytes are
 // therefore a ramp pair plus one undecoded byte, not an RGB triple.
 using System;
@@ -82,7 +82,7 @@ namespace Slipstream.Content
         /// The bottom of the record's shade ramp: the byte at +0x10, which the loader copies to the runtime
         /// entry's +0x10.  These three bytes are *not* a colour - the renderer paints an untextured panel
         /// with a palette index inside [ShadeBase, ShadeTop] chosen by the panel's light term
-        /// (TrackMeshBuilder.ShadeIndex, mat.md "the shade ramp").
+        /// (TrackShading.ShadeIndex, mat.md "the shade ramp").
         /// </summary>
         public int ShadeBase => Red;
         /// <summary>The top of the shade ramp, as the runtime entry holds it at +0x14.</summary>

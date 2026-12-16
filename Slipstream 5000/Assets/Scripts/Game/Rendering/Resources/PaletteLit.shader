@@ -14,20 +14,16 @@
 //                  0x1a31c:  SHRD AX,DX,0xe             ; >> 14, so the product truncates
 //                  0x1a321:  ADD EAX,mat[+0x10]
 //
-// and the light term is `ambient + diffuse * dot(normal, light)` (FUN_00019571/0x19560/0x1958f).  The
-// track's own light is a constant: FUN_00034caa is called from 0x595dd with direction (0, 0xC000, 0) -
-// straight up - ambient 0x4000 and diffuse 0x1000, which FUN_0001958f normalises to 0x3333/0x0CCC.
-// So a floor panel reaches the ramp's top, a roof reaches its bottom, and a wall sits at the ambient.
-// This is why CAN's tunnel floor is a light grey in the original and not the near-black a nearest-RGB
-// read of (4,18,3) gives.
+// and the shade passed in BP comes from the slot's +0x20 light flag (`FUN_00039ACA`/`FUN_00039427`) and the
+// material's factors (`FUN_0001C4B6`/`FUN_0001CCE9`): a full-light slot settles at ambient 3128 / diffuse
+// 13255 in 2.14, a dark one at 0.  The walker's flat fill (ordinary panels and low mode bodies) bakes the
+// flat shade into TEXCOORD3.x, while a high mode's passes use the slot's diffuse shade in TEXCOORD3.y
+// (`TrackShading`, `TrackMeshBuilder.ShadeChannel`); `_UseBakedShade` selects this channel and
+// `_FlatShadeSource` picks x or y.  A flat fill is one index (plus the material-shift noise fill when
+// `_NoiseMask > 0`); `_PaletteBelow` is the record's B byte returned when a span steps below the ramp base.
+// The legacy `_Shade`/`_ShadedFill`/`_FillShade` path remains only for materials baked before this channel.
 //
-// That is the *mode's* shade (`[0x1825c]`, 0x1000).  A panel the walker fills itself - every ordinary
-// panel and every low mode's body - takes a shade from its own normal instead (`FUN_0001CE38`:
-// `max(0, -(n . L))`, the light straight up, and the data's normals point into the solid, so a floor is
-// lit), and its fill is a *stipple* of neighbouring ramp entries (`FUN_0002D614` lays them down in
-// error-diffused runs).  `_ShadedFill` selects that; `TrackMeshGroup.IsShadedFill` says which groups.
-//
-// A `.SHP` solid (a ship's hull) uses the same `FUN_0001CE38` term but without the stipple - one ramp
+// A `.SHP` solid (a ship's hull) uses the same `FUN_0001CE38` term - one ramp
 // entry per face - and it walks the *record's* ramp with the record's own ambient/diffuse factors:
 // `_ShipLit`/`_ShipShade`/`_ShipGain`, transcribed in `ShipShading` (docs/formats/mat.md).
 Shader "Slipstream/PaletteLit"
@@ -42,18 +38,21 @@ Shader "Slipstream/PaletteLit"
         _LightLit ("Palette index of a lit ceiling light", Float) = 0
         _UseLightPulse ("Refuel quads (mode 0x1E): pulse through the record's ramp", Range(0,1)) = 0
         _UseShadeRamp ("Take the index from the record's shade ramp", Range(0,1)) = 0
-        _Shade ("The shade the panel is painted at (2.14)", Range(0,1)) = 0.25
+        // The original's per-panel shade, baked from the slot's +0x20 light and the material factors
+        // (TrackShading, TrackMeshBuilder.ShadeChannel): x = flat fill, y = slot diffuse.
+        _UseBakedShade ("Read TEXCOORD3's baked slot-light shade", Range(0,1)) = 0
+        _FlatShadeSource ("Use the flat-fill shade (1) or the slot diffuse shade (0)", Range(0,1)) = 0
+        _PaletteBelow ("Palette entry below the ramp's base (record B)", Float) = 0
+        // Legacy fallback for materials baked before the shade channel existed.
+        _Shade ("Legacy constant panel shade (2.14)", Range(0,1)) = 0.25
         // A .SHP solid (a ship part): the ramp is the .MAT record's, walked by the face's own light term
         // (`ShipShading`): `index = base + (top - base) * clamp(ambient + gain * dot(normal, up))`.
         _ShipLit ("A .SHP solid: shade the record's ramp by the face normal", Range(0,1)) = 0
         _ShipShade ("The record's normal-independent shade (2.14)", Range(0,1)) = 0
         _ShipGain ("The record's diffuse factor (2.14)", Range(0,1)) = 0
-        // A *shaded* fill (TrackMeshGroup.IsShadedFill): the walker's own fill takes its shade from the
-        // panel normal against the track light and then dithers the index across the ramp's neighbours.
-        _ShadedFill ("Shade from the panel normal and dither the index", Range(0,1)) = 0
-        // A low mode's body takes its shade from the projection, not from the panel normal, so the group
-        // carries the measured value instead (TrackMeshGroup.FillShade; 0 = take it from the normal).
-        _FillShade ("The shade a low mode's body is painted at (0 = from the normal)", Range(0,1)) = 0
+        // Legacy fallback flags for materials baked before the baked shade channel existed.
+        _ShadedFill ("Legacy: shade from the panel normal", Range(0,1)) = 0
+        _FillShade ("Legacy: low mode measured body shade", Range(0,1)) = 0
         // A flat record with a non-zero shift is filled with the original's procedural noise
         // (FUN_000312D4, fill mode 4): the truncated ramp index plus a per-pixel draw in 0..mask, where
         // mask = (1 << shift) - 1.  0 = the ordinary flat fill.
@@ -62,7 +61,7 @@ Shader "Slipstream/PaletteLit"
         _Ambient ("Ambient", Range(0,1)) = 0.62
         // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
         // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
-        // the order the original's drawer paints them in; no vertex moves.
+        // the order the original's drawer paints them in; the fragment shader adds it to its output depth.
         _LayerDepthBias ("Layer depth bias per paint step", Float) = 0
         // The same lean for a surface that must clear a *world* gap instead of a paint step: the
         // ceiling lights sit on a roof panel's bilinear surface while the panel is drawn as a fan of its
@@ -88,6 +87,7 @@ Shader "Slipstream/PaletteLit"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma target 3.5
             #pragma multi_compile_fog
             #include "UnityCG.cginc"
 
@@ -95,6 +95,9 @@ Shader "Slipstream/PaletteLit"
             float _PaletteIndex;
             float _PaletteTop;            float _UseShadeRamp;
             float _PaletteOffset;
+            float _PaletteBelow;
+            float _UseBakedShade;
+            float _FlatShadeSource;
             float _UseLightBlink;
             float _LightLit;
             float _UseLightPulse;
@@ -127,8 +130,11 @@ Shader "Slipstream/PaletteLit"
                 fixed4 color : COLOR;
                 // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
                 float4 paint : TEXCOORD1;
-                // x = the placed panel's id in TrackMeshResult.PanelInstances
+                // x = the placed panel's id in TrackMeshResult.PanelInstances, y = its depth recess in
+                // world units (0 unless it is an earlier duplicate of another slot's polygon)
                 float2 panel : TEXCOORD2;
+                // x = flat-fill shade, y = slot diffuse shade, both 2.14 (TrackShading)
+                float2 shade : TEXCOORD3;
             };
 
             // The strip fills (the tunnel floor and the start line) are geometry, not a shader pattern: the
@@ -144,42 +150,54 @@ Shader "Slipstream/PaletteLit"
                 float4 paint : TEXCOORD2;
                 float2 panel : TEXCOORD3;
                 float viewDepth : TEXCOORD4;
+                float2 shade : TEXCOORD5;
                 UNITY_FOG_COORDS(1)
             };
 
             v2f vert (appdata v)
             {
                 v2f o;
-                o.pos = UnityObjectToClipPos(v.vertex);
-                // A panel leans towards the camera by its paint order, so the panel the original paints last
-                // wins a coincident tie in the depth test (no vertex moves - the lean is in clip space only).
-                // Clip-space z grows towards the camera where the depth range is reversed and shrinks where
-                // it is not.
-                //
-                // The lean is in NDC, so its *world* size grows with the square of the depth: that is what a
-                // paint step should be (it only ever settles a coincidence), but a surface that has to clear
-                // a real gap is given the gap in world units instead (_ViewDepthBias, d^2 in the divisor).
-                float lean = _LayerDepthBias * v.paint.x;
-                float depth = max(o.pos.w, 1e-4);
-                float worldLean = _ViewDepthBias * 2.0 * _ProjectionParams.y * _ProjectionParams.z /
-                                  max(1e-4, _ProjectionParams.z - _ProjectionParams.y) / (depth * depth);
-                lean += worldLean;
-                #if UNITY_REVERSED_Z
-                o.pos.z += lean * o.pos.w;
-                #else
-                o.pos.z -= lean * o.pos.w;
-                #endif
+                // The depth leans (the paint order `_LayerDepthBias` and the world-distance
+                // `_ViewDepthBias` / panel recess) are applied per fragment in `SlipTrackDepth`; the
+                // rasterized position stays the panel's own, so a polygon crossing the eye keeps its
+                // exact screen shape and every fragment gets the same world lean.  (Scaling the
+                // vertex along its view ray left a vertex behind the eye unscaled, and the stripe
+                // triangles that cross the eye then lost their lean near the camera and disappeared
+                // behind the road half.)
+                float4 viewPos = mul(UNITY_MATRIX_MV, v.vertex);
+                o.pos = mul(UNITY_MATRIX_P, viewPos);
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
                 o.paint = v.paint;
                 o.panel = v.panel;
-                o.viewDepth = -mul(UNITY_MATRIX_MV, v.vertex).z;
+                o.shade = v.shade;
+                o.viewDepth = -viewPos.z;
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
 
-            fixed4 frag (v2f i) : SV_Target
+            // The device depth for a fragment `recess` world units further from the eye (positive) or
+            // leaned `layerLean` NDC units towards it at `viewDepth`.  `UNITY_MATRIX_P` is the GPU
+            // projection the rasterizer uses, so the formula matches SV_Position's own depth; the
+            // world distance is subtracted from the interpolated view depth (not from clip z) and is
+            // therefore exact even where the triangle crosses the eye.  A fragment at or behind the
+            // near plane clamps to the nearest depth, where the original's paint order still wins.
+            float SlipTrackDepth (float viewDepth, float recess, float layerLean)
             {
+                float leaned = max(viewDepth - _ViewDepthBias + recess, 1e-3);
+                float z = UNITY_MATRIX_P._m33 > 0.5
+                    ? UNITY_MATRIX_P._m22 * -leaned + UNITY_MATRIX_P._m23
+                    : -UNITY_MATRIX_P._m22 + UNITY_MATRIX_P._m23 / leaned;
+                #if defined(UNITY_REVERSED_Z)
+                return saturate(z + layerLean);
+                #else
+                return saturate(z * 0.5 + 0.5 - layerLean * 0.5);
+                #endif
+            }
+
+            fixed4 frag (v2f i, out float outDepth : SV_Depth) : SV_Target
+            {
+                outDepth = SlipTrackDepth(i.viewDepth, i.panel.y, _LayerDepthBias * i.paint.x);
                 float panelFog = 0.0;
                 if (_UsePanelData > 0.5)
                 {
@@ -258,58 +276,71 @@ Shader "Slipstream/PaletteLit"
                 {
                     float index;
                     float hash = frac(sin(dot(floor(i.pos.xy), float2(12.9898, 78.233))) * 43758.5453);
-                    if (_NoiseMask > 0.5)
+                    if (_UseBakedShade > 0.5)
                     {
-                        // Fill mode 4 (`FUN_000312D4`): the flat colour is `FUN_0001CCE9`'s truncated ramp
-                        // entry, and each pixel adds `(LCG & mask) + base` with mask = (1 << shift) - 1
-                        // (the original walks a 16-bit LCG seeded 0x5a4a across the scanlines; a per-pixel
-                        // hash picks the same uniform 0..mask range).  The noise can go above the ramp's
-                        // top - the loader already subtracted the mask from the top - so this path clamps
-                        // to the palette only, not to [_PaletteIndex, _PaletteTop].
-                        float shade = _FillShade > 0.0
-                            ? _FillShade
-                            : saturate(-normalize(i.worldNormal).y);
-                        shade *= (1.0 - saturate(panelFog));
-                        float ramp = _PaletteIndex + (_PaletteTop - _PaletteIndex) * shade;
-                        float baseIndex = clamp(floor(ramp + 1e-4), _PaletteIndex, _PaletteTop);
-                        index = clamp(baseIndex + floor(hash * (_NoiseMask + 1.0)), 0.0, 255.0);
+                        // The original's shade is built on the CPU in 2.14 (TrackShading): the flat fill
+                        // uses FUN_0001CCE9's slot ambient/diffuse and material factors, a high mode's
+                        // passes use the slot's diffuse shade (FUN_0001A1C8).  The index is the truncated
+                        // ramp blend base + ((top-base)*shade >> 14) (0x1A313..0x1A321).
+                        float rawShade = _FlatShadeSource > 0.5 ? i.shade.x : i.shade.y;
+                        float shade = rawShade * (1.0 - saturate(panelFog)) / 16384.0;
+                        index = floor(_PaletteIndex + (_PaletteTop - _PaletteIndex) * shade + 1e-4);
+                        if (_NoiseMask > 0.5)
+                        {
+                            // Fill mode 4 (FUN_000312D4): the flat colour is FUN_0001CCE9's truncated
+                            // ramp entry, and each pixel adds LCG & mask with mask = (1 << shift) - 1.
+                            // This can go above the ramp's top, so it clamps to the palette only.
+                            index = clamp(index + floor(hash * (_NoiseMask + 1.0)), 0.0, 255.0);
+                        }
+                        else
+                        {
+                            index = clamp(index, _PaletteIndex, _PaletteTop);
+                            if (abs(_PaletteOffset) > 0.5)
+                            {
+                                // FUN_0001A98C (low span, flat source) returns record B below the base and
+                                // has no upper clamp; FUN_0001A1C8 (high pass, diffuse source) clamps at
+                                // the top as well.
+                                index += _PaletteOffset;
+                                if (index < _PaletteIndex) index = _PaletteBelow;
+                                else if (index > _PaletteTop && _FlatShadeSource < 0.5) index = _PaletteTop;
+                                index = clamp(index, 0.0, 255.0);
+                            }
+                        }
                     }
                     else
                     {
-                        if (_ShadedFill > 0.5)
+                        // Legacy fallback for materials baked before the shade channel existed.
+                        if (_NoiseMask > 0.5)
                         {
-                            // The walker's own fill (`FUN_00019DD8` -> `FUN_0001DFA8` -> `FUN_0001CE38`,
-                            // 0x1CEA6..0x1CEDC): `shade = max(0, -(n . light)) * ambient`, and the track's
-                            // light is straight up (`FUN_00034CAA` sets (0, 0xC000, 0), so `[0x181F7]+0x18..20`
-                            // is +-y).  A `.TRC` panel's normal points *into* the surface - CAN's bridge deck
-                            // carries n = (0, -1, 0) - so the visible face of a floor is the lit one.
                             float shade = _FillShade > 0.0
                                 ? _FillShade
                                 : saturate(-normalize(i.worldNormal).y);
                             shade *= (1.0 - saturate(panelFog));
                             float ramp = _PaletteIndex + (_PaletteTop - _PaletteIndex) * shade;
-                            // The fill is not one colour: its scanline writer (`FUN_0002D614`) walks the index
-                            // ramp with error-diffused runs, so a panel is a *stipple* of neighbouring ramp
-                            // entries.  Measured on CAN's bridge (ramp 9..22) the original shows 20, 21 and 22
-                            // (8-bit 105, 109, 117) mixed per pixel; `frac(ramp)` is how much of the surface
-                            // takes the entry above, and the hash is what makes the stipple irregular.
-                            float step = frac(ramp);
-                            index = floor(ramp) + (hash < step ? 1.0 : 0.0);
+                            float baseIndex = clamp(floor(ramp + 1e-4), _PaletteIndex, _PaletteTop);
+                            index = clamp(baseIndex + floor(hash * (_NoiseMask + 1.0)), 0.0, 255.0);
                         }
                         else
                         {
-                            // The shade is a constant of the track mode, measured in the running game (it fills
-                            // TrackFloor1, ramp 4..18, with 7 and SDYellow, ramp 80..92, with 83 at two depths -
-                            // both base + (top - base)/4).  The fog is off during the race, so the depth does
-                            // not move it.  A strip fill's spans step one entry inside the same ramp
-                            // (`[0x3f06c]`/`[0x3f068]` in FUN_00040FAA - measured 8 and 6 around
-                            // TrackFloor1's 7), applied after the shade, which is where the original does it.
-                            float shade = _Shade * (1.0 - saturate(panelFog));
-                            index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * shade + 1e-4);
+                            if (_ShadedFill > 0.5)
+                            {
+                                float shade = _FillShade > 0.0
+                                    ? _FillShade
+                                    : saturate(-normalize(i.worldNormal).y);
+                                shade *= (1.0 - saturate(panelFog));
+                                float ramp = _PaletteIndex + (_PaletteTop - _PaletteIndex) * shade;
+                                float step = frac(ramp);
+                                index = floor(ramp) + (hash < step ? 1.0 : 0.0);
+                            }
+                            else
+                            {
+                                float shade = _Shade * (1.0 - saturate(panelFog));
+                                index = _PaletteIndex + floor((_PaletteTop - _PaletteIndex) * shade + 1e-4);
+                            }
+                            index = clamp(index, _PaletteIndex, _PaletteTop);
                         }
-                        index = clamp(index, _PaletteIndex, _PaletteTop);
+                        index = clamp(index + _PaletteOffset, 0.0, 255.0);
                     }
-                    index = clamp(index + _PaletteOffset, 0.0, 255.0);
                     // the centre of the texel the palette index names, through the point-filtered LUT
                     lut = tex2D(_MainTex, float2((index + 0.5) / 256.0, 0.5));
                     fixed4 c = fixed4(lut.rgb * _Tint.rgb, lut.a * _Tint.a);

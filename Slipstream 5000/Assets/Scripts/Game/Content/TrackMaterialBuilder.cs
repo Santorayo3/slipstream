@@ -70,17 +70,16 @@ namespace Slipstream.Game
                 }
                 var flat = new Material(flatShader) { name = trackName + " " + group.MaterialName };
                 if (lut != null) flat.SetTexture("_MainTex", lut);
-                // a flat panel is a shade inside the record's ramp (TrackMeshBuilder.ShadeIndex); the shader
-                // computes the light term from the panel's normal against the track's own constant light
+                // a flat panel is a shade inside the record's ramp (TrackShading.ShadeIndex): the walker's
+                // flat fill and a high mode's passes read different shade channels baked from the original's
+                // slot light and material factors (TrackMeshBuilder.ShadeChannel)
                 flat.SetFloat("_PaletteIndex", group.PaletteIndex);
                 flat.SetFloat("_PaletteTop", group.PaletteTop);
                 flat.SetFloat("_PaletteOffset", group.PaletteOffset);
+                flat.SetFloat("_PaletteBelow", group.PaletteBelow);
                 flat.SetFloat("_UseShadeRamp", 1f);
-                flat.SetFloat("_Shade", TrackMeshBuilder.Shade / 16384f);
-                // the walker's own fill takes its shade from the panel normal and stipples the ramp
-                // neighbours (TrackMeshGroup.IsShadedFill); a high mode's passes keep the constant shade
-                flat.SetFloat("_ShadedFill", group.IsShadedFill ? 1f : 0f);
-                flat.SetFloat("_FillShade", group.FillShade);
+                flat.SetFloat("_UseBakedShade", 1f);
+                flat.SetFloat("_FlatShadeSource", group.UsesFlatFillShade ? 1f : 0f);
                 flat.SetFloat("_NoiseMask", group.NoiseMask);
                 if (group.IsCeilingLight)
                 {

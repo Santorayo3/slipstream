@@ -47,6 +47,7 @@ namespace Slipstream.Game
         FillModeNotApplied,
         FillModeCornerMismatch,
         ProceduralNoiseFill,
+        WrongBrightness,
         MissingAuxiliaryMaterial,
         PanelNotDrawn,
         PanelDrawnButGateSkips,
@@ -503,6 +504,8 @@ namespace Slipstream.Game
             var instancesByKey = new Dictionary<long, TrackPanelInstance>();
             int instanceCount = built != null && built.PanelInstances != null ? built.PanelInstances.Count : 0;
             var vertexCountByPanel = new int[instanceCount];
+            var verticesByPanel = new List<int>[instanceCount];
+            for (int i = 0; i < instanceCount; i++) verticesByPanel[i] = new List<int>();
             var usedGroupsByPanel = new List<int>[instanceCount];
             for (int i = 0; i < instanceCount; i++) usedGroupsByPanel[i] = new List<int>();
             if (built != null && built.PanelInstances != null)
@@ -520,9 +523,15 @@ namespace Slipstream.Game
                 }
                 if (built.CornerSources != null)
                 {
-                    foreach (var source in built.CornerSources)
+                    for (int v = 0; v < built.CornerSources.Count; v++)
+                    {
+                        var source = built.CornerSources[v];
                         if (source != null && source.PanelId >= 0 && source.PanelId < instanceCount)
+                        {
                             vertexCountByPanel[source.PanelId]++;
+                            verticesByPanel[source.PanelId].Add(v);
+                        }
+                    }
                 }
                 if (built.Mesh != null && built.CornerSources != null)
                 {
@@ -881,6 +890,10 @@ namespace Slipstream.Game
                     CheckModePanel(row, e, gp, n, usedGroups, groups, materials, materialsByIndex, builtMaterials,
                                    borderMaterial, record, hasRecord, Find, Attach);
                 }
+                if (e.Path != OriginalPanelPath.Texture && row.PortPanelId >= 0 &&
+                    row.PortPanelId < verticesByPanel.Length)
+                    CheckBrightness(row, e, trd, trc, materialsByIndex, built, verticesByPanel[row.PortPanelId],
+                                    Find, Attach);
             }
 
             // --- 5. built panels the expectation does not name ---------------------------------------
@@ -1338,6 +1351,82 @@ namespace Slipstream.Game
             }
         }
 
+        static bool TryU16(byte[] bytes, int offset, out int value)
+        {
+            value = 0;
+            if (bytes == null || offset < 0 || offset + 1 >= bytes.Length) return false;
+            value = bytes[offset] | (bytes[offset + 1] << 8);
+            return true;
+        }
+
+        static bool TryI16(byte[] bytes, int offset, out int value)
+        {
+            if (!TryU16(bytes, offset, out value)) return false;
+            value = (short)value;
+            return true;
+        }
+
+        /// <summary>
+        /// The brightness check: the original computes a flat panel's palette index from the slot's
+        /// +0x20 light (FUN_00039427), the material's factors and the panel's normal (FUN_0001C4B6 /
+        /// FUN_0001CCE9), or from the slot's diffuse shade for a high mode's passes (FUN_0001A1C8).
+        /// TrackMeshBuilder bakes both shades into TEXCOORD3 (x flat, y diffuse); compare them with the
+        /// raw .TRD/.TRC/.MAT bytes so a constant mode shade, a missing slot light or a wrong normal
+        /// factor shows up as WrongBrightness.
+        /// </summary>
+        static void CheckBrightness(TrackVerifyPanelRow row, OriginalPanelBinding e,
+                                    byte[] trd, byte[] trc, Dictionary<int, MaterialRecord> records,
+                                    TrackMeshResult built, List<int> vertices,
+                                    Func<string, TrackVerifyCategory, TrackVerifySeverity, string, string, TrackVerifyFinding> find,
+                                    Action<TrackVerifyPanelRow, TrackVerifyFinding> attach)
+        {
+            if (built == null || built.Mesh == null || vertices == null || vertices.Count == 0) return;
+            int slotFlags, normalY;
+            if (!TryU16(trd, e.SlotOffset + 0x20, out slotFlags)) return;
+            if (!TryI16(trc, e.PanelOffset + 4, out normalY)) return;
+            MaterialRecord record;
+            if (!records.TryGetValue(e.MaterialIndex, out record)) record = default(MaterialRecord);
+            TrackShading.SlotLight(slotFlags, out int ambient, out int diffuse);
+            int expectedFlat = TrackShading.FlatFillShade(record, normalY, ambient, diffuse);
+            int expectedDiffuse = diffuse;
+            int expectedIndex = TrackShading.ShadeIndex(record.ShadeBase, record.ShadeTop, expectedFlat);
+            var shade = built.Mesh.uv4;
+            if (shade == null || shade.Length < built.Mesh.vertexCount)
+            {
+                var finding = find("brightness-channel", TrackVerifyCategory.WrongBrightness,
+                                   TrackVerifySeverity.Issue,
+                                   "A flat panel's baked brightness channel (TEXCOORD3) is missing",
+                                   row.Identity + ": slot +0x20 light 0x" + slotFlags.ToString("x") +
+                                   " and material " + e.MaterialIndex + " \"" + row.ExpectedMaterialName +
+                                   "\" require flat shade " + expectedFlat + " / diffuse " + expectedDiffuse +
+                                   " (palette index " + expectedIndex + "), but the built mesh has no TEXCOORD3 shade " +
+                                   "(uv4 is " + (shade == null ? "null" : "length " + shade.Length) + ").");
+                attach(row, finding);
+                return;
+            }
+            foreach (int v in vertices)
+            {
+                if (v < 0 || v >= shade.Length) continue;
+                float fx = shade[v].x, fy = shade[v].y;
+                if (Math.Abs(fx - expectedFlat) <= 0.5f && Math.Abs(fy - expectedDiffuse) <= 0.5f) continue;
+                int ax = (int)Math.Round(fx), ay = (int)Math.Round(fy);
+                int actualIndex = TrackShading.ShadeIndex(record.ShadeBase, record.ShadeTop, ay < 0 ? 0 : ay);
+                var finding = find("brightness|" + e.MaterialIndex + "|" + slotFlags + "|" +
+                                   expectedFlat + "/" + expectedDiffuse + "|" + ax + "/" + ay,
+                                   TrackVerifyCategory.WrongBrightness, TrackVerifySeverity.Issue,
+                                   "A flat panel's brightness differs from the original slot light and material",
+                                   row.Identity + ": slot +0x20 0x" + slotFlags.ToString("x") + " gives ambient " +
+                                   ambient + " / diffuse " + diffuse + "; material " + e.MaterialIndex + " \"" +
+                                   row.ExpectedMaterialName + "\" ramp " + record.ShadeBase + ".." + record.ShadeTop +
+                                   " and normal y " + normalY + " require flat shade " + expectedFlat +
+                                   " / diffuse " + expectedDiffuse + " (flat index " + expectedIndex +
+                                   "), but TEXCOORD3 has " + fx.ToString("0.##") + " / " + fy.ToString("0.##") +
+                                   " (" + ax + " / " + ay + ", diffuse index " + actualIndex + ").");
+                attach(row, finding);
+                return;
+            }
+        }
+
         /// <summary>Shader / palette checks for a flat (palette) group's built Material.</summary>
         static void CheckFlatMaterial(TrackVerifyPanelRow row, int groupIndex, IReadOnlyList<TrackMeshGroup> groups,
                                       Dictionary<int, MaterialRecord> records, Material[] builtMaterials,
@@ -1355,6 +1444,56 @@ namespace Slipstream.Game
             }
             var group = groups[groupIndex];
             var mat = builtMaterials[groupIndex];
+            bool expectedFlatSource = group.IsShadedFill ||
+                                      (group.PaletteOffset != 0 && row.Expected.Mode < 0x80);
+            if (group.UsesFlatFillShade != expectedFlatSource)
+            {
+                var finding = find("brightness-source-group|" + groupIndex + "|" + expectedFlatSource,
+                                   TrackVerifyCategory.WrongBrightness, TrackVerifySeverity.Issue,
+                                   "A flat group takes its shade from the wrong light rule",
+                                   row.Identity + ": group " + groupIndex + " (\"" + group.MaterialName + "\", offset " +
+                                   group.PaletteOffset + ", mode 0x" + row.Expected.Mode.ToString("x2") +
+                                   ") " + (expectedFlatSource
+                                       ? "must use the flat-fill shade (FUN_0001CCE9: slot ambient/diffuse + material factors + normal), but carries UsesFlatFillShade=false"
+                                       : "must use the high-mode diffuse shade (FUN_0001A1C8), but carries UsesFlatFillShade=true") + ".");
+                attach(row, finding);
+            }
+            if (!mat.HasProperty("_UseBakedShade"))
+            {
+                var finding = find("brightness-prop|" + groupIndex, TrackVerifyCategory.WrongBrightness,
+                                   TrackVerifySeverity.Issue,
+                                   "The flat palette shader has no baked slot-light shade switch",
+                                   row.Identity + ": group " + groupIndex + " material has no _UseBakedShade property.");
+                attach(row, finding);
+            }
+            else if (mat.GetFloat("_UseBakedShade") <= 0.5f)
+            {
+                var finding = find("brightness-material|" + groupIndex + "|" + expectedFlatSource,
+                                   TrackVerifyCategory.WrongBrightness, TrackVerifySeverity.Issue,
+                                   "A flat Material does not read the baked slot-light shade",
+                                   row.Identity + ": group " + groupIndex + " (\"" + group.MaterialName +
+                                   "\") has _UseBakedShade = " + mat.GetFloat("_UseBakedShade") +
+                                   " and therefore falls back to a constant/normal shade instead of the original's slot light.");
+                attach(row, finding);
+            }
+            if (!mat.HasProperty("_FlatShadeSource"))
+            {
+                var finding = find("brightness-source-prop|" + groupIndex, TrackVerifyCategory.WrongBrightness,
+                                   TrackVerifySeverity.Issue,
+                                   "The flat palette shader has no flat-vs-diffuse shade source switch",
+                                   row.Identity + ": group " + groupIndex + " material has no _FlatShadeSource property.");
+                attach(row, finding);
+            }
+            else if ((mat.GetFloat("_FlatShadeSource") > 0.5f) != group.UsesFlatFillShade)
+            {
+                var finding = find("brightness-source-material|" + groupIndex + "|" + group.UsesFlatFillShade,
+                                   TrackVerifyCategory.WrongBrightness, TrackVerifySeverity.Issue,
+                                   "A flat Material's shade source differs from its group's fill rule",
+                                   row.Identity + ": group " + groupIndex + " (\"" + group.MaterialName +
+                                   "\") UsesFlatFillShade=" + group.UsesFlatFillShade + ", built Material has _FlatShadeSource = " +
+                                   mat.GetFloat("_FlatShadeSource") + ".");
+                attach(row, finding);
+            }
             string shader = mat.shader != null ? mat.shader.name : "";
             if (!string.Equals(shader, "Slipstream/PaletteLit", StringComparison.Ordinal))
             {
@@ -1423,6 +1562,38 @@ namespace Slipstream.Game
                                        row.Identity + ": material " + group.MaterialIndex + " \"" + record.Name + "\" ramp " +
                                        record.ShadeBase + ".." + record.ShadeGreen + ", group " + groupIndex + " carries " +
                                        group.PaletteIndex + ".." + group.PaletteTop + ".");
+                    attach(row, finding);
+                }
+                if (group.PaletteBelow != record.Blue)
+                {
+                    var finding = find("below-group|" + groupIndex + "|" + group.MaterialIndex + "|" + record.Blue,
+                                       TrackVerifyCategory.WrongBrightness, TrackVerifySeverity.Issue,
+                                       "A flat group's below-base palette entry differs from the record's B byte",
+                                       row.Identity + ": material " + group.MaterialIndex + " \"" + record.Name + "\" B (+0x12, runtime +0x50) = " +
+                                       record.Blue + ", group " + groupIndex + " carries PaletteBelow " + group.PaletteBelow +
+                                       " (a span/pass step below the ramp's base returns it - FUN_0001A98C/FUN_0001A1C8).");
+                    attach(row, finding);
+                }
+                if (mat.HasProperty("_PaletteBelow"))
+                {
+                    int below = (int)Math.Round(mat.GetFloat("_PaletteBelow"));
+                    if (below != record.Blue)
+                    {
+                        var finding = find("below-material|" + groupIndex + "|" + group.MaterialIndex + "|" + record.Blue,
+                                           TrackVerifyCategory.WrongBrightness, TrackVerifySeverity.Issue,
+                                           "A flat Material's below-base palette entry differs from the record's B byte",
+                                           row.Identity + ": material " + group.MaterialIndex + " \"" + record.Name + "\" B = " +
+                                           record.Blue + ", built Material has _PaletteBelow " + below + ".");
+                        attach(row, finding);
+                    }
+                }
+                else
+                {
+                    var finding = find("below-prop|" + groupIndex, TrackVerifyCategory.WrongBrightness,
+                                       TrackVerifySeverity.Issue,
+                                       "The flat palette shader has no below-base palette property (_PaletteBelow)",
+                                       row.Identity + ": group " + groupIndex + " cannot return material " +
+                                       group.MaterialIndex + "'s B byte " + record.Blue + " when a span steps below the ramp base.");
                     attach(row, finding);
                 }
                 if (mat.HasProperty("_PaletteIndex") && mat.HasProperty("_PaletteTop"))

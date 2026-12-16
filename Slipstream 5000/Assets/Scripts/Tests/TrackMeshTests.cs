@@ -601,7 +601,8 @@ namespace Slipstream.Tests
                 int body = groups.FindIndex(g => g.MaterialName == "TrackFloor1");
                 Assert.GreaterOrEqual(body, 0, "the road surface behind the cells is drawn");
                 Assert.IsTrue(groups[body].IsShadedFill, "mode 0x8F fills its body with the shaded fill");
-                Assert.AreEqual(0f, groups[body].FillShade, "the shade comes from the panel normal");
+                Assert.IsTrue(groups[body].UsesFlatFillShade,
+                              "the flat body takes the slot-light flat shade, not a mode constant");
 
                 // a road-cell vertex carries its state in TEXCOORD1.y (0..7), the channel the shader reads
                 int[] triangles = built.Mesh.GetTriangles(cells);
@@ -936,16 +937,11 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
-        /// The bridge's own fill is the walker's *shaded* one, and its girder lines are not.
-        /// `FUN_00019DD8` -> `FUN_0001DFA8` -> `FUN_0001CE38` (0x1CEA6..0x1CEDC) takes a colour per corner
-        /// from the panel normal against the track's light - `shade = max(0, -(n . light))`, the light
-        /// straight up from `FUN_00034CAA` - and the fill's scanline writer `FUN_0002D614` lays that index
-        /// down as error-diffused runs, i.e. a stipple of the neighbouring ramp entries.  A high mode
-        /// (0x86..0x8B) paints its passes at the mode's own constant instead (`[0x1825c]`, 0x1000 = 0.25),
-        /// so the two fills cannot share a material and `TrackMeshBuilder` puts them in two groups.
-        ///
-        /// Measured in the original: the bridge is 8-bit 105, 109 and 117 - the top of TrackOuter1's
-        /// 9..22 ramp - where the constant 0.25 would give index 12 (8-bit 60).
+        /// The bridge's own fill is the walker's flat fill (FUN_0001DFA8 -> FUN_0001CCE9), and its
+        /// girder lines are not: a low mode's body uses the flat shade channel, while a high mode's
+        /// passes use the slot's diffuse shade (FUN_0001A1C8).  CAN's TrackOuter1 record has all its
+        /// factors zero, so FUN_0001C4B6 returns ambient + diffuse for the deck and the vertical girder
+        /// plane alike - the original paints both at the top of the 9..22 ramp, not at the base.
         /// </summary>
         [Test]
         public void TheBridgeTakesTheShadedFillAndItsLinesDoNot()
@@ -954,13 +950,10 @@ namespace Slipstream.Tests
             var built = BuildTrack("CAN");
             try
             {
-                bool body = false, spans = false;
-                int floorIndex = 0;
-                float deckRamp = 0f;
-                int deck = 0;
-                float planeRamp = 0f;
-                int plane = 0;
-                var normals = built.Mesh.normals;
+                bool body = false, spans = false, bodyFlat = false, spanFlat = false;
+                float bodyRamp = 0f;
+                int bodyVerts = 0;
+                var shade = built.Mesh.uv4;
                 for (int s = 0; s < built.Mesh.subMeshCount; s++)
                 {
                     var group = built.Groups[s];
@@ -968,44 +961,31 @@ namespace Slipstream.Tests
                     if (group.PaletteOffset != 0)
                     {
                         spans |= group.IsShadedFill;
+                        spanFlat |= group.UsesFlatFillShade;
                         continue;
                     }
                     body |= group.IsShadedFill;
+                    bodyFlat |= group.UsesFlatFillShade;
                     if (!group.IsShadedFill) continue;
-                    if (group.FillShade > 0f)
-                    {
-                        // the mode 0x07 panels: the fill's shade is not the panel's (see
-                        // TrackMeshBuilder.LowModeBodyShade), so it is the same light grey as the deck
-                        planeRamp = group.PaletteIndex + (group.PaletteTop - group.PaletteIndex) * group.FillShade;
-                        plane++;
-                        continue;
-                    }
-                    // the deck panels are pitched down in the data (n.y = -0.98), so the shaded fill takes
-                    // them to the top of the ramp
                     var indices = built.Mesh.GetIndices(s);
-                    for (int t = 0; t < indices.Length; t++)
+                    for (int i = 0; i < indices.Length; i++)
                     {
-                        float shade = Mathf.Clamp01(-normals[indices[t]].y);
-                        if (shade < 0.9f) continue;
-                        float ramp = group.PaletteIndex +
-                                     (group.PaletteTop - group.PaletteIndex) * shade;
-                        deckRamp = Mathf.Max(deckRamp, ramp);
-                        floorIndex = Mathf.Max(floorIndex, Mathf.FloorToInt(ramp));
-                        deck++;
+                        int v = indices[i];
+                        float flat = shade[v].x / 16384f;
+                        float ramp = group.PaletteIndex + (group.PaletteTop - group.PaletteIndex) * flat;
+                        bodyRamp = Mathf.Max(bodyRamp, ramp);
+                        bodyVerts++;
                     }
                 }
                 Assert.IsTrue(body, "the bridge's own fill is the shaded one");
-                Assert.IsFalse(spans, "a girder line is the mode's constant shade");
-                Assert.That(deck, Is.GreaterThan(0), "the bridge has a deck that faces away from the light");
-                // 9 + 13 * 0.98 = 21.7: the stipple is 21 and 22 with 22 the majority, which is the
-                // measured 109/117 (and 105 where the normal is a little steeper)
-                Assert.AreEqual(21, floorIndex, "the deck's own entry is 21");
-                Assert.AreEqual(22, Mathf.RoundToInt(deckRamp), "and most of its stipple is 22");
-                // the girder plane is vertical, so its normal gives no light at all: without the measured
-                // body shade it would be the ramp's base (9, 8-bit 4), not the 20..22 the original shows
-                Assert.That(plane, Is.GreaterThan(0), "the girder plane's body is a fill of its own");
-                Assert.That(planeRamp, Is.GreaterThan(20f), "the girder plane is light grey, not the base");
-                Assert.That(planeRamp, Is.LessThanOrEqualTo(22f), "and inside the ramp");
+                Assert.IsTrue(bodyFlat, "the body takes its shade from the flat-fill channel");
+                Assert.IsFalse(spans, "a girder line is not itself a shaded fill");
+                Assert.IsTrue(spanFlat, "a low mode's spans step from the flat-fill index");
+                Assert.That(bodyVerts, Is.GreaterThan(0), "the bridge has body vertices");
+                // ramp 9..22; CAN's TrackOuter1 factors are all zero, so the flat shade is the slot's
+                // ambient + diffuse (the full-light slot has 0x3FFF) and the original shows 20..22
+                Assert.That(bodyRamp, Is.GreaterThan(20f), "the bridge body is light grey, not the ramp's base");
+                Assert.That(bodyRamp, Is.LessThanOrEqualTo(22f), "and inside the ramp");
             }
             finally
             {
@@ -1497,15 +1477,21 @@ namespace Slipstream.Tests
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
 
             // A .MAT record's three bytes are not a colour: +0x10 is the ramp's base and +0x11 its top, and a
-            // flat panel is painted with an index between them:
+            // flat panel is painted with an index between them (FUN_0001CCE9 / FUN_0001A1C8):
             //   0x1a313  EAX = mat[+0x14] - mat[+0x10]   ; the two ends of the ramp
             //   0x1a319  MUL BP                          ; BP = the shade, 0..0x4000
             //   0x1a31c  SHRD AX,DX,0xe                  ; >> 14 (truncating)
             //   0x1a321  ADD EAX,mat[+0x10]
-            // The shade is a constant of the track mode, measured in the running game with the fill probe
-            // (SLIP_FILL_LOG): the fog is off, so `[0x1825c]` holds 0x1000 and the index is base + delta/4.
-            // Two materials at two depths confirm it: TrackFloor1 (4..18) fills with 7, SDYellow (80..92)
-            // with 83.
+            // The shade is the slot's +0x20 light (FUN_00039427): L=0x4000 settles at ambient 3128 /
+            // diffuse 13255 (FUN_0001C4B6 returns ambient + diffuse when a record's factors are zero, so a
+            // flat fill reaches the top while a high mode's passes use only the diffuse shade).
+            TrackShading.SlotLight(0x4000, out int ambient, out int diffuse);
+            Assert.AreEqual(3128, ambient, "0x4000 settles at the measured ambient 0xC38");
+            Assert.AreEqual(13255, diffuse, "and diffuse 0x33C7");
+            TrackShading.SlotLight(0x0000, out int darkAmbient, out int darkDiffuse);
+            Assert.AreEqual(0, darkAmbient, "a slot without light has no ambient");
+            Assert.AreEqual(0, darkDiffuse, "and no diffuse");
+
             var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT");
             Assert.IsTrue(materials.Ok);
             var floor = materials.Value.Materials[17];
@@ -1513,17 +1499,79 @@ namespace Slipstream.Tests
             Assert.AreEqual(4, floor.ShadeBase, "TrackFloor1's ramp starts at palette 4");
             Assert.AreEqual(18, floor.ShadeTop, "and ends at 18 (the loader's rounded green)");
             Assert.IsTrue(string.IsNullOrEmpty(floor.TextureName), "the record names no texture at all");
-            Assert.AreEqual(7, TrackMeshBuilder.ShadeIndex(floor.ShadeBase, floor.ShadeTop),
-                            "the measured fill colour of a TrackFloor1 panel");
+            int floorFlat = TrackShading.FlatFillShade(floor, 0, ambient, diffuse);
+            Assert.AreEqual(ambient + diffuse, floorFlat, "zero factors return ambient + diffuse");
+            Assert.AreEqual(17, TrackShading.ShadeIndex(floor.ShadeBase, floor.ShadeTop, floorFlat),
+                            "the full-light flat fill reaches the top of TrackFloor1's ramp");
+            Assert.AreEqual(15, TrackShading.ShadeIndex(floor.ShadeBase, floor.ShadeTop, diffuse),
+                            "a high mode's passes use only the diffuse shade");
             var yellow = materials.Value.Materials[15];
             Assert.AreEqual("SDYellow", yellow.Name);
             Assert.AreEqual(80, yellow.ShadeBase, "SDYellow's ramp is 80..92");
-            Assert.AreEqual(83, TrackMeshBuilder.ShadeIndex(yellow.ShadeBase, yellow.ShadeTop),
-                            "the measured fill colour of the border pass, which is this material");
+            Assert.AreEqual(91, TrackShading.ShadeIndex(yellow.ShadeBase, yellow.ShadeTop,
+                                                        TrackShading.FlatFillShade(yellow, 0, ambient, diffuse)),
+                            "the flat fill reaches near the ramp's top");
+            Assert.AreEqual(89, TrackShading.ShadeIndex(yellow.ShadeBase, yellow.ShadeTop, diffuse),
+                            "the border pass uses the diffuse shade");
             var roof = materials.Value.Materials[32];
             Assert.AreEqual("TrackRoof1", roof.Name);
-            Assert.LessOrEqual(TrackMeshBuilder.ShadeIndex(roof.ShadeBase, roof.ShadeTop), 3,
-                               "the ceiling stays at the dark end of its ramp");
+            Assert.AreEqual(2, TrackShading.ShadeIndex(roof.ShadeBase, roof.ShadeTop,
+                                                      TrackShading.FlatFillShade(roof, 0, darkAmbient, darkDiffuse)),
+                            "a dark slot leaves the ceiling at the ramp's base");
+        }
+
+        /// <summary>
+        /// The two LONDON panels from the brightness report: slot 0x5304 box 0xB95F panel 3 (mode 0x02,
+        /// TrackWall1) is in a dark tunnel slot (flag 0x0000) and must stay at its ramp base, while slot
+        /// 0x41D0 box 0x35A0 panel 2 (mode 0x90, TrackFloor1) is in a full-light slot (flag 0x4000) and
+        /// its high-mode passes must use the slot diffuse shade.  Both shades are baked per vertex in
+        /// TEXCOORD3 (mesh.uv4), not a single constant 0x1000.
+        /// </summary>
+        [Test]
+        public void TheSlotLightAndMaterialFactorsSetTheBakedBrightness()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var built = BuildTrack("LONDON");
+            try
+            {
+                var shade = built.Mesh.uv4;
+                Assert.IsNotNull(shade, "the track mesh carries the baked shade channel");
+
+                var wall = built.PanelInstances.First(i => i.SlotOffset == 0x5304 && i.PanelIndex == 3);
+                Assert.AreEqual(0xb95f, wall.BoxOffset);
+                Assert.AreEqual(0xb9e9, wall.PanelOffset);
+                Assert.AreEqual(41, wall.MaterialIndex);
+                int wallVertex = -1;
+                for (int v = 0; v < built.CornerSources.Count; v++)
+                    if (built.CornerSources[v].PanelId == wall.Id) { wallVertex = v; break; }
+                Assert.GreaterOrEqual(wallVertex, 0, "the tunnel wall's corner is in the mesh");
+                Assert.AreEqual(0f, shade[wallVertex].x, "the dark slot's flat shade is 0");
+                Assert.AreEqual(0f, shade[wallVertex].y, "and its diffuse shade is 0");
+                Assert.AreEqual(3, TrackShading.ShadeIndex(3, 16, (int)shade[wallVertex].x),
+                                "TrackWall1 stays at its ramp base in the dark tunnel");
+
+                var floor = built.PanelInstances.First(i => i.SlotOffset == 0x41d0 && i.PanelIndex == 2);
+                Assert.AreEqual(0x35a0, floor.BoxOffset);
+                Assert.AreEqual(0x3622, floor.PanelOffset);
+                Assert.AreEqual(39, floor.MaterialIndex);
+                int floorVertex = -1;
+                for (int v = 0; v < built.CornerSources.Count; v++)
+                    if (built.CornerSources[v].PanelId == floor.Id) { floorVertex = v; break; }
+                Assert.GreaterOrEqual(floorVertex, 0, "the outdoor road's corner is in the mesh");
+                Assert.AreEqual(16383f, shade[floorVertex].x, "zero factors give ambient + diffuse = 0x3FFF");
+                Assert.AreEqual(13255f, shade[floorVertex].y, "the full-light slot's diffuse shade is 0x33C7");
+                Assert.AreEqual(15, TrackShading.ShadeIndex(3, 18, (int)shade[floorVertex].y),
+                                "mode 0x90's passes use the slot diffuse shade, palette 15");
+
+                Assert.IsTrue(built.Groups.Any(g => g.MaterialName == "TrackWall1" && g.UsesFlatFillShade),
+                              "the low mode's body uses the flat-fill shade");
+                Assert.IsTrue(built.Groups.Any(g => g.MaterialName == "TrackFloor1" && !g.UsesFlatFillShade),
+                              "mode 0x90's passes use the diffuse shade");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
         }
 
         [Test]
@@ -2653,6 +2701,54 @@ namespace Slipstream.Tests
             // every panel the rule keeps is in the mesh, and nothing else is
             Assert.AreEqual(keptPanels, panels);
             Assert.AreEqual(keptCorners, corners);
+        }
+
+        /// <summary>
+        /// Two slots of one scenery group can place the same polygon: LONDON's box 0xc panel 0 (slot
+        /// 0x50c2, wide -> `lonbank*.spr`) and box 0x8865 panel 0 (slot 0x5216, flat -> the RightBank
+        /// shade ramp plus mode 0x07 spans) are the same wall with the same normal.  The original has no
+        /// depth buffer and paints whichever the group's tree walk reaches last; from the front side of
+        /// the wall (`FUN_000193ff` returns "front", `JNC` at 0x273e7) the walk takes child B, then the
+        /// node's value, then child A (`0x27427`), which draws 0x5216 first and 0x50c2 last.  The port
+        /// gives the earlier duplicate `DuplicatePanelRecess` so the later panel wins the depth test
+        /// instead of the two fighting.
+        /// </summary>
+        [Test]
+        public void ACoincidentPanelFromAnEarlierSlotStepsBackBehindTheLaterOne()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var trd = Entry("LONDON", ".TRD");
+            var scenery = TrackScenery.Parse(trd, "LONDON.TRD");
+            Assert.IsTrue(scenery.Ok, scenery.Problem?.ToString());
+            Assert.AreEqual(scenery.Value.SlotGroup[0x50c2], scenery.Value.SlotGroup[0x5216],
+                            "both wall slots are drawn by the same scenery group");
+            Assert.Less(scenery.Value.SlotDrawRank[0x5216], scenery.Value.SlotDrawRank[0x50c2],
+                        "the front-side tree walk draws the flat bank wall before the wide river-tile wall");
+
+            var built = BuildTrack("LONDON", true);
+            try
+            {
+                var later = built.PanelInstances.First(p => p.SlotOffset == 0x50c2 && p.PanelIndex == 0);
+                var earlier = built.PanelInstances.First(p => p.SlotOffset == 0x5216 && p.PanelIndex == 0);
+                Assert.IsTrue(later.IsTextured, "the wide wall shows RightBank's picture");
+                Assert.IsFalse(earlier.IsTextured, "the flat wall is the RightBank shade ramp with its mode 0x07 spans");
+
+                var uv3 = built.Mesh.uv3;
+                for (int corner = 0; corner < built.CornerSources.Count; corner++)
+                {
+                    int id = built.CornerSources[corner].PanelId;
+                    if (id == earlier.Id)
+                        Assert.AreEqual(TrackMeshBuilder.DuplicatePanelRecess, uv3[corner].y, 1e-5f,
+                                        "the earlier slot's wall (and its spans) step back behind the later one");
+                    else if (id == later.Id)
+                        Assert.AreEqual(0f, uv3[corner].y, 1e-5f, "the later slot's wall stays at its own depth");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
         }
     }
 }

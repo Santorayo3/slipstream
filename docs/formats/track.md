@@ -103,6 +103,16 @@ changes - so every node reachable from the root draws.  `FUN_000378f0` is the le
 `FUN_0003a597` the "already drawn this frame" list it checks first: it compares the **offset**, so a
 slot two groups name is drawn once.
 
+The branch `FUN_000193ff` picks is the **front side** (`JNC 0x27427`): when the node's direction word
+(+0x12..+0x16) faces the eye, the walk takes child B first, then the node's own value, then child A
+(0x27427..0x27463); away from the eye it takes child A, value, child B (0x273e9..0x27426).  The
+order matters when one group places the same polygon from two slots: LONDON's box 0xc panel 0 (slot
+0x50c2, wide, `lonbank*.spr`) and box 0x8865 panel 0 (slot 0x5216, flat - the RightBank shade ramp
+and mode 0x07 spans) are one wall in group 0x4bde at node 28, whose direction (-190, 0, -16383) is
+that wall's normal; from the river side the test says "front" and the walk draws 0x5216 before
+0x50c2, so the wide picture is painted last.  `TrackScenery.SlotDrawRank` records that front-side
+order (see [trc-geometry.md](./trc-geometry.md), "two slots of one group place the same polygon").
+
 The slot a group names is an ordinary 0x22-byte slot record, and what it draws is its box's two panel
 lists - see [trc-geometry.md](./trc-geometry.md), "the second panel list".  `FUN_00039a6e` gates the
 whole slot on `word[box+0x16] & word[0x33EF0]`, where `0x39d5a` sets `word[0x33EF0] = word[box+0x16] &
@@ -193,7 +203,8 @@ only through the graph and through the groups' runs.  A slot record:
 +0x16 i32  origin y, 16.16
 +0x1A i32  origin z, 16.16
 +0x1E u16  0x1E..0x1F range - a mesh/box offset, not decoded
-+0x20 u16  flags (0x1000 or 0x4000 seen)
++0x20 u16  light factor (0x0000, 0x1000 or 0x4000 seen; `FUN_00039ACA` loads it and `FUN_00039427`
+           scales the track's 0x1000 ambient and 0x4000 diffuse by it, renormalising the pair)
 ```
 
 The two forward neighbours are stored in a **geometric order, not as prev/next**: on NORWAY the

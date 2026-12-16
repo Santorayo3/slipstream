@@ -18,7 +18,7 @@ Shader "Slipstream/PaletteTexturedLit"
         _Cutoff ("Alpha cutoff", Float) = 0.5
         // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
         // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
-        // the order the original's drawer paints them in; no vertex moves.
+        // the order the original's drawer paints them in; the fragment shader adds it to its output depth.
         _LayerDepthBias ("Layer depth bias per paint step", Float) = 0
         // Track meshes carry a placed panel id in TEXCOORD2.x; the global panel texture's g says whether
         // the current view mask draws that box (TrackVisibility).
@@ -33,13 +33,14 @@ Shader "Slipstream/PaletteTexturedLit"
         {
             Tags { "LightMode"="ForwardBase" }
             // The original has no depth buffer: a panel drawn later paints over one drawn earlier.  The
-            // panels lean by their own paint order (see the vertex shader) and an equal z still passes, so a
+            // panels lean by their own paint order (see the fragment shader) and an equal z still passes, so a
             // coincident surface resolves the way the original paints it.
             ZWrite On
             ZTest LEqual
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma target 3.5
             #pragma multi_compile_fog
             #include "UnityCG.cginc"
 
@@ -61,7 +62,8 @@ Shader "Slipstream/PaletteTexturedLit"
                 fixed4 color : COLOR;
                 // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
                 float4 paint : TEXCOORD1;
-                // x = the placed panel's id in TrackMeshResult.PanelInstances
+                // x = the placed panel's id in TrackMeshResult.PanelInstances, y = its depth recess in
+                // world units (0 unless it is an earlier duplicate of another slot's polygon)
                 float2 panel : TEXCOORD2;
             };
 
@@ -72,33 +74,48 @@ Shader "Slipstream/PaletteTexturedLit"
                 float3 worldNormal : TEXCOORD1;
                 fixed4 color : COLOR;
                 float2 panel : TEXCOORD3;
+                float viewDepth : TEXCOORD4;
+                float paint : TEXCOORD5;
                 UNITY_FOG_COORDS(2)
             };
 
             v2f vert (appdata v)
             {
                 v2f o;
-                o.pos = UnityObjectToClipPos(v.vertex);
-                // A panel leans towards the camera by its paint order, so the panel the original paints last
-                // wins a coincident tie in the depth test (no vertex moves - the lean is in clip space only).
-                // Clip-space z grows towards the camera where the depth range is reversed and shrinks where
-                // it is not.
-                float lean = _LayerDepthBias * v.paint.x;
-                #if UNITY_REVERSED_Z
-                o.pos.z += lean * o.pos.w;
-                #else
-                o.pos.z -= lean * o.pos.w;
-                #endif
+                // The paint-order lean and the duplicate-panel recess are applied per fragment in
+                // `SlipTrackDepth` (see PaletteLit.shader) so a panel crossing the eye keeps its
+                // exact screen shape and its exact world recess.
+                float4 viewPos = mul(UNITY_MATRIX_MV, v.vertex);
+                o.pos = mul(UNITY_MATRIX_P, viewPos);
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
                 o.panel = v.panel;
+                o.viewDepth = -viewPos.z;
+                o.paint = v.paint.x;
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
 
-            fixed4 frag (v2f i) : SV_Target
+            // The device depth for a fragment `recess` world units further from the eye (the
+            // TrackMeshBuilder.DuplicatePanelRecess of an earlier duplicate panel) and leaned
+            // `layerLean` NDC units towards it at `viewDepth`.
+            float SlipTrackDepth (float viewDepth, float recess, float layerLean)
             {
+                float leaned = max(viewDepth + recess, 1e-3);
+                float z = UNITY_MATRIX_P._m33 > 0.5
+                    ? UNITY_MATRIX_P._m22 * -leaned + UNITY_MATRIX_P._m23
+                    : -UNITY_MATRIX_P._m22 + UNITY_MATRIX_P._m23 / leaned;
+                #if defined(UNITY_REVERSED_Z)
+                return saturate(z + layerLean);
+                #else
+                return saturate(z * 0.5 + 0.5 - layerLean * 0.5);
+                #endif
+            }
+
+            fixed4 frag (v2f i, out float outDepth : SV_Depth) : SV_Target
+            {
+                outDepth = SlipTrackDepth(i.viewDepth, i.panel.y, _LayerDepthBias * i.paint);
                 if (_UsePanelData > 0.5)
                 {
                     float visible = tex2D(_SlipPanelData,

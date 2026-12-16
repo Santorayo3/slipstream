@@ -1195,7 +1195,7 @@ stream; it is labelled as such and must be replaced by implementations read out 
 | the first-person camera | **read (2026-12-08)** - `FUN_00044AF6`: the camera is the world position of the model node `head` of model `main` (`FUN_00011D36`) with the craft's own rotation (`FUN_000270ED`/`FUN_00027152`).  Implemented in `RaceCamera`; the screen's start camera (mode 0, `FUN_00044B85`) is implemented too, and Chase (4, `FUN_00044DFE` - its distance needs `FUN_00034CED`, a track query), Rear (5), TV (6), External (7) and Dropped (8) are **not**, so selecting them keeps the last pose |
 | the HUD | **read (2026-12-08)** - `FUN_000453B8` (text and bars) and `FUN_0004429D`/`FUN_00044557` (console and gauges): every element, its asset, its colour index and its coordinate, in [race-screen.md](./race-screen.md) sections 4-6.  Implemented in `RaceHud`; the weapon display (`FUN_000521E4`) and the sight (`FUN_000522C0` -> `FUN_0005C234`, section 7.3) are in as well - `RaceSight` draws `NSIGHT` on the projection centre and the blinking `TSIGHT*` lock on the target's own pixel, with the aim scan's near and range tests |
 | the cockpit dashboard | **read** - `CON<n>_TN1` bottom-anchored on the viewport and `CON<n>_BN1` at `(4, y1+1)`, `n` from `[0x543F8]`; the labels (ENGINE DAMAGE â€¦) are the sprite's own pixels, the numbers come from the record's `+0x2A`/`+0x2E` |
-| the track's textures | **the four conventions settled from the data, plus the layering (2026-12-09)**: a textured panel shows its picture *untinted* (a record's three bytes are **not** a colour - they are the two ends of a shade ramp of palette indices; `FUN_0001a290` paints a flat panel with an index inside it at the mode's fixed shade, measured 0x1000, so CAN's `TrackFloor1` (ramp 4..18) fills with palette 7 and `SDYellow` (80..92) with 83, and the mode's six-row table then stipples the panel with the ramp's two neighbours while two further passes in a second material (measured 15 = SDYellow) draw the road's yellow edges); the panel's V counts down from the picture's top row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling; a sprite's transparent index is a cut-out, because the original's blitter skips those pixels; and **a record whose family holds a cut-out member always draws it** (CAN's shore: `canfl12` is the brown shore with the river as an opaque blue band, `canfl13` the same shore with that band transparent - so the water shows through wherever the shore is drawn, whatever is above or below it), decided by `TextureFamily.Resolve(registry, name, prefer)` with "the sprite names a transparent index" as the predicate - the game's own transparency rule (spr.md header `+0x08`), applied to the member we choose and to its pixels.  The layers themselves are ranked (overlays in `.MAT` record order, a covered surface *after* the layer it is cut out for) and the rank sorts the submeshes, but the coincident tie is decided by **the panel's own index in its box's panel list** - the order `FUN_00039ACA` draws a box's panels in - which every corner carries in `TEXCOORD1.x`: the track shaders lean the fragment towards the camera by `index x LayerDepthBias`, so a later panel wins the depth test exactly where the file paints it later (the same material pair is ordered both ways in different boxes, so no per-material rank can do it).  **No vertex is moved**: measured, the river and the bank on it are *coincident* (both y = 16.000) in the file and in the running game alike (traced through `0x38709`), and the earlier 5 cm-per-rank lift was a divergence from the original that floated the river up to 45 cm above the canyon floor.  Reference frames of the working look live in `build32/reference/`, and `tools/compare-shots.ps1` diffs a new render against them. The panel's `+0x0A` is not a `.MAT` index: `FUN_00038b31` remaps it through the `.TRC` name table at load ([trc-geometry.md](./formats/trc-geometry.md), "`+0x0A` is a key into the name table"), which is what fixes HAWAII's volcano - 760 panels change material, box `0x32c6` panel 5's key 31 becomes `HawVolcano3B` (record 30). Still open: which family member a panel picks inside a family that holds no cut-out member (CAN's `+0x09` is 0 on every panel, so that byte is not the selector there), and the `.MAT` factor/shift shading |
+| the track's textures | **the four conventions settled from the data, plus the layering (2026-12-09)**: a textured panel shows its picture *untinted* (a record's three bytes are **not** a colour - they are the two ends of a shade ramp of palette indices; `FUN_0001a290`/`FUN_0001A1C8` paint a flat panel with an index inside it at a shade derived from the slot's `+0x20` light and the material's factors (`FUN_00039ACA`/`FUN_00039427`/`FUN_0001C4B6`, full slot ambient 3128/diffuse 13255; see `docs/formats/trc-geometry.md` and `TrackShading`) rather than a constant, and the mode's six-row table then draws spans with the ramp's two neighbours while two further passes in a second material (measured 15 = SDYellow) draw the road's yellow edges); the panel's V counts down from the picture's top row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up sampling; a sprite's transparent index is a cut-out, because the original's blitter skips those pixels; and **a record whose family holds a cut-out member always draws it** (CAN's shore: `canfl12` is the brown shore with the river as an opaque blue band, `canfl13` the same shore with that band transparent - so the water shows through wherever the shore is drawn, whatever is above or below it), decided by `TextureFamily.Resolve(registry, name, prefer)` with "the sprite names a transparent index" as the predicate - the game's own transparency rule (spr.md header `+0x08`), applied to the member we choose and to its pixels.  The layers themselves are ranked (overlays in `.MAT` record order, a covered surface *after* the layer it is cut out for) and the rank sorts the submeshes, but the coincident tie is decided by **the panel's own index in its box's panel list** - the order `FUN_00039ACA` draws a box's panels in - which every corner carries in `TEXCOORD1.x`: the track shaders lean the fragment towards the camera by `index x LayerDepthBias`, so a later panel wins the depth test exactly where the file paints it later (the same material pair is ordered both ways in different boxes, so no per-material rank can do it).  **No vertex is moved**: measured, the river and the bank on it are *coincident* (both y = 16.000) in the file and in the running game alike (traced through `0x38709`), and the earlier 5 cm-per-rank lift was a divergence from the original that floated the river up to 45 cm above the canyon floor.  Reference frames of the working look live in `build32/reference/`, and `tools/compare-shots.ps1` diffs a new render against them. The panel's `+0x0A` is not a `.MAT` index: `FUN_00038b31` remaps it through the `.TRC` name table at load ([trc-geometry.md](./formats/trc-geometry.md), "`+0x0A` is a key into the name table"), which is what fixes HAWAII's volcano - 760 panels change material, box `0x32c6` panel 5's key 31 becomes `HawVolcano3B` (record 30). Still open: which family member a panel picks inside a family that holds no cut-out member (CAN's `+0x09` is 0 on every panel, so that byte is not the selector there), and the `.MAT` factor/shift shading |
 | the sky and the fog | the sky is **read and implemented (2026-12-09, all ten tracks 2026-12-14)**: the ramp the draw callback fills it with - the `Sky` record's two indices, the 16 levels at `45/16` degrees, the `2 * EBP / 0x4000` band compression and the `tan^2` offsets' conversion to world elevation - in [race-screen.md](./race-screen.md) section 11 (`SkyRamp`, `RaceSky`, `PaletteSky.shader`), and the billboards over it in section 10 (`TrackSky`, `RaceClouds`).  The scene no longer creates a `Skybox/Procedural` sky.  The per-track table is read: every draw callback in the table at `0x42C18` (its own `EBP`: `0x600` on CHICAGO/CAVE/CAN/EGYPT, `0xC00` on NORWAY, `0x1200` on AMAZON/LONDON/NEWYORK, `0x1800` on HAWAII), each track's own `Sky` record found by name (144/159 everywhere but NEWYORK's flat 184, and TOKYO's, which its callback never reads), and TOKYO's callback `0x43698`, which paints palette index 1 in the viewport instead of a ramp - so `SkyRamp.ForTrack` answers for all ten and `SkyTests` holds every pair against the archive's `.MAT`/`.PAL`.  Below the horizon the same callback fills the "Ground" record's colour (`SkyRamp.GroundIndex`), which `PaletteSky.shader` paints.  The billboards are transcribed for CAN, HAWAII and NEWYORK, and they bank with the horizon: the sky callback builds a 2x2 rotation out of the camera matrix (`0x1d2ff`, `(cos, sin)` = the camera matrix's `[0][1]`/`[1][1]`) and `FUN_0001a600` turns each blit rectangle's corners by it, so a picture is upright in the *world* (`RaceClouds.BillboardRotation`) - a screen-aligned sprite stayed level on a banked camera and was a divergence.  The fog is **read and implemented (2026-12-15)**: the only non-zero fog in the original is HAWAII's underwater layer (mask exactly `0x10`, `FUN_0003aa60`), with the `UnderSea` background fill, far clip `0xEE480`, and `FUN_000195f1(0x3B920, 0x8EF80, 0)` applied to flat palette panels/faces at their min-corner projected depth (`FUN_00019354`); textured fills keep their picture.  It is a custom implementation (`RaceAtmosphere` + track/shape shaders, `TrackVisibility`/`UnderwaterFog`), not Unity fog, and all other tracks have no fog call - see [race-screen.md](./race-screen.md) section 17 and [formats/trc-geometry.md](./formats/trc-geometry.md), "The draw mask and the underwater fog" |
 | the craft scale (1/64) and the model yaw from `head` | **scale read (2026-12-10)**, yaw still owed.  The chain is the data's, stage by stage: a `.SHP` pool vertex is 1/64 of a `.TRC` pool word ([shp.md](./formats/shp.md)) and a pool word is 1/1024 world units ([trc-geometry.md](./formats/trc-geometry.md)), which the original's own code confirms - the containment test compares a 16.16 position with `bound << 6`, and the mesh transform adds a **raw** vertex to a 16.16 origin (`FUN_000262d8`: `SAR 14` against a matrix of ±0x4000 = 1.0 written by `FUN_000228a0`; the `.SHP` `+0x02` exponent is 0 on every racer, read from the ten meshes in `build32/ship_mesh_dump.bin`).  A baked prefab is authored in pool words, so `RaceSession.CraftScale` is 1/1024 - the same factor `TrackMeshBuilder.VertexScale` applies - and the earlier 1/64 made a craft 16x too big.  Measured ratio: `CAN`'s slot box at the player's first race frame is 5.86 x 1.37 x 12.87 world units, the craft assembly 0.21 x 0.14 x 0.22 (3.6% of the tunnel's width) |
 | the `Dummy` box shells and the sky lids | **settled (2026-12-09)**: `FUN_0003948C` skips a panel whose flag byte `+0x08` has bit 0 or bit 2 (`0x394B8: TEST AL,0x5`), which covers the `Dummy` shells (`0x01`) and the `TrackRoof1` lids over the open canyon (`0x0C`) - and leaves CAN's tunnel roofs and the start area's in the mesh, because they carry `0x00`.  `TrackMeshBuilder.IsDrawn` is that test ([race-screen.md](./race-screen.md) section 9) |
@@ -1323,31 +1323,28 @@ panel has five corners and draws the same four-corner pattern on a five-corner b
 `TrackMeshTests.TheBridgeIsSixteenLinesOverASolidPanel` holds the loops, the two shades, the body and that
 five-corner case.
 
-**The bridge's fill is a shaded, dithered one (2026-12-10, second pass).**  "Much more light grey, with a
-noise pattern" was two divergences in the *same* group, and both came from the walker's fill not being the
-flat one.  `FUN_00019DD8` -> `FUN_0001DFA8` picks between `FUN_0002D1CF` (a solid fill of one index) and a
-per-corner colour from `FUN_0001CE38` written by `FUN_0002D614`; the second is taken for an untextured
-record whose kind word carries `0x4000`, which is the bridge.  `FUN_0001CE38` is
-`shade = max(0, -(n . L)) * [0x1825b]`, `colour = base + ((top - base) * shade >> 14)` with `L` the light
-`FUN_00034CAA` puts straight up - and a `.TRC` panel's normal points *into* the solid, so a floor is the
-lit face (`shade = saturate(-n.y)`).  `FUN_0002D614` then walks the ramp between the edge colours and lays
-each entry down in error-diffused runs, i.e. a **stipple of neighbouring indices**, never one colour.  So
-`TrackMeshGroup.IsShadedFill` separates the two fills (a low mode and every ordinary panel are shaded, a
-high mode's passes keep `[0x1825C]` = 0x1000), `PaletteLit.shader` computes
-`shade = saturate(-n.y)`, mixes `floor(ramp)` and the entry above it by `frac(ramp)` with a per-pixel hash,
-and the bridge now paints `TrackOuter1`'s 9..22 ramp at 21/22 (8-bit 109/117) instead of 12 (60).
-Measured on the original: 105, 109 and 117 with 117 the majority = `9 + 13 * 0.98 = 21.7`.
-`TrackMeshTests.TheBridgeTakesTheShadedFillAndItsLinesDoNot` holds the group split and the index.
-
-The light itself was then read out of the running machine rather than inferred: the view record `[0x181f8]`
-(`FUN_0001DBBE`: `[0x181FC] + 0x38 * view`) holds `+0x18/+0x1C/+0x20` = `(0, 0xC000, 0)` at every frame -
-the world light `(0, 0.75, 0)` straight up, which `FUN_0001CCE9` reads as a *signed* 16-bit word, so its
-term is exactly `-n.y`.  A **vertical** surface therefore gets nothing from it, and that is where the
-girder plane of the bridge is: its own fill (`FUN_0001BA7D` at `0x395B2`) is entered with AX/BX already
-clobbered by the projection at `0x394E6`, so its colour is not the record's shade at all - measured, it is
-the same light grey as the deck (20..22), not the ramp's base 9.  `TrackMeshBuilder.LowModeBodyShade`
-paints a low mode's body at 0.95 (just under the ramp's top, so the stipple carries the neighbour) and
-`_FillShade` carries it to the material; the same test asserts the plane is inside 20..22.
+**The bridge's fill is a flat fill, and the shade is per slot (corrected 2026-12-16).**  `FUN_00019DD8`
+-> `FUN_0001DFA8` calls `FUN_0001CCE9` once for an untextured record and fills the polygon solid with
+`FUN_0002D1CF`; only a material shift switches to fill mode 4's per-pixel noise, and only the `0x4000`
+branch builds per-corner colours (`FUN_0001CE38`).  The shade is not a track constant: `FUN_00039ACA`
+loads the slot's `+0x20` light flag (`0x39ADA`) and calls `FUN_00039427`, whose ambient/diffuse pair
+(`0x1000`/`0x4000` scaled by the flag and renormalised by `FUN_00019560`/`FUN_00019571`/`FUN_0001958F`)
+settles at 3128 (0xC38) / 13255 (0x33C7) for a full-light slot and 0/0 for a dark slot.  `FUN_0001C4B6`
+combines that with the material's factors and the panel normal against the straight-up light
+(`[0x181F8]+0x18..20 = (0, 0xC000, 0)`, read as a signed -1.0 and negated, so `max(0, n.y)`):
+`Factor16` is a fixed shade, all-zero factors return ambient + diffuse, else `Factor18` scales ambient
+and `Factor1A` scales the diffuse term.  A high mode's passes/spans use only the slot's diffuse shade
+(`FUN_0001A1C8`), and a low mode's spans step the flat-fill index by ±1 (`FUN_0001A98C`), returning
+the record's B byte below the base.  `TrackShading` holds the integer formulas, `TrackMeshBuilder`
+bakes the flat and diffuse shades in `TEXCOORD3` (mesh.uv4), and `PaletteLit.shader`'s `_UseBakedShade`
+path picks the channel and computes `base + ((top-base) * shade >> 14)`.  This is what fixes the LONDON
+brightness mismatches: slot 0x5304 box 0xB95F panel 3 (TrackWall1, mode 0x02, dark slot 0) is palette 3
+and slot 0x41D0 box 0x35A0 panel 2 (TrackFloor1, mode 0x90, full slot 0x4000) uses diffuse 13255 ->
+palette 15 instead of the old constant 0x1000.  CAN's `TrackOuter1` record has all factors zero, so
+both its pitched deck and the vertical mode-0x07 girder plane take ambient + diffuse and paint at the
+top of the 9..22 ramp (the measured 20..22 / 8-bit 105, 109, 117).  `TheSlotLightAndMaterialFactorsSetTheBakedBrightness`
+and `TheBridgeTakesTheShadedFillAndItsLinesDoNot` hold the values; `TrackMeshVerifier` reports a wrong
+shade channel or shade source as `WrongBrightness`.
 
 **Ground noise and overlapping passes (2026-12-15).**  The "noise pattern" of the original's flat fills
 is its **walker fill mode 4** (`FUN_0001BA7D` at 0x1BBC1 sets `[0x18210] = 4` when the material record's
@@ -1392,7 +1389,40 @@ otherwise the port's skybox shines through the tunnel roof.
   in front of them.  It is now `TrackMeshBuilder.LightQuadsLean` (0.05 world units) applied by
   `_ViewDepthBias` in `PaletteLit.shader`, and the paint channel again carries only the panel's index in
   its box; `TrackMeshTests.TheCeilingLightsLeanByTheGapTheyHaveToClear` measures the gap and holds the
-  constant to it.
+  constant to it.  The shader subtracts the lean from each fragment's interpolated view depth and
+  writes the resulting device depth through `SV_Depth` (`SlipTrackDepth` in `PaletteLit.shader`), so
+  the screen position is untouched and the leaned depth is exact at every fragment.  (The first
+  version added the linearised NDC derivative `k/depth^2 * bias`, which diverges at the eye and,
+  clamped at `1e-4` for a vertex behind it, pushed the vertex's clip z out of the clip volume - it
+  cut away the near triangle of LONDON's road at close range and let the grass show through.  The
+  second scaled the view-space position along its own ray, which skipped a vertex behind the eye;
+  the mode-0x90 road-line stripes have one end behind the eye when the camera stands on the panel,
+  so their visible near part lost the lean and stopped behind the panel half they cross - see the
+  per-fragment note in trc-geometry.md, "mode 0x90".)
+
+* **A wall two slots place (2026-12-16).**  LONDON's slot 0x50c2 (box 0xc panel 0, wide `lonbank*.spr`)
+  and slot 0x5216 (box 0x8865 panel 0, flat RightBank ramp with mode 0x07 spans) are the same polygon
+  in group 0x4bde's tree; both panel indexes are 0, so nothing in the paint channel separated them and
+  they z-fought (the flat panel's spans leaned 0.08 ahead too).  `FUN_000273c8`'s front-side walk
+  (child B, value, child A) draws 0x5216 first and 0x50c2 last; `TrackScenery.SlotDrawRank` now records
+  that order, `TrackMeshBuilder.CoincidentRecesses` steps every earlier identical-polygon panel of one
+  group back by `DuplicatePanelRecess` (0.10 world units) through `TEXCOORD2.y`, and both track shaders
+  add that world distance to the fragment's interpolated view depth before writing its device depth
+  (`SV_Depth`).  The wide picture now wins deterministically; a duplicate
+  that crosses groups keeps the per-box paint order.
+
+* **The depth leans are exact per fragment (2026-12-16).**  LONDON slot 0x1a90 (box 0x7afe panel 2,
+  `TrackFloor1`, mode 0x90) draws its lane stripes as three thin `SDRoadLine` passes leaned 0.02..0.04
+  world units ahead of the road half (pass 1 leaned 0.01).  Standing on the panel, each stripe's near
+  end is *behind the eye* (view depth about -0.2 against +1.5 at the far end); the vertex-scaling lean
+  skipped the behind-eye endpoint, so the stripe's near visible part interpolated behind the leaned
+  road half and visibly stopped mid-panel (in Scene view, where the camera is not standing on the
+  panel, the stripe endpoints are in front and it looked right).  `PaletteLit.shader` and
+  `PaletteTexturedLit.shader` now keep the
+  rasterized position unchanged and write the leaned depth per fragment through `SV_Depth`
+  (`SlipTrackDepth`: view depth minus `_ViewDepthBias` plus the duplicate-panel recess, converted with
+  `UNITY_MATRIX_P` and the `_LayerDepthBias` paint step); the stripes then draw their full row of
+  dashes at every camera distance, and the duplicate recess is exact where a panel crosses the eye too.
 
 * **Measured, not invented**: `build32/capture-practice.ps1` and `capture-practice-drive.ps1` run the
   translation through the documented menu script (Practice at `(60,38)`, Arizona row 1, Start Race) and

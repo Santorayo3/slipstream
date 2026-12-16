@@ -47,6 +47,14 @@ The actual side is the runtime build a race uses:
     noise fill when the material's `shift` is non-zero: `group.NoiseMask` and the built Material's
     `_NoiseMask` must both equal `(1 << shift) - 1` (`ProceduralNoiseFill`).  This also runs for a low
     mode's body group; high-mode pass groups (`IsShadedFill == false`) expect mask 0;
+  * **Brightness** (`WrongBrightness`) — the slot's `+0x20` light flag (`FUN_00039ACA`/`FUN_00039427`),
+    the material's four factors and the panel's normal (`FUN_0001C4B6`/`FUN_0001CCE9`) give a flat-fill
+    shade and a diffuse shade (0..0x4000); `TrackMeshBuilder` bakes both into `TEXCOORD3` (`mesh.uv4.x/y`),
+    and every corner of a drawn flat/mode panel is compared against the raw `.TRD`/`.TRC`/`.MAT`-derived
+    expected pair.  The verifier also requires the group's `UsesFlatFillShade` (body/low span vs high
+    pass), the Material's `_UseBakedShade` = 1, its `_FlatShadeSource` to match and `_PaletteBelow` /
+    `group.PaletteBelow` to equal the record's B byte (+0x12).  This is what catches a constant mode
+    shade such as 0x1000 or a missing slot light;
   * **Fill mode** (`+0x09 != 0`) — whether the port has a table (`TrackPatternTable.For`,
     `TrackLightTable.For`); the expected vertex count (`block + body` for patterns, `corners + quads`
     for lights) against the emitted count, which also catches a mode that was skipped; the allowed
