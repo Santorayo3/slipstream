@@ -180,7 +180,7 @@ namespace Slipstream.Game
             if (string.IsNullOrEmpty(id)) { Stop(); return; }
 
             MidiFile midi = BuildMidi(id);
-            if (midi == null) return;
+            if (midi == null) { Stop(); return; }
 
             lock (_gate)
             {

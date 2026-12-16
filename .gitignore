@@ -23,6 +23,7 @@ Slipstream 5000/Assets/Generated.meta
 # (MuseScore_General.sf2, MIT - tools/fetch-soundfont.ps1 downloads it): 206 MiB, so the file is
 # local; its licence and readme files stay tracked next to it.
 Slipstream 5000/Assets/StreamingAssets/Music/*.sf2
+Slipstream 5000/Assets/StreamingAssets/Music/*.sf2.meta
 
 /res/
 *.log

@@ -255,13 +255,16 @@ namespace Slipstream.Game
             if (bootstrapOwner != null) _input = bootstrapOwner.Input;
 
             _runner.Attach(this);
+
+            // The race's sequence (FUN_00057a79: one of the four INGAME entries).  Started before
+            // the loading screen and the machine boot - both paths return early from here.
+            if (launch != null && launch.Music != null)
+                launch.Music.Play(MusicTracks.PickRace());
+
             LoadTrack();
             if (useOriginalMachine && StartMachineBoot()) return;
             LoadTraceOrSpawn();
             CreateCrafts();
-
-            if (launch != null && launch.Music != null)
-                launch.Music.Play(MusicTracks.PickRace());
         }
 
         void OnDestroy()
