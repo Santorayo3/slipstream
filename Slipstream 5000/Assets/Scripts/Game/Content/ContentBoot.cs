@@ -1,0 +1,224 @@
+// The first thing a built game does (docs/content-pipeline.md section 6): the player drops the
+// original game into the `game` folder beside Slipstream.exe (ContentPreview.DroppedGameFolder) and
+// this extracts what the game needs from it - SLIPCD.RES is hashed, the required entries are written
+// to the cache - while a line of text says what is happening.  The extraction runs off the main
+// thread so the text can be redrawn: the cache reports a stage and an entry from the worker, the
+// coroutine takes the reports over a queue and updates the label.  A first run has work to do; on
+// later runs the manifest is current and the screen is gone in a frame.
+//
+// With no source at all (no `game` folder and no SLIP_CONTENT_SOURCE) the screen says where the files
+// belong and waits for a key to look again - the player can copy them in without restarting.
+using System;
+using System.Collections;
+using System.Collections.Concurrent;
+using System.Threading.Tasks;
+using Slipstream.Content;
+using TMPro;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+
+namespace Slipstream.Game
+{
+    [AddComponentMenu("Slipstream/Content boot")]
+    [DefaultExecutionOrder(-100)]
+    public sealed class ContentBoot : MonoBehaviour
+    {
+        /// <summary>The scene the front end starts on - the main menu.</summary>
+        public const string NextScene = "11_Menus";
+
+        /// <summary>The overlay's design box: the same 320x240 the menus lay out in.</summary>
+        public const float ReferenceWidth = 320f;
+        public const float ReferenceHeight = 240f;
+
+        /// <summary>What the screen says when there is no source to open at all.</summary>
+        public static string MissingSourceText(string gameFolder) =>
+            "Slipstream 5000 needs the original game files.\n\n" +
+            "Copy the original game (SLIPSTRM.EXE, SLIPCD.RES, ...) into\n" +
+            (string.IsNullOrEmpty(gameFolder) ? "the \"game\" folder next to Slipstream.exe"
+                                              : BreakPath(gameFolder)) +
+            "\n\nThen press any key.";
+
+        /// <summary>What the screen says when a source was found but could not be opened.</summary>
+        public static string FailureText(string source, string reason) =>
+            "The original game files could not be read.\n\n" +
+            (string.IsNullOrEmpty(source) ? "" : BreakPath(source) + "\n") +
+            reason + "\n\nPress any key to try again.";
+
+        /// <summary>A path broken at a separator when it is too long for one line of the boot screen.</summary>
+        public static string BreakPath(string path, int width = 34)
+        {
+            if (string.IsNullOrEmpty(path)) return path ?? "";
+            if (path.Length <= width) return path;
+            int cut = path.LastIndexOf('\\', Math.Min(path.Length - 1, width));
+            if (cut <= 0) cut = path.LastIndexOf('/', Math.Min(path.Length - 1, width));
+            if (cut <= 0) return path;
+            return path.Substring(0, cut + 1) + "\n" + path.Substring(cut + 1);
+        }
+
+        /// <summary>The short, player-facing reason for a failure (the code, not the full message).</summary>
+        public static string ShortReason(ContentProblem problem)
+        {
+            if (problem == null) return "the extraction failed";
+            switch (problem.Code)
+            {
+                case ContentError.NotFound: return "no game files were found there";
+                case ContentError.SourceUnsupported: return "no SLIPCD.RES (the game's data) in that folder";
+                case ContentError.MissingEntry: return "the archive is missing " + problem.EntryName;
+                case ContentError.IsoEntryMissing: return "the disc image holds no SLIPCD.RES";
+                case ContentError.CacheWriteFailed: return "the extracted data could not be written to the cache";
+                default: return problem.Message;
+            }
+        }
+
+        Canvas _canvas;
+        TextMeshProUGUI _status;
+
+        /// <summary>Stages reported from the extraction thread, drained by the coroutine.</summary>
+        sealed class ProgressQueue : IProgress<ContentProgress>
+        {
+            readonly ConcurrentQueue<ContentProgress> _reports = new ConcurrentQueue<ContentProgress>();
+
+            public void Report(ContentProgress value) => _reports.Enqueue(value);
+
+            public bool TryTake(out ContentProgress value) => _reports.TryDequeue(out value);
+        }
+
+        void Start()
+        {
+            ShowOverlay("Reading the original game ...");
+            StartCoroutine(Run());
+        }
+
+        /// <summary>The status line for one of <see cref="ContentCache.Extract"/>'s reports.</summary>
+        public static string Describe(ContentProgress progress)
+        {
+            switch (progress.Stage)
+            {
+                case "hash": return "Reading " + progress.Entry + " ...";
+                case "check": return "Checking the extracted data ...";
+                case "extract": return "Extracting " + progress.Entry + "   " + progress.Done + " / " + progress.Total;
+                case "manifest": return "Finishing ...";
+                case "done": return "Ready";
+                default: return progress.Stage + " " + progress.Entry;
+            }
+        }
+
+        IEnumerator Run()
+        {
+            string source = "";
+            while (true)
+            {
+                // The settings are resolved on the main thread (Resources.Load, ScriptableObject); the
+                // extraction itself has no Unity API in it and runs on a worker.
+                ContentSettings settings = ContentPreview.ResolveSettings();
+                source = settings != null ? settings.ResolveSourcePath() : "";
+                if (string.IsNullOrEmpty(source))
+                {
+                    _status.text = MissingSourceText(ContentPreview.EnsureDroppedGameFolder());
+                    yield return WaitForKey();
+                    continue;
+                }
+
+                var queue = new ProgressQueue();
+                Task<bool> task = Task.Run(() => ContentPreview.EnsureStarted(settings, queue));
+                while (!task.IsCompleted)
+                {
+                    ContentProgress report;
+                    while (queue.TryTake(out report)) _status.text = Describe(report);
+                    yield return null;
+                }
+                ContentProgress last;
+                while (queue.TryTake(out last)) _status.text = Describe(last);
+
+                if (task.Status == TaskStatus.RanToCompletion && task.Result) break;
+
+                string reason = task.Status == TaskStatus.RanToCompletion
+                    ? ShortReason(ContentRuntime.LastProblem)
+                    : task.Exception?.GetBaseException().Message ?? "the extraction failed";
+                Debug.LogError("ContentBoot: " + reason + " (" + source + ") " + ContentRuntime.LastProblem);
+                _status.text = FailureText(source, reason);
+                yield return WaitForKey();
+            }
+
+            // one line in Player.log saying what was opened, from where and where the cache went
+            var manifest = ContentRuntime.Store != null ? ContentRuntime.Store.Manifest : null;
+            Debug.Log("ContentBoot: " + source + " -> " +
+                      (manifest != null ? manifest.ArchiveName + ", " + manifest.Extracted.Count + " entries" : "no manifest") +
+                      " in " + ContentPaths.DefaultRoot());
+
+            _status.text = "Ready";
+            Destroy(_canvas.gameObject);
+            SceneManager.LoadScene(NextScene);
+        }
+
+        /// <summary>Waits for a key or a click, letting the message draw first.</summary>
+        static IEnumerator WaitForKey()
+        {
+            yield return null;
+            while (true)
+            {
+                Keyboard keyboard = Keyboard.current;
+                Mouse mouse = Mouse.current;
+                if ((keyboard != null && keyboard.anyKey.wasPressedThisFrame) ||
+                    (mouse != null && mouse.leftButton.wasPressedThisFrame))
+                    yield break;
+                yield return null;
+            }
+        }
+
+        void ShowOverlay(string status)
+        {
+            var canvasGo = new GameObject("Boot Canvas", typeof(Canvas), typeof(CanvasScaler));
+            canvasGo.transform.SetParent(transform, false);
+            _canvas = canvasGo.GetComponent<Canvas>();
+            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvasGo.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(ReferenceWidth, ReferenceHeight);
+            scaler.matchWidthOrHeight = 0f;
+
+            var backgroundGo = new GameObject("Background", typeof(RectTransform), typeof(Image));
+            backgroundGo.transform.SetParent(canvasGo.transform, false);
+            var background = backgroundGo.GetComponent<Image>();
+            background.color = Color.black;
+            background.raycastTarget = false;
+            var backgroundRect = backgroundGo.GetComponent<RectTransform>();
+            backgroundRect.anchorMin = Vector2.zero;
+            backgroundRect.anchorMax = Vector2.one;
+            backgroundRect.offsetMin = Vector2.zero;
+            backgroundRect.offsetMax = Vector2.zero;
+
+            AddLabel(canvasGo.transform, "Title", "SLIPSTREAM 5000", 44f, 18f, 26f);
+            _status = AddLabel(canvasGo.transform, "Status", status, -22f, 8f, 108f);
+        }
+
+        static TextMeshProUGUI AddLabel(Transform parent, string name, string text, float y, float size,
+                                        float height)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI));
+            go.transform.SetParent(parent, false);
+            var label = go.GetComponent<TextMeshProUGUI>();
+            // The menu font comes out of the archive, which is exactly what is being extracted here:
+            // the boot line stays on TMP's own default face.
+            var font = TMP_Settings.defaultFontAsset;
+            if (font != null) label.font = font;
+            label.fontSize = size;
+            label.color = Color.white;
+            label.alignment = TextAlignmentOptions.Center;
+            label.textWrappingMode = TextWrappingModes.Normal;
+            label.overflowMode = TextOverflowModes.Overflow;
+            label.raycastTarget = false;
+            label.text = text;
+
+            var rect = go.GetComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.sizeDelta = new Vector2(ReferenceWidth - 24f, height);
+            rect.anchoredPosition = new Vector2(0f, y);
+            return label;
+        }
+    }
+}

@@ -556,7 +556,11 @@ namespace Slipstream.Game
                 go.transform.SetParent(transform, false);
                 go.transform.localScale = Vector3.one * CraftScale;
                 AttachCraft(go, model, out string problem);
-                if (problem != null) Status = problem;
+                if (problem != null)
+                {
+                    Status = problem;
+                    Debug.LogError("RaceSession: " + problem, go);
+                }
 
                 _crafts[entity] = go.transform;
                 _craftHeads[entity] = FindAnchor(go.transform, "head");
@@ -593,13 +597,21 @@ namespace Slipstream.Game
                 CentreOnBounds(root.transform);
                 return;
             }
-            problem = "no baked assembly for " + model;
 #endif
             var assembly = new GameObject("Assembly");
             assembly.transform.SetParent(root.transform, false);
             assembly.transform.localRotation = Quaternion.identity;
             var hydrator = assembly.AddComponent<ShipAssemblyHydrator>();
             hydrator.Configure(model, materialId, ContentRequirements.TrackName(trackId).ToLowerInvariant() + ".pal");
+            // AddComponent ran the hydrator's OnEnable while its ids were still empty, so the load has
+            // to be asked for here - the same call VehicleModelView and TrackGlobeView make.  It
+            // completes synchronously (ContentStore.ReadAsync is a finished task), so the renderers
+            // below are the assembled ones.
+            ContentPreview.EnsureStarted(null);
+            var loading = hydrator.LoadContentAsync();
+            if (hydrator.Assembly == null || hydrator.MeshCount == 0)
+                problem = "the craft model " + model + " did not hydrate" +
+                          (hydrator.LastProblem != null ? ": " + hydrator.LastProblem : "");
         }
 
         /// <summary>

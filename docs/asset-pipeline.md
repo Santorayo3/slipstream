@@ -173,7 +173,26 @@ Two consequences that the first stripped player build made concrete:
   which is cheaper than touching `Project Settings > Graphics > Always Included Shaders` (that save
   rewrites `GraphicsSettings.asset`'s `serializedVersion`).  The first strip-then-run reported
   `ShipMeshHydrator: the Slipstream/PaletteLit shader is missing`; after the move the same build logs
-  the full `RACER0.SHP -> 802 vertices, 9 material slots`.
+  the full `RACER0.SHP -> 802 vertices, 9 material slots`.  **The same rule took two more shaders**
+  (2026-12-16): `MenuDissolve.shader` and `MenuGrey.shader` sat in `Assets/Shaders/`, not in a
+  `Resources` folder, so the player had neither and logged `MenuRow: the dissolve shader is missing -
+  falling back to a fade` and `VehicleScreen: the grey shader is missing`; both now live in
+  `Assets/Scripts/Game/Rendering/Resources/` beside the palette shaders.  Anything a `Shader.Find`
+  reaches at run time has to be in a `Resources` folder - no packed scene references it, so nothing
+  else brings it into the build.  **Built-in shaders are stripped the same way** (2026-12-16): the
+  vehicle shadows asked for `Unlit/Color` first, which a player does not carry, so the material fell
+  back to the palette shader and the shadows came out white in the build only;
+  `Game/Rendering/Resources/Shadow.shader` (`Slipstream/Shadow`) is theirs now.
+* **A hydrator added from code has already run `OnEnable`.**  `AddComponent` calls `OnEnable` at
+  once, before the caller's `Configure` sets an id - and `ContentHydrator` treats an empty id as
+  "not configured yet".  The caller therefore has to ask for the load itself
+  (`LoadContentAsync()`, as `VehicleModelView`, `TrackGlobeView` and `TrackMeshHydrator.ShowTrack`
+  do).  `RaceSession.AttachCraft` did not, which no Editor run could show - the Editor instantiates
+  the baked assembly prefab instead - so in a player the race's craft objects were assembled from
+  nothing and the ships were invisible while the race itself ran (found 2026-12-16; `AttachCraft`
+  now loads and logs `RaceSession: the craft model ... did not hydrate` when it still fails).
+  `ContentHydrator.Start` warns `has no asset id - nothing is hydrated` for any hydrator that is
+  still empty after its first frame, so the silent version cannot come back unnoticed.
 * **A player without a settings asset still needs a source.** Nothing ships a `ContentSettings`
   (`Resources.Load` finds none) until the first-run setup exists, so `ContentPreview` falls back to an
   in-memory settings object when `SLIP_CONTENT_SOURCE` is set.  That is how the player probe (section
@@ -196,6 +215,12 @@ Two consequences that the first stripped player build made concrete:
   TMP's own bitmap shader keeps only the atlas alpha, so the material uses
   `Slipstream/TMP Bitmap Palette` - the same shader with the texture colour multiplied in - which lives
   in `Game/Rendering/Resources/` because the material that references it is stripped with the font.
+  **Both kinds of atlas use it**: an ink-only font (`solidInk` - the vehicle screen's Accept / Cancel /
+  View labels, whose mask the label's tint colours) is a white RGBA atlas through the same shader.
+  TMP's stock `TextMeshPro/Mobile/Bitmap` is not used at all: no packed asset references it either, so
+  a player build strips it, `TmpFontBuilder` could not build those fonts and the labels came up in
+  TMP's default font in the player only (found 2026-12-16; `AnInkOnlyFontUsesTheShaderThatShipsInTheBuild`
+  pins the shader choice).
   The atlas is a deterministic 16-cells-per-row grid — every cell the glyph's
   18×13 box inside a transparent one-texel border — which is what lets a shipped rect survive a
   rebuild.  The border is not cosmetic: TMP's bitmap shader declares no `_Padding` property, so
@@ -235,7 +260,7 @@ the user's language while the Editor still shows a correct layout.
 |---|---|---|
 | **Editor** | open `Assets/Scenes/31_UiPreview.unity` | the normal authoring state: baked font on the text, text in the box, real glyphs |
 | **ruling out the baked asset** | tick **Runtime Path** on a label's `TmpFontHydrator` and enter Play Mode (or call `Reload()`); the console logs the atlas size | the shipping path in the Editor: the font is rebuilt from your `.FNT` and looks identical |
-| **a stripped player** | `unity command build run --target StandaloneWindows64 --output-path <…>\build\Slipstream.exe --confirm true`, then run it with `SLIP_CONTENT_SOURCE=<repo>\res\game` | the strip: the scene ships the id and the text, and the font is rebuilt on first run |
+| **a stripped player** | `unity command build run --target StandaloneWindows64 --output-path <…>\build\Slipstream.exe --confirm true`, then copy the original game into `<…>\build\game` (or run it with `SLIP_CONTENT_SOURCE=<repo>\res\game`) | the strip: the scene ships the id and the text, the boot extracts the cache from the dropped `game` folder, and the font is rebuilt on first run |
 
 Two traps worth knowing, both hit while building this:
 

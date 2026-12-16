@@ -1784,3 +1784,11 @@ The original writes the shadow once per receiving panel (so a silhouette that sp
 drawn on both planes and overpainted by whichever panel comes later in the draw order); the port
 writes it once, on the single plane found above, and does not clip it to that panel's polygon - the
 original does not clip either, its plane test only rejects a vertex behind the plane.
+
+The material is `Game/Rendering/Resources/Shadow.shader` (`Slipstream/Shadow`): one unlit colour, no
+back-face cull - the original's flat pen (`Cull Off`, palette index 0).  It is the port's own shader
+rather than Unity's `Unlit/Color` because a player build holds no built-in shader that no packed
+asset references: `Shader.Find("Unlit/Color")` returned null there, the material fell back to the
+palette shader (which samples a LUT the shadow has no palette for) and the **shadows were white in
+the build** (found 2026-12-16).  The Editor had always found `Unlit/Color` and looked right.
+`VehicleShadowTests.TheShadowMaterialIsTheProjectsOwnUnlitBlack` pins the shader's presence.

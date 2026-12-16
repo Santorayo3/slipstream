@@ -167,9 +167,12 @@ ink.
 TMP cannot show those colours out of the box: its bitmap shader keeps only the atlas *alpha*
 (`fixed4(color.rgb, color.a * tex.a)`), so the atlas must carry the colours and the material needs
 `Slipstream/TMP Bitmap Palette`, the same shader with `tex.rgb * vertexColour` in the fragment (it lives
-in a `Resources` folder because the material that would reference it is stripped).  `TmpFontTests`
-pins both parts: every ink pixel of `'O'` equals the palette colour of its index, and the border TMP
-samples stays transparent.
+in a `Resources` folder because the material that would reference it is stripped).  An ink-only font
+(the vehicle screen's `solidInk` labels: a white mask the label's tint colours) uses that same shader
+with a palette-less atlas - TMP's stock `TextMeshPro/Mobile/Bitmap` is referenced by no packed asset
+and is stripped from a player build, which left those labels in TMP's default font there.
+`TmpFontTests` pins both parts: every ink pixel of `'O'` equals the palette colour of its index, and the
+border TMP samples stays transparent.
 
 The second detail is TMP's, and it bit the first render: the bitmap shader declares no `_Padding`
 property, so `ShaderUtilities.GetPadding` returns **1** and TMP draws - and samples - every glyph

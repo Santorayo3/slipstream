@@ -359,7 +359,8 @@ audit scans it like any other asset.
 ## 4. The cache and its manifest
 
 ```
-<root>                          %LOCALAPPDATA%\Slipstream 5000\content  (SLIP_CONTENT overrides)
+<root>                          %LOCALAPPDATA%\Slipstream 5000\content  (SLIP_CONTENT overrides;
+                                                                         a player: `content` beside the exe)
   settings.txt                  one line: the source path last used (advisory, not authority)
   <sourceKey>\                   sourceKey = the first 16 hex chars of SHA-256(the archive region)
     manifest.txt
@@ -369,6 +370,12 @@ audit scans it like any other asset.
 
 `SLIP_CONTENT` **replaces `<root>`** (not the subdirectory), so tests get a private cache with
 `SLIP_CONTENT=<temp dir>`.  It is read once per process by `ContentCache.DefaultRoot`.
+
+`ContentPaths.DefaultRoot()`'s order is `SLIP_CONTENT`, then `ContentPaths.GameRoot`, then
+`%LOCALAPPDATA%\Slipstream 5000\content`.  The Editor leaves `GameRoot` null so a checkout's cache
+never lands in the project; a player sets it once to **`content` beside `Slipstream.exe`**
+(`ContentPreview.PortableCacheRoot`, next to the `game` folder the original files were dropped
+into), so a built game carries everything it extracted with it and stays portable (section 6).
 
 `manifest.txt` is UTF-8 (ASCII), LF-terminated, and is written to `manifest.txt.tmp` then moved, so a
 directory that has a manifest is complete.  Grammar (`#` starts a comment; every value is
@@ -494,6 +501,36 @@ font asset (glyph table, atlas, material in one file) is stripped by the same fo
 so the player holds the id and `TmpFontHydrator` rebuilds the font from the user's `.FNT`.  Nothing
 ships from `Assets/Generated/`, and `BuildAudit` has no special case; see
 [asset-pipeline.md](./asset-pipeline.md) sections 4-6.
+
+### The player's `game` folder and the boot screen
+
+A built player has no settings asset (`Resources.Load<ContentSettings>` finds none) and normally no
+`SLIP_CONTENT_SOURCE`, so its source is the folder the player is told to fill: **`game` beside
+`Slipstream.exe`** (`ContentPreview.DroppedGameFolder`; `Application.dataPath` is the `_Data` folder
+inside the executable's folder).  `ContentPreview.ResolveSettings` keeps its order - the settings'
+`sourcePath`, `SLIP_CONTENT_SOURCE`, then a guess - and the guess is `res/game` in a checkout and
+`<exe folder>\game` in a player; a missing `game` folder is created, so the path the screen names is
+one that exists.  The cache is the player's own too: `ContentPaths.GameRoot` is set to `<exe
+folder>\content` (section 4), so a copied build folder carries `game` in and `content` out and needs
+nothing from `%LOCALAPPDATA%`.  `SLIP_CONTENT_SOURCE` and `SLIP_CONTENT` still override both.
+
+That first start is the only part that is not instant, so `00_Boot` carries `ContentBoot`
+([ContentBoot.cs](../../Slipstream%205000/Assets/Scripts/Game/Content/ContentBoot.cs)): a black screen
+with the title and one line naming the stage the cache reports (`hash` -> "Reading SLIPCD.RES ...",
+`extract` -> "Extracting CAN.TRC   7 / 62", ...).  The extraction runs on a `Task` and its
+`IProgress<ContentProgress>` reports go into a queue the coroutine drains every frame - the cache
+writes from the worker, the label is only touched on the main thread - and when the store is open the
+scene goes on to `11_Menus`.  A fresh install has an empty `game` folder, so the line says what is
+missing in the player's words (the folder's own path, the problem's code rather than the reader's
+sentence) and waits for a key or a click before looking again: the files can be copied in without
+restarting.  The boot face is TMP's default font - the menu's font is one of the things being
+extracted.
+
+Measured on `build\Slipstream.exe` with `res/game` behind `build\game` (2026-12-16): the first frame
+of `00_Boot` reported "Reading SLIPCD.RES ..." for ~0.4 s (58.8 MB hashed, 70 entries written to
+`build\content\4fa29a38e3697721\entries`), then the menu came up with `MENUFONT`/`GARWEAP`/
+`RESULTS` rebuilt from the archive.  With the folder empty the message screen stays up, and after
+copying `SLIPCD.RES` and `SLIPSTRM.EXE` in, one key press went straight to the main menu.
 
 ## 7. The build audit
 

@@ -131,6 +131,30 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheShadowMaterialIsTheProjectsOwnUnlitBlack()
+        {
+            // A player build holds no built-in shader that no packed asset references, so Unity's
+            // Unlit/Color is not there: the shadow's material has to come from a shader the port owns
+            // and keeps in a Resources folder.  Without it the material fell back to the palette
+            // shader, which samples a LUT the shadow has no palette for - the shadows came out white.
+            var shader = Shader.Find(CraftShadow.ShadowShader);
+            Assert.IsNotNull(shader, CraftShadow.ShadowShader + " must live in a Resources folder");
+            Assert.AreEqual(CraftShadow.ShadowShader, shader.name);
+
+            var material = new Material(shader);
+            try
+            {
+                Assert.AreEqual(Color.black, material.color, "the material's own colour is the black");
+                material.SetColor("_Color", Color.black);
+                Assert.AreEqual(Color.black, material.color);
+            }
+            finally
+            {
+                Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
         public void TheShadowPlaneIsTheRoadUnderTheCraft()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");

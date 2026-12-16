@@ -39,11 +39,16 @@ namespace Slipstream.Game
         /// </summary>
         public const int AtlasPadding = 1;
 
-        /// <summary>The shader the baked atlas needs: TMP's bitmap path with the atlas colour kept.</summary>
+        /// <summary>
+        /// The shader every built font uses: TMP's bitmap path with <c>tex.rgb * vertexColour</c> in the
+        /// fragment.  It lives in a Resources folder because in a player no asset references it - a
+        /// font rebuilt at runtime finds it with Shader.Find - and TMP's own <c>TextMeshPro/Mobile/Bitmap</c>
+        /// is stripped from the build for exactly that reason (nothing in the packed scenes references
+        /// it), which left the ink-only fonts (<c>solidInk</c>: the vehicle screen's Accept / Cancel /
+        /// View labels) with no material, so TMP fell back to its default font.  A white mask atlas
+        /// through this shader is the stock shader's <c>tint * alpha</c> again, so one shader serves both.
+        /// </summary>
         public const string BitmapShader = "Slipstream/TMP Bitmap Palette";
-
-        /// <summary>The stock TMP bitmap shader, kept for a font baked without a palette (ink only).</summary>
-        public const string MaskShader = "TextMeshPro/Mobile/Bitmap";
 
         public static int CellWidth(FontFile font) => font.Width + 2 * AtlasPadding;
 
@@ -123,8 +128,9 @@ namespace Slipstream.Game
         /// A Static, bitmap TMP font asset for <paramref name="font"/>.  The atlas texture is **not**
         /// assigned: the caller hands it over with <see cref="AssignAtlas"/> once the pixels exist (the
         /// bake uses the baked atlas, the player rebuilds it from the .FNT).
-        /// <paramref name="coloured"/> picks the shader: a font baked through a palette keeps the glyph
-        /// colours in the atlas RGB, so it needs <see cref="BitmapShader"/>; ink-only keeps TMP's own.
+        /// <paramref name="coloured"/> picks what the atlas holds: a font baked through a palette keeps
+        /// the glyph colours in the atlas RGB, ink-only is a white mask the label's tint colours.  Both
+        /// use <see cref="BitmapShader"/>.
         /// </summary>
         public static TMP_FontAsset Build(FontFile font, string name = null, bool coloured = true)
         {
@@ -159,11 +165,12 @@ namespace Slipstream.Game
             asset.isMultiAtlasTexturesEnabled = false;
             asset.atlasTextures = new Texture2D[1];
 
-            var shader = Shader.Find(coloured ? BitmapShader : MaskShader);
+            var shader = Shader.Find(BitmapShader);
             if (shader == null)
             {
-                Debug.LogError("TmpFontBuilder: the \"" + (coloured ? BitmapShader : MaskShader) +
-                               "\" shader is missing");
+                Debug.LogError("TmpFontBuilder: the \"" + BitmapShader + "\" shader is missing - no font " +
+                               "asset is built for " + (string.IsNullOrEmpty(name) ? "the font" : name) +
+                               ", so its text falls back to TMP's default font");
                 return null;
             }
 

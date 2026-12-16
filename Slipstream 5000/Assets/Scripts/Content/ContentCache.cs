@@ -66,6 +66,14 @@ namespace Slipstream.Content
         public const string EntriesFolder = "entries";
         public const string ManifestFileName = "manifest.txt";
 
+        /// <summary>
+        /// The root the game's own layer picked for the cache - in a player the <c>content</c> folder
+        /// beside the executable, so a built game stays portable (<c>ContentPreview.PortableCacheRoot</c>).
+        /// <c>SLIP_CONTENT</c> still wins over it; when this is null the cache lives under
+        /// %LOCALAPPDATA% as the Editor's does.
+        /// </summary>
+        public static string GameRoot { get; set; }
+
         public static string DefaultRoot()
         {
             string overridden = Environment.GetEnvironmentVariable(CacheRootVariable);
@@ -74,6 +82,7 @@ namespace Slipstream.Content
                 try { return Path.GetFullPath(overridden); }
                 catch (Exception) { /* fall through to the default */ }
             }
+            if (!string.IsNullOrEmpty(GameRoot)) return GameRoot;
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             return Path.Combine(local, FolderName, ContentFolder);
         }

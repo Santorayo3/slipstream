@@ -44,6 +44,14 @@ namespace Slipstream.Game
         /// </summary>
         public const float PlaneDrop = 0.405f;
 
+        /// <summary>
+        /// The shadow material's shader (Game/Rendering/Resources/Shadow.shader): unlit, one colour,
+        /// no back-face cull - the original's flat pen.  Not Unity's `Unlit/Color`: a player build
+        /// holds no built-in shader that no packed asset references, so Shader.Find returned null
+        /// there and the material fell back to the palette shader, which drew the shadows white.
+        /// </summary>
+        public const string ShadowShader = "Slipstream/Shadow";
+
         readonly GameObject _object;
         readonly Mesh _mesh;
         readonly MeshRenderer _renderer;
@@ -90,6 +98,13 @@ namespace Slipstream.Game
             BuildGeometry(shape.Value, out local, out triangles);
             if (local.Length == 0 || triangles.Length == 0) return null;
 
+            var shader = Shader.Find(ShadowShader);
+            if (shader == null)
+            {
+                Debug.LogError("CraftShadow: the \"" + ShadowShader + "\" shader is missing - no shadow is drawn");
+                return null;
+            }
+
             var mesh = new Mesh { name = meshId.FileName + " shadow" };
             var world = new Vector3[local.Length];
             mesh.vertices = world;
@@ -104,7 +119,6 @@ namespace Slipstream.Game
             var filter = host.AddComponent<MeshFilter>();
             filter.sharedMesh = mesh;
             var renderer = host.AddComponent<MeshRenderer>();
-            var shader = Shader.Find("Unlit/Color") ?? Shader.Find("Slipstream/PaletteLit");
             renderer.sharedMaterial = new Material(shader) { name = name + " shadow", color = Color.black };
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;

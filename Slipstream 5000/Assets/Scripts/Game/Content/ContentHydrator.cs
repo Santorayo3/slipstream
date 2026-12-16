@@ -39,6 +39,18 @@ namespace Slipstream.Game
         }
 
         /// <summary>
+        /// A hydrator that is still without an id by the end of its first frame hydrates nothing - the
+        /// object it was meant to fill shows as missing with no other trace.  Said once, so a scene or
+        /// a code path that forgot to set the id shows up in the log (the id-less OnEnable above is
+        /// normal only until the caller configures the component).
+        /// </summary>
+        protected virtual void Start()
+        {
+            if (string.IsNullOrEmpty(assetId))
+                Debug.LogWarning("ContentHydrator: " + name + " has no asset id - nothing is hydrated", this);
+        }
+
+        /// <summary>
         /// Asks the store for the bytes.  Today the answer is already there; the await keeps the call
         /// shape a later background loader needs, so scenes do not change when it arrives.
         /// </summary>

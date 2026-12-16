@@ -1,0 +1,121 @@
+// The player's first screen (docs/content-pipeline.md section 6): the `game` folder beside the
+// executable is the content source, and the boot line names the cache's stages while it extracts.
+using System;
+using System.IO;
+using NUnit.Framework;
+using Slipstream.Content;
+using Slipstream.Game;
+
+namespace Slipstream.Tests
+{
+    public class ContentBootTests
+    {
+        static string TempDirectory(string prefix)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "slipstream-unity-tests",
+                                       prefix + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
+        [Test]
+        public void TheDroppedGameFolderIsTheGameSubfolderOfTheExeFolder()
+        {
+            string root = TempDirectory("boot");
+            try
+            {
+                Assert.IsNull(ContentPreview.FindDroppedGameFolder(root), "no game folder yet");
+
+                string game = Path.Combine(root, "game");
+                Directory.CreateDirectory(game);
+                Assert.AreEqual(game, ContentPreview.FindDroppedGameFolder(root));
+                Assert.IsNull(ContentPreview.FindDroppedGameFolder(null));
+                Assert.IsNull(ContentPreview.FindDroppedGameFolder(""));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        public void TheBootLineNamesTheStageAndTheEntry()
+        {
+            Assert.AreEqual("Reading SLIPCD.RES ...", ContentBoot.Describe(new ContentProgress("hash", "SLIPCD.RES", 0, 1)));
+            Assert.AreEqual("Checking the extracted data ...",
+                            ContentBoot.Describe(new ContentProgress("check", "manifest.txt", 0, 1)));
+            Assert.AreEqual("Extracting CAN.TRC   7 / 62",
+                            ContentBoot.Describe(new ContentProgress("extract", "CAN.TRC", 7, 62)));
+            Assert.AreEqual("Finishing ...", ContentBoot.Describe(new ContentProgress("manifest", "manifest.txt", 0, 1)));
+            Assert.AreEqual("Ready", ContentBoot.Describe(new ContentProgress("done", "manifest.txt", 62, 62)));
+        }
+
+        [Test]
+        public void TheMissingSourceLineNamesTheFolderToDropTheGameInto()
+        {
+            string text = ContentBoot.MissingSourceText(@"C:\Games\Slipstream\game");
+            StringAssert.Contains(@"C:\Games\Slipstream\game", text);
+            StringAssert.Contains("any key", text);
+            StringAssert.Contains("game", ContentBoot.MissingSourceText(null));
+        }
+
+        [Test]
+        public void AFailedReadNamesTheFolderAndAShortReason()
+        {
+            // an empty `game` folder is the state a player sees before dropping the files in: the
+            // folder is the source, and the reason is the code's, not the reader's full sentence
+            var problem = new ContentProblem(ContentError.SourceUnsupported,
+                "the folder holds none of SLIPCD.RES, SLIPSTRM.RES, ... and no MATHS.BIN");
+            string reason = ContentBoot.ShortReason(problem);
+            Assert.AreEqual("no SLIPCD.RES (the game's data) in that folder", reason);
+
+            string text = ContentBoot.FailureText(@"C:\Games\Slipstream\game", reason);
+            StringAssert.Contains(@"C:\Games\Slipstream\game", text);
+            StringAssert.Contains(reason, text);
+            StringAssert.Contains("any key", text);
+
+            Assert.AreEqual("the archive is missing CAN.TRD",
+                ContentBoot.ShortReason(new ContentProblem(ContentError.MissingEntry, "x", null, "CAN.TRD")));
+            Assert.AreEqual("the extraction failed", ContentBoot.ShortReason(null));
+        }
+
+        [Test]
+        public void AnOverlongPathIsBrokenAtASeparator()
+        {
+            string path = @"E:\Meine Programme\Unity\Projects\slipstream\build\game";
+            string broken = ContentBoot.BreakPath(path);
+            StringAssert.Contains("\n", broken);
+            Assert.AreEqual(path, broken.Replace("\n", ""));
+            Assert.LessOrEqual(broken.IndexOf('\n'), 34);
+            Assert.AreEqual(@"C:\game", ContentBoot.BreakPath(@"C:\game"));
+        }
+
+        [Test]
+        public void TheGameRootIsThePortableCacheRootAndSlipContentStillWins()
+        {
+            // In the Editor there is no portable root: the checkout's cache stays under %LOCALAPPDATA%.
+            // A player sets ContentPaths.GameRoot to `content` beside the executable instead, and
+            // SLIP_CONTENT (tests, tools) still overrides both.
+            Assert.IsNull(ContentPreview.PortableCacheRoot());
+
+            string previousRoot = ContentPaths.GameRoot;
+            string previousEnv = Environment.GetEnvironmentVariable(ContentPaths.CacheRootVariable);
+            try
+            {
+                string portable = Path.Combine(Path.GetTempPath(), "slipstream-portable-content");
+                ContentPaths.GameRoot = portable;
+                Environment.SetEnvironmentVariable(ContentPaths.CacheRootVariable, null);
+                Assert.AreEqual(portable, ContentPaths.DefaultRoot());
+
+                string env = Path.Combine(Path.GetTempPath(), "slipstream-env-content");
+                Environment.SetEnvironmentVariable(ContentPaths.CacheRootVariable, env);
+                Assert.AreEqual(env, ContentPaths.DefaultRoot(), "SLIP_CONTENT overrides the game root");
+            }
+            finally
+            {
+                ContentPaths.GameRoot = previousRoot;
+                Environment.SetEnvironmentVariable(ContentPaths.CacheRootVariable, previousEnv);
+            }
+        }
+    }
+}

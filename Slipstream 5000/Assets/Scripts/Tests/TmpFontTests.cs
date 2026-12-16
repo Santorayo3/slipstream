@@ -282,6 +282,48 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void AnInkOnlyFontUsesTheShaderThatShipsInTheBuild()
+        {
+            // solidInk fonts (the vehicle screen's Accept / Cancel / View labels) are a white mask the
+            // label's tint colours.  The material still has to name a shader a player contains: TMP's
+            // own bitmap shader is referenced by no packed asset, so the build strips it, the font
+            // could not be built at all and every such label fell back to TMP's default font.
+            Assert.That(Shader.Find(TmpFontBuilder.BitmapShader), Is.Not.Null,
+                        TmpFontBuilder.BitmapShader + " must live in a Resources folder");
+
+            var font = MenuFont();
+            var asset = TmpFontBuilder.BuildComplete(font, null, "small", out var atlas);
+            try
+            {
+                Assert.That(asset, Is.Not.Null, "an ink-only font is built without a palette");
+                Assert.That(asset.material.shader.name, Is.EqualTo(TmpFontBuilder.BitmapShader));
+                Assert.That(atlas, Is.Not.Null);
+
+                // the mask is white wherever the glyph has ink: the tint does the colouring
+                var pixels = atlas.GetPixels32();
+                int inked = 0;
+                foreach (var pixel in pixels)
+                {
+                    if (pixel.a < 128) continue;
+                    inked++;
+                    Assert.That(pixel.r, Is.EqualTo(255));
+                    Assert.That(pixel.g, Is.EqualTo(255));
+                    Assert.That(pixel.b, Is.EqualTo(255));
+                }
+                Assert.That(inked, Is.GreaterThan(0), "the mask carries the glyphs");
+            }
+            finally
+            {
+                if (asset != null)
+                {
+                    if (asset.material != null) Object.DestroyImmediate(asset.material);
+                    Object.DestroyImmediate(asset);
+                }
+                if (atlas != null) Object.DestroyImmediate(atlas);
+            }
+        }
+
+        [Test]
         public void TheHydratorBuildsTheFontWhenTheStripTookIt()
         {
             if (!OpenContent()) Assert.Ignore("no content source (res/game)");
