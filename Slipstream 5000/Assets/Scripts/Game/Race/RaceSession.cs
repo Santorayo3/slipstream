@@ -222,6 +222,9 @@ namespace Slipstream.Game
 
         void Awake()
         {
+            if (GetComponent<RaceLoadingScreen>() == null)
+                gameObject.AddComponent<RaceLoadingScreen>();
+
             for (int i = 0; i < _frames.Length; i++) _frames[i] = new RaceState();
 
             // The race the front end published on the object that survives the scene load: the mode
@@ -822,6 +825,43 @@ namespace Slipstream.Game
             if (sample.Pitch > dead) c |= MachineControls.Up;
             else if (sample.Pitch < -dead) c |= MachineControls.Down;
             return c;
+        }
+
+        /// <summary>
+        /// Whether the player's craft is at its grid position and the frames the picture blends
+        /// are both past the original's spawn pass.  Between adoption and that pass a driver
+        /// record carries no entity handle, so that frame cannot name the player's entity however
+        /// much stale data the pool still holds; the loading cover waits for this before it fades.
+        /// </summary>
+        public bool PlayerAtStart
+        {
+            get
+            {
+                if (!IsPlayerPlaced(NewerFrameState)) return false;
+                if (_presentOlder >= 0 && !IsPlayerPlaced(FrameAt(_presentOlder))) return false;
+                return true;
+            }
+        }
+
+        /// <summary>The frame's own player record names an entity that has its spawn position.</summary>
+        public static bool IsPlayerPlaced(RaceState state)
+        {
+            if (state == null) return false;
+            int entity = RaceSimulation.EntityIndexOf(state.Drivers.EntityHandle(RaceSimulation.PlayerRecord));
+            return IsCraftPlaced(state, entity);
+        }
+
+        /// <summary>
+        /// A craft record has been through the original's spawn pass: its entity has a world
+        /// position.  Before the spawn the pool may still hold zero or stale words, so callers
+        /// reach this through the frame's own player-record handle (<see cref="IsPlayerPlaced"/>).
+        /// </summary>
+        public static bool IsCraftPlaced(RaceState state, int entity)
+        {
+            if (state == null || entity < 0 || entity >= EntityRecordTable.Records) return false;
+            return state.Entities.X(entity) != 0 ||
+                   state.Entities.Y(entity) != 0 ||
+                   state.Entities.Z(entity) != 0;
         }
 
         // ---------------------------------------------------------------- presentation

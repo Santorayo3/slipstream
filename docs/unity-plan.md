@@ -1954,6 +1954,14 @@ boot in `machinecheck` (200 frames each, ten records, each track's own start slo
 34.9 s of racing with 9 of 10 craft travelling, and the fixture's own race is still byte-identical to
 the harness reference (`parity: identical`, 60 frames).
 
+**The race boot is covered (2026-12-16).**  The machine's load and the original's spawn pass take
+a moment, and until the spawn writes the player's entity handle and world position the scene's
+camera reads the origin - an arbitrary view.  `RaceLoadingScreen` (added by `RaceSession`) puts a
+full-screen black overlay with "Loading" above the HUD and camera from the first frame, and fades
+it out over 0.35 s once `RaceSession.PlayerAtStart` holds: the player's entity exists, has a
+non-zero world position, and both frames the presentation blends are past that spawn.  Verified
+in Play Mode on the Single Race fixture (`RaceLoadingPlayModeTests`).
+
 ### Step 6 â€” Presentation pass
 
 **Work.**
