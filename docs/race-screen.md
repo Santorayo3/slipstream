@@ -657,8 +657,11 @@ by the LNK1 row).  Everything else follows from it in the game's own code, and s
   into `[0x5442C..0x54430]` because `[0x543DF]` names record 1;
 * **the two views** (§4) - `RaceCamera` carries a `player` (1 or 2) and puts its `Camera.rect` on
   `FUN_00044812`'s rectangle: columns 4..0x13B for both, rows 0..0x57 for player 1 and 0x65..0xBB
-  for player 2, the 13 rows 0x58..0x64 between them left to the background.  Each camera reads its
-  own player's craft through `RaceSession.PlayerWorld/PlayerRotation/PlayerForward/CockpitAnchor`
+  for player 2, the 13 rows 0x58..0x64 between them left to the background.  That background is the
+  scene's `DummyCamera` (`cullingMask` 0, skybox clear): it renders at depth -100, i.e. before the
+  race cameras, because at their own depth 0 it sorted after them and its clear painted the track
+  out of both views.  Each camera reads its own player's craft through
+  `RaceSession.PlayerWorld/PlayerRotation/PlayerForward/CockpitAnchor`
   (record `+0x02` = 0 or 1).  The 3D scene is shared: `RaceAtmosphere` keeps the two views'
   visibility masks and activates scenery for their union, and re-points `_SlipPanelData`/the
   underwater globals at its own view before that view renders (`OnCameraPreRender`);

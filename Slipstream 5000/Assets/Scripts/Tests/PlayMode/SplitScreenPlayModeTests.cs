@@ -165,6 +165,17 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(bottom.height, two.rect.height, 1e-5f);
             Assert.AreEqual(1f, top.y + top.height, 1e-5f, "player 1's view starts at row 0");
 
+            // The scene's background camera (cullingMask 0, skybox clear) only fills the rows and
+            // columns outside the two viewports with sky, so it has to be drawn before them: at the
+            // same depth it sorted last and its clear painted the track out of both views.
+            foreach (var camera in cameras)
+            {
+                if (camera == one || camera == two) continue;
+                if (camera.cullingMask != 0 || !camera.enabled || !camera.gameObject.activeInHierarchy) continue;
+                Assert.Less(camera.depth, one.depth, "the background camera draws before player 1's view");
+                Assert.Less(camera.depth, two.depth, "the background camera draws before player 2's view");
+            }
+
             // the two HUDs: HUD 2 switched on, both in their two-player layout, each its player's console
             RaceHud[] huds = Object.FindObjectsByType<RaceHud>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
             RaceHud hudOne = null, hudTwo = null;
