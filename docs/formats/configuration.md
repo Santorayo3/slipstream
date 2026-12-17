@@ -6,9 +6,10 @@ The front end's configuration menu.  The root screen is `FUN_000472fb` (loop) wi
 routine `FUN_0005609f`, and `FUN_0005b84e`'s hit test over a count-prefixed table of inclusive
 `(x1, y1, x2, y2)` rectangles.
 
-Status: **decoded and implemented for the root and General panels (2026-12-16)**.  The four other
-root rows (Controls, Detail, Difficulty, Sound) are in the same hit table but their panels are still
-unread; the rows are present and inert.
+Status: **decoded and implemented for the root and General panels (2026-12-16)**; the **Detail panel
+is implemented as the port's Resolution option** (2026-12-17) using `FUN_000475d2`'s layout instead
+of its six graphics rows.  The other three root rows (Controls, Difficulty, Sound) are in the same
+hit table but their panels are still unread; the rows are present and inert.
 
 ## What the screen loads
 
@@ -133,6 +134,8 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
     `Body` Image and four border `Image`s (top/left/bottom/right), and 19 **TextMeshProUGUI**
     labels/values on the baked `cnffont.fnt` asset with a `TmpFontHydrator` (`cnffont.fnt`,
     palette `garagea.spr`) for the player path; the Difficulty `CNFBLOCK` Image lives in `Root`.
+    Under `Detail` (inactive) the three Buttons are the Resolution row, Ok and title with four
+    TextMeshProUGUI children.
   * `ConfigurationScreen` (`Assets/Scripts/Game/Menus/ConfigurationScreen.cs`) holds the
     serialized references; at run time it loads the archive art (`ConfigurationArt`) and assigns
     sprites, border colours, localized strings and value texts only.
@@ -173,13 +176,40 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
     "weaponsMonitor": true,
     "language": 0,
     "trackMap": true,
-    "speedDisplay": 1
+    "speedDisplay": 1,
+    "resolution": 0
   }
   ```
 
-  The defaults are the image's own five words (0 / 1 / 0 / 1 / 1).  A missing, malformed or partial
-  file falls back to the defaults field by field; `language` is clamped to 0..2 and `speedDisplay`
-  to 0/1.
+  The defaults are the image's own five words (0 / 1 / 0 / 1 / 1) plus the port's `resolution` 0
+  (High).  A missing, malformed or partial file falls back to the defaults field by field;
+  `language` is clamped to 0..2, `speedDisplay` to 0/1 and `resolution` to 0..2.
+* **Detail panel (port's Resolution option, 2026-12-17)**: the original's `FUN_000475d2` loop and
+  `FUN_000476a5` draw have eight hit rectangles at `0x478d2` and six graphics rows with labels
+  `CAT1`..`CAT6` and values from `OFF`/`TEX`/`WIN`/`SHA` tags in `DETAIL.ST<lang>`.  The port keeps
+  the panel's title and Ok button and uses its first row (25,43)-(281,59) for one option of our own:
+  - label **`Resolution:`** (code constant; the original tables have no such tag) at (31, 46);
+  - value centred in original `FUN_000476a5`'s value box 190..281 at y 47:
+    **`High`** (`0`), **`Medium`** (`1`), **`Low`** (`2`);
+  - clicking the row cycles High -> Medium -> Low -> High, saves immediately and raises
+    `ConfigurationSettings.Changed`;
+  - Ok is the original (100,169)-(195,187) `BUT1` row and returns to the root; Escape does the same;
+  - the title (100,10)-(220,28) and Ok label come from `DETAIL.ST<lang>` (`TITL` = Detail / Détail /
+    Details, `BUT1` = Ok / Ok / OK).
+  The other five original rows are not built, so the panel's hit table and option list have three
+  and two entries respectively (`ConfigurationScreen.DetailRects`, `DetailUp`/`DetailDown`).
+  The setting's rendering effect is **virtual resolution only** - the display resolution never
+  changes:
+  - **High** (0): nothing; the race's 3D cameras render straight to the display as before;
+  - **Medium** (1): the race scene's `RaceCamera` 3D cameras render into one `RenderTexture` 480 px
+    high; its width follows the display's aspect ratio;
+  - **Low** (2): the same at 240 px high (the original's 240-row screen height).
+  `RaceResolutionRenderer` (added by `RaceSession.Awake`, like `RaceLoadingScreen`) owns that
+  texture, assigns it as every `RaceCamera`'s `targetTexture` and displays it through a
+  full-screen presenter canvas at sorting order -100, behind the HUD (0), pause menu (5) and
+  configuration overlay (10).  Because it is a normal Unity render target the split-screen
+  viewport rectangles map onto the virtual frame; the HUD canvases and the rear-view mirror's own
+  render texture keep the display's resolution.
 * **Language everywhere (2026-12-17)**: the saved language word is global through `Localisation`.
   `ConfigurationSettings.NotifyChanged()` reaches the Start/Race menus (`mainmenu.st<n>`), Vehicle
   Select (`ch_team.st<n>`), View descriptions (`viewcar.st<n>`), Choose Track title (`chtrack.st<n>`)
@@ -189,8 +219,9 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
 
 ## Still owed
 
-* `Controls` (`FUN_0004827e`), `Detail` (`FUN_000475d2`), `Difficulty` (`FUN_00047fee`) and `Sound`
-  (`FUN_00047cca`) panels: the root rows exist, hover and draw correctly, and confirm logs that the
-  panel is not built yet.
+* `Controls` (`FUN_0004827e`), `Difficulty` (`FUN_00047fee`) and `Sound` (`FUN_00047cca`) panels:
+  the root rows exist, hover and draw correctly, and confirm logs that the panel is not built yet.
+  `Detail` (`FUN_000475d2`) is built as the port's single-option Resolution panel above; the
+  original's six graphics settings are not transcribed.
 * The `[0x47234]`/`[0x47238]` words the root handler clears when `[0x47230] != 0` (their readers are
   `0x49DC7`/`0x49F04`) are not yet interpreted.

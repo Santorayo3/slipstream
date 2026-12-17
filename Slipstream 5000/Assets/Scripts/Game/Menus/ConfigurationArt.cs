@@ -7,6 +7,8 @@
 //   CNFFONT.FNT   0x47215  the screen's font (validated by FontPaletteTable's garagea.spr entry)
 //   CONFIG.ST<n>           the root screen's labels (TITL, BUT1..BUT6)
 //   GENERAL.ST<n>          the General panel's labels and Off/On strings
+//   DETAIL.ST<n>           the Detail panel's title and Ok (BUT1, TITL); its one row is the port's
+//                          Resolution option, whose label and value strings are code constants
 //
 // Each button is FUN_0005609f's four one-pixel border lines around the interior slice of GARAGEB
 // (or GARAGEA while hovered): the sprite is blitted at (0,0) clipped to the button's inside, so a
@@ -40,6 +42,10 @@ namespace Slipstream.Game
         public const string SpeedMiles = "mph";
         public const string SpeedKilometres = "km/h";
 
+        // the Detail panel's own Resolution row (not in the original's DETAIL.ST tables)
+        public const string ResolutionLabel = "Resolution:";
+        public static readonly string[] ResolutionNames = { "High", "Medium", "Low" };
+
         public const int PictureWidth = 320;
         public const int PictureHeight = 200;
 
@@ -62,6 +68,10 @@ namespace Slipstream.Game
 
         /// <summary>The speed display's two strings: 0 is mph, anything else km/h (0x47b9e..0x47bb8).</summary>
         public static string SpeedLabel(int value) => value == 0 ? SpeedMiles : SpeedKilometres;
+
+        /// <summary>The Resolution value's string: 0 High, 1 Medium, 2 Low.</summary>
+        public static string ResolutionName(int resolution) =>
+            ResolutionNames[Mathf.Clamp(resolution, 0, ResolutionNames.Length - 1)];
 
         public bool TryBuild(out ContentProblem problem)
         {
@@ -131,8 +141,9 @@ namespace Slipstream.Game
 
         /// <summary>
         /// One of the screen's string tables for the current language: <paramref name="stem"/> is
-        /// "config" for CONFIG.ST&lt;n&gt; or "general" for GENERAL.ST&lt;n&gt;.  Null (with the
-        /// warning logged by the reader) when the archive has no such entry.
+        /// "config" for CONFIG.ST&lt;n&gt;, "general" for GENERAL.ST&lt;n&gt; or "detail" for
+        /// DETAIL.ST&lt;n&gt;.  Null (with the warning logged by the reader) when the archive has no
+        /// such entry.
         /// </summary>
         public StringTableFile Table(string stem, int language)
         {

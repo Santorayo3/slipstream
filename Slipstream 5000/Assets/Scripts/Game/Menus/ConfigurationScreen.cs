@@ -14,7 +14,7 @@
 //     title    (100,10)-(220,28)  TITL       (inert; the hit test's row 1 is skipped)
 //     General  (25,43)-(157,61)   BUT1       -> General panel (FUN_0004796a)
 //     Controls (163,43)-(281,61)  BUT2       not built yet
-//     Detail   (25,65)-(157,83)   BUT3       not built yet
+//     Detail   (25,65)-(157,83)   BUT3       -> Detail panel (FUN_000475d2's layout)
 //     Continue (113,171)-(207,189) BUT4      closes (same exit as Escape)
 //     Difficulty (163,65)-(281,83) BUT5      only when [0x47230] != 0; CNFBLOCK covers it when 0
 //     Sound    (25,87)-(157,105)  BUT6       not built yet
@@ -27,6 +27,11 @@
 //     row 5 Speed Display     label at (31, 126)  value at y 127
 //     Ok      (100,169)-(195,187) BUT1 centred at y 174
 //     title   (100,10)-(220,28)   TITL centred at y 15
+//
+//   Detail (FUN_000475d2's layout, reduced to the port's single Resolution row)
+//     row 1 Resolution        label at (31, 46)   value centred 190..281 at y 47
+//     Ok      (100,169)-(195,187)  BUT1
+//     title   (100,10)-(220,28)    TITL
 //
 // The button routine FUN_0005609f draws the four border lines in palette indices 0x25 (top), 0x2b
 // (left) and 0x0a (bottom, right), then blits GARAGEB - or GARAGEA for the hovered row - at (0,0)
@@ -51,6 +56,7 @@ namespace Slipstream.Game
         {
             Root,
             General,
+            Detail,
         }
 
         [Serializable]
@@ -74,6 +80,9 @@ namespace Slipstream.Game
         /// <summary>The row the button routine skips in the General hit table (the title).</summary>
         public const int GeneralTitleRow = 7;
 
+        /// <summary>The row the button routine skips in the Detail hit table (the title).</summary>
+        public const int DetailTitleRow = 3;
+
         public const int GlyphHeight = 13;
 
         /// <summary>FUN_0005609f adds 5 to the button's top edge before drawing its label (0x56117).</summary>
@@ -94,6 +103,22 @@ namespace Slipstream.Game
         public const int GeneralValueOffset = 4;
 
         public const int GeneralRowStep = 20;
+
+        /// <summary>The Detail panel's text geometry (FUN_000476a5: mode 2 value box 190..281, labels x 31,
+        /// rows 20 apart).</summary>
+        public const int DetailLabelX = 31;
+
+        public const int DetailLabelRight = 200;
+
+        public const int DetailLabelOffset = 3;
+
+        public const int DetailValueLeft = 190;
+
+        public const int DetailValueRight = 281;
+
+        public const int DetailValueOffset = 4;
+
+        public const int DetailRowStep = 20;
 
         /// <summary>Root hit table 0x4754c: count 7, rectangles in table order (row 1 = title).</summary>
         public static readonly int[][] RootRects =
@@ -131,6 +156,21 @@ namespace Slipstream.Game
         public static readonly int[] GeneralLeft = { -1, -1, -1, -1, -1, -1 };
         public static readonly int[] GeneralRight = { -1, -1, -1, -1, -1, -1 };
 
+        /// <summary>Detail hit table: the single Resolution row, Ok, then the title.  The original
+        /// FUN_000475d2's eight-row table is reduced to these three boxes.</summary>
+        public static readonly int[][] DetailRects =
+        {
+            new[] { 25, 43, 281, 59 },
+            new[] { 100, 169, 195, 187 },
+            new[] { 100, 10, 220, 28 },
+        };
+
+        // Detail option list: Resolution, then Ok (a single column).
+        public static readonly int[] DetailUp = { -1, 0 };
+        public static readonly int[] DetailDown = { 1, -1 };
+        public static readonly int[] DetailLeft = { -1, -1 };
+        public static readonly int[] DetailRight = { -1, -1 };
+
         /// <summary>CNFBLOCK is blitted at (163,65) - the Difficulty button's rectangle - when [0x47230] is 0.</summary>
         public const int BlockX = 163;
 
@@ -148,8 +188,12 @@ namespace Slipstream.Game
         [Tooltip("The General panel's seven Buttons: five rows, Ok, title.")]
         [SerializeField] Row[] generalRows = new Row[7];
 
+        [Tooltip("The Detail panel's three Buttons: Resolution, Ok, title.")]
+        [SerializeField] Row[] detailRows = new Row[3];
+
         [SerializeField] GameObject rootPanel;
         [SerializeField] GameObject generalPanel;
+        [SerializeField] GameObject detailPanel;
 
         [Tooltip("CNFBLOCK.SPR, shown over the Difficulty button when the screen is opened from the race.")]
         [SerializeField] Image difficultyBlock;
@@ -166,7 +210,7 @@ namespace Slipstream.Game
         bool _fromRace;
         bool _closeRequested;
         Vector2 _lastMouse;
-        Sprite[] _rootNormal, _rootHover, _generalNormal, _generalHover;
+        Sprite[] _rootNormal, _rootHover, _generalNormal, _generalHover, _detailNormal, _detailHover;
 
         /// <summary>Raised when Continue or Escape leaves the root panel; the host unloads this scene.</summary>
         public event Action CloseRequested;
@@ -188,6 +232,7 @@ namespace Slipstream.Game
 
         public bool RootPanelShowing => rootPanel != null && rootPanel.activeSelf;
         public bool GeneralPanelShowing => generalPanel != null && generalPanel.activeSelf;
+        public bool DetailPanelShowing => detailPanel != null && detailPanel.activeSelf;
         public bool DifficultyBlockShowing => difficultyBlock != null && difficultyBlock.gameObject.activeSelf;
 
         /// <summary>The text a label holds, for tests and probes.</summary>
@@ -203,20 +248,30 @@ namespace Slipstream.Game
             generalRows != null && index >= 0 && index < generalRows.Length && generalRows[index]?.value != null
                 ? generalRows[index].value.text : null;
 
+        public string DetailLabelText(int index) =>
+            detailRows != null && index >= 0 && index < detailRows.Length && detailRows[index]?.label != null
+                ? detailRows[index].label.text : null;
+
+        public string DetailValueText(int index) =>
+            detailRows != null && index >= 0 && index < detailRows.Length && detailRows[index]?.value != null
+                ? detailRows[index].value.text : null;
+
         /// <summary>True when the screen was opened from the race: Difficulty is locked and CNFBLOCK covers it.</summary>
         public bool FromRace => _fromRace;
 
         /// <summary>The scene builder and tests assign the authored UGUI objects here.</summary>
         public void Configure(RectTransform screenRect, Image backdropImage, GameObject root,
-                              GameObject general, Row[] rootRowList, Row[] generalRowList,
-                              Image difficultyBlockImage)
+                              GameObject general, GameObject detail, Row[] rootRowList,
+                              Row[] generalRowList, Row[] detailRowList, Image difficultyBlockImage)
         {
             screen = screenRect;
             backdrop = backdropImage;
             rootPanel = root;
             generalPanel = general;
+            detailPanel = detail;
             rootRows = rootRowList;
             generalRows = generalRowList;
+            detailRows = detailRowList;
             difficultyBlock = difficultyBlockImage;
         }
 
@@ -259,8 +314,9 @@ namespace Slipstream.Game
             if (_settings == null) _settings = ConfigurationSettings.EnsureLoaded();
 
             if (screen == null || backdrop == null || rootPanel == null || generalPanel == null ||
-                rootRows == null || rootRows.Length < RootRects.Length || generalRows == null ||
-                generalRows.Length < GeneralRects.Length)
+                detailPanel == null || rootRows == null || rootRows.Length < RootRects.Length ||
+                generalRows == null || generalRows.Length < GeneralRects.Length ||
+                detailRows == null || detailRows.Length < DetailRects.Length)
             {
                 Problem = "the configuration screen's layers are not all assigned";
                 Debug.LogError("ConfigurationScreen: " + Problem, this);
@@ -282,6 +338,8 @@ namespace Slipstream.Game
             _rootHover = new Sprite[RootRects.Length];
             _generalNormal = new Sprite[GeneralRects.Length];
             _generalHover = new Sprite[GeneralRects.Length];
+            _detailNormal = new Sprite[DetailRects.Length];
+            _detailHover = new Sprite[DetailRects.Length];
 
             for (int i = 0; i < RootRects.Length; i++)
             {
@@ -298,6 +356,15 @@ namespace Slipstream.Game
                 DressRow(generalRows[i], _art, Panel.General, i + 1);
                 if (i < 5) PlaceGeneralRow(generalRows[i], GeneralRects[i]);
                 else PlaceRootLabel(generalRows[i], GeneralRects[i]);
+            }
+
+            for (int i = 0; i < DetailRects.Length; i++)
+            {
+                _detailNormal[i] = _art.BodySprite(false, DetailRects[i], "detail " + (i + 1) + " body");
+                _detailHover[i] = _art.BodySprite(true, DetailRects[i], "detail " + (i + 1) + " hover");
+                DressRow(detailRows[i], _art, Panel.Detail, i + 1);
+                if (i == 0) PlaceDetailRow(detailRows[i], DetailRects[i]);
+                else PlaceRootLabel(detailRows[i], DetailRects[i]);
             }
 
             if (difficultyBlock != null)
@@ -356,6 +423,17 @@ namespace Slipstream.Game
                                  GeneralValueRight, GlyphHeight, ScreenText.AlignCentre);
         }
 
+        static void PlaceDetailRow(Row row, int[] rect)
+        {
+            if (row == null) return;
+            if (row.label != null)
+                ScreenText.Place(row.label, DetailLabelX, rect[1] + DetailLabelOffset,
+                                 DetailLabelRight, GlyphHeight, ScreenText.AlignLeft);
+            if (row.value != null)
+                ScreenText.Place(row.value, DetailValueLeft, rect[1] + DetailValueOffset,
+                                 DetailValueRight, GlyphHeight, ScreenText.AlignCentre);
+        }
+
         // ---------------------------------------------------------------- state
 
         void RefreshAll()
@@ -370,6 +448,7 @@ namespace Slipstream.Game
         {
             if (rootPanel != null) rootPanel.SetActive(_panel == Panel.Root);
             if (generalPanel != null) generalPanel.SetActive(_panel == Panel.General);
+            if (detailPanel != null) detailPanel.SetActive(_panel == Panel.Detail);
             if (difficultyBlock != null)
                 difficultyBlock.gameObject.SetActive(_panel == Panel.Root && _fromRace);
         }
@@ -377,10 +456,20 @@ namespace Slipstream.Game
         void RefreshHover()
         {
             if (!Ready) return;
-            bool root = _panel == Panel.Root;
-            var rows = root ? rootRows : generalRows;
-            var normal = root ? _rootNormal : _generalNormal;
-            var hover = root ? _rootHover : _generalHover;
+            Row[] rows;
+            Sprite[] normal, hover;
+            switch (_panel)
+            {
+                case Panel.General:
+                    rows = generalRows; normal = _generalNormal; hover = _generalHover;
+                    break;
+                case Panel.Detail:
+                    rows = detailRows; normal = _detailNormal; hover = _detailHover;
+                    break;
+                default:
+                    rows = rootRows; normal = _rootNormal; hover = _rootHover;
+                    break;
+            }
             if (rows == null || normal == null || hover == null) return;
 
             for (int i = 0; i < rows.Length && i < normal.Length; i++)
@@ -416,7 +505,19 @@ namespace Slipstream.Game
             SetLabel(generalRows, 5, general, "BUT1", "Ok");
             SetLabel(generalRows, 6, general, "TITL", "General");
 
+            var detail = _art.Table("detail", _settings.language);
+            SetDetailLabel(detailRows, 0, ConfigurationArt.ResolutionLabel);
+            SetLabel(detailRows, 1, detail, "BUT1", "Ok");
+            SetLabel(detailRows, 2, detail, "TITL", "Detail");
+
             RefreshValues(general);
+        }
+
+        static void SetDetailLabel(Row[] rows, int index, string text)
+        {
+            if (rows == null || index < 0 || index >= rows.Length) return;
+            var label = rows[index]?.label;
+            if (label != null) label.text = text ?? "";
         }
 
         static void SetLabel(Row[] rows, int index, StringTableFile table, string tag, string fallback)
@@ -438,6 +539,7 @@ namespace Slipstream.Game
             SetValue(generalRows, 2, ConfigurationArt.LanguageName(_settings.language));
             SetValue(generalRows, 3, OffOn(table, _settings.trackMap));
             SetValue(generalRows, 4, ConfigurationArt.SpeedLabel(_settings.speedDisplay));
+            SetValue(detailRows, 0, ConfigurationArt.ResolutionName(_settings.resolution));
         }
 
         static void SetValue(Row[] rows, int index, string text)
@@ -526,9 +628,15 @@ namespace Slipstream.Game
         public void Point(float x, float y)
         {
             if (!Ready) return;
-            var rects = _panel == Panel.Root ? RootRects : GeneralRects;
+            int[][] rects;
+            int title;
+            switch (_panel)
+            {
+                case Panel.General: rects = GeneralRects; title = GeneralTitleRow; break;
+                case Panel.Detail: rects = DetailRects; title = DetailTitleRow; break;
+                default: rects = RootRects; title = RootTitleRow; break;
+            }
             int row = RowAt(rects, x, y);
-            int title = _panel == Panel.Root ? RootTitleRow : GeneralTitleRow;
             if (row == title) return;
 
             _hoveredRow = row;
@@ -540,7 +648,8 @@ namespace Slipstream.Game
         public void ConfirmHovered()
         {
             if (!Ready || _hoveredRow <= 0) return;
-            var rows = _panel == Panel.Root ? rootRows : generalRows;
+            var rows = _panel == Panel.Root ? rootRows
+                     : _panel == Panel.General ? generalRows : detailRows;
             int index = _hoveredRow - 1;
             if (rows == null || index < 0 || index >= rows.Length) return;
             var button = rows[index]?.button;
@@ -552,7 +661,7 @@ namespace Slipstream.Game
         public void Cancel()
         {
             if (!Ready) return;
-            if (_panel == Panel.General)
+            if (_panel == Panel.General || _panel == Panel.Detail)
             {
                 ShowRoot();
                 return;
@@ -579,6 +688,7 @@ namespace Slipstream.Game
                 {
                     case 1: return;                         // title, inert
                     case 2: ShowGeneral(); return;          // General (FUN_0004796a)
+                    case 4: ShowDetail(); return;           // Detail (FUN_000475d2's layout)
                     case 5: RequestClose(); return;         // Continue (the exit at 0x4744e)
                     case 6:
                         // Difficulty (FUN_00047fee) is locked while [0x47230] == 0 (from the race)
@@ -586,10 +696,26 @@ namespace Slipstream.Game
                         Debug.Log("ConfigurationScreen: Difficulty is not built yet");
                         return;
                     case 3:
-                    case 4:
                     case 7:
                         Debug.Log("ConfigurationScreen: row " + hitRow + " is not built yet");
                         return;
+                }
+                return;
+            }
+
+            if (panel == Panel.Detail)
+            {
+                switch (hitRow)
+                {
+                    case 1:
+                        _settings.resolution = ConfigurationSettings.NextResolution(_settings.resolution);
+                        CommitSettings();
+                        return;
+                    case 2:
+                        ShowRoot();
+                        return;
+                    case 3:
+                        return;                             // title, inert
                 }
                 return;
             }
@@ -642,6 +768,16 @@ namespace Slipstream.Game
             RefreshHover();
         }
 
+        void ShowDetail()
+        {
+            _panel = Panel.Detail;
+            _hoveredRow = 0;
+            _listIndex = 0;
+            ApplyStrings();
+            RefreshVisibility();
+            RefreshHover();
+        }
+
         void ShowRoot()
         {
             _panel = Panel.Root;
@@ -670,10 +806,16 @@ namespace Slipstream.Game
 
         public static int GeneralRowAt(float x, float y) => RowAt(GeneralRects, x, y);
 
-        /// <summary>Which option-list item a hit row is: root row 2..7 -> item 0..5, General row 1..6 -> 0..5.</summary>
-        public static int ItemForRow(Panel panel, int hitRow) =>
-            panel == Panel.Root ? (hitRow >= 2 && hitRow <= 7 ? hitRow - 2 : -1)
-                                : (hitRow >= 1 && hitRow <= 6 ? hitRow - 1 : -1);
+        public static int DetailRowAt(float x, float y) => RowAt(DetailRects, x, y);
+
+        /// <summary>Which option-list item a hit row is: root row 2..7 -> item 0..5, General row 1..6 -> 0..5,
+        /// Detail row 1..2 -> item 0..1.</summary>
+        public static int ItemForRow(Panel panel, int hitRow)
+        {
+            if (panel == Panel.Root) return hitRow >= 2 && hitRow <= 7 ? hitRow - 2 : -1;
+            if (panel == Panel.Detail) return hitRow >= 1 && hitRow <= 2 ? hitRow - 1 : -1;
+            return hitRow >= 1 && hitRow <= 6 ? hitRow - 1 : -1;
+        }
 
         /// <summary>The hit row an option-list item points at.</summary>
         public static int RowForItem(Panel panel, int item) =>
@@ -685,6 +827,8 @@ namespace Slipstream.Game
             int[] table;
             if (panel == Panel.Root)
                 table = dy < 0 ? RootUp : dy > 0 ? RootDown : dx < 0 ? RootLeft : dx > 0 ? RootRight : null;
+            else if (panel == Panel.Detail)
+                table = dy < 0 ? DetailUp : dy > 0 ? DetailDown : dx < 0 ? DetailLeft : dx > 0 ? DetailRight : null;
             else
                 table = dy < 0 ? GeneralUp : dy > 0 ? GeneralDown
                       : dx < 0 ? GeneralLeft : dx > 0 ? GeneralRight : null;

@@ -134,6 +134,50 @@ namespace Slipstream.PlayMode.Tests
                 Assert.IsTrue(screen.RootPanelShowing);
                 Assert.IsFalse(screen.GeneralPanelShowing);
 
+                // --- Detail (root hit row 4) carries the single Resolution option
+                screen.Point(60f, 70f);
+                Assert.AreEqual(4, screen.HoveredRow, "the pointer is over Detail");
+                screen.ConfirmHovered();
+                Assert.AreEqual(ConfigurationScreen.Panel.Detail, screen.CurrentPanel);
+                Assert.IsTrue(screen.DetailPanelShowing);
+                Assert.IsFalse(screen.RootPanelShowing);
+                Assert.IsFalse(screen.GeneralPanelShowing);
+                Assert.AreEqual("Resolution:", screen.DetailLabelText(0));
+                Assert.AreEqual("Ok", screen.DetailLabelText(1));
+                Assert.AreEqual("Detail", screen.DetailLabelText(2));
+                Assert.AreEqual("High", screen.DetailValueText(0));
+
+                // --- clicking the Resolution row cycles High -> Medium -> Low -> High and saves
+                screen.Point(100f, 50f);
+                Assert.AreEqual(1, screen.HoveredRow);
+                screen.ConfirmHovered();
+                Assert.AreEqual(1, settings.resolution);
+                Assert.AreEqual("Medium", screen.DetailValueText(0));
+                StringAssert.Contains("\"resolution\": 1", File.ReadAllText(savePath));
+
+                screen.ConfirmHovered();
+                Assert.AreEqual(2, settings.resolution);
+                Assert.AreEqual("Low", screen.DetailValueText(0));
+                StringAssert.Contains("\"resolution\": 2", File.ReadAllText(savePath));
+
+                screen.ConfirmHovered();
+                Assert.AreEqual(0, settings.resolution);
+                Assert.AreEqual("High", screen.DetailValueText(0));
+                StringAssert.Contains("\"resolution\": 0", File.ReadAllText(savePath));
+
+                // --- Ok returns to the root; Escape also leaves the Detail panel for the root
+                screen.Point(150f, 178f);
+                Assert.AreEqual(2, screen.HoveredRow, "the pointer is over Ok");
+                screen.ConfirmHovered();
+                Assert.AreEqual(ConfigurationScreen.Panel.Root, screen.CurrentPanel);
+                Assert.IsFalse(screen.DetailPanelShowing);
+
+                screen.Point(60f, 70f);
+                screen.ConfirmHovered();
+                Assert.AreEqual(ConfigurationScreen.Panel.Detail, screen.CurrentPanel);
+                screen.Cancel();
+                Assert.AreEqual(ConfigurationScreen.Panel.Root, screen.CurrentPanel);
+
                 // --- from the race: Difficulty is locked and CNFBLOCK covers it
                 screen.SetFromRace(true);
                 Assert.IsTrue(screen.DifficultyBlockShowing);

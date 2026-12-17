@@ -251,6 +251,8 @@ namespace Slipstream.Game
         {
             if (GetComponent<RaceLoadingScreen>() == null)
                 gameObject.AddComponent<RaceLoadingScreen>();
+            if (GetComponent<RaceResolutionRenderer>() == null)
+                gameObject.AddComponent<RaceResolutionRenderer>();
 
             for (int i = 0; i < _frames.Length; i++) _frames[i] = new RaceState();
 

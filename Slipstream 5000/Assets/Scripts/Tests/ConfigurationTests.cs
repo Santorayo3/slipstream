@@ -118,6 +118,42 @@ namespace Slipstream.Tests
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Root, 3, 0, 1), "Continue has nothing below");
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.General, 5, 0, 1), "Ok is last");
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.General, 0, -1, 0), "no left/right");
+
+            CollectionAssert.AreEqual(new[] { -1, 0 }, ConfigurationScreen.DetailUp);
+            CollectionAssert.AreEqual(new[] { 1, -1 }, ConfigurationScreen.DetailDown);
+            Assert.AreEqual(0, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 1), "Resolution");
+            Assert.AreEqual(1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 2), "Ok");
+            Assert.AreEqual(-1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 3), "the title is not an item");
+            Assert.AreEqual(1, ConfigurationScreen.RowForItem(ConfigurationScreen.Panel.Detail, 0));
+            Assert.AreEqual(2, ConfigurationScreen.RowForItem(ConfigurationScreen.Panel.Detail, 1));
+            Assert.AreEqual(1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 0, 0, 1), "Resolution down = Ok");
+            Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 1, 0, 1), "Ok is last");
+            Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 0, -1, 0), "no left/right");
+        }
+
+        [Test]
+        public void TheDetailPanelHasTheSingleResolutionRow()
+        {
+            Assert.AreEqual(3, ConfigurationScreen.DetailRects.Length);
+            CollectionAssert.AreEqual(new[] { 25, 43, 281, 59 }, ConfigurationScreen.DetailRects[0]);
+            CollectionAssert.AreEqual(new[] { 100, 169, 195, 187 }, ConfigurationScreen.DetailRects[1]);
+            CollectionAssert.AreEqual(new[] { 100, 10, 220, 28 }, ConfigurationScreen.DetailRects[2]);
+
+            Assert.AreEqual(1, ConfigurationScreen.DetailRowAt(25f, 43f));
+            Assert.AreEqual(1, ConfigurationScreen.DetailRowAt(281f, 59f));
+            Assert.AreEqual(2, ConfigurationScreen.DetailRowAt(147f, 178f), "Ok");
+            Assert.AreEqual(3, ConfigurationScreen.DetailRowAt(160f, 20f), "title");
+            Assert.AreEqual(0, ConfigurationScreen.DetailRowAt(100f, 70f), "there is only one option row");
+
+            Assert.AreEqual("Resolution:", ConfigurationArt.ResolutionLabel);
+            Assert.AreEqual("High", ConfigurationArt.ResolutionName(0));
+            Assert.AreEqual("Medium", ConfigurationArt.ResolutionName(1));
+            Assert.AreEqual("Low", ConfigurationArt.ResolutionName(2));
+            Assert.AreEqual("Low", ConfigurationArt.ResolutionName(9), "out-of-range clamps to Low");
+
+            Assert.AreEqual(1, ConfigurationSettings.NextResolution(0), "High -> Medium");
+            Assert.AreEqual(2, ConfigurationSettings.NextResolution(1), "Medium -> Low");
+            Assert.AreEqual(0, ConfigurationSettings.NextResolution(2), "Low -> High");
         }
 
         [Test]
@@ -129,6 +165,7 @@ namespace Slipstream.Tests
             Assert.AreEqual(0, settings.language, "[0x492e8] = 0 (English)");
             Assert.IsTrue(settings.trackMap, "[0x492fe] = 1 (On)");
             Assert.AreEqual(1, settings.speedDisplay, "[0x492de] = 1 (km/h)");
+            Assert.AreEqual(0, settings.resolution, "the port's Resolution defaults to High");
             Assert.IsTrue(settings.Kilometres);
 
             Assert.AreEqual(1, ConfigurationSettings.NextLanguage(0));
@@ -150,6 +187,7 @@ namespace Slipstream.Tests
                 Assert.AreEqual(0, missing.language);
                 Assert.IsTrue(missing.trackMap);
                 Assert.AreEqual(1, missing.speedDisplay);
+                Assert.AreEqual(0, missing.resolution);
 
                 var changed = new ConfigurationSettings
                 {
@@ -158,10 +196,12 @@ namespace Slipstream.Tests
                     language = 2,
                     trackMap = false,
                     speedDisplay = 0,
+                    resolution = 2,
                 };
                 Assert.IsTrue(changed.Save(path));
                 Assert.IsTrue(File.Exists(path));
                 StringAssert.Contains("\"language\": 2", File.ReadAllText(path));
+                StringAssert.Contains("\"resolution\": 2", File.ReadAllText(path));
 
                 var loaded = ConfigurationSettings.Load(path);
                 Assert.IsTrue(loaded.rearMonitor);
@@ -169,6 +209,7 @@ namespace Slipstream.Tests
                 Assert.AreEqual(2, loaded.language);
                 Assert.IsFalse(loaded.trackMap);
                 Assert.AreEqual(0, loaded.speedDisplay);
+                Assert.AreEqual(2, loaded.resolution);
                 Assert.IsFalse(loaded.Kilometres);
 
                 // unreadable JSON must not throw: the defaults come back
@@ -187,6 +228,10 @@ namespace Slipstream.Tests
                 // an out-of-range language is clamped to English
                 File.WriteAllText(path, "{\"language\": 9}");
                 Assert.AreEqual(0, ConfigurationSettings.Load(path).language);
+
+                // an out-of-range resolution is clamped to High
+                File.WriteAllText(path, "{\"resolution\": 7}");
+                Assert.AreEqual(0, ConfigurationSettings.Load(path).resolution);
             }
             finally
             {
@@ -252,6 +297,12 @@ namespace Slipstream.Tests
                 Assert.AreEqual("mph", ConfigurationArt.SpeedLabel(0));
                 Assert.AreEqual("km/h", ConfigurationArt.SpeedLabel(1));
                 Assert.AreEqual("km/h", ConfigurationArt.SpeedLabel(7), "any non-zero value is km/h");
+
+                var detail = art.Table("detail", 0);
+                Assert.AreEqual("Detail", detail.Get("TITL"));
+                Assert.AreEqual("Ok", detail.Get("BUT1"));
+                Assert.AreEqual("Détail", art.Table("detail", 1).Get("TITL"));
+                Assert.AreEqual("Details", art.Table("detail", 2).Get("TITL"));
             }
             finally
             {

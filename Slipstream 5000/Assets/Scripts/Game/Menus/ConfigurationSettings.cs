@@ -9,6 +9,10 @@
 //   trackMap        [0x492FE]  0 = Off, 1 = On       (FUN_00049e78 / 0x49e80)
 //   speedDisplay    [0x492DE]  0 = mph, 1 = km/h     (FUN_00049ef3 / FUN_00049efb)
 //
+// The port's Detail panel replaces the original's six graphics rows with one setting of its own:
+//
+//   resolution 0 = High (native display), 1 = Medium (480 px high), 2 = Low (240 px high).
+//
 // This port also writes them to a JSON file.  The file lives beside the executable in a player (the
 // parent of Application.dataPath, which is the `_Data` folder inside it), so the whole build folder
 // stays portable with the user's settings in it; in the Editor the same rule puts it in the project
@@ -32,12 +36,14 @@ namespace Slipstream.Game
         public const int DefaultLanguage = 0;
         public const bool DefaultTrackMap = true;
         public const int DefaultSpeedDisplay = 1;
+        public const int DefaultResolution = 0;
 
         public bool rearMonitor = DefaultRearMonitor;
         public bool weaponsMonitor = DefaultWeaponsMonitor;
         public int language = DefaultLanguage;
         public bool trackMap = DefaultTrackMap;
         public int speedDisplay = DefaultSpeedDisplay;
+        public int resolution = DefaultResolution;
 
         /// <summary>The settings the running game reads.  Null until <see cref="EnsureLoaded"/>.</summary>
         public static ConfigurationSettings Current { get; private set; }
@@ -50,6 +56,9 @@ namespace Slipstream.Game
 
         /// <summary>The language cycles 0 -> 1 -> 2 -> 0, as FUN_00049dad's INC AX / CMP AX,3 / XOR AX,AX does.</summary>
         public static int NextLanguage(int language) => (language + 1) % 3;
+
+        /// <summary>0 = High, 1 = Medium, 2 = Low; the Detail row cycles in that order.</summary>
+        public static int NextResolution(int resolution) => (resolution + 1) % 3;
 
         /// <summary>
         /// The portable file: beside the executable in a player, in the project folder in the Editor.
@@ -130,12 +139,14 @@ namespace Slipstream.Game
             language = DefaultLanguage;
             trackMap = DefaultTrackMap;
             speedDisplay = DefaultSpeedDisplay;
+            resolution = DefaultResolution;
         }
 
         void Clamp()
         {
             if (language < 0 || language > 2) language = DefaultLanguage;
             if (speedDisplay != 0) speedDisplay = 1;
+            if (resolution < 0 || resolution > 2) resolution = DefaultResolution;
         }
 
         /// <summary>Writes the settings to <paramref name="path"/> (or <see cref="DefaultPath"/>).</summary>
