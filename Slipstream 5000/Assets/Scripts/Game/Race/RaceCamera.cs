@@ -33,6 +33,9 @@ namespace Slipstream.Game
 
         [SerializeField] RaceSession session;
 
+        [Tooltip("Which player's view this camera is: 1 (the full screen in one player) or 2 (the lower half in the split screen).")]
+        [SerializeField] int player = 1;
+
         [Tooltip("Which row of the view table (0x42CAB) is active.  Cockpit is where a race settles.")]
         [SerializeField] RaceViewMode mode = RaceViewMode.Cockpit;
 
@@ -54,6 +57,39 @@ namespace Slipstream.Game
             set => session = value;
         }
 
+        /// <summary>1 = player 1's view, 2 = player 2's (the split screen's lower camera).</summary>
+        public int Player
+        {
+            get => player;
+            set => player = value;
+        }
+
+        /// <summary>
+        /// FUN_00044812's viewport in the original's 320x200 pixels (docs/race-screen.md
+        /// section 4): x 4..0x13B for every race; rows 0..0x57 (player 1) and 0x65..0xBB
+        /// (player 2) in the split screen (one player: rows 8..0xA6, which the port draws with
+        /// the full-screen camera and the HUD anchored to it).  y is measured from the bottom.
+        /// </summary>
+        public const int ViewLeft = 4, ViewRight = 0x13B;
+        public const int SplitTopY0 = 0, SplitTopY1 = 0x57;         // player 1: rows 0..87
+        public const int SplitBottomY0 = 0x65, SplitBottomY1 = 0xBB; // player 2: rows 101..187
+
+        /// <summary>
+        /// The camera's viewport rect for player <paramref name="player"/>'s view: the whole
+        /// screen in one player, the upper rows 0..0x57 (player 1) or the lower rows
+        /// 0x65..0xBB (player 2) of the split screen - columns 4..0x13B in both.
+        /// </summary>
+        public static Rect ViewportRect(bool splitScreen, int player)
+        {
+            if (!splitScreen) return new Rect(0f, 0f, 1f, 1f);
+            int y0 = player >= 2 ? SplitBottomY0 : SplitTopY0;
+            int y1 = player >= 2 ? SplitBottomY1 : SplitTopY1;
+            return new Rect(ViewLeft / RaceHud.ScreenWidth,
+                            1f - (y1 + 1) / RaceHud.ScreenHeight,
+                            (ViewRight - ViewLeft + 1) / RaceHud.ScreenWidth,
+                            (y1 - y0 + 1) / RaceHud.ScreenHeight);
+        }
+
         public RaceViewMode Mode => mode;
 
         /// <summary>The name the screen shows for the current mode (the table's own string).</summary>
@@ -70,9 +106,20 @@ namespace Slipstream.Game
 
         void Awake()
         {
+            if (session == null) session = FindFirstObjectByType<RaceSession>();
+            bool split = session != null && session.IsSplitScreen;
+            if (player >= 2 && !split)
+            {
+                // the second camera belongs to the split-screen race only
+                gameObject.SetActive(false);
+                return;
+            }
+            var cam = GetComponent<Camera>();
+            if (cam != null) cam.rect = ViewportRect(split, player);
+
             var atmosphere = GetComponent<RaceAtmosphere>();
             if (atmosphere == null) atmosphere = gameObject.AddComponent<RaceAtmosphere>();
-            if (atmosphere.ViewCamera == null) atmosphere.ViewCamera = GetComponent<Camera>();
+            if (atmosphere.ViewCamera == null) atmosphere.ViewCamera = cam;
             if (atmosphere.Session == null) atmosphere.Session = session;
         }
 
@@ -97,7 +144,10 @@ namespace Slipstream.Game
             // and because the loop skips the row that is already current the key cycles the two.  The
             // port toggles the cockpit against the screen's own start camera, because mode 4's routine
             // is not read yet.  Both keys are actions of the input asset (CockpitView / CycleView), so
-            // the whole control set lives in one place and stays rebindable.
+            // the whole control set lives in one place and stays rebindable.  Player 2 has its own key
+            // row in the original (the second view record at 0x42DB0) which is not read yet, so only
+            // player 1's camera listens.
+            if (player != 1) return;
             InputRouter input = GameBootstrap.Instance != null ? GameBootstrap.Instance.Input : null;
             if (input == null) return;
 
@@ -116,8 +166,9 @@ namespace Slipstream.Game
 
             // The pose is the *presented* one (RaceSession runs its LateUpdate first): the picture is
             // blended across the two original frames that bracket the render moment, so the view
-            // glides instead of stepping at the machine's own 12 Hz frame rate.
-            Quaternion rotation = session.PresentedRotation;
+            // glides instead of stepping at the machine's own 12 Hz frame rate.  Each camera of the
+            // split screen reads its own player's craft.
+            Quaternion rotation = session.PlayerRotation(player);
             Vector3 position;
             switch (mode)
             {
@@ -126,9 +177,9 @@ namespace Slipstream.Game
                     break;
 
                 case RaceViewMode.ChaseSpring:
-                    Vector3 forward = session.PresentedForward;
+                    Vector3 forward = session.PlayerForward(player);
                     if (forward.sqrMagnitude < 1e-6f) forward = Vector3.forward;
-                    position = session.PresentedWorld - forward.normalized * chaseSpringDistance;
+                    position = session.PlayerWorld(player) - forward.normalized * chaseSpringDistance;
                     break;
 
                 default:
@@ -147,9 +198,9 @@ namespace Slipstream.Game
         /// </summary>
         Vector3 CockpitEye()
         {
-            var anchor = session.CockpitAnchor;
+            var anchor = session.CockpitAnchorFor(player);
             if (anchor != null) return anchor.position;
-            return session.PresentedWorld;
+            return session.PlayerWorld(player);
         }
     }
 }

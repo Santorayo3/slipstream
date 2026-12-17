@@ -61,6 +61,9 @@ namespace Slipstream.Sim
         {
             public int Mode, Vehicle, TrackRow, TrackId, HasLoadout;
             public NativeLoadout Loadout;
+            public int TwoPlayer, SecondVehicle, HasSecondLoadout;
+            public NativeLoadout SecondLoadout;
+            public int Field;
         }
 
         [DllImport(Dll, EntryPoint = "slip_race_config_set", CallingConvention = CallingConvention.Cdecl)]
@@ -107,6 +110,9 @@ namespace Slipstream.Sim
 
         [DllImport(Dll, EntryPoint = "slip_set_controls", CallingConvention = CallingConvention.Cdecl)]
         static extern void SetControlsNative(uint controls);
+
+        [DllImport(Dll, EntryPoint = "slip_set_controls2", CallingConvention = CallingConvention.Cdecl)]
+        static extern void SetControls2Native(uint controls);
 
         [DllImport(Dll, EntryPoint = "slip_polls", CallingConvention = CallingConvention.Cdecl)]
         static extern ulong PollsNative();
@@ -307,6 +313,36 @@ namespace Slipstream.Sim
         }
 
         /// <summary>
+        /// The whole configuration, including the two-player split-screen race
+        /// (<see cref="RaceConfig.SplitScreen"/>): the plugin rebuilds the driver records for
+        /// the two players and their field (docs/formats/race-config.md, "Two players").
+        /// </summary>
+        public bool SetRaceConfig(RaceConfig race)
+        {
+            var cfg = new NativeRaceConfig
+            {
+                Mode = race.ModeWord,
+                Vehicle = race.Vehicle,
+                TrackRow = race.TrackRow,
+                TrackId = race.TrackId,
+                HasLoadout = race.Loadout.Supplied ? 1 : 0,
+                Loadout = ToNative(race.Loadout),
+                TwoPlayer = race.TwoPlayer ? 1 : 0,
+                SecondVehicle = race.SecondVehicle,
+                HasSecondLoadout = race.SecondLoadout.Supplied ? 1 : 0,
+                SecondLoadout = ToNative(race.SecondLoadout),
+                Field = race.Field,
+            };
+            Array.Clear(_error, 0, _error.Length);
+            if (RaceConfigSet(ref cfg, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Writes the garage's loadout into the player's driver record of an open machine.
         /// The machine must be parked; a race reached by the front-end walk uses this when
         /// there is no fixture to write the words before the guest starts.
@@ -408,6 +444,9 @@ namespace Slipstream.Sim
 
         /// <summary>The controls the next frame will see.</summary>
         public void SetControls(MachineControls controls) => SetControlsNative((uint)controls);
+
+        /// <summary>Player 2's controls (the split-screen race), read from the second binding record.</summary>
+        public void SetControls2(MachineControls controls) => SetControls2Native((uint)controls);
 
         /// <summary>The simulation state at the parked frame boundary.</summary>
         public SimulationState ReadState()

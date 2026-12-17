@@ -641,6 +641,47 @@ correction was caught.
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
 | rear-view mirror and weapons monitor box | implemented (§14) — `RaceMirror` renders the shared box's scene into a `RenderTexture`: the main view's eye turned 180° about its up axis for Rear Monitor, or the active player-fired monitored shot's own pose and `TIME.FNT` weapon name for Weapons Monitor.  The scene carries the box, its one-pixel frame and the centred label at (210,99)-(301,147) anchored bottom-right; both General options gate it live |
 | view mask, underwater far clip and fog | implemented (§17) — `RaceAtmosphere` follows the current box layer mask, fills the underwater background with the `UnderSea` palette colour, applies the 14.89-unit far clip and the decoded fog curve per panel/face in `PaletteLit`/`PaletteTexturedLit`, and toggles scenery by its mask bit |
+| split-screen two players (`[0x543F4] = 1`) | implemented 2026-12-18 — §8.1 below; owed: player 2's view keys (the second view record at `0x42DB0` is not read) and the split-screen divider (`0x4322F`) |
+
+### 8.1 The split screen (two players)
+
+The original is told it is two players by one word: `[0x543F4] = 1` (and `[0x54402] = 1`, written
+by the LNK1 row).  Everything else follows from it in the game's own code, and so it does here:
+
+* **the machine** - the race is the single-race fixture rebuilt into the two-player race
+  (`docs/formats/race-config.md`, "Two players"): record 0 is player 1 (`+0x02` = 0), record 1 is
+  player 2 (`+0x02` = 1), `[0x543F8]`/`[0x543FA]` the two vehicles, `[0x54440]`/`[0x54444]` the
+  field (2 or 10), the eight AI records renumbered with the remaining vehicles.  Both players'
+  controls are live: `FUN_00059869` reads the second binding record (`0x492CA`: O/P, Q/A, M, X, Z)
+  into `[0x5442C..0x54430]` because `[0x543DF]` names record 1;
+* **the two views** (§4) - `RaceCamera` carries a `player` (1 or 2) and puts its `Camera.rect` on
+  `FUN_00044812`'s rectangle: columns 4..0x13B for both, rows 0..0x57 for player 1 and 0x65..0xBB
+  for player 2, the 13 rows 0x58..0x64 between them left to the background.  Each camera reads its
+  own player's craft through `RaceSession.PlayerWorld/PlayerRotation/PlayerForward/CockpitAnchor`
+  (record `+0x02` = 0 or 1).  The 3D scene is shared: `RaceAtmosphere` keeps the two views'
+  visibility masks and activates scenery for their union, and re-points `_SlipPanelData`/the
+  underwater globals at its own view before that view renders (`OnCameraPreRender`);
+* **the doubled HUD** (§5, §6, §7) - `20_Race.unity` holds a second canvas (`HUD 2`, inactive)
+  with its own `RaceHud` and `RaceSight` (`player = 2`).  `RaceHud.ApplySplitLayout` moves each
+  player's HUD to its viewport's rows and to the two-player console: `CONS_TH<player>` (312x8)
+  over `CONS_BH<player>` (312x12) 20 rows tall, `TURBO_H` (25x5) at y1+1, the damage bars on
+  y1+9..y1+11, the weapon name at y1+1 and (plain weapons only - the `EDX != 0` branch of
+  `FUN_0005C12D` at `0x5C171` prints no READY line in two players) the charge bar on
+  y1+2..y1+4.  `RaceSight` reads the owner's record for the weapon id and maps its camera-local
+  viewport point through the camera's rect (a split view is a sub-rectangle);
+* **what the two-player loop leaves out** (`0x58B32` jumps straight to the console compositor) -
+  the track map, the rear-view key / weapons monitor and the opponent comments are disabled in a
+  split race (`RaceMinimap`, `RaceMirror`, `RaceComments` each check `RaceSession.IsSplitScreen`).
+
+Two properties of the shipped two-player art that a reader will notice on screen, both from the
+data rather than from the port: the `CONS_TH<n>`/`CONS_BH<n>` bitmaps are stored **mirror-imaged**
+(the labels read backwards; `FUN_000328E8` is a plain row copy, so the original shows them so),
+and the weapon name (`y1+1`, six rows) overlaps the charge bar (`y1+2..y1+4`) - the original blits
+the bar first and the name after (`0x5C1A5`, `0x5C1AB`), so the console's children are ordered the
+same way in `20_Race.unity` and the name draws on top.
+
+Not transcribed: player 2's view keys (0x42DB0's second key row: the split screen lets player 2
+pick a view too), the split-screen divider art and the "who has finished" camera handover.
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
 

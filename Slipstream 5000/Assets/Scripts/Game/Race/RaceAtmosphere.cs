@@ -81,15 +81,25 @@ namespace Slipstream.Game
             set => trackObject = value;
         }
 
+        // Every atmosphere on the cameras that draw the race: one in one player, two in the
+        // split screen (each camera has its own RaceCamera, which adds its own atmosphere).
+        // The scenery objects are activated once for the whole frame, so they take the union
+        // of the two views' masks; the per-panel data is filled per camera just before that
+        // camera renders (OnCameraPreRender), so each view keeps its own visibility.
+        static readonly System.Collections.Generic.List<RaceAtmosphere> Active =
+            new System.Collections.Generic.List<RaceAtmosphere>();
+
         void OnEnable()
         {
             if (viewCamera == null) viewCamera = GetComponent<Camera>();
             SaveCamera();
+            if (!Active.Contains(this)) Active.Add(this);
             Camera.onPreRender += OnCameraPreRender;
         }
 
         void OnDisable()
         {
+            Active.Remove(this);
             Camera.onPreRender -= OnCameraPreRender;
             RestoreCamera();
             Shader.SetGlobalFloat("_SlipFogActive", 0f);
@@ -192,11 +202,18 @@ namespace Slipstream.Game
             if (trackObject != null)
             {
                 TrackMeshResult built = trackObject.Built;
-                if (built != _lastScenerySource || ViewMask != _lastSceneryMask)
+                // the objects are one scene: a scenery piece visible in either view stays on
+                int sceneryMask = ViewMask;
+                for (int i = 0; i < Active.Count; i++)
                 {
-                    trackObject.ApplyViewMask(ViewMask);
+                    RaceAtmosphere other = Active[i];
+                    if (other != null && other != this) sceneryMask |= other.ViewMask;
+                }
+                if (built != _lastScenerySource || sceneryMask != _lastSceneryMask)
+                {
+                    trackObject.ApplyViewMask(sceneryMask);
                     _lastScenerySource = built;
-                    _lastSceneryMask = ViewMask;
+                    _lastSceneryMask = sceneryMask;
                 }
                 if (built != null && built != _panelSource)
                 {
@@ -267,6 +284,14 @@ namespace Slipstream.Game
             if (_panelTexture == null) return;
             FillPanelData(cam);
             if (Underwater) UpdateShapeFog(cam);
+            // Each camera of the split screen has its own atmosphere: the panel data and the
+            // underwater fog are shader globals, so they are pointed at this view's copy right
+            // before this view draws (the other camera's render rebinds them for itself).
+            Shader.SetGlobalTexture("_SlipPanelData", _panelTexture);
+            Shader.SetGlobalFloat("_SlipPanelWidth", Mathf.Max(1, _panelWidth));
+            Shader.SetGlobalFloat("_SlipFogActive", Underwater ? 1f : 0f);
+            Shader.SetGlobalFloat("_SlipFogStart", UnderwaterFog.StartWorld);
+            Shader.SetGlobalFloat("_SlipFogEnd", UnderwaterFog.EndWorld);
         }
 
         void FillPanelData(Camera camera)

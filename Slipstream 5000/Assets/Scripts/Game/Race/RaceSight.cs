@@ -57,6 +57,9 @@ namespace Slipstream.Game
         [Tooltip("The camera whose view the sight is drawn in; its view centre is the sight's centre.")]
         [SerializeField] Camera view;
 
+        [Tooltip("Which player's sight this is: 1, or 2 for the split screen's lower view.")]
+        [SerializeField] int player = 1;
+
         [Tooltip("The neutral sight (NSIGHT.SPR, 29x23).")]
         [SerializeField] Image sight;
 
@@ -80,6 +83,13 @@ namespace Slipstream.Game
         {
             get => view;
             set => view = value;
+        }
+
+        /// <summary>1 = player 1's sight, 2 = player 2's (the split screen's second HUD).</summary>
+        public int Player
+        {
+            get => player;
+            set => player = value;
         }
 
         public Image Sight
@@ -112,8 +122,8 @@ namespace Slipstream.Game
             if (session == null || session.State == null) return;
 
             RaceState state = session.State;
-            int player = session.PlayerEntity;
-            if (player < 0)
+            int owner = session.PlayerEntityOf(player);
+            if (owner < 0)
             {
                 Show(sight, false);
                 Show(target, false);
@@ -122,7 +132,7 @@ namespace Slipstream.Game
 
             // 0x522C0: the type picks the weapon id, a turbo leaves before anything is drawn, and
             // FUN_0005C234 returns when the record's +0x2C is zero (Smoker, Mini Mines: no sight)
-            int weapon = WeaponId(state, player);
+            int weapon = WeaponId(state, owner);
             bool armed = weapon >= 0 && HasSight(weapon);
             Show(sight, armed);
             // FUN_0005C28B: the neutral sight is blitted at the projection centre minus (0xE, 0xB).
@@ -143,7 +153,7 @@ namespace Slipstream.Game
             // FUN_000522C0 hands FUN_0005C234 word[vehicle + 0x1C]; the lock follows that entity.
             // The word is the machine's own aim-scan verdict (entity +0x7C), so nothing is scanned
             // here - only mapped back to the entity record the camera can project.
-            int hit = armed ? state.Entities.TargetHandle(player) : 0;
+            int hit = armed ? state.Entities.TargetHandle(owner) : 0;
             int record = hit > 0 ? hit / EntityRecordTable.Stride : -1;
             Vector2 point;
             if (record <= 0 || record >= EntityRecordTable.Records || !state.Entities.Live(record) ||
@@ -221,7 +231,10 @@ namespace Slipstream.Game
             if (view == null) return false;
             Vector3 point = view.WorldToViewportPoint(world);
             if (point.z <= 0f || point.x < 0f || point.x > 1f || point.y < 0f || point.y > 1f) return false;
-            pixel = ToPixels(point);
+            // the camera's viewport point is relative to its own rect (the split screen's view is
+            // a sub-rectangle of the screen); the HUD canvas spans the whole screen
+            Rect rect = view.rect;
+            pixel = ToPixels(new Vector2(rect.x + point.x * rect.width, rect.y + point.y * rect.height));
             return true;
         }
 
@@ -236,13 +249,27 @@ namespace Slipstream.Game
         public static int WeaponId(RaceState state, int entity)
         {
             if (state == null || entity < 0) return -1;
+            int record = DriverRecordOfEntity(state, entity);
             switch (state.Entities.WeaponType(entity))
             {
-                case 1: return state.Drivers.WeaponId(RaceSimulation.PlayerRecord, 1);
-                case 2: return state.Drivers.WeaponId(RaceSimulation.PlayerRecord, 2);
+                case 1: return state.Drivers.WeaponId(record, 1);
+                case 2: return state.Drivers.WeaponId(record, 2);
                 case 3: return -1;
                 default: return 0;
             }
+        }
+
+        /// <summary>
+        /// The driver record of the craft at <paramref name="entity"/>: the one whose +0x1A handle
+        /// names that entity (the split screen's second player has its own record), the player's
+        /// record when none does.
+        /// </summary>
+        public static int DriverRecordOfEntity(RaceState state, int entity)
+        {
+            int records = Mathf.Min((int)state.Drivers.Count, DriverRecordTable.MaxRecords);
+            for (int r = 0; r < records; r++)
+                if (RaceSimulation.EntityIndexOf(state.Drivers.EntityHandle(r)) == entity) return r;
+            return RaceSimulation.PlayerRecord;
         }
 
         /// <summary>

@@ -166,6 +166,9 @@ namespace Slipstream.Game
         [SerializeField] RaceSession session;
         [SerializeField] RaceCamera view;
 
+        [Tooltip("Which player's HUD this is: 1 (the whole screen in one player) or 2 (the lower half in the split screen).")]
+        [SerializeField] int player = 1;
+
         [Tooltip("The race palette the ink indices are read from; empty = the track's own.")]
         [SerializeField] string paletteId = "";
 
@@ -223,6 +226,39 @@ namespace Slipstream.Game
             get => session;
             set => session = value;
         }
+
+        /// <summary>1 = player 1's HUD, 2 = player 2's (the split screen's second canvas).</summary>
+        public int Player
+        {
+            get => player;
+            set => player = value;
+        }
+
+        /// <summary>True when this HUD presents one half of the split-screen two-player race.</summary>
+        public bool IsSplit { get; private set; }
+
+        /// <summary>
+        /// FUN_00044812's two-player viewports (docs/race-screen.md section 4): player 1 rows
+        /// 0..0x57, player 2 rows 0x65..0xBB, columns 4..0x13B for both.  Every top element sits at
+        /// y0 + its own offset, so player 2's whole HUD block is shifted into the lower half.
+        /// </summary>
+        public const float SplitTopY0 = 0f, SplitTopY1 = 0x57;
+        public const float SplitBottomY0 = 0x65, SplitBottomY1 = 0xBB;
+
+        /// <summary>
+        /// The two-player console (docs/race-screen.md section 5, 0x43D0D's `?`→'S' and `N`→'H'
+        /// patch): CONS_TH&lt;player&gt; 312x8 over CONS_BH&lt;player&gt; 312x12, 20 rows tall.
+        /// The gauges are placed relative to that 20-row block the way the one-player ones are
+        /// relative to the 41-row console (FUN_00044557's EDX = 1 branch, FUN_000521E4's
+        /// [0x522B8] = 1): the damage bars on rows y1+9..y1+11, TURBO_H at y1+1, the weapon's name
+        /// at y1+1 (no READY line in two players: 0x5C171's EDX != 0 branch prints the name only)
+        /// and its charge bar on y1+2..y1+4.
+        /// </summary>
+        public const float SplitConsoleTopHeight = 8f, SplitConsoleBottomHeight = 12f;
+        public const float SplitConsoleHeight = SplitConsoleTopHeight + SplitConsoleBottomHeight;
+        public const float SplitBarBottom = 1f, SplitTurboLampBottom = 7f;
+        public const float SplitTurboLampHeight = 5f, SplitWeaponNameBottom = 6f, SplitWeaponBarBottom = 8f;
+        public const string SplitTurboLampSprite = "turbo_h.spr";
 
         public RaceCamera View
         {
@@ -359,15 +395,86 @@ namespace Slipstream.Game
 
         void Awake()
         {
+            if (session == null) session = FindFirstObjectByType<RaceSession>();
             if (status != null) status.gameObject.SetActive(showStatus);
             ApplyColours();
             ApplyConfiguration();
             ConfigurationSettings.Changed += ApplyConfiguration;
+
+            IsSplit = session != null && session.IsSplitScreen;
+            if (IsSplit) ApplySplitLayout();
         }
 
         void OnDestroy()
         {
             ConfigurationSettings.Changed -= ApplyConfiguration;
+        }
+
+        // ---------------------------------------------------------------- the split screen's layout
+
+        /// <summary>
+        /// Moves this player's HUD into its half of the split screen.  The scene's layout is the
+        /// one-player one (rows of the 320x200 screen, y0 = 8, console at the bottom); the two-player
+        /// one is the same formulas against FUN_00044812's own viewport - player 1's rows 0..0x57,
+        /// player 2's 0x65..0xBB - with the 20-row two-player console (CONS_TH&lt;n&gt;/CONS_BH&lt;n&gt;)
+        /// and TURBO_H.  Never called in a one-player race, which keeps the authored layout.
+        /// </summary>
+        public void ApplySplitLayout()
+        {
+            int y0 = player >= 2 ? (int)SplitBottomY0 : (int)SplitTopY0;
+            int y1 = player >= 2 ? (int)SplitBottomY1 : (int)SplitTopY1;
+
+            Place(speed, SpeedLeft * PixelAspect, -(y0 + SpeedDy));
+            Place(rank, -RankRight * PixelAspect, -(y0 + RankDy));
+            Place(clock, -ClockRight * PixelAspect, -(y0 + ClockDy));
+            Place(bestLap, -ClockRight * PixelAspect, -(y0 + BestLapDy));
+            Place(lap, -LapRight * PixelAspect, -(y0 + LapDy));
+            Place(countdown, 0f, -(y0 + CountdownDy));
+
+            if (consoleRoot != null)
+            {
+                // FUN_0004429D blits the console at (4, y1 + 1): the 20-row block's bottom edge is
+                // 13 rows below its viewport's last row, measured from the screen's bottom.  Its
+                // width is the art's 312 columns in canvas units (x PixelAspect), as in one player.
+                consoleRoot.anchoredPosition = new Vector2(0f, ScreenHeight - (y1 + 13f));
+                consoleRoot.sizeDelta = new Vector2(ConsoleWidth * PixelAspect, SplitConsoleHeight);
+            }
+            PlaceSize(consoleTop, 0f, SplitConsoleBottomHeight, ConsoleWidth * PixelAspect, SplitConsoleTopHeight);
+            PlaceSize(consoleBottom, 0f, 0f, ConsoleWidth * PixelAspect, SplitConsoleBottomHeight);
+            PlaceSize(barEngine, BarLeftOffset * PixelAspect, SplitBarBottom, BarWidth * PixelAspect, BarThickness);
+            PlaceSize(barControl, BarRightOffset * PixelAspect, SplitBarBottom, BarWidth * PixelAspect, BarThickness);
+            PlaceSize(turboLamp, TurboLampLeft, SplitTurboLampBottom,
+                      TurboLampWidth * PixelAspect, SplitTurboLampHeight);
+            Place(weaponName, WeaponNameOffset * PixelAspect, SplitWeaponNameBottom);
+            Place(weaponState, WeaponNameOffset * PixelAspect, 0f);
+            PlaceSize(weaponBar, WeaponBarOffset * PixelAspect, SplitWeaponBarBottom,
+                      WeaponBarWidth * PixelAspect, WeaponBarHeight);
+        }
+
+        /// <summary>The console's own RectTransform, read from the elements it holds.</summary>
+        RectTransform consoleRoot
+        {
+            get
+            {
+                if (consoleBottom != null) return consoleBottom.transform.parent as RectTransform;
+                if (consoleTop != null) return consoleTop.transform.parent as RectTransform;
+                if (barEngine != null) return barEngine.transform.parent as RectTransform;
+                return null;
+            }
+        }
+
+        static void Place(Component element, float x, float y)
+        {
+            if (element == null) return;
+            ((RectTransform)element.transform).anchoredPosition = new Vector2(x, y);
+        }
+
+        static void PlaceSize(Component element, float x, float y, float width, float height)
+        {
+            if (element == null) return;
+            var rect = (RectTransform)element.transform;
+            rect.anchoredPosition = new Vector2(x, y);
+            rect.sizeDelta = new Vector2(width, height);
         }
 
         /// <summary>
@@ -384,7 +491,9 @@ namespace Slipstream.Game
         void Update()
         {
             if (session == null) session = FindFirstObjectByType<RaceSession>();
-            if (view == null) view = FindFirstObjectByType<RaceCamera>();
+            if (view == null)
+                foreach (RaceCamera camera in FindObjectsByType<RaceCamera>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                    if (camera.Player == player) { view = camera; break; }
 
             // Before a race the scene's own placeholder values stay on screen, so the canvas is a
             // complete preview of the HUD in the Editor and in the first frames of Play Mode.
@@ -392,32 +501,33 @@ namespace Slipstream.Game
 
             RaceState state = session.State;
             Sim.DriverRecordTable drivers = state.Drivers;
-            int player = RaceSimulation.PlayerRecord;
+            int record = session.PlayerRecordOf(player);
+            if (record < 0) return;
 
             if (!_coloursApplied) ApplyColours();
 
             // clock: the record's +0x0E, formatted by FUN_00017DB4 (docs/race-screen.md 6.1)
-            SetText(clock, FormatClock(drivers.LapMs(player)));
+            SetText(clock, FormatClock(drivers.LapMs(record)));
 
             // best lap: the second clock, drawn only when 0x456BC is not -1
-            ushort best = drivers.BestLapMs(player);
+            ushort best = drivers.BestLapMs(record);
             SetVisible(bestLap, best != 0);
             if (best != 0) SetText(bestLap, FormatClock(best));
 
             // lap number: "=%2ld" of the record's +0x20, at y0 + 0xF.  TIME.FNT's '=' glyph is the
             // word "LAP" (its advance is 23 and its ink is L-A-P), and the original skips the whole
             // line while the lap is 0 (`CMP [0x456B4],0` at 0x4550E).
-            int lapNumber = drivers.Lap(player);
+            int lapNumber = drivers.Lap(record);
             SetVisible(lap, lapNumber != 0);
             if (lapNumber != 0) SetText(lap, "=" + lapNumber.ToString().PadLeft(2));
 
             // speed: FUN_00052014's value over the divisor, then the unit glyph (':' is the SPEED font's
             // "mph" glyph, ';' its "km/h")
             int divisor = kilometres ? KilometreDivisor : MilesDivisor;
-            SetText(speed, (session.PlayerSpeed / divisor) + (kilometres ? ";" : ":"));
+            SetText(speed, (session.PlayerSpeedOf(player) / divisor) + (kilometres ? ";" : ":"));
 
             // rank sprite: POS<rank-1>.SPR at (x1-0x1A, y0+4); rank 0 means "not drawn"
-            SetRank(drivers.Rank(player));
+            SetRank(drivers.Rank(record));
 
             // countdown: "Prepare to Race <n>" while 0x54408 is non-zero
             ushort countdownValue = state.Countdown;
@@ -425,17 +535,18 @@ namespace Slipstream.Game
             if (countdownValue != 0) SetText(countdown, "Prepare to Race " + (char)('0' + countdownValue));
 
             // the two bars, percent of the 16.16 damage fields
-            SetBar(barEngine, drivers.EngineDamage(player));
-            SetBar(barControl, drivers.ControlDamage(player));
+            SetBar(barEngine, drivers.EngineDamage(record));
+            SetBar(barControl, drivers.ControlDamage(record));
 
-            SetConsoles(session.PlayerConsoleIndex);
+            SetConsoles(session.PlayerConsoleIndexOf(player));
             SetWeapon(state);
             SetComment();
+            if (IsSplit) SetSplitTurboLamp();
 
             if (showStatus && status != null)
             {
                 string line = "P" + state.Phase.ToString("x2") + "  TRACK " + state.Track + "  SLOT 0x" +
-                              drivers.Slot(player).ToString("x3") + "  LAP " + lapNumber + "  MODE " +
+                              drivers.Slot(record).ToString("x3") + "  LAP " + lapNumber + "  MODE " +
                               (view != null ? view.Mode.ToString() : "?") +
                               (view != null && !view.IsTranscribed ? " (not transcribed)" : "");
                 if (session.IsTrace) line += "  (measured trace)";
@@ -555,6 +666,13 @@ namespace Slipstream.Game
         /// </summary>
         void SetComment()
         {
+            // the race loop's two-player branch skips the opponent comment (0x58B32)
+            if (IsSplit)
+            {
+                SetVisible(commentFace, false);
+                SetVisible(commentCaption, false);
+                return;
+            }
             int speaker = comments != null && comments.Visible ? comments.Speaker : 0;
             SetVisible(commentFace, speaker > 0);
             if (speaker > 0 && commentFace != null)
@@ -590,9 +708,11 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// CON&lt;index&gt;_TN1 / CON&lt;index&gt;_BN1: the console family's frame 1 is the one-player build
-        /// (frame 2 is the second player's, docs/race-screen.md section 5).  Re-assigned when the
-        /// scene's hydrator has put its placeholder family back (see SetRank).
+        /// The console sprites: CON&lt;index&gt;_TN1 / CON&lt;index&gt;_BN1 in one player (the vehicle's
+        /// own family - frame 1 is the one-player build), CONS_TH&lt;player&gt; / CONS_BH&lt;player&gt;
+        /// in the split screen (0x43D0D patches `?` to 'S', `N` to 'H' and the frame becomes the
+        /// player index: 312x8 and 312x12).  Re-assigned when the scene's hydrator has put its
+        /// placeholder family back (see SetRank).
         /// </summary>
         void SetConsoles(int consoleIndex)
         {
@@ -600,13 +720,13 @@ namespace Slipstream.Game
             if (consoleIndex != _consoleIndex)
             {
                 _consoleIndex = consoleIndex;
-                _consoleTopId = "con" + consoleIndex + "_tn1.spr";
-                _consoleBottomId = "con" + consoleIndex + "_bn1.spr";
+                _consoleTopId = IsSplit ? "cons_th" + player + ".spr" : "con" + consoleIndex + "_tn1.spr";
+                _consoleBottomId = IsSplit ? "cons_bh" + player + ".spr" : "con" + consoleIndex + "_bn1.spr";
             }
 
-            bool topOk = consoleTop == null || (consoleTop.sprite != null && consoleTop.sprite.name == _consoleTopId);
+            bool topOk = consoleTop == null || (consoleTop.sprite != null && Matches(consoleTop.sprite, _consoleTopId));
             bool bottomOk = consoleBottom == null ||
-                            (consoleBottom.sprite != null && consoleBottom.sprite.name == _consoleBottomId);
+                            (consoleBottom.sprite != null && Matches(consoleBottom.sprite, _consoleBottomId));
             if (topOk && bottomOk) return;
 
             Sprite top = consoleTop != null ? HudContent.Sprite(_consoleTopId, _resolvedPalette) : null;
@@ -616,6 +736,19 @@ namespace Slipstream.Game
             if (top != null) consoleTop.sprite = top;
             if (bottom != null) consoleBottom.sprite = bottom;
         }
+
+        /// <summary>The split screen's turbo lamp sprite, TURBO_H (25x5; 0x4320F), instead of TURBO_N (25x9).</summary>
+        void SetSplitTurboLamp()
+        {
+            if (turboLamp == null) return;
+            Sprite sprite = HudContent.Sprite(SplitTurboLampSprite, _resolvedPalette);
+            if (sprite != null && turboLamp.sprite != sprite) turboLamp.sprite = sprite;
+        }
+
+        /// <summary>A sprite is the archive entry id (the store names a sprite by its file name, in
+        /// upper case); the ids here are lower case.</summary>
+        static bool Matches(Sprite sprite, string id) =>
+            string.Equals(sprite.name, id, System.StringComparison.OrdinalIgnoreCase);
 
         // ---------------------------------------------------------------- the weapon display
 
@@ -629,25 +762,26 @@ namespace Slipstream.Game
         void SetWeapon(RaceState state)
         {
             if (weaponName == null && weaponState == null && weaponBar == null && turboLamp == null) return;
-            int entity = session.PlayerEntity;
+            int entity = session.PlayerEntityOf(player);
             if (entity < 0) return;
 
             Sim.EntityRecordTable entities = state.Entities;
             Sim.DriverRecordTable drivers = state.Drivers;
-            int player = RaceSimulation.PlayerRecord;
+            int record = session.PlayerRecordOf(player);
+            if (record < 0) return;
 
             int type = entities.WeaponType(entity);
             int id, level, charge;
             switch (type)
             {
                 case 1:
-                    id = drivers.WeaponId(player, 1);
-                    level = drivers.WeaponLevel(player, 1);
+                    id = drivers.WeaponId(record, 1);
+                    level = drivers.WeaponLevel(record, 1);
                     charge = entities.Slot1Charge(entity);
                     break;
                 case 2:
-                    id = drivers.WeaponId(player, 2);
-                    level = drivers.WeaponLevel(player, 2);
+                    id = drivers.WeaponId(record, 2);
+                    level = drivers.WeaponLevel(record, 2);
                     charge = entities.Slot2Charge(entity);
                     break;
                 case 3:
@@ -676,11 +810,13 @@ namespace Slipstream.Game
             }
 
             // an upgraded weapon prints READY / LOADING under its name; anything else draws the
-            // charge bar instead
+            // charge bar instead.  In the split screen FUN_0005C12D's EDX != 0 branch (0x5C171)
+            // prints the name only for an upgraded weapon and name + bar otherwise - the READY
+            // line is one-player only.
             bool upgraded = level >= 0;
             if (weaponState != null)
             {
-                string text = upgraded
+                string text = upgraded && !IsSplit
                     ? session.ImageText(charge == RaceWeapons.FullCharge
                         ? RaceWeapons.ReadyName
                         : RaceWeapons.LoadingName)
@@ -712,13 +848,16 @@ namespace Slipstream.Game
             return name;
         }
 
-        /// <summary>FUN_0005C12D prints the name one row higher when the READY line follows it.</summary>
+        /// <summary>
+        /// FUN_0005C12D prints the name one row higher when the READY line follows it - in one
+        /// player only: the split screen's EDX != 0 branch always prints it at y1+1 (0x5C182/0x5C1AB).
+        /// </summary>
         void PlaceWeaponName(bool upgraded)
         {
             if (weaponName == null) return;
             var rect = (RectTransform)weaponName.transform;
             Vector2 position = rect.anchoredPosition;
-            position.y = upgraded ? WeaponNameBottom : WeaponNameBottomBar;
+            position.y = IsSplit ? SplitWeaponNameBottom : upgraded ? WeaponNameBottom : WeaponNameBottomBar;
             rect.anchoredPosition = position;
         }
     }

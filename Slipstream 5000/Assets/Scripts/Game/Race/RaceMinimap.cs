@@ -107,11 +107,12 @@ namespace Slipstream.Game
             EnsureTexture();
             EnsureColours();
 
-            // 0x58B52: the race loop skips FUN_0003AF50 when [0x492FE] is clear.  LateUpdate still
-            // runs while a paused race is covered by the configuration scene, so the toggle applies
-            // live.
+            // 0x58B52: the race loop skips FUN_0003AF50 when [0x492FE] is clear, and the
+            // two-player branch (0x58B32) skips the whole map: a split-screen race draws no
+            // minimap.  LateUpdate still runs while a paused race is covered by the
+            // configuration scene, so the toggle applies live.
             if (!TrackMapEnabled(ConfigurationSettings.EnsureLoaded()) ||
-                session == null || session.State == null)
+                session == null || session.State == null || session.IsSplitScreen)
             {
                 // Before a race there is nothing to show: a RawImage with no texture draws the
                 // default white quad, so the map stays transparent until the first frame is drawn.

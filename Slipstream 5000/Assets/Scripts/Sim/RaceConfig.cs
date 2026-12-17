@@ -11,6 +11,10 @@
 // it asked for, and the plugin refuses them when they differ from the fixture's - those
 // words are consumed before that entry (the countdown and the driver records are already
 // built).  A field left 0 means "the fixture's own value".
+//
+// The one exception is the two-player split-screen race (<see cref="SplitScreen"/>): the
+// plugin rebuilds the driver records the way FUN_00058448 builds them for two players, so
+// both vehicles are writable there (docs/formats/race-config.md, "Two players").
 using System;
 
 namespace Slipstream.Sim
@@ -69,13 +73,18 @@ namespace Slipstream.Sim
     /// </summary>
     public readonly struct RaceConfig
     {
-        RaceConfig(RaceBootMode mode, int trackId, int trackRow, int vehicle, RaceLoadout loadout)
+        RaceConfig(RaceBootMode mode, int trackId, int trackRow, int vehicle, RaceLoadout loadout,
+                   bool twoPlayer, int secondVehicle, RaceLoadout secondLoadout, int field)
         {
             Mode = mode;
             TrackId = trackId;
             TrackRow = trackRow;
             Vehicle = vehicle;
             Loadout = loadout;
+            TwoPlayer = twoPlayer;
+            SecondVehicle = secondVehicle;
+            SecondLoadout = secondLoadout;
+            Field = field;
         }
 
         /// <summary>[0x543F0] as the fixture recorded it - the mode this race is.</summary>
@@ -93,8 +102,22 @@ namespace Slipstream.Sim
         /// <summary>The garage's loadout to write into the player's driver record.</summary>
         public RaceLoadout Loadout { get; }
 
+        /// <summary>[0x543F4] = 1 and [0x54402] = 1: the split-screen two-player race.</summary>
+        public bool TwoPlayer { get; }
+
+        /// <summary>[0x543FA] player 2's vehicle (two-player only).</summary>
+        public int SecondVehicle { get; }
+
+        /// <summary>Player 2's loadout, written into the record whose +0x02 is 1.</summary>
+        public RaceLoadout SecondLoadout { get; }
+
+        /// <summary>[0x54440]/[0x54444] the number of driver records: 2 for Head to Head, 10 for
+        /// a full field, 0 = the fixture's own.</summary>
+        public int Field { get; }
+
         /// <summary>The fixture's own race: nothing is written.</summary>
-        public static RaceConfig Fixture(RaceBootMode mode) => new RaceConfig(mode, 0, 0, 0, RaceLoadout.None);
+        public static RaceConfig Fixture(RaceBootMode mode) =>
+            new RaceConfig(mode, 0, 0, 0, RaceLoadout.None, false, 0, RaceLoadout.None, 0);
 
         /// <summary>A race on another track, by the game's own track id (1..10).</summary>
         public static RaceConfig Track(RaceBootMode mode, int trackId) =>
@@ -108,7 +131,7 @@ namespace Slipstream.Sim
         {
             if (trackId < 1 || trackId > 10)
                 throw new ArgumentOutOfRangeException(nameof(trackId), "a track id is 1..10");
-            return new RaceConfig(mode, trackId, 0, 0, loadout);
+            return new RaceConfig(mode, trackId, 0, 0, loadout, false, 0, RaceLoadout.None, 0);
         }
 
         /// <summary>
@@ -119,7 +142,33 @@ namespace Slipstream.Sim
         {
             if (row < 1 || row > 10)
                 throw new ArgumentOutOfRangeException(nameof(row), "a track row is 1..10");
-            return new RaceConfig(mode, 0, row, 0, RaceLoadout.None);
+            return new RaceConfig(mode, 0, row, 0, RaceLoadout.None, false, 0, RaceLoadout.None, 0);
+        }
+
+        /// <summary>
+        /// The split-screen race the front end's Two Players -> Split Screen branch builds
+        /// (docs/formats/race-config.md, "Two players"): mode 0x12, on a ten-record fixture (the
+        /// Single Race one), player 1's craft and loadout in record 0 and player 2's in record 1,
+        /// both starting from the same track.  <paramref name="field"/> is the number of driver
+        /// records: 2 (Head to Head) or 10 (Single Race, the default).
+        /// </summary>
+        public static RaceConfig SplitScreen(RaceBootMode mode, int trackId, int vehicle,
+                                             int secondVehicle, RaceLoadout loadout,
+                                             RaceLoadout secondLoadout, int field = 10)
+        {
+            if (trackId < 1 || trackId > 10)
+                throw new ArgumentOutOfRangeException(nameof(trackId), "a track id is 1..10");
+            if (vehicle < 1 || vehicle > 10)
+                throw new ArgumentOutOfRangeException(nameof(vehicle), "a vehicle is 1..10");
+            if (secondVehicle < 1 || secondVehicle > 10)
+                throw new ArgumentOutOfRangeException(nameof(secondVehicle), "a vehicle is 1..10");
+            if (secondVehicle == vehicle)
+                throw new ArgumentException("the two players cannot share a vehicle", nameof(secondVehicle));
+            if (field != 2 && field != 10)
+                throw new ArgumentOutOfRangeException(nameof(field), "the field is 2 or 10 driver records");
+            if (mode != RaceBootMode.SingleRace)
+                throw new ArgumentOutOfRangeException(nameof(mode), "two players is the Single Race mode 0x12");
+            return new RaceConfig(mode, trackId, 0, vehicle, loadout, true, secondVehicle, secondLoadout, field);
         }
 
         /// <summary>[0x543F0] as the word the machine holds.</summary>

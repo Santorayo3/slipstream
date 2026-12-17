@@ -42,6 +42,19 @@ namespace Slipstream.Sim
         public uint Flags(int r) => U32(r, 0x00);
         public int VehicleType(int r) => (ushort)(Flags(r) & 0xFFFF);
 
+        /// <summary>+0x02: the player slot - 0 player 1, 1 player 2, 2 an AI driver (0x584DE..0x58540,
+        /// 0x58580; the loader at 0x588BC compares it with 0/1 to find the two players' records).</summary>
+        public ushort PlayerSlot(int r) => U16(r, 0x02);
+
+        /// <summary>The record of the human player <paramref name="player"/> (1 or 2), or -1.</summary>
+        public int FindPlayerRecord(int player)
+        {
+            int count = System.Math.Min((int)Count, MaxRecords);
+            for (int r = 0; r < count; r++)
+                if (PlayerSlot(r) == player - 1) return r;
+            return -1;
+        }
+
         /// <summary>+0x04: cash, 750 in the shipped profile.</summary>
         public uint Cash(int r) => U32(r, 0x04);
 

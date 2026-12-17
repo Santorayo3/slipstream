@@ -167,7 +167,8 @@ slip_run_to_race(20000);
   every later read uses that copy - see "The id lives in two places" below;
 * `mode` and `vehicle` are **checked**, not written: they must equal the fixture's (`0x12`, `7`) or
   the call fails with the reason (`FUN_00058448` has already built the records and the countdown is
-  already set), so a caller learns at once that the car cannot change from this fixture;
+  already set), so a caller learns at once that the car cannot change from this fixture - except in
+  the two-player race, whose two records are rebuilt instead of checked ("Two players" below);
 * measured with the plugin: race at 37 223 520 polls in 2.0 s (walked path 7.2 s),
   `parity: identical` over 200 frames for two sessions in one process, and `row 2` on the same
   fixture loads **track 1** with ten driver records and no script.
@@ -250,11 +251,55 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
   end; not measured as a menu choice yet.
 * **Championship state** (round, points carried between races): the mode's branch reads `[0x543FE]`
   (the round) before the track; unmeasured.
-* **Two players.** `[0x543F4] = 1` makes the mode branch build two player records and passes
-  `[0x543FA]` as the second car; the words it writes are in the table, the two-player race is not
-  captured.  The menu flow that writes them (Two Players → Split Screen → OP21..22 → both
-  showrooms → track → both garages, `docs/formats/mainmenu.md`) is implemented in
-  `MenuController`; the split-screen race remains a separate task.
+* **Two players - implemented 2026-12-18, see "Two players" below.**
+
+## Two players (implemented 2026-12-18)
+
+The split-screen race is the **single-race fixture patched into it** - no second fixture is
+captured or shipped.  `slip_race_config` carries `two_player`, `second_vehicle`,
+`has_second_loadout` + `second_loadout` and `field` (2 = Head to Head OP21, 10 = Single Race OP22,
+0 = 10); `RaceConfig.SplitScreen(mode, trackId, vehicle, secondVehicle, loadout, secondLoadout,
+field)` is the Unity side and `MenuController.OnSplitScreenStartRace` publishes it after player 2's
+Start Race.
+
+`slip_race_config_set` with `two_player` rebuilds, before the guest starts, what `FUN_00058448`
+builds when `[0x543F4]` is 1 (`0x584DE..0x58640`):
+
+| word / record | written |
+|---|---|
+| `[0x543F4]`, `[0x54402]` | 1, 1 |
+| `[0x543F8]`, `[0x543FA]` | player 1's vehicle, player 2's vehicle |
+| `[0x54440]`, `[0x54444]` | `field`: 2 or 10 driver records |
+| record 0 (`FUN_0005854F`) | `+0x00` vehicle 1, `+0x02` = 0, `+0x04` = 0xBB8 (the two-player cash, `0x585FB`), `+0x08` = 0, `+0x0A`/`+0x24`/`+0x26` = field, `+0x4A` = 3, damage 0, weapon block -1/-1/0/0/0/0 (`0x585C2`, `0x585D1`) |
+| record 1 (`FUN_00058580`) | `+0x00` vehicle 2, `+0x02` = 1, the same defaults, field index `field - 1` |
+| records 2..9 (field 10) | `+0x0A`/`+0x24`/`+0x26` = `field - r` (8..1), `+0x4A` = the AI class table at `0x586DB` indexed by that number (`0,0,0,1,1,1,2,2,3,3`), the eight vehicles that are neither player's, and their weapons from the per-vehicle tables `0x58675`/`0x5869D` (`0x58641`) |
+
+then the two loadouts into record 0 and record 1 (`+0x04`, `+0x32`/`+0x36`, `+0x3A`/`+0x3E`,
+`+0x42`, `+0x46`, docs/formats/garage.md).  Refused: a fixture whose mode is not 0x12, a fixture
+with fewer records than `field`, a second vehicle that is not 1..10 or equals the first (player 2's
+showroom refuses player 1's craft), a `field` other than 2 or 10.
+
+Player 2's controls are the **second binding record** (`0x492CA`): `slip_set_controls2` sends the
+same seven bits as scan codes `0x32` M throttle, `0x2D` X fire, `0x2C` Z select, `0x10` Q /
+`0x1E` A and `0x18` O / `0x19` P.  `FUN_00059869` reads them only when `[0x543DF]` is set, which
+the setup does for record 1 (`0x588D9`).
+
+Measured (`tools/machinecheck --plugin build64plugin --fixture build32/race.slips32 --two-player
+--track 6 --vehicle 8 --second-vehicle 3 --frames 400 --drive 2`): race loaded at 37 223 520
+polls, ten records with `+0x02` 0, 1, 2×8, vehicles 8 / 3 and the eight remaining 1,4,5,6,9,10,2,7,
+and **only record 1's entity moves** (4.1 M units, heading 1.00 along its travel) while player 1's
+stays put; `--drive 1` moves record 0 only; `--field 2` gives two records (vehicles 4 / 9) and the
+same holds with one player driving.  What the original itself does with `[0x543F4]` = 1 is in
+`docs/race-screen.md`: the viewports (`FUN_00044812`, §4), the two console compositor branches
+(`FUN_0004429D`, §5), the `[0x522B8]` = 1 branch of the gauges (`FUN_000521E4`, §7) and the
+two-player loop skipping the map, rear view and comments (`0x58B32`, §13-§16).
+
+The port's split screen: `20_Race.unity` carries a second camera (`Player 2 Camera`, `RaceCamera`
+player 2) and a second HUD canvas (`HUD 2`, `RaceHud`/`RaceSight` player 2), both authored
+inactive; `RaceSession` switches them on when the race is two-player, and `RaceCamera` /
+`RaceHud` place themselves from the viewport rows above.  `RaceAtmosphere` keeps one atlas of
+view masks for the two views' scenery objects (the union - objects are scene-wide) and fills the
+per-panel shader data before each camera renders.
 
 ## The fixture this table is written into
 

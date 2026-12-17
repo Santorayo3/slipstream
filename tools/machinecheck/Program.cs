@@ -44,6 +44,10 @@ namespace MachineCheck
         static int _trackId;
         static int _vehicle;
         static int _modeWord;
+        static bool _twoPlayer;
+        static int _secondVehicle;
+        static int _field;
+        static int _drive;
 
         static int Main(string[] args)
         {
@@ -131,6 +135,10 @@ namespace MachineCheck
             case "--track": _trackId = int.Parse(Next(), CultureInfo.InvariantCulture); break;
             case "--vehicle": _vehicle = int.Parse(Next(), CultureInfo.InvariantCulture); break;
             case "--mode-word": _modeWord = int.Parse(Next().Replace("0x", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture); break;
+            case "--two-player": _twoPlayer = true; break;
+            case "--second-vehicle": _secondVehicle = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+            case "--field": _field = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+            case "--drive": _drive = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--help": case "-h": return false;
                     default: Console.Error.WriteLine("unknown argument " + a); return false;
                 }
@@ -147,6 +155,7 @@ namespace MachineCheck
             Console.WriteLine("                     [--print-script] [--sessions N]");
             Console.WriteLine("                     [--fixture FILE] [--row 1-10] [--track 1-10]");
             Console.WriteLine("                     [--vehicle 1-10] [--mode-word HEX]");
+            Console.WriteLine("                     [--two-player] [--second-vehicle 1-10] [--field 2|10] [--drive 1|2]");
         }
 
         /// <summary>The harness's own SLIP_PRESS / SLIP_MOUSE strings for this mode, so a
@@ -293,7 +302,31 @@ namespace MachineCheck
             if (!opened) { Console.WriteLine("plugin: " + Why(machine)); return false; }
             if (_fixture.Length > 0)
             {
-                if (_row > 0 || _trackId > 0 || _vehicle > 0 || _modeWord > 0)
+                if (_twoPlayer)
+                {
+                    RaceConfig race;
+                    try
+                    {
+                        race = RaceConfig.SplitScreen(
+                            _modeWord != 0 ? (RaceBootMode)_modeWord : RaceBootMode.SingleRace,
+                            _trackId, _vehicle, _secondVehicle, RaceLoadout.None, RaceLoadout.None,
+                            _field != 0 ? _field : 10);
+                    }
+                    catch (ArgumentException e)
+                    {
+                        Console.Error.WriteLine("two-player: " + e.Message);
+                        return false;
+                    }
+                    if (!machine.SetRaceConfig(race))
+                    {
+                        Console.WriteLine("plugin: race config: " + Why(machine));
+                        return false;
+                    }
+                    Console.WriteLine("plugin: race config: two players, track " + race.TrackId +
+                                      ", vehicles " + race.Vehicle + "/" + race.SecondVehicle +
+                                      ", field " + race.Field);
+                }
+                else if (_row > 0 || _trackId > 0 || _vehicle > 0 || _modeWord > 0)
                 {
                     if (!machine.SetRaceConfig(_modeWord, _vehicle, _row, _trackId))
                     {
@@ -321,6 +354,9 @@ namespace MachineCheck
             var mineRaw = new List<byte[]>();
             for (int i = 0; i < _frames; i++)
             {
+                if (_drive == 1) machine.SetControls(MachineControls.Throttle);
+                else if (_drive == 2) machine.SetControls2(MachineControls.Throttle);
+                else if (_drive == 3) machine.SetControls(MachineControls.Left);
                 if (_pace)
                 {
                     // The runner's cadence: one 70 Hz tick per step, and the machine runs whole
@@ -397,10 +433,28 @@ namespace MachineCheck
                     ? ", heading " + (along / measured).ToString("0.00", CultureInfo.InvariantCulture) + " along travel"
                     : "";
                 Console.WriteLine($"  record {r}: vehicle {first.Drivers.VehicleType(r)} -> racer{first.Drivers.VehicleType(r) - 1}.art, " +
-                                  $"entity {entity}, slot 0x{first.Drivers.Slot(r):x}, " +
+                                  $"player {first.Drivers.PlayerSlot(r)} (+0x02), entity {entity}, slot 0x{first.Drivers.Slot(r):x}, " +
                                   $"{d} unit(s) of travel over {mine.Count} frame(s){heading}");
             }
             Console.WriteLine($"race: {opponents} opponent(s), {moving} of {drivers} craft moved");
+            if (_twoPlayer)
+            {
+                int field = _field != 0 ? _field : 10;
+                bool twoOk = drivers == field &&
+                             first.Drivers.PlayerSlot(0) == 0 && first.Drivers.PlayerSlot(1) == 1 &&
+                             first.Drivers.VehicleType(0) == _vehicle &&
+                             first.Drivers.VehicleType(1) == _secondVehicle;
+                for (int r = 2; r < drivers && twoOk; r++)
+                {
+                    if (first.Drivers.PlayerSlot(r) != 2) twoOk = false;
+                    for (int q = 0; q < r; q++)
+                        if (first.Drivers.VehicleType(q) == first.Drivers.VehicleType(r)) twoOk = false;
+                }
+                Console.WriteLine("two-player: " + (twoOk ? "OK" : "FAILED") +
+                                  $" - {drivers} record(s), record 0 player {first.Drivers.PlayerSlot(0)} vehicle {first.Drivers.VehicleType(0)}," +
+                                  $" record 1 player {first.Drivers.PlayerSlot(1)} vehicle {first.Drivers.VehicleType(1)}");
+                if (!twoOk) ok = false;
+            }
             // The end of a race is the standings: who finished, in what order, with what time.
             // A run that reaches the screen after the finish says so here rather than only in
             // the phase word.

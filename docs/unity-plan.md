@@ -44,10 +44,10 @@ never runs a step.
 * the attract race and the results/standings screens;
 * the original assets are **user-supplied** (see step 2).
 
-**Not in scope for now** (an accepted deviation with a reason, not a silent gap): the two-player split
-screen race (the front end's Two Players → Split Screen flow is implemented; the race is not),
-serial/modem/network, the Replay button, and MIDI music.  They can be added after the one-player game
-is at parity.
+**Not in scope for now** (an accepted deviation with a reason, not a silent gap): serial/modem/network
+two-player modes, the Replay button, and MIDI music.  They can be added after the one-player game
+is at parity.  (The two-player split-screen race was in this list until 2026-12-18 and is
+implemented now: docs/formats/race-config.md "Two players", docs/race-screen.md §8.1.)
 
 ---
 
@@ -2019,13 +2019,43 @@ player 2 (entered with player 1's vehicle in `[0x457F4]`, so the pointer refuses
 alternation is now gated on `[0x543F4] == 1` as `0x47151` is), the existing `TrackSelectScreen`
 once (a cancel restarts player 1's showroom, `0x55B3B`), and the existing
 `VehicleLoadoutScreen` twice (`FUN_0004BAEE(1)` then `FUN_0004BAEE(2)` at `0x55B72`/`0x55B85`,
-player 1's Start Race opening player 2's garage with player 2's craft).  The flow stops after the
-second Start Race and publishes both vehicles/loadouts (`SelectedVehicle`/`SecondVehicle`,
-`SelectedLoadout`/`SecondLoadout`, `SelectedLink`, `SelectedField`, `SplitScreenReady`); the
-split-screen race itself is the separate task.  `11_Menus.unity` gained the two scene-authored
-menu canvases (`Two Players`, `Two Player Type`) and the `Reserved` image on `Vehicle Select`;
-`VehicleTests` pins `CAR<n>P1.SPR` and the table, and `TwoPlayerFlowPlayModeTests` walks the whole
-menu flow in the authored scene.
+player 1's Start Race opening player 2's garage with player 2's craft).  `11_Menus.unity` gained the
+two scene-authored menu canvases (`Two Players`, `Two Player Type`) and the `Reserved` image on
+`Vehicle Select`; `VehicleTests` pins `CAR<n>P1.SPR` and the table, and
+`TwoPlayerFlowPlayModeTests` walks the whole menu flow in the authored scene.
+
+**Progress (2026-12-18): the split-screen two-player race.**
+Player 2's Start Race now publishes `RaceConfig.SplitScreen(...)` and loads `20_Race`
+(`docs/formats/race-config.md` "Two players" has the words and the measurements).
+
+* **Machine (native, `tools/recomp32/plugin32.c`)** - `slip_race_config` carries `two_player`,
+  `second_vehicle`, `has_second_loadout` + `second_loadout` and `field`; `slip_race_config_set`
+  rebuilds the driver records the way `FUN_00058448` builds them with `[0x543F4]` = 1 (both player
+  records, their field indices, the AI records renumbered and given the remaining eight vehicles
+  and their per-vehicle weapons), writes `[0x543F4]`, `[0x54402]`, `[0x543F8]`, `[0x543FA]`,
+  `[0x54440]`, `[0x54444]` and applies both loadouts.  **No new fixture**: the single-race
+  ten-record fixture is patched.  Player 2's controls are `slip_set_controls2`, the second binding
+  record's scan codes (`0x492CA`).  Measured with `tools/machinecheck --two-player` (new flags
+  `--two-player`, `--second-vehicle`, `--field`, `--drive 1|2|3`): ten records with `+0x02` 0/1/2…,
+  the two vehicles, all ten distinct, and only the driving player's craft moves.
+* **C#** - `RaceConfig.SplitScreen`, `OriginalMachine.SetRaceConfig(RaceConfig)` /
+  `SetControls2`, `MachineHost` passing the whole config, `DriverRecordTable.PlayerSlot` /
+  `FindPlayerRecord`, `InputRouter.SampleSecond()` with the P2 actions (`P2Throttle` M, `P2Fire` X,
+  `P2SelectWeapon` Z, `P2Yaw` P/O, `P2Pitch` Q/A - added to `InputSystem_Actions.inputactions`).
+* **Scene and presentation** - `20_Race.unity` gained `Player 2 Camera` (Camera + `RaceCamera`
+  `player = 2`) and `HUD 2` (a copy of the HUD canvas with its own `RaceHud`/`RaceSight`,
+  `player = 2`), both inactive until `RaceSession` sees a two-player race.  `RaceCamera` sets its
+  `Camera.rect` from `FUN_00044812`'s two viewports; `RaceHud` moves each player's HUD to its
+  viewport's rows and the 20-row two-player console (`CONS_TH<n>`/`CONS_BH<n>`, `TURBO_H`, no
+  READY line); `RaceSight` maps its camera-local projection through the camera's rect and reads
+  the owner's record; `RaceAtmosphere` unions the two views' masks for the scenery objects and
+  re-points the per-panel shader data per camera; `RaceMinimap`, `RaceMirror` and `RaceComments`
+  stand down in a split race (`0x58B32`).  Still owed: player 2's view keys (`0x42DB0`) and the
+  split-screen divider (`0x4322F`).
+* `SplitScreenTests` (EditMode) pins the two viewports, the console rows, the `+0x02` records and
+  the per-owner weapon lookup; `InputTests` pins the P2 keys; `TwoPlayerFlowPlayModeTests` asserts
+  the published split config (`GameBootstrap.DeferSceneLoad` keeps the single-mode scene load out
+  of the test runner's scene).
 
 ### Step 6 â€” Presentation pass
 

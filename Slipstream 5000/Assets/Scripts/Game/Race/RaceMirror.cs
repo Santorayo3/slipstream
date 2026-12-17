@@ -391,11 +391,14 @@ namespace Slipstream.Game
             EnsureTexture();
 
             RaceState state = session != null ? session.State : null;
-            if (state == null)
+            // 0x58B32: the race loop's two-player branch never reads the rear-view key (0x49F3F)
+            // or draws the monitor box, so a split-screen race shows neither view
+            if (state == null || session.IsSplitScreen)
             {
                 ResetWeaponMonitor();
                 Showing = MonitorKind.None;
                 SetVisible(false);
+                if (mirror != null && mirror.enabled) mirror.enabled = false;
                 return;
             }
 

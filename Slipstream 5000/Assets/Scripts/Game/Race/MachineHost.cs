@@ -210,8 +210,7 @@ namespace Slipstream.Game
                         lock (Gate) _error = "machine: " + machine.Status;
                         return;
                     }
-                    if (!machine.SetRaceConfig(_config.ModeWord, _config.Vehicle,
-                                               _config.TrackRow, _config.TrackId, _config.Loadout))
+                    if (!machine.SetRaceConfig(_config))
                     {
                         string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
                         lock (Gate) _error = "machine: race config: " + why;

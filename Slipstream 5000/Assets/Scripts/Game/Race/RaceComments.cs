@@ -204,6 +204,13 @@ namespace Slipstream.Game
         void Update()
         {
             if (session == null) session = FindFirstObjectByType<RaceSession>();
+            // the race loop's two-player branch (0x58B32) never calls the comment's own question
+            // (0x53061), so a split-screen race shows and plays none
+            if (session != null && session.IsSplitScreen)
+            {
+                SetIdle();
+                return;
+            }
             OriginalMachine machine = session != null ? session.Machine : null;
             if (machine == null)
             {

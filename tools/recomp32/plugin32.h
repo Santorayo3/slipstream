@@ -74,7 +74,16 @@ typedef struct {
  * chosen, and the id it maps to) and, when has_loadout is 1, the garage's loadout.  The
  * mode and the vehicle are *checked* against the fixture and refused when they differ,
  * because the countdown and the driver records are built before that entry - writing them
- * there would build a race the fields do not describe. */
+ * there would build a race the fields do not describe.
+ *
+ * two_player turns the race into the split-screen two-player race the front end's
+ * Two Players -> Split Screen branch builds (docs/formats/race-config.md, "Two players"):
+ * [0x543F4] = 1, [0x54402] = 1, [0x543F8] = vehicle and [0x543FA] = second_vehicle, the
+ * driver records rewritten as FUN_00058448 builds them for two players (record 0 is player
+ * 1, record 1 is player 2, the field at [0x54440]/[0x54444] is `field`: 2 = Head to Head
+ * or 10 = Single Race), the AI records renumbered and given the remaining vehicles.  In
+ * this mode `vehicle` is writable too: the fixture was built with the single-player
+ * vehicle, so the two player records are rewritten instead of being checked. */
 typedef struct {
     int mode;        /* 0x11 Practice / 0x12 Single Race / 0x13 Championship, or 0 */
     int vehicle;     /* 1..10, or 0 */
@@ -82,6 +91,11 @@ typedef struct {
     int track_id;    /* 1..10, or 0 to derive it from the guest's byte[0x54E0F + row] */
     int has_loadout; /* 1 = write the loadout into the player's driver record */
     slip_loadout loadout;
+    int two_player;  /* 1 = split-screen two-player race */
+    int second_vehicle;      /* 1..10 - player 2's craft (two_player only) */
+    int has_second_loadout;  /* 1 = write second_loadout into player 2's record */
+    slip_loadout second_loadout;
+    int field;       /* two_player: driver records, 2 = Head to Head or 10 = Single Race, 0 = 10 */
 } slip_race_config;
 
 /* Writes the configuration into the open machine.  Must be called after
@@ -150,6 +164,10 @@ SLIP_API int slip_sound_state(void *dst, int len);
 
 /* The player's controls, applied at the next frame boundary. */
 SLIP_API void slip_set_controls(unsigned controls);
+
+/* Player 2's controls (the split-screen race): the same seven bits, delivered as the
+ * second binding record's keys (0x492CA: O/P/Q/A the axes, M/X/Z the buttons). */
+SLIP_API void slip_set_controls2(unsigned controls);
 
 /* State at the parked boundary. */
 SLIP_API unsigned long long slip_polls(void);

@@ -123,6 +123,8 @@ namespace Slipstream.Game
 
         OriginalMachine _machine;
         RaceLoadout _loadout = RaceLoadout.None;
+        RaceConfig? _raceConfig;                   // the pending race the front end published, if any
+        bool _splitScreen;                         // _raceConfig.TwoPlayer
         bool _hostStarted;
         ulong _guestBaseMs;
         long _simBaseMs = -1;
@@ -163,8 +165,8 @@ namespace Slipstream.Game
         Transform[] _craftHeads;
         Renderer[][] _craftRenderers;
         CraftShadow[] _craftShadows;
-        Transform _cockpit;
-        Vector3 _forward = Vector3.forward;
+        readonly Transform[] _cockpits = new Transform[3];       // the players' `head` anchors, index 1/2
+        readonly Vector3[] _forwards = { Vector3.forward, Vector3.forward, Vector3.forward };
 
         /// <summary>The state of the last step, or null before the first one.</summary>
         public RaceState State { get; private set; }
@@ -194,7 +196,13 @@ namespace Slipstream.Game
         /// Null until the craft exists, and on a model without one - the camera then falls back to the
         /// craft origin.
         /// </summary>
-        public Transform CockpitAnchor => _cockpit;
+        public Transform CockpitAnchor => _cockpits[1];
+
+        /// <summary>Player <paramref name="player"/>'s (1 or 2) cockpit anchor, for that player's camera.</summary>
+        public Transform CockpitAnchorFor(int player) => _cockpits[player];
+
+        /// <summary>True when this race is the split-screen two-player race ([0x543F4] = 1).</summary>
+        public bool IsSplitScreen => _splitScreen;
 
         /// <summary>The track graph (null when the content source could not be read).</summary>
         public TrackModel Track => _track;
@@ -253,10 +261,13 @@ namespace Slipstream.Game
             var race = launch != null ? launch.TakePendingRace() : null;
             if (race.HasValue)
             {
+                _raceConfig = race.Value;
                 trackId = race.Value.TrackId;
                 bootMode = race.Value.Mode;
                 _loadout = race.Value.Loadout;
             }
+            _splitScreen = _raceConfig.HasValue && _raceConfig.Value.TwoPlayer;
+            ApplySplitScreenObjects();
 
             _runner = GetComponent<SimulationRunner>();
             if (_runner == null)
@@ -285,6 +296,22 @@ namespace Slipstream.Game
             if (useOriginalMachine && StartMachineBoot()) return;
             LoadTraceOrSpawn();
             CreateCrafts();
+        }
+
+        /// <summary>
+        /// The split screen's second camera and second HUD are authored in 20_Race.unity switched
+        /// off, so the scene shows one view in the Editor and in a one-player race.  The split-
+        /// screen race switches them on here; player 1's camera and HUD stay the single-player
+        /// ones (RaceHud and RaceCamera reposition themselves for their player when split).
+        /// </summary>
+        void ApplySplitScreenObjects()
+        {
+            foreach (RaceCamera camera in FindObjectsByType<RaceCamera>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (camera.Player >= 2 && camera.gameObject.activeSelf != _splitScreen)
+                    camera.gameObject.SetActive(_splitScreen);
+            foreach (RaceHud hud in FindObjectsByType<RaceHud>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (hud.Player >= 2 && hud.gameObject.activeSelf != _splitScreen)
+                    hud.gameObject.SetActive(_splitScreen);
         }
 
         void OnDestroy()
@@ -569,16 +596,28 @@ namespace Slipstream.Game
             string fixture = MachineHost.FixturePath(bootMode);
             if (fixture.Length > 0 && File.Exists(fixture))
             {
-                if (!MachineHost.StartFromFixture(exe, source, fixture,
-                                                  RaceConfig.Track(bootMode, trackId, _loadout), aiPlayer))
+                var config = _raceConfig.HasValue ? _raceConfig.Value
+                                                  : RaceConfig.Track(bootMode, trackId, _loadout);
+                if (!MachineHost.StartFromFixture(exe, source, fixture, config, aiPlayer))
                 {
                     Status = "cannot boot from " + Path.GetFileName(fixture);
                     Debug.LogError("RaceSession: " + Status, this);
                     return false;
                 }
                 _hostStarted = true;
-                Status = "booting the original machine from " + Path.GetFileName(fixture);
+                Status = (config.TwoPlayer ? "booting the two-player race from " : "booting the original machine from ") +
+                         Path.GetFileName(fixture);
                 return true;
+            }
+            if (_splitScreen)
+            {
+                // no front-end walk can reach the two-player split: the menu flow that would set
+                // the second binding record and the second player's record is the walk's own
+                // route and has never been scripted, so the fixture is the only way in.
+                Status = "two players needs a race fixture - " + fixture +
+                         " is missing (SLIP_RACE_FIXTURE names one)";
+                Debug.LogError("RaceSession: " + Status, this);
+                return false;
             }
             if (!MachineHost.Start(exe, source, bootMode, aiPlayer, _loadout))
             {
@@ -703,7 +742,7 @@ namespace Slipstream.Game
                 state.Entities.SetX(1, origin.RawX);
                 state.Entities.SetY(1, origin.RawY);
                 state.Entities.SetZ(1, origin.RawZ);
-                _forward = ForwardFromSlot(slot);
+                _forwards[1] = ForwardFromSlot(slot);
             }
 
             State = state;
@@ -768,7 +807,9 @@ namespace Slipstream.Game
                 int entity = RaceSimulation.EntityIndexOf(State.Drivers.EntityHandle(r));
                 if (entity < 0 || entity >= EntityRecordTable.Records) continue;
                 if (_crafts[entity] != null) continue;              // already there
-                bool player = r == RaceSimulation.PlayerRecord;
+                // the human records are the ones FUN_00058448 marks +0x02 = 0 (player 1) or 1 (player 2)
+                int slot = State.Drivers.PlayerSlot(r);
+                bool player = slot <= 1;
 
                 string model = "racer" + Mathf.Clamp(State.Drivers.VehicleType(r) - 1, 0, 9) + ".art";
                 var go = new GameObject((player ? "Player " : "Opponent ") + r + " (" + model + ")");
@@ -789,8 +830,8 @@ namespace Slipstream.Game
                 _craftShadows[entity] = CraftShadow.Attach(model, null);
                 if (player)
                 {
-                    _cockpit = _craftHeads[entity];
-                    if (_track != null) _forward = ForwardFromSlot(State.Drivers.Slot(RaceSimulation.PlayerRecord));
+                    _cockpits[slot + 1] = _craftHeads[entity];
+                    if (_track != null) _forwards[slot + 1] = ForwardFromSlot(State.Drivers.Slot(r));
                 }
             }
         }
@@ -926,6 +967,13 @@ namespace Slipstream.Game
         {
             var sample = _input != null ? _input.Sample() : default;
             _machine.SetControls(ControlsOf(sample));
+            if (_splitScreen)
+            {
+                // FUN_00059869 reads the second binding record (0x492CA) into [0x5442C..0x54430]
+                // whenever [0x543DF] names a second player (docs/formats/records.md)
+                var second = _input != null ? _input.SampleSecond() : default;
+                _machine.SetControls2(ControlsOf(second));
+            }
 
             if (_simBaseMs < 0) _simBaseMs = frame.Milliseconds;
             long target = (long)_guestBaseMs + (long)(frame.Milliseconds - (uint)_simBaseMs);
@@ -1055,15 +1103,28 @@ namespace Slipstream.Game
             {
                 if (!IsPlayerPlaced(NewerFrameState)) return false;
                 if (_presentOlder >= 0 && !IsPlayerPlaced(FrameAt(_presentOlder))) return false;
+                if (_splitScreen)
+                {
+                    if (!IsPlayerPlaced(NewerFrameState, 2)) return false;
+                    if (_presentOlder >= 0 && !IsPlayerPlaced(FrameAt(_presentOlder), 2)) return false;
+                }
                 return true;
             }
         }
 
         /// <summary>The frame's own player record names an entity that has its spawn position.</summary>
-        public static bool IsPlayerPlaced(RaceState state)
+        public static bool IsPlayerPlaced(RaceState state) => IsPlayerPlaced(state, 1);
+
+        /// <summary>Player <paramref name="player"/>'s record (1 or 2) names a placed entity.</summary>
+        public static bool IsPlayerPlaced(RaceState state, int player)
         {
             if (state == null) return false;
-            int entity = RaceSimulation.EntityIndexOf(state.Drivers.EntityHandle(RaceSimulation.PlayerRecord));
+            int record = state.Drivers.FindPlayerRecord(player);
+            // a state without a marked slot (a synthetic state, a transcribed practice race) still
+            // has player 1 at record 0, the record RaceSimulation.PlayerRecord names
+            if (record < 0 && player == 1) record = RaceSimulation.PlayerRecord;
+            if (record < 0) return false;
+            int entity = RaceSimulation.EntityIndexOf(state.Drivers.EntityHandle(record));
             return IsCraftPlaced(state, entity);
         }
 
@@ -1120,11 +1181,11 @@ namespace Slipstream.Game
         }
 
         /// <summary>The heading an entity is drawn with - the blend the position gets, for the view.</summary>
-        Quaternion PresentedRotationOf(int entity)
+        Quaternion PresentedRotationOf(int entity, int player = 1)
         {
-            Quaternion to = HeadingOrNearest(HeadingOf(NewerFrameState, entity));
+            Quaternion to = HeadingOrNearest(HeadingOf(NewerFrameState, entity), player);
             if (_presentOlder < 0 || _presentAlpha >= 1f) return to;
-            return Quaternion.Slerp(HeadingOrNearest(HeadingOf(FrameAt(_presentOlder), entity)), to, _presentAlpha);
+            return Quaternion.Slerp(HeadingOrNearest(HeadingOf(FrameAt(_presentOlder), entity), player), to, _presentAlpha);
         }
 
         /// <summary>
@@ -1150,48 +1211,48 @@ namespace Slipstream.Game
         }
 
         /// <summary>A degenerate heading (no direction words yet) falls back to the last good one.</summary>
-        Quaternion HeadingOrNearest(Quaternion heading) =>
-            heading == Quaternion.identity && _forward.sqrMagnitude > 1e-6f
-                ? Quaternion.LookRotation(_forward, Vector3.up)
+        Quaternion HeadingOrNearest(Quaternion heading, int player = 1) =>
+            heading == Quaternion.identity && _forwards[player].sqrMagnitude > 1e-6f
+                ? Quaternion.LookRotation(_forwards[player], Vector3.up)
                 : heading;
 
         /// <summary>The player's drawn position (the camera reads this).</summary>
-        public Vector3 PresentedWorld
-        {
-            get
-            {
-                int entity = PlayerEntity;
-                return entity >= 0 ? PresentedPositionOf(entity) : Vector3.zero;
-            }
-        }
+        public Vector3 PresentedWorld => PlayerWorld(1);
 
         /// <summary>The player's drawn heading (the camera reads this).</summary>
-        public Quaternion PresentedRotation
-        {
-            get
-            {
-                int entity = PlayerEntity;
-                if (State == null || entity < 0) return transform.rotation;
-                return PresentedRotationOf(entity);
-            }
-        }
+        public Quaternion PresentedRotation => PlayerRotation(1);
 
         /// <summary>Where the player's craft is drawn facing (the chase camera reads this).</summary>
-        public Vector3 PresentedForward
+        public Vector3 PresentedForward => PlayerForward(1);
+
+        /// <summary>Player <paramref name="player"/>'s (1 or 2) drawn position.</summary>
+        public Vector3 PlayerWorld(int player)
         {
-            get
+            int entity = PlayerEntityOf(player);
+            return entity >= 0 ? PresentedPositionOf(entity) : Vector3.zero;
+        }
+
+        /// <summary>Player <paramref name="player"/>'s drawn heading - the split screen's other camera.</summary>
+        public Quaternion PlayerRotation(int player)
+        {
+            int entity = PlayerEntityOf(player);
+            if (State == null || entity < 0) return transform.rotation;
+            return PresentedRotationOf(entity, player);
+        }
+
+        /// <summary>Where player <paramref name="player"/>'s craft is drawn facing (the chase camera reads this).</summary>
+        public Vector3 PlayerForward(int player)
+        {
+            int entity = PlayerEntityOf(player);
+            if (State == null || entity < 0) return _forwards[player];
+            Vector3 to = DirectionOf(NewerFrameState, entity);
+            if (_presentOlder >= 0 && _presentAlpha < 1f)
             {
-                int entity = PlayerEntity;
-                if (State == null || entity < 0) return _forward;
-                Vector3 to = DirectionOf(NewerFrameState, entity);
-                if (_presentOlder >= 0 && _presentAlpha < 1f)
-                {
-                    Vector3 from = DirectionOf(FrameAt(_presentOlder), entity);
-                    if (from.sqrMagnitude > 1e-6f && to.sqrMagnitude > 1e-6f)
-                        to = Vector3.Slerp(from, to, _presentAlpha);
-                }
-                return to.sqrMagnitude > 1e-6f ? to : _forward;
+                Vector3 from = DirectionOf(FrameAt(_presentOlder), entity);
+                if (from.sqrMagnitude > 1e-6f && to.sqrMagnitude > 1e-6f)
+                    to = Vector3.Slerp(from, to, _presentAlpha);
             }
+            return to.sqrMagnitude > 1e-6f ? to : _forwards[player];
         }
 
         /// <summary>Places the craft transforms for this render frame (presentation only).</summary>
@@ -1202,15 +1263,17 @@ namespace Slipstream.Game
             if (_crafts == null) return;
 
             UpdatePresentation();
+            int playerOne = PlayerEntityOf(1);
+            int playerTwo = _splitScreen ? PlayerEntityOf(2) : -1;
             for (int entity = 0; entity < _crafts.Length; entity++)
             {
                 var craft = _crafts[entity];
                 if (craft == null) continue;
 
                 craft.position = PresentedPositionOf(entity);
-                craft.rotation = PresentedRotationOf(entity);
+                craft.rotation = PresentedRotationOf(entity, entity == playerTwo ? 2 : 1);
 
-                bool player = entity == PlayerEntity;
+                bool player = entity == playerOne || entity == playerTwo;
                 if (player && _craftRenderers[entity] != null)
                     foreach (var renderer in _craftRenderers[entity])
                         if (renderer != null) renderer.enabled = ShowOwnCraft;
@@ -1226,23 +1289,32 @@ namespace Slipstream.Game
                 }
             }
 
-            if (PlayerEntity >= 0)
+            for (int player = 1; player <= (_splitScreen ? 2 : 1); player++)
             {
-                Vector3 direction = PresentedForward;
-                if (direction.sqrMagnitude > 1e-6f) _forward = direction;
+                if (PlayerEntityOf(player) < 0) continue;
+                Vector3 direction = PlayerForward(player);
+                if (direction.sqrMagnitude > 1e-6f) _forwards[player] = direction;
             }
         }
 
         void LateUpdate() => PlaceCrafts();
 
         /// <summary>The player's entity record index, or -1.</summary>
-        public int PlayerEntity
+        public int PlayerEntity => PlayerEntityOf(1);
+
+        /// <summary>
+        /// The driver record of human player <paramref name="player"/> (1 or 2): the one whose
+        /// +0x02 word is 0 or 1 (FUN_00058448's player records; the loader at 0x588BC keeps them in
+        /// [0x543DD] and [0x543DF]).  -1 when the state has no such record.
+        /// </summary>
+        public int PlayerRecordOf(int player) =>
+            State == null ? -1 : State.Drivers.FindPlayerRecord(player);
+
+        /// <summary>Player <paramref name="player"/>'s entity record index, or -1.</summary>
+        public int PlayerEntityOf(int player)
         {
-            get
-            {
-                if (State == null) return -1;
-                return RaceSimulation.EntityIndexOf(State.Drivers.EntityHandle(RaceSimulation.PlayerRecord));
-            }
+            int record = PlayerRecordOf(player);
+            return record < 0 ? -1 : RaceSimulation.EntityIndexOf(State.Drivers.EntityHandle(record));
         }
 
         /// <summary>
@@ -1289,14 +1361,14 @@ namespace Slipstream.Game
         }
 
         /// <summary>The player entity's speed word, as the state carries it (the HUD divides it: 715 metric, 444 imperial).</summary>
-        public int PlayerSpeed
+        public int PlayerSpeed => PlayerSpeedOf(1);
+
+        /// <summary>Player <paramref name="player"/>'s speed word (the split screen's second HUD).</summary>
+        public int PlayerSpeedOf(int player)
         {
-            get
-            {
-                if (State == null) return 0;
-                int entity = PlayerEntity;
-                return entity >= 0 ? State.Entities.Speed(entity) : 0;
-            }
+            if (State == null) return 0;
+            int entity = PlayerEntityOf(player);
+            return entity >= 0 ? State.Entities.Speed(entity) : 0;
         }
 
         /// <summary>
@@ -1304,15 +1376,17 @@ namespace Slipstream.Game
         /// `'0' + [0x543F8]` (0x43CF8) and the vehicle select screen only ever stores 1..10 there
         /// (0x5587A..0x5588E), so the sprite family is the one-based vehicle number minus one.  The
         /// record's own vehicle word is one-based too (the Practice record carries 7).
+        /// In two players the second console is built from [0x543FA] (player 2's vehicle) - the
+        /// record of player <paramref name="player"/> carries that word in its +0x00.
         /// </summary>
-        public int PlayerConsoleIndex
+        public int PlayerConsoleIndex => PlayerConsoleIndexOf(1);
+
+        /// <summary>Player <paramref name="player"/>'s console number (0..9).</summary>
+        public int PlayerConsoleIndexOf(int player)
         {
-            get
-            {
-                if (State == null) return 0;
-                int vehicle = State.Drivers.VehicleType(RaceSimulation.PlayerRecord);
-                return Mathf.Clamp(vehicle - 1, 0, 9);
-            }
+            int record = PlayerRecordOf(player);
+            if (record < 0) return 0;
+            return Mathf.Clamp(State.Drivers.VehicleType(record) - 1, 0, 9);
         }
 
         readonly Dictionary<uint, string> _imageTexts = new Dictionary<uint, string>();

@@ -1,7 +1,7 @@
 // The Two Players -> Split Screen menu flow in the authored 11_Menus scene: OPT2 opens LNK1..4,
 // Split Screen opens OP21..22, the mode row writes 0x12 / 2-or-10, both showrooms choose a craft
 // (player 2's refuses player 1's), the track list chooses once and both garages take a turn.
-// The split-screen race itself is a separate task, so the flow stops at the second Start Race.
+// Player 2's Start Race publishes the split-screen RaceConfig and asks for 20_Race.
 using System.Collections;
 using System.IO;
 using NUnit.Framework;
@@ -189,15 +189,35 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsTrue(controller.SelectedLoadout.Supplied, "player 1's loadout was captured");
             Assert.IsFalse(controller.SplitScreenReady);
 
-            // player 2's Start Race ends the flow; the split-screen race is a separate task
-            loadout.Point(63f, 181f);
-            loadout.Tick(0f, true, false);
+            // player 2's Start Race publishes the split-screen race and asks for the race scene
+            GameBootstrap.DeferSceneLoad = true;
+            try
+            {
+                loadout.Point(63f, 181f);
+                loadout.Tick(0f, true, false);
+            }
+            finally
+            {
+                GameBootstrap.DeferSceneLoad = false;
+            }
 
             Assert.IsTrue(controller.SplitScreenReady);
             Assert.IsTrue(controller.SecondLoadout.Supplied);
             Assert.AreEqual(VehicleLoadoutScreen.StartCash, controller.SecondLoadout.Cash);
-            Assert.AreEqual(MenuController.Stage.Loadout, controller.CurrentStage,
-                            "no race scene is loaded by this task");
+
+            var bootstrap = GameBootstrap.Instance;
+            Assert.IsNotNull(bootstrap);
+            Assert.IsTrue(bootstrap.PendingRace.HasValue, "the split screen asks for the race scene");
+            var race = bootstrap.PendingRace.Value;
+            Assert.IsTrue(race.TwoPlayer, "the two-player race ([0x543F4] = 1)");
+            Assert.AreEqual(RaceBootMode.SingleRace, race.Mode);
+            Assert.AreEqual(1, race.TrackId, "the confirmed track");
+            Assert.AreEqual(1, race.Vehicle, "player 1's craft");
+            Assert.AreEqual(2, race.SecondVehicle, "player 2's craft");
+            Assert.AreEqual(10, race.Field, "OP22 Single Race: ten driver records");
+            Assert.IsTrue(race.Loadout.Supplied, "player 1's loadout");
+            Assert.IsTrue(race.SecondLoadout.Supplied, "player 2's loadout");
+            bootstrap.TakePendingRace();
 
             var unload = SceneManager.UnloadSceneAsync(scene);
             if (unload != null) while (!unload.isDone) yield return null;

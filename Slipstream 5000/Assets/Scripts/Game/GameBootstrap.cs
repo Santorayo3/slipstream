@@ -83,8 +83,15 @@ namespace Slipstream.Game
             if (Instance == this) Instance = null;
         }
 
+        /// <summary>Test aid: when set, <see cref="StartRace"/> publishes the race but loads no scene.</summary>
+        public static bool DeferSceneLoad { get; set; }
+
         /// <summary>Load a scene by name, keeping the runner and the clock.</summary>
-        public void GoTo(string sceneName) => SceneManager.LoadScene(sceneName);
+        public void GoTo(string sceneName)
+        {
+            if (DeferSceneLoad) return;
+            SceneManager.LoadScene(sceneName);
+        }
 
         /// <summary>
         /// Publishes the race the front end asked for and loads the scene that races it.  The

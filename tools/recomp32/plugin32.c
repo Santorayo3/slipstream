@@ -37,6 +37,16 @@
 #define SCAN_LEFT     0x4b
 #define SCAN_RIGHT    0x4d
 
+/* Player 2's binding record (0x492CA, docs/formats/constants.md and tools/README.md
+ * "The controls"): O/P the first axis, Q/A the second, M/X/Z the three buttons. */
+#define SCAN2_THROTTLE 0x32
+#define SCAN2_FIRE     0x2d
+#define SCAN2_SELECT   0x2c
+#define SCAN2_UP       0x10
+#define SCAN2_DOWN     0x1e
+#define SCAN2_LEFT     0x18
+#define SCAN2_RIGHT    0x19
+
 /* FUN_000586F2, the race setup a fixture is captured at (docs/formats/race-config.md): it
  * takes the track id in AX and saves it to [0x592D6] in its first instructions. */
 #define RACE_SETUP_ENTRY 0x000586f2u
@@ -50,6 +60,8 @@ static volatile LONG g_ended;       /* 1 = the program ended */
 static volatile LONG g_closing;
 static volatile LONG g_want;        /* the controls the caller asked for */
 static unsigned g_applied;          /* the keys currently held */
+static volatile LONG g_want2;       /* player 2's controls (split screen) */
+static unsigned g_applied2;
 static volatile LONG g_frames;      /* frame boundaries reached */
 static volatile LONG g_session;     /* incremented by every open: a stale thread sees a new one */
 static __declspec(thread) LONG t_session;   /* the guest thread's own session id */
@@ -90,27 +102,42 @@ static void plugin_terminate(const char *why)
 }
 
 /* ---- the frame boundary ------------------------------------------------------------ */
-static void apply_controls(void)
+static void apply_key_set(volatile LONG *want_slot, unsigned *applied,
+                          const unsigned char *codes)
 {
-    unsigned want = (unsigned)InterlockedCompareExchange(&g_want, 0, 0);
-    unsigned diff = want ^ g_applied;
+    unsigned want = (unsigned)InterlockedCompareExchange(want_slot, 0, 0);
+    unsigned diff = want ^ *applied;
     for (int i = 0; i < 7; i++) {
         unsigned bit = 1u << i, code;
         if (!(diff & bit)) continue;
         switch (bit) {
-            case SLIP_CONTROL_THROTTLE: code = SCAN_THROTTLE; break;
-            case SLIP_CONTROL_FIRE:     code = SCAN_FIRE; break;
-            case SLIP_CONTROL_SELECT:   code = SCAN_SELECT; break;
-            case SLIP_CONTROL_UP:       code = SCAN_UP; break;
-            case SLIP_CONTROL_DOWN:     code = SCAN_DOWN; break;
-            case SLIP_CONTROL_LEFT:     code = SCAN_LEFT; break;
-            case SLIP_CONTROL_RIGHT:    code = SCAN_RIGHT; break;
+            case SLIP_CONTROL_THROTTLE: code = codes[0]; break;
+            case SLIP_CONTROL_FIRE:     code = codes[1]; break;
+            case SLIP_CONTROL_SELECT:   code = codes[2]; break;
+            case SLIP_CONTROL_UP:       code = codes[3]; break;
+            case SLIP_CONTROL_DOWN:     code = codes[4]; break;
+            case SLIP_CONTROL_LEFT:     code = codes[5]; break;
+            case SLIP_CONTROL_RIGHT:    code = codes[6]; break;
             default: code = 0; break;
         }
         if (!code) continue;
         guest_key((uint8_t)((want & bit) ? code : (code | 0x80)));
     }
-    g_applied = want;
+    *applied = want;
+}
+
+static const unsigned char g_player1_keys[7] = {
+    SCAN_THROTTLE, SCAN_FIRE, SCAN_SELECT, SCAN_UP, SCAN_DOWN, SCAN_LEFT, SCAN_RIGHT,
+};
+
+static const unsigned char g_player2_keys[7] = {
+    SCAN2_THROTTLE, SCAN2_FIRE, SCAN2_SELECT, SCAN2_UP, SCAN2_DOWN, SCAN2_LEFT, SCAN2_RIGHT,
+};
+
+static void apply_controls(void)
+{
+    apply_key_set(&g_want, &g_applied, g_player1_keys);
+    apply_key_set(&g_want2, &g_applied2, g_player2_keys);
 }
 
 static int guest_u32(uint32_t addr)
@@ -374,6 +401,8 @@ static int machine_open_common(const char *exe_path, const char *res_root, char 
     InterlockedExchange(&g_closing, 0);
     InterlockedExchange(&g_want, 0);
     g_applied = 0;
+    InterlockedExchange(&g_want2, 0);
+    g_applied2 = 0;
     g_frames = 0;
     g_started = 0;
     g_guest_entry = 0;
@@ -452,12 +481,24 @@ static uint32_t player_driver_record(void)
     return 0;
 }
 
-/* Writes the garage's loadout exactly where the original's garage writes it: record +0x04
- * cash, +0x32/+0x36 weapon ids, +0x3A/+0x3E rounds, +0x42 turbo index, +0x46 systems mask
- * (docs/formats/garage.md: 0x4C05F/0x4C07C, 0x4C0BE/0x4C0DB, 0x4C19A, 0x4C3F0/0x4C3F8). */
-static int apply_loadout(const slip_loadout *lo, const char *caller)
+/* Player `player`'s driver record (0 = player 1, 1 = player 2 - the values the loader copies
+ * into [0x543DD]/[0x543DF] at 0x588BD..0x588E5), or 0 when the table has none. */
+static uint32_t player_record(unsigned player)
 {
-    uint32_t rec;
+    unsigned count = guest_u16(0x54444u);
+    for (unsigned r = 0; r < count; r++) {
+        uint32_t p = 0x54446u + r * 0x4eu;
+        if (guest_u16(p + 2u) == (unsigned)player) return p;
+    }
+    return 0;
+}
+
+/* Writes the garage's loadout into one driver record, exactly where the original's garage
+ * writes it: record +0x04 cash, +0x32/+0x36 weapon ids, +0x3A/+0x3E rounds, +0x42 turbo
+ * index, +0x46 systems mask (docs/formats/garage.md: 0x4C05F/0x4C07C, 0x4C0BE/0x4C0DB,
+ * 0x4C19A, 0x4C3F0/0x4C3F8). */
+static int apply_loadout_at(uint32_t rec, const slip_loadout *lo, const char *caller)
+{
     if (!lo) return 1;
     if (lo->left_weapon < -1 || lo->left_weapon > 11 ||
         lo->right_weapon < -1 || lo->right_weapon > 11) {
@@ -480,12 +521,6 @@ static int apply_loadout(const slip_loadout *lo, const char *caller)
         set_error("slip_loadout_set: the cash cannot be negative");
         return 0;
     }
-    rec = player_driver_record();
-    if (!rec) {
-        set_error("slip_loadout_set: no player driver record (+0x02 == 0) in the driver table "
-                  "at 0x54444 - the machine has not built its records yet");
-        return 0;
-    }
     mem_write32(rec + 0x04u, (uint32_t)lo->cash);
     mem_write32(rec + 0x32u, (uint32_t)lo->left_weapon);
     mem_write32(rec + 0x36u, (uint32_t)lo->right_weapon);
@@ -496,6 +531,137 @@ static int apply_loadout(const slip_loadout *lo, const char *caller)
     fprintf(stderr, "plugin: %s: record 0x%x cash %d weapons %d/%d (%d/%d rounds) turbo %d systems 0x%x\n",
             caller, rec, lo->cash, lo->left_weapon, lo->right_weapon, lo->left_ammo,
             lo->right_ammo, lo->turbo, lo->systems);
+    return 1;
+}
+
+static int apply_loadout(const slip_loadout *lo, const char *caller)
+{
+    uint32_t rec;
+    if (!lo) return 1;
+    rec = player_driver_record();
+    if (!rec) {
+        set_error("slip_loadout_set: no player driver record (+0x02 == 0) in the driver table "
+                  "at 0x54444 - the machine has not built its records yet");
+        return 0;
+    }
+    return apply_loadout_at(rec, lo, caller);
+}
+
+/* The AI records' aggression class, the word table FUN_00058448 reads at 0x586DB indexed by
+ * the record's field index (1..9). */
+static const unsigned char g_ai_class[10] = { 0, 0, 0, 1, 1, 1, 2, 2, 3, 3 };
+
+/* The record state FUN_0005854F / FUN_00058580 write for a player record: the vehicle, the
+ * player slot (+0x02: 0 player 1, 1 player 2), the two-player cash (0xBB8, 0x585FB..0x5860D),
+ * the field index copied into +0x0A/+0x24/+0x26, the +0x4A marker 3, both damage words zero
+ * (0x585C2) and the empty weapon block and fitted-turbo defaults of 0x585D1. */
+static void write_player_record(uint32_t rec, unsigned vehicle, unsigned slot, unsigned field,
+                                unsigned count)
+{
+    mem_write16(rec + 0x00u, (uint16_t)vehicle);
+    mem_write16(rec + 0x02u, (uint16_t)slot);
+    mem_write32(rec + 0x04u, 0xbb8u);
+    mem_write16(rec + 0x08u, 0);
+    mem_write16(rec + 0x0au, (uint16_t)field);
+    mem_write16(rec + 0x24u, (uint16_t)field);
+    mem_write16(rec + 0x26u, (uint16_t)field);
+    mem_write16(rec + 0x4au, 3);
+    mem_write32(rec + 0x2au, 0);
+    mem_write32(rec + 0x2eu, 0);
+    mem_write32(rec + 0x32u, 0xffffffffu);
+    mem_write32(rec + 0x36u, 0xffffffffu);
+    mem_write32(rec + 0x3au, 0);
+    mem_write32(rec + 0x3eu, 0);
+    mem_write32(rec + 0x42u, 0);
+    mem_write32(rec + 0x46u, 0);
+    (void)count;
+}
+
+/* The two-player split-screen race, rebuilt from the single-race fixture (docs/formats/
+ * race-config.md, "Two players").  The fixture was captured after FUN_00058448 built ten
+ * records for one player, so the records are rewritten the way that builder would have
+ * built them with [0x543F4] = 1: record 0 player 1 (vehicle `vehicle`), record 1 player 2
+ * (vehicle `second_vehicle`, slot +0x02 = 1), and for a ten-record field the eight AI
+ * records 2..9 the remaining eight vehicles, numbered 8..1 as the builder's loop index. */
+static int apply_two_player(const slip_race_config *cfg, unsigned mode, unsigned vehicle,
+                            char *err, int err_len)
+{
+    unsigned count = guest_u16(0x54444u);
+    unsigned v1, v2, field, r;
+    unsigned char used[11];
+    uint32_t rec;
+    (void)err; (void)err_len;
+
+    if (mode != 0x12u) {
+        fprintf(stderr, "plugin: race config refused: two players is the Single Race mode (0x12),"
+                        " the fixture is 0x%x\n", mode);
+        set_error("slip_race_config_set: two_player needs a Single Race fixture (mode 0x12)");
+        return 0;
+    }
+    v1 = cfg->vehicle ? (unsigned)cfg->vehicle : vehicle;
+    v2 = (unsigned)cfg->second_vehicle;
+    field = cfg->field ? (unsigned)cfg->field : 10u;
+    if (cfg->vehicle < 0 || cfg->vehicle > 10 || v1 < 1 || v1 > 10) {
+        set_error("slip_race_config_set: the first vehicle is 1..10");
+        return 0;
+    }
+    if (v2 < 1 || v2 > 10) {
+        set_error("slip_race_config_set: two_player needs second_vehicle 1..10");
+        return 0;
+    }
+    if (v2 == v1) {
+        set_error("slip_race_config_set: the two players cannot share a vehicle "
+                  "(the second showroom refuses the first player's craft)");
+        return 0;
+    }
+    if (field != 2 && field != 10) {
+        set_error("slip_race_config_set: two_player field is 2 (Head to Head) or 10 (Single Race)");
+        return 0;
+    }
+    if (count < field) {
+        set_error("slip_race_config_set: the fixture has fewer driver records than two_player "
+                  "field asks for (it needs a ten-record Single Race fixture)");
+        return 0;
+    }
+
+    if (field == 10) {
+        memset(used, 0, sizeof used);
+        used[v1] = 1;
+        used[v2] = 1;
+        for (r = 2; r < 10; r++) {
+            unsigned v, pick, index = 10u - r;
+            rec = 0x54446u + r * 0x4eu;
+            v = guest_u16(rec + 0x00u);
+            if (v < 1 || v > 10 || used[v]) {
+                for (pick = 1, v = 0; pick <= 10; pick++)
+                    if (!used[pick]) { v = pick; break; }
+                mem_write16(rec + 0x00u, (uint16_t)v);
+            }
+            used[v] = 1;
+            mem_write16(rec + 0x0au, (uint16_t)index);
+            mem_write16(rec + 0x24u, (uint16_t)index);
+            mem_write16(rec + 0x26u, (uint16_t)index);
+            mem_write16(rec + 0x4au, (uint16_t)g_ai_class[index]);
+            /* FUN_00058641: the AI weapons come from the vehicle's own table entries. */
+            mem_write32(rec + 0x32u, guest_u32(0x58675u + 4u * v));
+            mem_write32(rec + 0x3au, guest_u32(0x5869du + 4u * v));
+            mem_write32(rec + 0x36u, 0xffffffffu);
+            mem_write32(rec + 0x3eu, 0);
+            mem_write32(rec + 0x42u, 0);
+            mem_write32(rec + 0x46u, 0);
+        }
+    }
+
+    write_player_record(0x54446u, v1, 0, field, count);
+    write_player_record(0x54446u + 0x4eu, v2, 1, field - 1u, count);
+    mem_write32(0x54440u, field);
+    mem_write16(0x54444u, (uint16_t)field);
+    mem_write16(0x543f8u, (uint16_t)v1);
+    mem_write16(0x543fau, (uint16_t)v2);
+    mem_write32(0x543f4u, 1);
+    mem_write16(0x54402u, 1);
+    fprintf(stderr, "plugin: race config: two players, field %u, vehicles %u/%u, vehicles: "
+                    "p1 %u, p2 %u\n", field, v1, v2, v1, v2);
     return 1;
 }
 
@@ -528,12 +694,21 @@ int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
                   "count are already built); capture the fixture earlier to choose it");
         goto failed;
     }
-    if (cfg->vehicle && (unsigned)cfg->vehicle != vehicle) {
-        fprintf(stderr, "plugin: race config refused: vehicle asked %d, the fixture is %u\n",
-                cfg->vehicle, vehicle);
-        set_error("the vehicle is decided before the fixture's entry (FUN_00058448 has built the "
-                  "driver records); capture the fixture earlier to choose it");
-        goto failed;
+    if (cfg->two_player) {
+        if (!apply_two_player(cfg, mode, vehicle, err, err_len)) goto failed;
+    } else {
+        if (cfg->vehicle && (unsigned)cfg->vehicle != vehicle) {
+            fprintf(stderr, "plugin: race config refused: vehicle asked %d, the fixture is %u\n",
+                    cfg->vehicle, vehicle);
+            set_error("the vehicle is decided before the fixture's entry (FUN_00058448 has built the "
+                      "driver records); capture the fixture earlier to choose it");
+            goto failed;
+        }
+        if (cfg->second_vehicle || cfg->has_second_loadout || cfg->field) {
+            set_error("slip_race_config_set: second_vehicle, has_second_loadout and field are "
+                      "two_player settings - set two_player = 1 to use them");
+            goto failed;
+        }
     }
     if (cfg->track_row < 0 || cfg->track_row > 10 || cfg->track_id < 0 || cfg->track_id > 11) {
         set_error("slip_race_config_set: the track row is 1..10 and the id 1..10");
@@ -568,6 +743,14 @@ int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
         if (g_guest_entry == RACE_SETUP_ENTRY) R16(0x000) = (uint16_t)id;
         fprintf(stderr, "plugin: race config: row %u -> track id %u (mode 0x%x, vehicle %u, AX %u -> %u)\n",
                 row, id, mode, vehicle, (unsigned)before, (unsigned)id);
+    }
+    if (cfg->two_player && cfg->has_second_loadout) {
+        uint32_t second = player_record(1);
+        if (!second) {
+            set_error("slip_race_config_set: no second player record (+0x02 == 1) in the driver table");
+            goto failed;
+        }
+        if (!apply_loadout_at(second, &cfg->second_loadout, "race config, player 2")) goto failed;
     }
     if (cfg->has_loadout && !apply_loadout(&cfg->loadout, "race config")) goto failed;
     g_error[0] = 0;                              /* the last call did not fail */
@@ -730,6 +913,11 @@ long long slip_run_to_start(long long max_frames)
 void slip_set_controls(unsigned controls)
 {
     InterlockedExchange(&g_want, (LONG)controls);
+}
+
+void slip_set_controls2(unsigned controls)
+{
+    InterlockedExchange(&g_want2, (LONG)controls);
 }
 
 unsigned long long slip_polls(void) { return host_polls(); }

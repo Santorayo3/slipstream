@@ -11,6 +11,7 @@
 // (0x4D13E-0x4D166) and back to 0 over the same 70 frames when a row is confirmed (0x4D1CA).  The
 // confirmed row keeps level 0xFFFF, so it stays whole while the rest go (FUN_0004D2C5).
 using Slipstream.Sim;
+using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -479,9 +480,9 @@ namespace Slipstream.Game
         /// read it and the scene is loaded.
         ///
         /// On the split-screen path the garage is the player's own: Start Race closes player 1's
-        /// garage and opens player 2's (FUN_0004BAEE called with EAX = 1, then 2, at 0x55B72/0x55B85).
-        /// The split-screen race itself is a separate task, so the flow stops after the second
-        /// player's Start Race.
+        /// garage and opens player 2's (FUN_0004BAEE called with EAX = 1, then 2, at 0x55B72/0x55B85),
+        /// and player 2's Start Race is the setup (0x55B8A..): FUN_00058448 builds the two player
+        /// records for [0x54440] = SelectedField, and FUN_000586F2 runs the split-screen race.
         /// </summary>
         void OnStartRace(RaceLoadout loadout)
         {
@@ -524,8 +525,11 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The split-screen garage sequence: player 1's Start Race keeps its loadout and opens
-        /// player 2's garage (with player 2's vehicle); player 2's Start Race is where this task
-        /// stops - the race set-up (FUN_00058448, 0x55B8A..) and the split-screen race are owed.
+        /// player 2's garage (with player 2's vehicle); player 2's Start Race publishes the
+        /// split-screen race and loads the race scene.  The two-player setup (docs/formats/
+        /// race-config.md, "Two players") is the plugin's: the single-race fixture is patched
+        /// into the two-player race both players drive (the PLAYER 2 keys are the second binding
+        /// record, 0x492CA).
         /// </summary>
         void OnSplitScreenStartRace(RaceLoadout selection)
         {
@@ -560,8 +564,35 @@ namespace Slipstream.Game
                       ", player 2 weapons " + selection.LeftWeapon + "/" + selection.RightWeapon +
                       ", rounds " + selection.LeftAmmo + "/" + selection.RightAmmo +
                       ", turbo " + selection.Turbo + ", systems 0x" + selection.Systems.ToString("x") +
-                      ", cash " + selection.Cash +
-                      ") - the split screen race itself is a separate task");
+                      ", cash " + selection.Cash + ")");
+
+            var bootstrap = FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap == null)
+            {
+                Debug.LogWarning("MenuController: there is no GameBootstrap to load the race scene");
+                return;
+            }
+            if (SelectedTrack < 1)
+            {
+                Debug.LogWarning("MenuController: split screen Start Race without a confirmed track - staying here", this);
+                return;
+            }
+
+            RaceConfig race;
+            try
+            {
+                // [0x543F4] = 1 and [0x54402] = 1, [0x543F8]/[0x543FA] the two vehicles and
+                // [0x54440]/[0x54444] the field (2 for Head to Head, 10 for Single Race)
+                race = RaceConfig.SplitScreen(SelectedMode ?? RaceBootMode.SingleRace, SelectedTrack,
+                                              SelectedVehicle, SecondVehicle, SelectedLoadout, SecondLoadout,
+                                              SelectedField == 2 ? 2 : 10);
+            }
+            catch (ArgumentException e)
+            {
+                Debug.LogWarning("MenuController: split screen race not started: " + e.Message, this);
+                return;
+            }
+            bootstrap.StartRace(RaceSceneName, race);
         }
 
         /// <summary>The race scene, committed under Assets/Scenes.</summary>

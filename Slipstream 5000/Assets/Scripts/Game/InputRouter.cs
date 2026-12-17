@@ -49,6 +49,9 @@ namespace Slipstream.Game
     /// Point, Click, MouseDelta                      - the mouse, for the menus
     /// CockpitView, CycleView                        - ';' and ','/'.', the race screen's view keys
     ///                                                 (0x43EA3)
+    /// P2Throttle, P2Fire, P2SelectWeapon, P2Yaw, P2Pitch
+    ///                                              - player 2's keys: M, X, Z, P/O and Q/A, the
+    ///                                                 second binding record at 0x492CA
     /// </code>
     ///
     /// <see cref="Rebind"/> starts an interactive rebind and saves the overrides, so a future options
@@ -77,11 +80,20 @@ namespace Slipstream.Game
         public const string ActionCockpitView = "CockpitView";
         public const string ActionCycleView = "CycleView";
 
+        // player 2's keys - the second binding record 0x492CA (tools/README.md "The controls":
+        // 0x18 O left, 0x19 P right, 0x10 Q up, 0x1E A down, 0x32 M, 0x2D X, 0x2C Z)
+        public const string ActionP2Throttle = "P2Throttle";
+        public const string ActionP2Fire = "P2Fire";
+        public const string ActionP2SelectWeapon = "P2SelectWeapon";
+        public const string ActionP2Yaw = "P2Yaw";
+        public const string ActionP2Pitch = "P2Pitch";
+
         /// <summary>Every action this component reads; the asset has to carry all of them.</summary>
         public static readonly string[] ActionNames =
         {
             ActionThrottle, ActionFire, ActionSelectWeapon, ActionYaw, ActionPitch, ActionRoll,
             ActionPause, ActionPoint, ActionClick, ActionMouseDelta, ActionCockpitView, ActionCycleView,
+            ActionP2Throttle, ActionP2Fire, ActionP2SelectWeapon, ActionP2Yaw, ActionP2Pitch,
         };
 
         const string OverridesKey = "slipstream.input.overrides";
@@ -92,6 +104,9 @@ namespace Slipstream.Game
         bool _warned;
 
         public InputSample Current { get; private set; }
+
+        /// <summary>Player 2's sample of the same step (the split-screen race).</summary>
+        public InputSample Second { get; private set; }
 
         /// <summary>The loaded asset (null only while the resource is missing), for a rebinding UI.</summary>
         public InputActionAsset Asset => _asset;
@@ -238,6 +253,28 @@ namespace Slipstream.Game
             if (v > 1f) v = 1f;
             if (v < -1f) v = -1f;
             return Mathf.RoundToInt(v * GameplayConstants.AxisFullScale);
+        }
+
+        /// <summary>
+        /// Player 2's sample of the same step: the second binding record's keys through the
+        /// second stick pair (0x5442C yaw, 0x5442E pitch, 0x54430 buttons - FUN_00059869), with
+        /// no mouse and no pause: the pause key is player 1's.
+        /// </summary>
+        public InputSample SampleSecond()
+        {
+            EnsureActions();
+            if (_map == null) return Second = default;
+
+            Second = new InputSample(
+                Axis(Find(ActionP2Yaw)),
+                Axis(Find(ActionP2Pitch)),
+                0,
+                (Held(ActionP2Throttle) ? GameplayConstants.ButtonThrottle : 0) |
+                (Held(ActionP2Fire) ? GameplayConstants.ButtonFire : 0) |
+                (Held(ActionP2SelectWeapon) ? GameplayConstants.ButtonSelectWeapon : 0),
+                0,
+                0);
+            return Second;
         }
 
         /// <summary>What the player has bound to an action, for a settings list ("Space", "Left Alt").</summary>

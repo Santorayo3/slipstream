@@ -93,6 +93,22 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void PlayerTwosKeysAreTheSecondBindingRecord()
+        {
+            // 0x492CA: mode 0, 0x18 O left, 0x19 P right, 0x10 Q up, 0x1E A down, 0x32 M throttle,
+            // 0x2D X fire, 0x2C Z select - the keys FUN_00059869 reads into [0x5442C..0x54430]
+            InputActionMap race = Race(Load());
+            Assert.AreEqual("<Keyboard>/m", PathOf(race.FindAction(InputRouter.ActionP2Throttle), "<Keyboard>/m"));
+            Assert.AreEqual("<Keyboard>/x", PathOf(race.FindAction(InputRouter.ActionP2Fire), "<Keyboard>/x"));
+            Assert.AreEqual("<Keyboard>/z",
+                            PathOf(race.FindAction(InputRouter.ActionP2SelectWeapon), "<Keyboard>/z"));
+            Assert.AreEqual("<Keyboard>/p", PositivePart(race.FindAction(InputRouter.ActionP2Yaw)));
+            Assert.AreEqual("<Keyboard>/o", NegativePart(race.FindAction(InputRouter.ActionP2Yaw)));
+            Assert.AreEqual("<Keyboard>/q", PositivePart(race.FindAction(InputRouter.ActionP2Pitch)));
+            Assert.AreEqual("<Keyboard>/a", NegativePart(race.FindAction(InputRouter.ActionP2Pitch)));
+        }
+
+        [Test]
         public void TheAssetKeepsTheUiMapForMenus()
         {
             InputActionAsset asset = Load();

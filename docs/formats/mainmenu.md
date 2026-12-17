@@ -184,12 +184,13 @@ The port's `MenuController` implements this with two additional menu canvases in
 run twice with `[0x457F4]`'s reserved craft (`CAR<n>P1.SPR` at the `0x47128` table position, refused
 by the pointer) and the title's split-screen alternation (`TITL` ↔ `PLY1`/`PLY2`, gated on
 `[0x543F4] == 1`), the existing `TrackSelectScreen` once, and the existing `VehicleLoadoutScreen`
-twice (player 1's Start Race opens player 2's garage with player 2's craft).  It stops after the
-second Start Race: the split-screen race is a separate task.  Escape returns from each child list to
+twice (player 1's Start Race opens player 2's garage with player 2's craft).  Player 2's Start Race
+publishes the split-screen `RaceConfig` and loads `20_Race` (2026-12-18: docs/formats/race-config.md
+"Two players", docs/race-screen.md §8.1).  Escape returns from each child list to
 its parent (`LNK1` → `OPT1`, `OP21` → `LNK1`, `OP11` → `OPT1`).
 
 Still owed, in the order the original takes them: the Serial / Modem / Network link screens, the
-Saved Game and Best Drivers screens, the split-screen race itself, the driver profile and the attract
+Saved Game and Best Drivers screens, the driver profile and the attract
 timeout.  Configuration is now its own additive scene (`docs/formats/configuration.md`), and the
 language switch is implemented (`Localisation` reads `mainmenu.st0`/`.st1`/`.st2` through
 `ConfigurationSettings.Changed`; the rows relabel live).
