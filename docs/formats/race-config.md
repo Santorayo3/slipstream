@@ -252,7 +252,9 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
   (the round) before the track; unmeasured.
 * **Two players.** `[0x543F4] = 1` makes the mode branch build two player records and passes
   `[0x543FA]` as the second car; the words it writes are in the table, the two-player race is not
-  captured.
+  captured.  The menu flow that writes them (Two Players → Split Screen → OP21..22 → both
+  showrooms → track → both garages, `docs/formats/mainmenu.md`) is implemented in
+  `MenuController`; the split-screen race remains a separate task.
 
 ## The fixture this table is written into
 

@@ -64,6 +64,9 @@ namespace Slipstream.Game
         [Tooltip("The ten craft Images in zone order 1..10; CAR<n>_FR1..4 are assigned at run time.")]
         [SerializeField] Image[] _crafts = new Image[VehicleArt.CraftCount];
 
+        [Tooltip("CAR<n>P1.SPR - the craft the showroom was entered with ([0x457F4]); hidden when zero.")]
+        [SerializeField] Image _reserved;
+
         [Tooltip("The TITL / PLY1 / PLY2 title line (TEAMFONT, solid ink 0x90).")]
         [SerializeField] TMP_Text _titleText;
 
@@ -118,11 +121,26 @@ namespace Slipstream.Game
         /// </summary>
         public int ReservedZone { get; set; }
 
+        /// <summary>True while CAR&lt;n-1&gt;P1.SPR is drawn for <see cref="ReservedZone"/> (0x470E7).</summary>
+        public bool ReservedVisible => _reserved != null && _reserved.gameObject.activeSelf;
+
+        /// <summary>
+        /// Set when Escape is pressed in the showroom (0x45A76): FUN_000458C8 returns 0, so the mode
+        /// branch (0x55AF3/0x55B21) cancels the showroom.  The controller clears the request.
+        /// </summary>
+        public bool CancelRequested { get; set; }
+
         /// <summary>
         /// Which player's name the title alternates to.  The screen is entered with the player number in
         /// [0x457F4]; the title alternation at 0x4717e picks PLY1 when it is 0 and PLY2 when it is set.
         /// </summary>
         public bool PlayerTwo { get; set; }
+
+        /// <summary>
+        /// True when the screen is on the split-screen path ([0x543F4] == 1): only then does the title
+        /// alternate TITL &lt;-&gt; PLY1/PLY2 (FUN_00047150 compares [0x543F4] with 1 at 0x47151).
+        /// </summary>
+        public bool SplitScreen { get; set; }
 
         /// <summary>The fade level the palette is heading for: 0x4000 grey, 0 colour.</summary>
         public int RampTarget { get; private set; }
@@ -213,7 +231,7 @@ namespace Slipstream.Game
             _titleAlternate = _art.TextOf(PlayerTwo ? VehicleArt.PlayerTwoTag : VehicleArt.PlayerOneTag, out _) ??
                               string.Empty;
             if (_titleText != null)
-                _titleText.text = _titleSide == 0 || string.IsNullOrEmpty(_titleAlternate)
+                _titleText.text = !SplitScreen || _titleSide == 0 || string.IsNullOrEmpty(_titleAlternate)
                     ? _titleNormal : _titleAlternate;
 
             if (_panel != null)
@@ -319,6 +337,13 @@ namespace Slipstream.Game
             _portrait.gameObject.SetActive(false);
             _modelImage.raycastTarget = false;
             _modelImage.gameObject.SetActive(false);
+            if (_reserved != null)
+            {
+                _reserved.raycastTarget = false;
+                _reserved.preserveAspect = false;
+                if (_grey != null) _reserved.material = _grey;
+                _reserved.gameObject.SetActive(false);
+            }
             ClearPanelLabels();
             ClearViewLines();
             _panel = null;
@@ -348,10 +373,19 @@ namespace Slipstream.Game
             ZoomLevel = 0;
             Phase = Stage.Showroom;
             AcceptRequested = false;
+            CancelRequested = false;
             AcceptedZone = 0;
+            RampTarget = 0;            // 0x45A36: [0x462E2] = 0 - back to full colour
             _animationClock = 0f;
             _titleClock = 0f;
+            _titleSide = 0;
             _frameClock = 0f;
+
+            // 0x46FCC on entry: the title's own state starts at TITL on every call
+            if (_art != null)
+                _titleAlternate = _art.TextOf(PlayerTwo ? VehicleArt.PlayerTwoTag : VehicleArt.PlayerOneTag, out _) ??
+                                  string.Empty;
+            if (_titleText != null) _titleText.text = _titleNormal ?? string.Empty;
 
             for (int i = 0; i < _frames.Length; i++) _frames[i] = 0;
             if (_crafts != null)
@@ -359,7 +393,28 @@ namespace Slipstream.Game
 
             ReleaseView();
             ReleasePanel();
+            ApplyReserved();
             ApplyLevel();
+        }
+
+        /// <summary>
+        /// 0x470E7..0x47108: when [0x457F4] is not zero the showroom draws CAR&lt;n-1&gt;P1.SPR at the
+        /// table position 0x47128 + (n-1)*4 - player 2's screen, entered with player 1's vehicle.
+        /// </summary>
+        void ApplyReserved()
+        {
+            if (_reserved == null) return;
+            if (_art == null || ReservedZone < 1 || ReservedZone > VehicleArt.CraftCount ||
+                !_art.TryBuildReserved(ReservedZone, out Sprite sprite, out _))
+            {
+                _reserved.gameObject.SetActive(false);
+                return;
+            }
+
+            VehicleArt.ReservedPosition(ReservedZone, out int x, out int y);
+            _reserved.sprite = sprite;
+            Place(_reserved, x, y, (int)sprite.rect.width, (int)sprite.rect.height);
+            _reserved.gameObject.SetActive(true);
         }
 
         public void SetVisible(bool visible)
@@ -500,6 +555,13 @@ namespace Slipstream.Game
 
         void TickShowroom(float deltaTime, bool confirm, bool cancel)
         {
+            // 0x45A76: Escape in the showroom leaves FUN_000458C8 with AX = 0
+            if (cancel)
+            {
+                CancelRequested = true;
+                return;
+            }
+
             RampLevel(deltaTime);
             AnimateCrafts(deltaTime);
             AlternateTitle(deltaTime);
@@ -617,6 +679,8 @@ namespace Slipstream.Game
         /// </summary>
         void AlternateTitle(float deltaTime)
         {
+            // 0x47151: the alternation is the split-screen path's alone ([0x543F4] == 1)
+            if (!SplitScreen) return;
             if (string.IsNullOrEmpty(_titleAlternate) || _titleText == null) return;
 
             _titleClock += deltaTime;

@@ -44,9 +44,10 @@ never runs a step.
 * the attract race and the results/standings screens;
 * the original assets are **user-supplied** (see step 2).
 
-**Not in scope for now** (an accepted deviation with a reason, not a silent gap): two-player split
-screen, serial/modem/network, the Replay button, and MIDI music.  They can be added after the
-one-player game is at parity.
+**Not in scope for now** (an accepted deviation with a reason, not a silent gap): the two-player split
+screen race (the front end's Two Players → Split Screen flow is implemented; the race is not),
+serial/modem/network, the Replay button, and MIDI music.  They can be added after the one-player game
+is at parity.
 
 ---
 
@@ -2005,6 +2006,26 @@ every implemented screen, the maximum five View lines), `MenusLocalisationPlayMo
 `11_Menus` scene relabels to French live, including the garage on activation) and the updated
 `VehicleViewPlayModeTests` (View from the authored scene).  Still owed, as above: the remaining
 Configuration panels; the race monitor and track-map options are wired (`RaceMirror`, `RaceMinimap`).
+
+**Progress (2026-12-17, second pass): the Two Players → Split Screen menu flow.**
+The list tree (`FUN_0004CD6B`), the link dispatcher (`FUN_0004D485`) and the mode branch
+(`FUN_000557B6` at `0x55ADF..0x55B85`) are read and transcribed into `MenuController`
+(`docs/formats/mainmenu.md`, `docs/formats/vehicle-select.md`): `OPT2` opens **LNK1..LNK4**
+(Split Screen / Serial / Modem / Network), LNK1 writes `[0x543F4] = 1` and opens **OP21..OP22**
+(Head to Head / Single Race), whose rows write `[0x54440]` = 2 or 10 and mode `0x12`.  The mode
+branch then runs the existing `VehicleScreen` for player 1 and, with `[0x543F4] == 1`, again for
+player 2 (entered with player 1's vehicle in `[0x457F4]`, so the pointer refuses it and
+`CAR<n>P1.SPR` is drawn at the `0x47128` table position; the `TITL` ↔ `PLY1`/`PLY2` title
+alternation is now gated on `[0x543F4] == 1` as `0x47151` is), the existing `TrackSelectScreen`
+once (a cancel restarts player 1's showroom, `0x55B3B`), and the existing
+`VehicleLoadoutScreen` twice (`FUN_0004BAEE(1)` then `FUN_0004BAEE(2)` at `0x55B72`/`0x55B85`,
+player 1's Start Race opening player 2's garage with player 2's craft).  The flow stops after the
+second Start Race and publishes both vehicles/loadouts (`SelectedVehicle`/`SecondVehicle`,
+`SelectedLoadout`/`SecondLoadout`, `SelectedLink`, `SelectedField`, `SplitScreenReady`); the
+split-screen race itself is the separate task.  `11_Menus.unity` gained the two scene-authored
+menu canvases (`Two Players`, `Two Player Type`) and the `Reserved` image on `Vehicle Select`;
+`VehicleTests` pins `CAR<n>P1.SPR` and the table, and `TwoPlayerFlowPlayModeTests` walks the whole
+menu flow in the authored scene.
 
 ### Step 6 â€” Presentation pass
 

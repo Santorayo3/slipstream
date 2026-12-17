@@ -34,6 +34,12 @@ namespace Slipstream.Game
         [Tooltip("The race-type menu: Practice / Single Race / Championship.")]
         [SerializeField] MenuScreen raceTypeMenu;
 
+        [Tooltip("The Two Players submenu: Split Screen / Serial / Modem / Network (LNK1..LNK4).")]
+        [SerializeField] MenuScreen twoPlayerMenu;
+
+        [Tooltip("The two-player mode menu Split Screen opens: Head to Head / Single Race (OP21..OP22).")]
+        [SerializeField] MenuScreen twoPlayerModeMenu;
+
         [Tooltip("The vehicle selection screen the Single Race row opens.")]
         [SerializeField] VehicleScreen vehicleScreen;
 
@@ -52,6 +58,15 @@ namespace Slipstream.Game
         [Tooltip("The row of the main menu that opens the Configuration scene additively (3 = OPT4).")]
         [SerializeField] int configurationRow = 3;
 
+        [Tooltip("The row of the main menu that opens the two-player submenu (1 = Two Players).")]
+        [SerializeField] int twoPlayersRow = 1;
+
+        [Tooltip("The row of the two-player submenu that is Split Screen (0 = LNK1).")]
+        [SerializeField] int splitScreenRow = 0;
+
+        [Tooltip("The row of the two-player mode menu that is Head to Head (0 = OP21); the other is Single Race.")]
+        [SerializeField] int headToHeadRow = 0;
+
         enum Phase
         {
             Idle,
@@ -63,6 +78,7 @@ namespace Slipstream.Game
         MenuScreen _current;
         MenuScreen _pending;
         bool _pendingVehicle;
+        int _pendingPlayer;
         int _pinnedRow = -1;
 
         int _from;
@@ -91,6 +107,9 @@ namespace Slipstream.Game
 
         Stage _stage = Stage.Menu;
 
+        /// <summary>Which split-screen player is selecting: 0 the single-player path, 1 or 2 in split screen.</summary>
+        int _player;
+
         /// <summary>The loadout the last Start Race carried out (weapon ids, then the turbo index).</summary>
         public int SelectedWeaponLeft { get; private set; } = -1;
         public int SelectedWeaponRight { get; private set; } = -1;
@@ -117,6 +136,27 @@ namespace Slipstream.Game
         /// <summary>The zone the showroom accepted - the craft the garage hangs in its picture (0..9).</summary>
         public int SelectedVehicle { get; private set; }
 
+        /// <summary>
+        /// The link word the Two Players submenu wrote ([0x543F4]): 1 = Split Screen (the only link
+        /// mode the port implements) and 0 on the single-player path.
+        /// </summary>
+        public int SelectedLink { get; private set; }
+
+        /// <summary>The second split-screen player's vehicle (the zone the second showroom accepted, 1..10; 0 while none).</summary>
+        public int SecondVehicle { get; private set; }
+
+        /// <summary>The second split-screen player's garage loadout (RaceLoadout.None while none).</summary>
+        public RaceLoadout SecondLoadout { get; private set; } = RaceLoadout.None;
+
+        /// <summary>
+        /// True once both split-screen players have confirmed Start Race in their garage.  The
+        /// split-screen race itself is a separate task; the flow stops there.
+        /// </summary>
+        public bool SplitScreenReady { get; private set; }
+
+        /// <summary>Which player a vehicle or loadout screen belongs to: 0 single player, 1 or 2 split screen.</summary>
+        public int SelectingPlayer => _player;
+
         /// <summary>The running front end, so a probe or a test can drive it.</summary>
         public static MenuController Instance { get; private set; }
 
@@ -126,7 +166,9 @@ namespace Slipstream.Game
         /// <summary>For the scene builder and the tests.</summary>
         public void Configure(MenuScreen start, MenuScreen raceType, int onePlayer = 0,
                               VehicleScreen vehicle = null, int singleRace = 1,
-                              TrackSelectScreen track = null, VehicleLoadoutScreen loadout = null)
+                              TrackSelectScreen track = null, VehicleLoadoutScreen loadout = null,
+                              MenuScreen twoPlayers = null, MenuScreen twoPlayerMode = null,
+                              int twoPlayersRowIndex = 1, int splitScreenRowIndex = 0)
         {
             startMenu = start;
             raceTypeMenu = raceType;
@@ -135,6 +177,10 @@ namespace Slipstream.Game
             singleRaceRow = singleRace;
             trackScreen = track;
             loadoutScreen = loadout;
+            twoPlayerMenu = twoPlayers;
+            twoPlayerModeMenu = twoPlayerMode;
+            twoPlayersRow = twoPlayersRowIndex;
+            splitScreenRow = splitScreenRowIndex;
         }
 
         void Awake()
@@ -158,6 +204,21 @@ namespace Slipstream.Game
             raceTypeMenu.SetLevel(0);
             startMenu.SetVisible(true);
             raceTypeMenu.SetVisible(false);
+
+            if (twoPlayerMenu != null)
+            {
+                twoPlayerMenu.SetUp();
+                twoPlayerMenu.SetLevel(0);
+                twoPlayerMenu.SetVisible(false);
+            }
+            if (twoPlayerModeMenu != null)
+            {
+                twoPlayerModeMenu.SetUp();
+                twoPlayerModeMenu.SetLevel(0);
+                twoPlayerModeMenu.SetVisible(false);
+            }
+            if (twoPlayerMenu == null || twoPlayerModeMenu == null)
+                Debug.LogWarning("MenuController: the Two Players / Split Screen screens are not assigned", this);
 
             if (vehicleScreen != null)
             {
@@ -220,7 +281,13 @@ namespace Slipstream.Game
             int hovered = _current.IndexAt(x, y);
             _current.SetHover(hovered);
 
-            if (hovered >= 0 && ConfirmPressed()) Confirm(hovered);
+            if (hovered >= 0 && ConfirmPressed())
+            {
+                Confirm(hovered);
+                return;
+            }
+
+            if (CancelPressed()) CancelCurrentMenu();
         }
 
         void TickVehicle()
@@ -234,13 +301,101 @@ namespace Slipstream.Game
 
             vehicle.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
 
-            // 0x46134's Accept: the original's next screen is the track list (FUN_0005ad44)
+            if (vehicle.CancelRequested)
+            {
+                vehicle.CancelRequested = false;
+                CancelShowroom();
+                return;
+            }
+
+            // 0x46134's Accept: the original names the craft and moves to the next step of the mode
+            // branch - player 2's showroom for a split-screen player 1, the track list otherwise.
             if (vehicle.AcceptRequested)
             {
                 vehicle.AcceptRequested = false;
-                SelectedVehicle = vehicle.AcceptedZone;
+
+                if (_player == 1)
+                {
+                    SelectedVehicle = vehicle.AcceptedZone;
+                    Debug.Log("MenuController: split screen player 1 chose vehicle " + SelectedVehicle +
+                              " - player 2's showroom follows (0x55B11)");
+                    BeginVehicleSelection(2);
+                    return;
+                }
+
+                if (_player == 2)
+                {
+                    SecondVehicle = vehicle.AcceptedZone;
+                    Debug.Log("MenuController: split screen player 2 chose vehicle " + SecondVehicle);
+                }
+                else
+                {
+                    SelectedVehicle = vehicle.AcceptedZone;
+                }
+
                 OpenTrack();
             }
+        }
+
+        /// <summary>
+        /// Opens the showroom for one player (FUN_000458c8).  Player 1 is the single-player call
+        /// (0x55AE9, AX = [0x53FDC] = 0); the split-screen second call passes player 1's vehicle in
+        /// AX (0x55B19), which reserves it ([0x457F4]) and names the title PLAYER TWO (0x47176).
+        /// </summary>
+        void BeginVehicleSelection(int player)
+        {
+            _player = player;
+            if (vehicleScreen == null) return;
+
+            vehicleScreen.SplitScreen = SelectedLink == 1;
+            vehicleScreen.PlayerTwo = player == 2;
+            vehicleScreen.ReservedZone = player == 2 ? SelectedVehicle : 0;
+            vehicleScreen.Reset();
+            vehicleScreen.SetVisible(true);
+        }
+
+        /// <summary>
+        /// Escape in the showroom returns 0 from FUN_000458c8.  At 0x55B21 a split-screen player 2
+        /// cancellation reopens player 1's showroom (0x55ADF); otherwise 0x55AF3 jumps to 0x557D1 and
+        /// the front end starts over (the attract loop is not built, so the main menu is shown).
+        /// </summary>
+        void CancelShowroom()
+        {
+            if (SelectedLink == 1 && _player == 2)
+            {
+                BeginVehicleSelection(1);
+                return;
+            }
+
+            vehicleScreen?.SetVisible(false);
+            _stage = Stage.Menu;
+            _player = 0;
+            _pending = null;
+            _pendingVehicle = false;
+            _pendingPlayer = 0;
+            _pinnedRow = -1;
+            _current = startMenu;
+            _current.SetHover(-1);
+            _current.SetVisible(true);
+            BeginIn();
+        }
+
+        /// <summary>
+        /// Escape on a menu list returns to the screen that opened it (FUN_0004cf09's 0: LNK1 -> OPT1,
+        /// OP21 -> LNK1, OP11 -> OPT1).  Escape at the main menu leaves the menu tree for the attract
+        /// loop (0x55934), which is not built yet.
+        /// </summary>
+        void CancelCurrentMenu()
+        {
+            MenuScreen parent = null;
+            if (_current == raceTypeMenu || _current == twoPlayerMenu) parent = startMenu;
+            else if (_current == twoPlayerModeMenu) parent = twoPlayerMenu;
+            if (parent == null) return;
+
+            _pending = parent;
+            _pendingVehicle = false;
+            _pendingPlayer = 0;
+            BeginOut(-1);
         }
 
         /// <summary>Shows the track list - the screen a confirmed vehicle leads to.</summary>
@@ -273,10 +428,11 @@ namespace Slipstream.Game
 
             if (track.Outcome == TrackSelectScreen.Result.Cancelled)
             {
-                // Escape leaves the list: back to the showroom the panel sat on
+                // 0x55B3B: a cancelled list returns to the mode branch's showroom call - for split
+                // screen that is player 1's showroom again (0x55ADF), not player 2's.
                 track.SetVisible(false);
                 _stage = Stage.Vehicle;
-                vehicleScreen?.SetVisible(true);
+                BeginVehicleSelection(SelectedLink == 1 ? 1 : 0);
                 return;
             }
 
@@ -299,6 +455,7 @@ namespace Slipstream.Game
 
             trackScreen?.SetVisible(false);
             _stage = Stage.Loadout;
+            _player = SelectedLink == 1 ? 1 : 0;
             loadout.SetVehicle(SelectedVehicle);
             loadout.Reset();
             loadout.SetVisible(true);
@@ -320,9 +477,20 @@ namespace Slipstream.Game
         /// Start Race: the loadout goes into the race.  The race scene boots from the words the front
         /// end publishes (docs/formats/race-config.md), so the selection is kept where the boot path can
         /// read it and the scene is loaded.
+        ///
+        /// On the split-screen path the garage is the player's own: Start Race closes player 1's
+        /// garage and opens player 2's (FUN_0004BAEE called with EAX = 1, then 2, at 0x55B72/0x55B85).
+        /// The split-screen race itself is a separate task, so the flow stops after the second
+        /// player's Start Race.
         /// </summary>
         void OnStartRace(RaceLoadout loadout)
         {
+            if (SelectedLink == 1)
+            {
+                OnSplitScreenStartRace(loadout);
+                return;
+            }
+
             SelectedLoadout = loadout;
             SelectedWeaponLeft = loadout.LeftWeapon;
             SelectedWeaponRight = loadout.RightWeapon;
@@ -352,6 +520,48 @@ namespace Slipstream.Game
             // the loadout the garage wrote into the player's driver record (docs/formats/garage.md)
             var race = RaceConfig.Track(SelectedMode ?? RaceBootMode.SingleRace, SelectedTrack, loadout);
             bootstrap.StartRace(RaceSceneName, race);
+        }
+
+        /// <summary>
+        /// The split-screen garage sequence: player 1's Start Race keeps its loadout and opens
+        /// player 2's garage (with player 2's vehicle); player 2's Start Race is where this task
+        /// stops - the race set-up (FUN_00058448, 0x55B8A..) and the split-screen race are owed.
+        /// </summary>
+        void OnSplitScreenStartRace(RaceLoadout selection)
+        {
+            if (_player == 1)
+            {
+                SelectedLoadout = selection;
+                SelectedWeaponLeft = selection.LeftWeapon;
+                SelectedWeaponRight = selection.RightWeapon;
+                SelectedTurbo = selection.Turbo;
+                _player = 2;
+
+                Debug.Log("MenuController: split screen player 1 loadout - weapons " +
+                          selection.LeftWeapon + "/" + selection.RightWeapon +
+                          ", rounds " + selection.LeftAmmo + "/" + selection.RightAmmo +
+                          ", turbo " + selection.Turbo + ", systems 0x" + selection.Systems.ToString("x") +
+                          ", cash " + selection.Cash + " - player 2's garage follows");
+
+                if (loadoutScreen != null)
+                {
+                    loadoutScreen.SetVehicle(SecondVehicle);
+                    loadoutScreen.Reset();
+                    loadoutScreen.SetVisible(true);
+                }
+                return;
+            }
+
+            SecondLoadout = selection;
+            SplitScreenReady = true;
+            Debug.Log("MenuController: split screen - both players have chosen (mode " +
+                      (SelectedMode.HasValue ? (int)SelectedMode.Value : 0) + ", field " + SelectedField +
+                      ", track " + SelectedTrack + ", vehicles " + SelectedVehicle + "/" + SecondVehicle +
+                      ", player 2 weapons " + selection.LeftWeapon + "/" + selection.RightWeapon +
+                      ", rounds " + selection.LeftAmmo + "/" + selection.RightAmmo +
+                      ", turbo " + selection.Turbo + ", systems 0x" + selection.Systems.ToString("x") +
+                      ", cash " + selection.Cash +
+                      ") - the split screen race itself is a separate task");
         }
 
         /// <summary>The race scene, committed under Assets/Scenes.</summary>
@@ -467,17 +677,33 @@ namespace Slipstream.Game
                     return;
                 }
 
-                if (row != onePlayerRow)
+                if (row == onePlayerRow)
                 {
-                    // Two Players / Saved Game / Best Drivers open their own screens in the original
-                    // (0x4CDDC branches 2..4); they are not built yet, and the menu stays put.
-                    Debug.Log("MenuController: \"" + _current.name + "\" row " + row +
-                              " has no screen yet - the row is inert");
+                    // 0x4CED0 clears the link word on the single-player path
+                    SelectedLink = 0;
+                    SecondVehicle = 0;
+                    SecondLoadout = RaceLoadout.None;
+                    SplitScreenReady = false;
+                    _pending = raceTypeMenu;
+                    _pendingVehicle = false;
+                    _pendingPlayer = 0;
+                    BeginOut(row);
                     return;
                 }
 
-                _pending = raceTypeMenu;
-                BeginOut(row);
+                if (row == twoPlayersRow && twoPlayerMenu != null)
+                {
+                    // OPT2 opens the link-type menu (0x4CDDC -> 0x4CE06, LNK1..LNK4)
+                    _pending = twoPlayerMenu;
+                    _pendingVehicle = false;
+                    _pendingPlayer = 0;
+                    BeginOut(row);
+                    return;
+                }
+
+                // Saved Game / Best Drivers open their own screens in the original; not built yet
+                Debug.Log("MenuController: \"" + _current.name + "\" row " + row +
+                          " has no screen yet - the row is inert");
                 return;
             }
 
@@ -485,6 +711,7 @@ namespace Slipstream.Game
             {
                 SelectedMode = (RaceBootMode)(0x11 + row);
                 SelectedField = 10; // 0x4CED6: the race-type menu always writes ten driver records
+                SelectedLink = 0;   // 0x4CED0: [0x543F4] = 0
                 Debug.Log("MenuController: mode " + SelectedMode + " (" + (int)SelectedMode +
                           "), " + SelectedField + " driver records");
 
@@ -492,6 +719,48 @@ namespace Slipstream.Game
                 {
                     // 0x4CEAC's Single Race row is the one whose next screen is the vehicle selection
                     _pendingVehicle = true;
+                    _pendingPlayer = 0;
+                    BeginOut(row);
+                }
+                return;
+            }
+
+            if (_current == twoPlayerMenu)
+            {
+                if (row == splitScreenRow && twoPlayerModeMenu != null)
+                {
+                    // 0x4CE22: [0x543F4] = the LNK1 row (1 Split Screen, 2 Serial, 3 Modem, 4 Network);
+                    // 0x4CDDC/d485 answers Split Screen with EAX = 0, EBX = 1, so 0x4CE42 runs OP21.
+                    SelectedLink = 1;
+                    SecondVehicle = 0;
+                    SecondLoadout = RaceLoadout.None;
+                    SplitScreenReady = false;
+                    _pending = twoPlayerModeMenu;
+                    _pendingVehicle = false;
+                    _pendingPlayer = 0;
+                    BeginOut(row);
+                    return;
+                }
+
+                // Serial / Modem / Network dispatch FUN_0004d485's link screens; not built yet
+                Debug.Log("MenuController: link row " + row + " has no screen yet - the row is inert");
+                return;
+            }
+
+            if (_current == twoPlayerModeMenu)
+            {
+                // 0x4CE42: OP21 Head to Head (row 1) writes two driver records, OP22 Single Race
+                // (row 2) ten; both map through 0x4CF03 to mode 0x12 (0x4CE7F).
+                SelectedMode = RaceBootMode.SingleRace;
+                SelectedField = row == headToHeadRow ? 2 : 10;
+                Debug.Log("MenuController: split screen mode " + SelectedMode + " (" +
+                          (int)SelectedMode + "), " + SelectedField + " driver records");
+
+                if (vehicleScreen != null)
+                {
+                    // 0x4CD6B returns 1: the mode branch (0x55ADF) opens the showroom for player 1
+                    _pendingVehicle = true;
+                    _pendingPlayer = 1;
                     BeginOut(row);
                 }
                 return;
@@ -545,8 +814,7 @@ namespace Slipstream.Game
                     _pendingVehicle = false;
                     _current = null;
                     _stage = Stage.Vehicle;
-                    vehicleScreen.Reset();
-                    vehicleScreen.SetVisible(true);
+                    BeginVehicleSelection(_pendingPlayer);
                     _phase = Phase.Idle;
                     _pinnedRow = -1;
                     return;

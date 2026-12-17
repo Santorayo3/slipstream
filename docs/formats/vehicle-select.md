@@ -12,13 +12,17 @@ still missing.
 ## 1. Where it sits
 
 ```
-One Player → Race Type ("OP11".."OP13") → Single Race → this screen → Accept → race set-up (not built)
+One Player → Race Type ("OP11".."OP13") → Single Race ─┐
+Two Players → LNK1 (Split Screen) → OP21..OP22 ──┴→ this screen → Accept → Choose Track → garage
 ```
 
-`FUN_0004CD6B` is the menu tree that walks the two list screens ([mainmenu.md](./mainmenu.md)).
-The call into `FUN_000458C8` is indirect (the tree's next-screen slot), so the *transition* into this
-screen is not read yet; the port uses the same 70-frame dissolve the list widget uses and then shows
-this canvas.
+`FUN_0004CD6B` is the menu tree that walks the list screens ([mainmenu.md](./mainmenu.md)).
+The mode branch of the front-end loop `FUN_000557B6` calls this screen (`0x55AE9`, AX = `[0x53FDC]`
+= 0, result stored to `[0x543F8]`).  On the split-screen path (`[0x543F4] == 1`) it is called a
+second time for player 2 (`0x55B11`), with player 1's vehicle in AX (saved to `[0x457F4]` and
+`[0x543FA]`).  Accept answers the zone in AX; the mode branch then calls `FUN_0005AD44` (the track
+list, `0x55B33`) and the garage `FUN_0004BAEE` (`0x55B72`/`0x55B85`).  The port uses the list
+widget's 70-frame dissolve to enter this canvas.
 
 ## 2. The screen's own state
 
@@ -62,7 +66,10 @@ Craft `n` is zone `n + 1`: the digit is `0x2F + zone` (`0x45996`, `0x45d49`).
   characters **32..90** only, which is why every one of those strings is upper case.
 * `[0x457F4]` is also the number in `CAR<n>P1.SPR` (`0x45991`), drawn at the table `0x47128`
   (`(109,116)` for 1, `(13,107)` for 2) when it is not 0 - the car the screen was *entered* with.
-  What the screen is entered with is set by the caller, which is not read yet.
+  The caller sets it from AX at `0x458CE`: player 1 enters with `[0x53FDC]` (0 in the shipped
+  config), player 2 with player 1's vehicle (`0x55B11`).  The title's `TITL`/`PLY1`/`PLY2`
+  alternation only runs when `[0x543F4] == 1` (`0x47151`) - the split-screen path - so single-player
+  keeps `TITL`.
 
 **The crafts** are ten `CAR<n>_FR1..4` sprites.  Their place comes from the FR1 header - `FUN_0005B87F`
 (`0x45949`) reads `+0x04/+0x06` (x, y) and `+0x00/+0x02` (w, h) - and the frames are drawn with the
@@ -212,16 +219,20 @@ The craft centre is `(x + w / 2, y + h / 2)` of the FR1 rectangle (`0x45ec6`).
 ## 8. What is implemented
 
 `VehicleScreen` (one uGUI Canvas, `11_Menus.unity` → `Vehicle Select`; all its images and TMP lines
-are scene-authored children referenced by the component - `Background`, `Craft 1..10`, `Title`,
-`Portrait`/`Slot 1..3`, `Model`, `Description 1..5`; `Vehicle Model View` lives under `Menu Flow`):
+are scene-authored children referenced by the component - `Background`, `Craft 1..10`, `Reserved`,
+`Title`, `Portrait`/`Slot 1..3`, `Model`, `Description 1..5`; `Vehicle Model View` lives under
+`Menu Flow`):
 
 * the showroom: `CH_TEAM.SPR`, the `TITL` / `PLY1` / `PLY2` title at `(0,10)` in ink `0x90`, ten
   crafts at their header rectangles, the `.ZON` hover, the 100 ms frame cycle, the ink-`0xFF` labels;
 * the grey fade of the showroom (`MenuGrey.shader`), the sixteen-frame zoom out of the craft's centre,
   the panel in colour with the portrait and the lit pictures composed into it, the four-record hit
   list, Cancel (mouse or Escape) reversing it all;
-* `MenuController`: One Player → Race Type → **Single Race** now opens it (Practice and Championship
-  still only record the mode word, because their next screen is not read);
+* `MenuController`: One Player → Race Type → **Single Race** opens it (Practice and Championship
+  still only record the mode word, because their next screen is not read); Two Players →
+  **Split Screen** → OP21/OP22 opens it once for player 1 and again for player 2 (with player 1's
+  vehicle reserved, `CAR<n>P1.SPR` drawn at the `0x47128` position, and the split-screen title
+  alternation);
 * the **View panel** (§8b): `viewcar<n>.spr` in the portrait's place, the description stamped from
   `viewdesc.fnt` / `viewcar.st0` by the three layout rules into five scene-authored `Description`
   TMP lines (`VehicleView.MaxLines`, the largest wrapped count across all languages), the `.ART`
@@ -325,8 +336,9 @@ cannot close it again.  The caller then re-uploads the portrait's and the backgr
 
 ## 9. What is owed
 
-* **Accept.**  Accept returns the zone to the race set-up (the caller's write of `[0x543F0]` and the
-  vehicle word), which is not read.
+* **Accept.**  Accept returns the zone in AX; the mode branch stores it to `[0x543F8]` (player 1)
+  or `[0x543FA]` (player 2) and calls `FUN_0005AD44` (track list) next, then `FUN_00058448` and the
+  garages (`0x55ADF..0x55B85`).
 * **The model's mesh chain.**  The View registers the object with the bank-1 draw body (`0x11E2F`,
   `0x46c1e`) and the port draws bank 1 slot 0 from the `.ART` assembly, like the race.  The port's
   silhouette in the window measures **135 x 89** at the 10.72° yaw the original was measured at, the
@@ -341,11 +353,12 @@ cannot close it again.  The caller then re-uploads the portrait's and the backgr
 * **The panel's own sample.**  `0x45842` names one `.SMP` per craft and the block at `0x460b3` plays it
   while the portrait shows; the View's voice line (sound bank 2) *is* wired, the panel's is not
   ([smp.md](./smp.md) has the format).
-* **The transition in.**  The tree's next-screen slot calls `FUN_000458C8` indirectly; the caller and
-  its screen change are not read, so the port reuses the list widget's dissolve.
+* **The transition in.**  The mode branch of `FUN_000557B6` calls the screen directly at `0x55AE9` /
+  `0x55B11` (no dissolve of its own); the port reuses the list widget's dissolve to enter the canvas.
 * **`CAR<n>P1.SPR` and `[0x457F4]`.**  The picture the screen is *entered* with (its position table is
   `0x47128`), and the "you already have that craft" exclusion built on the same word, are implemented
-  as `VehicleScreen.ReservedZone` and left at 0: the caller that sets the word is not read.
+  as `VehicleScreen.ReservedZone` / `VehicleArt.TryBuildReserved` and drawn by the showroom's
+  `Reserved` image; `MenuController` enters player 2's screen with player 1's vehicle (0x55B11).
 * **The table at `0x469BE`.**  Ten 8-byte rectangles that the panel copies into hit record 0 for the
   selected zone (`0x45ef4`).  Their values are `(96,34)-(140,84)`, `(173,41)-(218,84)`,
   `(89,25)-(131,72)`, `(85,45)-(132,85)`, `(112,49)-(146,85)`, `(106,28)-(152,81)`,

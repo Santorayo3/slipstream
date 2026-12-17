@@ -1,6 +1,7 @@
 # The front-end menus — the list widget, its bitmaps and the dissolve
 
-Status: **decoded and measured 2026-12-13**; the main menu and the race-type menu are implemented in
+Status: **decoded and measured 2026-12-13**; the main menu, the race-type menu and the Two
+Players → Split Screen flow are implemented in
 [`11_Menus.unity`](../../Slipstream%205000/Assets/Scenes/11_Menus.unity).  This is the first slice of
 Step 5 and it names what is built and what is still owed.
 
@@ -11,12 +12,11 @@ Step 5 and it names what is built and what is still owed.
 
 | return | row clicked | branch |
 |---|---|---|
-| 0 | *(nothing / Escape)* | `0x5592F`, back to the loop |
-| 1 | One Player | `0x559D8`, dispatch on the mode word `[0x543F0]` |
-| 2 | Two Players | `0x55943` |
+| 0 | *(Escape at the main menu)* | `0x5592F`, back to the loop |
+| 1 | One Player's race type, or Two Players → link → Split Screen → OP21/OP22 | `0x559D8`, dispatch on the mode word `[0x543F0]` |
+| 2 | Best Drivers (the tree's else branch, OPT5) | `0x55943` |
 | 3 | Saved Game | `0x5596E` |
 | 4 | Configuration | `0x5594F` |
-| — | Best Drivers | reaches the same table through the fifth row |
 
 `FUN_0004CD6B` itself only chooses *which* list to run.  Each `FUN_0004CF09(tag, rows)` call is one
 screen:
@@ -160,12 +160,36 @@ picture and `Slipstream/TMP Bitmap Palette` on the text, with `MenuController` t
 the sequence's first values, the level's "draw when below" rule, and the label's box, measure and
 417 ink pixels (with the bitmap proved unmodified).
 
-One Player opens the race-type screen; the other four main-menu rows show and highlight but lead
-nowhere yet, and confirming a race type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record
-field instead of opening the vehicle screen.
+One Player opens the race-type screen; Two Players opens `Split Screen / Serial / Modem / Network`,
+Split Screen opens `Head to Head / Single Race`, and both mode rows lead into the split-screen front
+end (below).  Saved Game and Best Drivers show and highlight but lead nowhere yet.  Confirming a race
+type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record field instead of opening the
+vehicle screen.
 
-Still owed, in the order the original takes them: the Two Players / Saved Game / Best Drivers
-screens, Select Vehicle (`0x4D4BB`), Choose Track (`0x59E90`), the driver profile and the attract
+**Two Players → Split Screen (2026-12-17).**  The branch is read out of `FUN_0004CD6B` and
+`FUN_000557B6` and transcribes as:
+
+| step | site | what happens |
+|---|---|---|
+| OPT2 row 2 | `0x4CDDC` → `0x4CE06` | opens **LNK1..LNK4** (`Split Screen / Serial / Modem / Network`); the row writes `[0x543F4]` (1..4) at `0x4CE22` |
+| Split Screen row 1 | `0x4D4B2` | `FUN_0004D485` answers EAX = 0, EBX = 1; `0x4CE30..0x4CE42` writes `[0x54402] = 1` and opens **OP21..OP22** (`Head to Head / Single Race`) |
+| OP21 row 1 / OP22 row 2 | `0x4CE5E..0x4CE7F` | `[0x54440]` = 2 (Head to Head) or 10 (Single Race); both rows map through `0x4CF03` to mode `0x12` (`[0x543F0]`); `FUN_00059AE3` returns 0 for link modes 0/1 |
+| mode branch `0x12` | `0x55ADF..0x55B3B` | showroom `FUN_000458C8` for player 1 (`0x55AE9`, AX = `[0x53FDC]` = 0) → `[0x543F8]`; with `[0x543F4] == 1` the showroom runs again for player 2 (`0x55B11`, AX = player 1's vehicle → `[0x457F4]`, result `[0x543FA]`) |
+| track list | `0x55B33` | `FUN_0005AD44` once → `[0x543FC]`; a return of 0 restarts the mode branch at `0x55ADF` (player 1's showroom) |
+| driver records | `0x55B4E..0x55B68` | `[0x54444] = [0x54440]`; `FUN_00058448` builds the two/ten records (player 1's `+0x02` = 0, player 2's = 1) |
+| garages | `0x55B72`, `0x55B85` | `FUN_0004BAEE(1)` then, for split screen, `FUN_0004BAEE(2)`: the same garage for each player's record; Start Race returns from it |
+
+The port's `MenuController` implements this with two additional menu canvases in `11_Menus.unity` -
+`Two Players` (`LNK1`..`LNK4`) and `Two Player Type` (`OP21`..`OP22`) - the existing `VehicleScreen`
+run twice with `[0x457F4]`'s reserved craft (`CAR<n>P1.SPR` at the `0x47128` table position, refused
+by the pointer) and the title's split-screen alternation (`TITL` ↔ `PLY1`/`PLY2`, gated on
+`[0x543F4] == 1`), the existing `TrackSelectScreen` once, and the existing `VehicleLoadoutScreen`
+twice (player 1's Start Race opens player 2's garage with player 2's craft).  It stops after the
+second Start Race: the split-screen race is a separate task.  Escape returns from each child list to
+its parent (`LNK1` → `OPT1`, `OP21` → `LNK1`, `OP11` → `OPT1`).
+
+Still owed, in the order the original takes them: the Serial / Modem / Network link screens, the
+Saved Game and Best Drivers screens, the split-screen race itself, the driver profile and the attract
 timeout.  Configuration is now its own additive scene (`docs/formats/configuration.md`), and the
 language switch is implemented (`Localisation` reads `mainmenu.st0`/`.st1`/`.st2` through
 `ConfigurationSettings.Changed`; the rows relabel live).

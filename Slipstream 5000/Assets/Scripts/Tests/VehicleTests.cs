@@ -513,5 +513,45 @@ namespace Slipstream.Tests
             for (int i = 0; i < 100 && back != 0; i++) back = VehicleScreen.Ramp(back, 0);
             Assert.AreEqual(0, back);
         }
+
+        /// <summary>
+        /// CAR&lt;n-1&gt;P1.SPR is the craft the showroom was entered with ([0x457F4]): the name is
+        /// built at 0x45991-0x4599D (digit = zone - 1 + '0') and the picture is drawn at the table
+        /// 0x47128 indexed by zone - 1 (0x470E7..0x47108).  Player 2's showroom is entered with
+        /// player 1's vehicle (0x55B11), which is what makes the marker and the reserved zone.
+        /// </summary>
+        [Test]
+        public void TheReservedCraftIsCarNp1AtTheTablePosition()
+        {
+            Assert.AreEqual("car0p1.spr", VehicleArt.ReservedId(1));
+            Assert.AreEqual("car9p1.spr", VehicleArt.ReservedId(10));
+
+            int[] xs = { 109, 13, 206, 250, 200, 93, 2, 167, 123, 74 };
+            int[] ys = { 116, 107, 115, 76, 45, 77, 66, 73, 43, 50 };
+            for (int zone = 1; zone <= VehicleArt.CraftCount; zone++)
+            {
+                VehicleArt.ReservedPosition(zone, out int x, out int y);
+                Assert.AreEqual(xs[zone - 1], x, "zone " + zone + " x");
+                Assert.AreEqual(ys[zone - 1], y, "zone " + zone + " y");
+            }
+
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var art = new VehicleArt();
+            try
+            {
+                OpenContent();
+                Assert.IsTrue(art.TryBuild(out var problem), problem?.ToString());
+                Assert.IsTrue(art.TryBuildReserved(1, out var sprite, out problem), problem?.ToString());
+                Assert.IsNotNull(sprite);
+                // CAR0P1.SPR is 89x83 in the archive; composed through CH_TEAM's palette
+                Assert.AreEqual(89, (int)sprite.rect.width);
+                Assert.AreEqual(83, (int)sprite.rect.height);
+            }
+            finally
+            {
+                art.Release();
+                ContentRuntime.Shutdown();
+            }
+        }
     }
 }

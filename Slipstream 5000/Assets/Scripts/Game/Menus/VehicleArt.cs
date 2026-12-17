@@ -140,6 +140,54 @@ namespace Slipstream.Game
         public static string ButtonId(int zone, int index) =>
             "driver" + (zone - 1) + (char)('a' + index) + ".spr";
 
+        /// <summary>
+        /// CAR&lt;zone-1&gt;P1.SPR - the craft the showroom was entered with ([0x457F4], 0x45991).
+        /// Player 2's screen is entered with player 1's vehicle (0x55B11), so it draws that craft's
+        /// marker and refuses to hover it.
+        /// </summary>
+        public static string ReservedId(int zone) => "car" + (zone - 1) + "p1.spr";
+
+        /// <summary>
+        /// The reserved craft's place: the ten-entry pair table at 0x47128, indexed by [0x457F4] - 1
+        /// (0x470E7..0x47108).  The table is measurable in the image (first pair 109,116).
+        /// </summary>
+        public static readonly int[] ReservedX = { 109, 13, 206, 250, 200, 93, 2, 167, 123, 74 };
+        public static readonly int[] ReservedY = { 116, 107, 115, 76, 45, 77, 66, 73, 43, 50 };
+
+        public static void ReservedPosition(int zone, out int x, out int y)
+        {
+            int index = Mathf.Clamp(zone - 1, 0, CraftCount - 1);
+            x = ReservedX[index];
+            y = ReservedY[index];
+        }
+
+        /// <summary>
+        /// CAR&lt;zone-1&gt;P1.SPR composed through the showroom's own palette, the sprite 0x45991
+        /// loads when [0x457F4] is not zero.
+        /// </summary>
+        public bool TryBuildReserved(int zone, out Sprite sprite, out ContentProblem problem)
+        {
+            sprite = null;
+            if (!Built || Palette == null)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the vehicle art is not built");
+                return false;
+            }
+
+            string id = ReservedId(zone);
+            if (!Read(id, out byte[] bytes, out problem)) return false;
+            var parsed = SpriteFile.Parse(bytes, id);
+            if (!parsed.Ok)
+            {
+                problem = parsed.Problem;
+                return false;
+            }
+
+            sprite = Own(SpriteTexture.ToSprite(SpriteTexture.Build(parsed.Value, Palette, id), id));
+            problem = null;
+            return true;
+        }
+
         readonly List<Object> _owned = new List<Object>();
 
         public Sprite Background { get; private set; }
