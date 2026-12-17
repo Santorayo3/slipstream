@@ -92,6 +92,9 @@ namespace Slipstream.Game
         [Tooltip("The scene's uGUI pause popup (four Buttons, Images and TMP labels).")]
         [SerializeField] RacePauseMenu pauseMenu;
 
+        [Tooltip("The scene's results screen, shown when the race ends (after the machine returns from the race loop).")]
+        [SerializeField] RaceResults results;
+
         [Header("Presentation")]
         [Tooltip("How far behind the newest original frame the picture is placed, in original frames.  " +
                  "A race frame lasts 71-114 ms on the machine's clock: 0 is a 12 Hz staircase, and just " +
@@ -136,6 +139,9 @@ namespace Slipstream.Game
         bool _configurationFromPause;
         ConfigurationScreen _configuration;
         bool _paused;
+
+        /// <summary>True once the race loop has returned and the results screen (or the menu) is up.</summary>
+        bool _raceOver;
 
         /// <summary>
         /// The craft root's scale: the ship model's own unit against the race's world unit - the same
@@ -321,6 +327,8 @@ namespace Slipstream.Game
             if ((_paused || _configurationOpen) && _runner != null) _runner.enabled = true;
             if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
             UnwirePauseMenu();
+            UnwireResults();
+            if (results != null && results.IsOpen) results.Close();
             if (_runner != null) _runner.Attach(null);
             if (_craftShadows != null)
                 for (int i = 0; i < _craftShadows.Length; i++)
@@ -380,7 +388,7 @@ namespace Slipstream.Game
         void Update()
         {
             if (!pauseMenuOnEscape || State == null) return;
-            if (_configurationOpen || _configurationClosing) return;
+            if (_raceOver || _configurationOpen || _configurationClosing) return;
 
             if (_paused)
             {
@@ -522,6 +530,7 @@ namespace Slipstream.Game
             _configurationFromPause = false;
             _paused = false;
             if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
+            if (results != null && results.IsOpen) results.Close();
         }
 
         // ---------------------------------------------------------------- content
@@ -987,6 +996,7 @@ namespace Slipstream.Game
                 if (!_machine.Step())
                 {
                     Status = _machine.Status.Length > 0 ? _machine.Status : "the machine stopped";
+                    if (_machine.Ended) OnRaceLoopReturned();
                     break;
                 }
                 PushFrame(_machine.GuestMilliseconds);
@@ -1007,9 +1017,147 @@ namespace Slipstream.Game
             State = _current;
         }
 
+        // ---------------------------------------------------------------- the end of the race
+
+        /// <summary>The scene's results screen, once wired (null in a scene without one).</summary>
+        public RaceResults Results => results;
+
+        /// <summary>True once the race loop returned and the results (or the front end) are up.</summary>
+        public bool RaceOver => _raceOver;
+
+        /// <summary>
+        /// The original's race loop FUN_000586F2 has returned - the machine's entry is that loop, so
+        /// its return is the normal end of the race ([0x592D4] = 0, set at 0x591EB).  The rest of
+        /// the original's tail is the front end's: 0x55BC9 reads the result, 0x55BDF calls the results
+        /// screen FUN_0005A820, 0x55BF5 runs FUN_000422EC (the best-lap update) and 0x55C04 jumps back
+        /// to the menu loop.  The port presents that screen itself, in a scene-authored Canvas, so
+        /// the machine is parked here and the records it just wrote are the screen's data.
+        /// </summary>
+        void OnRaceLoopReturned()
+        {
+            if (_raceOver) return;
+            _raceOver = true;
+
+            // the state after the last frame the loop ran (FUN_0005A461 has written the totals)
+            var final = _machine != null ? _machine.ReadState() : null;
+            if (final != null)
+            {
+                _current.Restore(final);
+                State = _current;
+            }
+            if (_runner != null) _runner.enabled = false;
+            if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
+            _paused = false;
+
+            if (bootMode == RaceBootMode.Practice)
+            {
+                // the Practice branch of FUN_000559D8 has no results screen: the race loop returns
+                // straight to the front end
+                GoToMenu(null);
+                return;
+            }
+
+            WireResults();
+            if (results == null)
+            {
+                Debug.LogWarning("RaceSession: the race is over but the scene has no results screen", this);
+                return;
+            }
+
+            results.Show(trackId, State != null ? State.Drivers : null, !_splitScreen);
+        }
+
+        void WireResults()
+        {
+            if (results == null) results = FindFirstObjectByType<RaceResults>(FindObjectsInactive.Include);
+            if (results == null) return;
+            if (!results.Ready) results.SetUp();
+            results.ReplayRequested -= OnResultsReplay;
+            results.ReplayRequested += OnResultsReplay;
+            results.ContinueRequested -= OnResultsContinue;
+            results.ContinueRequested += OnResultsContinue;
+        }
+
+        void UnwireResults()
+        {
+            if (results == null) return;
+            results.ReplayRequested -= OnResultsReplay;
+            results.ContinueRequested -= OnResultsContinue;
+        }
+
+        void OnResultsReplay() => ReplayRace();
+        void OnResultsContinue() => ContinueFromResults();
+
+        /// <summary>
+        /// Replay (the results screen's row 1): FUN_0005A80C sets [0x543D9] = 1 and calls the race
+        /// loop again, inside the same screen.  The port reloads the race scene from the same words
+        /// instead - the same race, built by the same setup.
+        /// </summary>
+        public void ReplayRace()
+        {
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap == null)
+            {
+                Debug.LogWarning("RaceSession: there is no GameBootstrap to replay the race", this);
+                return;
+            }
+
+            RaceConfig race;
+            if (_raceConfig.HasValue) race = _raceConfig.Value;
+            else
+            {
+                try { race = RaceConfig.Track(bootMode, trackId, _loadout); }
+                catch (ArgumentOutOfRangeException e)
+                {
+                    Debug.LogWarning("RaceSession: cannot replay track " + trackId + ": " + e.Message, this);
+                    return;
+                }
+            }
+            bootstrap.StartRace(MenuController.RaceSceneName, race);
+        }
+
+        /// <summary>
+        /// Continue (the results screen's row 2), the original's 0x55BE4..0x55C04:
+        /// FUN_000422EC inserts each human player's best lap into the track's table, FUN_00042389
+        /// reads a name for every entry it filled, and FUN_0005A820's unlock step advances the
+        /// allowed-track count when the player finished in the top four on the frontier track.
+        /// Then the front end comes back, with any new entry's name still to be typed there.
+        /// </summary>
+        public void ContinueFromResults()
+        {
+            var book = FastLapBook.EnsureLoaded();
+            var drivers = State != null ? State.Drivers : null;
+
+            List<FastLapEntry> inserted = book.Record(trackId, drivers);
+
+            if (!_splitScreen && bootMode != RaceBootMode.Championship && drivers != null)
+            {
+                int playerRecord = drivers.FindPlayerRecord(1);
+                if (playerRecord >= 0)
+                    book.TryUnlock(trackId, drivers, drivers.VehicleType(playerRecord));
+            }
+            book.Save();
+
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap != null)
+                for (int i = 0; i < inserted.Count; i++) bootstrap.QueueNameEntry(trackId, inserted[i]);
+
+            GoToMenu(bootstrap);
+        }
+
+        void GoToMenu(GameBootstrap bootstrap)
+        {
+            if (bootstrap == null)
+                bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap != null) bootstrap.GoTo(MenuSceneName);
+            else SceneManager.LoadScene(MenuSceneName);
+        }
+
         /// <summary>True once the machine's clock has been seen to stall (a report, not a repair).</summary>
         bool _clockStalled;
-
         void NoteStalledClock()
         {
             if (_clockStalled) return;

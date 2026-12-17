@@ -46,6 +46,48 @@ namespace Slipstream.Game
             return race;
         }
 
+        /// <summary>A best-lap entry the results screen's Continue left for the Best Drivers screen.</summary>
+        public readonly struct PendingName
+        {
+            public PendingName(int trackId, FastLapEntry entry)
+            {
+                TrackId = trackId;
+                Entry = entry;
+            }
+
+            public int TrackId { get; }
+            public FastLapEntry Entry { get; }
+        }
+
+        readonly System.Collections.Generic.List<PendingName> _pendingNames =
+            new System.Collections.Generic.List<PendingName>();
+
+        /// <summary>
+        /// Queues an entry whose name FUN_00042389 would read next: the front end is the scene that
+        /// owns the Best Drivers screen, so the results screen leaves the entry here (FUN_000422EC
+        /// calls the name entry as soon as it fills an entry, before the menu comes back).
+        /// </summary>
+        public void QueueNameEntry(int trackId, FastLapEntry entry)
+        {
+            if (entry != null) _pendingNames.Add(new PendingName(trackId, entry));
+        }
+
+        /// <summary>Takes the next queued entry, or false when there is none.</summary>
+        public bool TryTakeNameEntry(out PendingName pending)
+        {
+            if (_pendingNames.Count == 0)
+            {
+                pending = default;
+                return false;
+            }
+            pending = _pendingNames[0];
+            _pendingNames.RemoveAt(0);
+            return true;
+        }
+
+        /// <summary>How many name entries are still queued (a probe hook).</summary>
+        public int PendingNameCount => _pendingNames.Count;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void EnsureExists()
         {

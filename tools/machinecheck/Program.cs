@@ -48,6 +48,8 @@ namespace MachineCheck
         static int _secondVehicle;
         static int _field;
         static int _drive;
+        static bool _ai;
+        static long _finish = -1;
 
         static int Main(string[] args)
         {
@@ -139,6 +141,8 @@ namespace MachineCheck
             case "--second-vehicle": _secondVehicle = int.Parse(Next(), CultureInfo.InvariantCulture); break;
             case "--field": _field = int.Parse(Next(), CultureInfo.InvariantCulture); break;
             case "--drive": _drive = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+            case "--ai": _ai = true; break;
+            case "--finish": _finish = long.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--help": case "-h": return false;
                     default: Console.Error.WriteLine("unknown argument " + a); return false;
                 }
@@ -156,6 +160,7 @@ namespace MachineCheck
             Console.WriteLine("                     [--fixture FILE] [--row 1-10] [--track 1-10]");
             Console.WriteLine("                     [--vehicle 1-10] [--mode-word HEX]");
             Console.WriteLine("                     [--two-player] [--second-vehicle 1-10] [--field 2|10] [--drive 1|2]");
+            Console.WriteLine("                     [--ai] [--finish POLLS]");
         }
 
         /// <summary>The harness's own SLIP_PRESS / SLIP_MOUSE strings for this mode, so a
@@ -340,6 +345,13 @@ namespace MachineCheck
             {
                 OriginalRaceScript.Enqueue(machine, _mode);
             }
+            if (_ai)
+            {
+                // the test aid: let the program's own controller drive the player's craft
+                // ([0x50254] = 1), the poke capture-practice-drive.ps1 sets, so a race runs without
+                // a driver at the keyboard
+                machine.Poke(0x3200000, 0x50254, 2, 1);
+            }
             if (!machine.RunToRace())
             {
                 string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
@@ -349,6 +361,19 @@ namespace MachineCheck
             }
             sw.Stop();
             Console.WriteLine("plugin: race loaded at " + machine.Polls + " polls, " + sw.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s");
+            if (_finish >= 0)
+            {
+                // Reaching the results screen needs the race to end, and a race ends when every
+                // player record is flagged finished ([0x5A7A0] == 0, 0x5A491).  With nobody at the
+                // keyboard the player's craft never gets there, so this marks its record finished
+                // ([0x54446] + 0x0D) after the given number of polls: everything from the flag
+                // onwards - the 5000 ms count-over, FUN_0005A461, the teardown, the results entry -
+                // is then the original's own path.
+                ulong at = machine.Polls + (ulong)_finish;
+                bool queued = machine.Poke(at, 0x54446 + 0x0D, 1, 1);
+                Console.WriteLine("plugin: player record finish poke " + (queued ? "queued" : "refused") +
+                                  " at poll " + at);
+            }
 
             var mine = new List<SimulationState>();
             var mineRaw = new List<byte[]>();
@@ -389,7 +414,8 @@ namespace MachineCheck
             ulong simMs = span >> 32;
             Console.WriteLine($"race: phase 0x{first.Phase:x}, track {first.Track}, laps {first.Laps}, " +
                               $"records {first.Drivers.Count}, opponents {first.Opponents}, " +
-                              $"delta {first.FrameDelta} ms, {simMs} ms of racing over {mine.Count} frame(s)");
+                              $"delta {first.FrameDelta} ms, {simMs} ms of racing over {mine.Count} frame(s), " +
+                              $"polls {machine.Polls}");
 
             // The driver records and their entities, as the original wrote them.
             int drivers = Math.Min((int)first.Drivers.Count, DriverRecordTable.MaxRecords);
@@ -468,6 +494,32 @@ namespace MachineCheck
             }
             if (finished > 0)
                 Console.WriteLine($"race: {finished} of {drivers} driver record(s) finished: " + string.Join(", ", order));
+
+            // The original's results screen (FUN_0005a820) stores the record pointer at 0x5acf0 on
+            // entry: its presence is how the port knows the race is over and the table has been built.
+            byte[] marker = machine.Read(0x5acf0, 8);
+            uint results = marker != null && marker.Length >= 4
+                ? (uint)(marker[0] | marker[1] << 8 | marker[2] << 16 | marker[3] << 24) : 0;
+            uint resultsTrack = marker != null && marker.Length >= 8
+                ? (uint)(marker[4] | marker[5] << 8 | marker[6] << 16 | marker[7] << 24) : 0;
+            if (results == 0x54444)
+                Console.WriteLine("race: the results screen is up (0x5acf0 = 0x54444, track " + resultsTrack + ")");
+            else
+                Console.WriteLine("race: no results screen (0x5acf0 = 0x" + results.ToString("x") + ")");
+
+            if (_finish >= 0)
+            {
+                // what the tail of the race left behind, to tell a run that went through the results
+                // screen and the best-lap update from one that never got there
+                byte[] tail = machine.Read(0x5a7a0, 4);
+                Console.WriteLine("race: after the finish flag: race result [0x592d4] = " + Word(machine, 0x592d4) +
+                                  ", race-over count [0x5440c] = " + Word(machine, 0x5440c) +
+                                  ", unfinished players [0x5a7a0] = " + Word(machine, 0x5a7a0) +
+                                  ", record-book track [0x41ff2] = " + Word(machine, 0x41ff2) +
+                                  ", allowed track [0x493e6] = " + Word(machine, 0x493e6) +
+                                  ", names [" + Hex(machine, 0x493ea + 5 * 0x78, 0x28 + 0x28) + "]");
+                if (tail == null) Console.WriteLine("race: (the tail words could not be read)");
+            }
             if (_mode != RaceBootMode.Practice && drivers < 2)
             {
                 Console.Error.WriteLine("race: a " + _mode + " has only " + drivers + " driver record(s)");
@@ -526,6 +578,22 @@ namespace MachineCheck
             }
 
             return ok;
+        }
+
+        static string Word(OriginalMachine machine, uint addr)
+        {
+            byte[] bytes = machine.Read(addr, 2);
+            if (bytes == null) return "?";
+            return (bytes[0] | bytes[1] << 8).ToString(CultureInfo.InvariantCulture);
+        }
+
+        static string Hex(OriginalMachine machine, uint addr, int length)
+        {
+            byte[] bytes = machine.Read(addr, length);
+            if (bytes == null) return "?";
+            var text = new System.Text.StringBuilder(length * 3);
+            foreach (byte b in bytes) text.Append(b.ToString("x2")).Append(' ');
+            return text.ToString().TrimEnd();
         }
 
         static bool Diff(byte[] reference, byte[] mine, out int offset, out byte a, out byte b)

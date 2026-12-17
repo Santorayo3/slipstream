@@ -62,6 +62,12 @@ namespace Slipstream.Game
         [Tooltip("The row of the main menu that opens the two-player submenu (1 = Two Players).")]
         [SerializeField] int twoPlayersRow = 1;
 
+        [Tooltip("The Best Drivers screen: the fastest laps of each track (FUN_0004208E).")]
+        [SerializeField] BestDriversScreen bestDrivers;
+
+        [Tooltip("The row of the main menu that opens Best Drivers (4 = OPT5).")]
+        [SerializeField] int bestDriversRow = 4;
+
         [Tooltip("The row of the two-player submenu that is Split Screen (0 = LNK1).")]
         [SerializeField] int splitScreenRow = 0;
 
@@ -90,6 +96,9 @@ namespace Slipstream.Game
         /// <summary>The additive Configuration scene while it is up over the front end.</summary>
         bool _configurationOpen;
         ConfigurationScreen _configuration;
+
+        /// <summary>True while the Best Drivers screen (or its name entry) is up over the front end.</summary>
+        bool _bestDriversOpen;
 
         /// <summary>
         /// Which of the two kinds of screen is up: the list widget's menus (MenuScreen) or the vehicle
@@ -237,6 +246,14 @@ namespace Slipstream.Game
 
             EnsureLoadout();
 
+            // the race's results screen leaves a new best-lap entry here for its name to be typed
+            // (FUN_000422EC -> FUN_00042389, before the front end comes back)
+            if (bootstrap != null && bootstrap.TryTakeNameEntry(out var pending))
+            {
+                OpenBestDrivers(pending.TrackId - 1, pending.Entry);
+                if (_bestDriversOpen) return;
+            }
+
             _current = startMenu;
             BeginIn();
         }
@@ -250,6 +267,8 @@ namespace Slipstream.Game
         {
             // The Configuration scene is an additive overlay that owns the input while it is up.
             if (_configurationOpen) return;
+            // The Best Drivers screen polls its own pointer and keyboard.
+            if (_bestDriversOpen) return;
 
             if (_stage == Stage.Vehicle)
             {
@@ -642,8 +661,7 @@ namespace Slipstream.Game
         /// The garage, as the other screens: a canvas in the scene whose layers are assigned to
         /// <see cref="loadoutScreen"/>.  Nothing here builds or hides its graphics.
         /// </summary>
-        VehicleLoadoutScreen EnsureLoadout()
-        {
+        VehicleLoadoutScreen EnsureLoadout()        {
             if (loadoutScreen == null)
             {
                 Debug.LogError("MenuController: the garage canvas is not assigned", this);
@@ -662,6 +680,63 @@ namespace Slipstream.Game
             loadoutScreen.StartRaceRequested += OnStartRace;
             loadoutScreen.SetVisible(false);
             return loadoutScreen;
+        }
+
+        /// <summary>
+        /// The Best Drivers screen: FUN_0004208E with EAX = 0 (the main menu's row 5), or
+        /// FUN_00042389 - the same screen reading a name for the entry the race's best-lap update
+        /// has just filled.  Its canvas is authored in this scene; the screen owns its own input.
+        /// </summary>
+        void OpenBestDrivers(int trackIndex, FastLapEntry entry = null)
+        {
+            if (bestDrivers == null)
+            {
+                Debug.LogWarning("MenuController: the Best Drivers screen is not in the scene", this);
+                return;
+            }
+            if (!bestDrivers.Ready && !bestDrivers.SetUp()) return;
+
+            bestDrivers.CloseRequested -= OnBestDriversClosed;
+            bestDrivers.CloseRequested += OnBestDriversClosed;
+            if (_current != null)
+            {
+                _current.SetHover(-1);
+                _current.SetVisible(false);
+            }
+            _bestDriversOpen = true;
+            if (entry != null) bestDrivers.ShowNameEntry(trackIndex, entry);
+            else bestDrivers.Show(trackIndex);
+        }
+
+        void OnBestDriversClosed()
+        {
+            if (bestDrivers != null)
+            {
+                bestDrivers.CloseRequested -= OnBestDriversClosed;
+                bestDrivers.Close();
+            }
+            _bestDriversOpen = false;
+
+            // a split-screen race fills an entry for each player: the second name follows straight away
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap != null && bootstrap.TryTakeNameEntry(out var pending))
+            {
+                OpenBestDrivers(pending.TrackId - 1, pending.Entry);
+                return;
+            }
+
+            // back to the main menu, as the original's jump to 0x557D1 redraws it
+            _stage = Stage.Menu;
+            _player = 0;
+            _pending = null;
+            _pendingVehicle = false;
+            _pendingPlayer = 0;
+            _pinnedRow = -1;
+            _current = startMenu;
+            _current.SetHover(-1);
+            _current.SetVisible(true);
+            BeginIn();
         }
 
         /// <summary>Escape (scancode 0x01) leaves a screen; in the vehicle panel it is Cancel.</summary>
@@ -732,7 +807,15 @@ namespace Slipstream.Game
                     return;
                 }
 
-                // Saved Game / Best Drivers open their own screens in the original; not built yet
+                if (row == bestDriversRow)
+                {
+                    // OPT5: 0x55943 clears the argument (EAX = 0) and calls FUN_0004208E, which
+                    // loads its own resources and opens on track index 0
+                    OpenBestDrivers(0);
+                    return;
+                }
+
+                // Saved Game opens its own screen in the original; not built yet
                 Debug.Log("MenuController: \"" + _current.name + "\" row " + row +
                           " has no screen yet - the row is inert");
                 return;

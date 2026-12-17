@@ -37,6 +37,16 @@ namespace Slipstream.Game
             // shadow 0x72 is (5,10,13) and the highlight 0x2A is (54,54,54) (measured in the
             // archive's own GARAGEA palette block; GARAGEB carries the same 248 entries)
             { "cnffont.fnt", "garagea.spr" },
+
+            // the results screen's two fonts (docs/formats/results.md): RESULTSA.FNT draws the two
+            // human players and RESULTSB.FNT the AI drivers, both in the palette RACERES.SPR carries
+            { "resultsa.fnt", "raceres.spr" },
+            { "resultsb.fnt", "raceres.spr" },
+
+            // the Best Drivers screen's font: BESTDRV.FNT's shaded glyphs are indices into
+            // BESTBACK.SPR's palette (RESULTS.FNT on that screen is drawn in solid ink 0xFF, so it
+            // stays white here)
+            { "bestdrv.fnt", "bestback.spr" },
         };
 
         /// <summary>The `.SPR` whose palette this font's indices were authored against, or null.</summary>

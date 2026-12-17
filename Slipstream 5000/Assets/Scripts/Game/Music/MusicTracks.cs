@@ -14,6 +14,10 @@ namespace Slipstream.Game
             "ingame2.hmp", "ingame3.hmp", "ingame4.hmp", "ingame6.hmp",
         };
 
+        /// <summary>The results screen's two sequences: 0x5AC56 "WIN.HMP" and 0x5AC5E "LOSE.HMP".</summary>
+        public const string Win = "win.hmp";
+        public const string Lose = "lose.hmp";
+
         /// <summary>
         /// One of the race sequences.  The original draws it from its own generator (FUN_000242c0
         /// over 0..3); the choice is presentation here, so it does not consume the simulation's

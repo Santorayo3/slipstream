@@ -162,7 +162,8 @@ the sequence's first values, the level's "draw when below" rule, and the label's
 
 One Player opens the race-type screen; Two Players opens `Split Screen / Serial / Modem / Network`,
 Split Screen opens `Head to Head / Single Race`, and both mode rows lead into the split-screen front
-end (below).  Saved Game and Best Drivers show and highlight but lead nowhere yet.  Confirming a race
+end (below).  Saved Game shows and highlights but leads nowhere yet; Best Drivers opens the
+fastest-laps screen (`BestDriversScreen`, `docs/formats/results.md`).  Confirming a race
 type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record field instead of opening the
 vehicle screen.
 
@@ -190,10 +191,12 @@ publishes the split-screen `RaceConfig` and loads `20_Race` (2026-12-18: docs/fo
 its parent (`LNK1` → `OPT1`, `OP21` → `LNK1`, `OP11` → `OPT1`).
 
 Still owed, in the order the original takes them: the Serial / Modem / Network link screens, the
-Saved Game and Best Drivers screens, the driver profile and the attract
+Saved Game screen, the driver profile and the attract
 timeout.  Configuration is now its own additive scene (`docs/formats/configuration.md`), and the
 language switch is implemented (`Localisation` reads `mainmenu.st0`/`.st1`/`.st2` through
-`ConfigurationSettings.Changed`; the rows relabel live).
+`ConfigurationSettings.Changed`; the rows relabel live).  Best Drivers is a scene Canvas in
+`11_Menus.unity` (`docs/formats/results.md`), which is also where a new fastest-lap entry's name
+is typed.
 
 **Scene-authored UI (2026-12-17).**  Every front-end screen in `11_Menus.unity` is pure uGUI scene
 content: the Start Menu and Race Type rows and their TMP labels, the Vehicle Select images/crafts/

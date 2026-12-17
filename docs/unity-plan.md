@@ -2057,6 +2057,42 @@ Player 2's Start Race now publishes `RaceConfig.SplitScreen(...)` and loads `20_
   the published split config (`GameBootstrap.DeferSceneLoad` keeps the single-mode scene load out
   of the test runner's scene).
 
+**Progress (2026-12-17, third pass): the race results, the best-lap book and the Best Drivers screen.**
+The tail of a Single Race is read and transcribed (`docs/formats/results.md`): the race loop
+`FUN_000586F2` returns into the front end (`0x55BC9`), which shows the results screen
+`FUN_0005A820`, then runs `FUN_000422EC` - the fastest-lap update with its name entry
+(`FUN_00042389`) - and jumps back to the menu loop (`0x55C04`).
+
+* **End of race** - the machine's entry *is* the race loop, so `OriginalMachine.Ended` after
+  `Step` is the normal end: `FUN_0005A461` has written the totals and the teardown has run.
+  Measured with `tools/machinecheck --fixture build32/race.slips32 --finish <polls>` (new flags
+  `--finish`, `--ai`, `--laps`): 5 000 ms after the player record's finished byte is set, the
+  countdown at `[0x5440C]` runs out and the entry returns with `[0x592D4] = 0`.
+  `RaceSession` then freezes the runner, re-reads the state and presents the results itself -
+  the original's own screen code lives beyond the fixture's call chain.
+* **Results screen** - `RaceResults` (`Game/Race/RaceResults.cs`) with a scene-authored Canvas in
+  `20_Race.unity` (`Results`: `Background` = RACERES.SPR, `Title` + `Replay` + `Continue` frames
+  of four one-pixel edge Images and a TMP label, ten rows of three TMP labels).
+  `RaceResultsModel` holds the table's rules (rows by rank, the names at `0x54E98`, `MM'SS"hh`
+  from `FUN_00017DB4`, AI rows in RESULTSB, the announcement ids and WIN/LOSE.HMP).
+  Fonts: `FontPaletteTable` now names RACERES.SPR for RESULTSA/B and BESTBACK.SPR for BESTDRV
+  (rebaked); the two results fonts are built per screen by `ScreenFonts`.
+* **Best-lap book** - `FastLapBook` (`Game/Race/FastLapBook.cs`): the ten 3-entry tables with the
+  shipped defaults, `Record` = `FUN_000422EC`, `TryUnlock` = the `0x5A82F` step on the ladder at
+  `0x54E1A`, saved to `slipstream-records.json` beside `slipstream-config.json`.
+* **Best Drivers** - `BestDriversScreen` (`Game/Menus/BestDriversScreen.cs`) with a
+  scene-authored Canvas in `11_Menus.unity` (`Best Drivers`: BESTBACK.SPR, the title, `<`, `>`,
+  `Ok`, three entry rows of icon, twin backdrop, name, time and caret); `MenuController` opens it
+  on `OPT5` (`Show(0)`) and, for an entry the results left behind (`GameBootstrap.QueueNameEntry`),
+  in name-entry mode (`ShowNameEntry`), which is `FUN_00042389`.
+* Tests: `FastLapBookTests` and `RaceResultsTests` (EditMode).
+* **Still owed** (in `docs/formats/results.md`): the `RACER<n>.SHP` craft in the Best Drivers row
+  windows with the rotation/dissolve animation, the `[0x422E4] & 1` idle timeout of that screen,
+  the Choose Track list's own gate on `[0x493E6]` (`FUN_0005B339`: the allowed-track count the
+  unlock advances is stored but the rows are not yet dimmed or refused), the Championship branch
+  after the results, and the Practice branch's return to the front end is a plain scene load
+  rather than the original's menu loop.
+
 ### Step 6 â€” Presentation pass
 
 **Work.**
