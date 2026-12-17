@@ -115,6 +115,13 @@ the first four.  The blitter `FUN_00032748(SI sprite, CX x, DX y)` clips to the 
 
 `0x42DBC`/`0x42DBE` jitter the centre by Â±3 pixels (damage / speed shake) when non-zero.
 
+The original draws inside the rectangle only: in the machine's own framebuffer the columns 0..3 and
+316..319 are palette index 0 on every row, and so are the rows 0x58..0x64 between the two split
+views (the 20-row console art at each viewport's bottom covers rows 80..99 and 180..199 across all
+312 columns).  The port's cameras ignore the rectangle and fill the screen - the whole screen in one
+player, the upper and lower halves in the split screen (`RaceCamera.ViewportRect`) - while the HUD
+keeps the table's rows and columns.
+
 The `0x20` row is the branch of the **cockpit-overlay flag**, not the state a race is drawn in:
 `FUN_00044812` tests `FUN_00049E67`, which returns the word at `0x492FC` â€” zero in the image, and
 written only by the pointer-table callback `0x49E6F` (a toggle).  Measured on the original's own
@@ -655,12 +662,15 @@ by the LNK1 row).  Everything else follows from it in the game's own code, and s
   field (2 or 10), the eight AI records renumbered with the remaining vehicles.  Both players'
   controls are live: `FUN_00059869` reads the second binding record (`0x492CA`: O/P, Q/A, M, X, Z)
   into `[0x5442C..0x54430]` because `[0x543DF]` names record 1;
-* **the two views** (§4) - `RaceCamera` carries a `player` (1 or 2) and puts its `Camera.rect` on
-  `FUN_00044812`'s rectangle: columns 4..0x13B for both, rows 0..0x57 for player 1 and 0x65..0xBB
-  for player 2, the 13 rows 0x58..0x64 between them left to the background.  That background is the
-  scene's `DummyCamera` (`cullingMask` 0, skybox clear): it renders at depth -100, i.e. before the
-  race cameras, because at their own depth 0 it sorted after them and its clear painted the track
-  out of both views.  Each camera reads its own player's craft through
+* **the two views** (§4) - the original insets them into `FUN_00044812`'s rectangles (columns
+  4..0x13B, rows 0..0x57 for player 1 and 0x65..0xBB for player 2) and leaves the rows 0x58..0x64
+  between them and the 4 columns at each side at palette index 0 (measured in the machine's own
+  framebuffer); the port's two `RaceCamera`s fill the screen instead - player 1's `Camera.rect` is
+  the upper half, player 2's the lower half, full width - so nothing is left uncovered.  The HUD
+  keeps the original's rows, so each console art block sits at the bottom of its half.  The scene's
+  `DummyCamera` (`cullingMask` 0) stays as the background clear and renders at depth -100, before
+  the race cameras: at their own depth 0 it sorted after them and its clear painted the track out
+  of both views.  Each camera reads its own player's craft through
   `RaceSession.PlayerWorld/PlayerRotation/PlayerForward/CockpitAnchor`
   (record `+0x02` = 0 or 1).  The 3D scene is shared: `RaceAtmosphere` keeps the two views'
   visibility masks and activates scenery for their union, and re-points `_SlipPanelData`/the

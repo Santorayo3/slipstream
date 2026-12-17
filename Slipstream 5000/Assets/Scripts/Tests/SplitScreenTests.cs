@@ -23,26 +23,21 @@ namespace Slipstream.Tests
         [Test]
         public void TheTwoViewportsAreTheUpperAndLowerHalves()
         {
-            // FUN_00044812: columns 4..0x13B always; two players P1 rows 0..0x57, P2 rows 0x65..0xBB
+            // the original insets the views into FUN_00044812's rectangles (columns 4..0x13B; two
+            // players P1 rows 0..0x57, P2 rows 0x65..0xBB); the port's two views fill the screen
             Assert.AreEqual(new Rect(0f, 0f, 1f, 1f), RaceCamera.ViewportRect(false, 1),
                             "one player keeps the whole screen");
             Assert.AreEqual(new Rect(0f, 0f, 1f, 1f), RaceCamera.ViewportRect(false, 2));
 
             Rect top = RaceCamera.ViewportRect(true, 1);
-            Assert.AreEqual(4f / 320f, top.x, 1e-6f);
-            Assert.AreEqual(312f / 320f, top.width, 1e-6f);
-            Assert.AreEqual(1f - 88f / 200f, top.y, 1e-6f, "rows 0..87 end above row 88");
-            Assert.AreEqual(88f / 200f, top.height, 1e-6f);
+            Assert.AreEqual(new Rect(0f, 0.5f, 1f, 0.5f), top, "player 1 takes the upper half, full width");
 
             Rect bottom = RaceCamera.ViewportRect(true, 2);
-            Assert.AreEqual(1f - 188f / 200f, bottom.y, 1e-6f, "rows 101..187 start 13 rows below P1's");
-            Assert.AreEqual(87f / 200f, bottom.height, 1e-6f);
-            Assert.AreEqual(top.x, bottom.x, 1e-6f);
-            Assert.AreEqual(top.width, bottom.width, 1e-6f);
+            Assert.AreEqual(new Rect(0f, 0f, 1f, 0.5f), bottom, "player 2 takes the lower half, full width");
 
-            // the 13 rows between the views are nobody's camera: 0x58..0x64
-            double gap = (top.yMin - bottom.yMax) * 200.0;
-            Assert.AreEqual(13.0, gap, 1e-3);
+            Assert.AreEqual(0.0, (top.yMin - bottom.yMax) * 200.0, 1e-3, "no rows are left between the views");
+            Assert.AreEqual(1.0, top.yMax, 1e-6);
+            Assert.AreEqual(0.0, bottom.yMin, 1e-6);
         }
 
         [Test]

@@ -36,6 +36,7 @@ namespace MachineCheck
         static bool _skipReference;
         static bool _skipImage;
         static bool _dump;
+        static string _framePath;
         static bool _pace;
         static int _sessions = 1;
         static bool _printScript;
@@ -129,6 +130,7 @@ namespace MachineCheck
                     case "--no-reference": _skipReference = true; break;
                     case "--no-image": _skipImage = true; break;
                     case "--dump": _dump = true; break;
+                    case "--frame": _framePath = Next(); break;
                     case "--pace": _pace = true; break;
             case "--sessions": _sessions = int.Parse(Next(), CultureInfo.InvariantCulture); break;
             case "--print-script": _printScript = true; break;
@@ -160,7 +162,7 @@ namespace MachineCheck
             Console.WriteLine("                     [--fixture FILE] [--row 1-10] [--track 1-10]");
             Console.WriteLine("                     [--vehicle 1-10] [--mode-word HEX]");
             Console.WriteLine("                     [--two-player] [--second-vehicle 1-10] [--field 2|10] [--drive 1|2]");
-            Console.WriteLine("                     [--ai] [--finish POLLS]");
+            Console.WriteLine("                     [--ai] [--finish POLLS] [--frame FILE]");
         }
 
         /// <summary>The harness's own SLIP_PRESS / SLIP_MOUSE strings for this mode, so a
@@ -404,6 +406,13 @@ namespace MachineCheck
                                   (why.Length > 0 ? ": " + why : "") + (machine.Ended ? " (ended)" : ""));
             }
             if (mine.Count == 0) { Console.Error.WriteLine("plugin: no frame records"); return false; }
+            if (_framePath != null)
+            {
+                // the 320x200 mode 13h frame the run stopped on (docs/race-screen.md, the viewports)
+                byte[] fb = machine.Read(0xa0000, 64000);
+                if (fb == null) Console.WriteLine("frame: the framebuffer could not be read");
+                else { System.IO.File.WriteAllBytes(_framePath, fb); Console.WriteLine("frame: 64000 bytes -> " + _framePath); }
+            }
 
             bool ok = true;
             var first = new RaceState();

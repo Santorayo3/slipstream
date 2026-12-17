@@ -69,25 +69,25 @@ namespace Slipstream.Game
         /// section 4): x 4..0x13B for every race; rows 0..0x57 (player 1) and 0x65..0xBB
         /// (player 2) in the split screen (one player: rows 8..0xA6, which the port draws with
         /// the full-screen camera and the HUD anchored to it).  y is measured from the bottom.
+        /// The port's cameras fill the screen instead (<see cref="ViewportRect"/>); the HUD keeps
+        /// these rows, so each console sits at the bottom of its half.
         /// </summary>
         public const int ViewLeft = 4, ViewRight = 0x13B;
         public const int SplitTopY0 = 0, SplitTopY1 = 0x57;         // player 1: rows 0..87
         public const int SplitBottomY0 = 0x65, SplitBottomY1 = 0xBB; // player 2: rows 101..187
 
         /// <summary>
-        /// The camera's viewport rect for player <paramref name="player"/>'s view: the whole
-        /// screen in one player, the upper rows 0..0x57 (player 1) or the lower rows
-        /// 0x65..0xBB (player 2) of the split screen - columns 4..0x13B in both.
+        /// The camera's viewport rect for player <paramref name="player"/>: the whole screen in one
+        /// player, the upper half (player 1) or the lower half (player 2) of the split screen.  The
+        /// original insets the two views into FUN_00044812's rectangles (columns 4..0x13B, rows
+        /// 0..0x57 and 0x65..0xBB, the rows and columns outside them left at palette index 0); the port
+        /// fills the screen with them instead.  The HUD keeps the original's rows, which put each
+        /// console at the bottom of its half.
         /// </summary>
         public static Rect ViewportRect(bool splitScreen, int player)
         {
             if (!splitScreen) return new Rect(0f, 0f, 1f, 1f);
-            int y0 = player >= 2 ? SplitBottomY0 : SplitTopY0;
-            int y1 = player >= 2 ? SplitBottomY1 : SplitTopY1;
-            return new Rect(ViewLeft / RaceHud.ScreenWidth,
-                            1f - (y1 + 1) / RaceHud.ScreenHeight,
-                            (ViewRight - ViewLeft + 1) / RaceHud.ScreenWidth,
-                            (y1 - y0 + 1) / RaceHud.ScreenHeight);
+            return player >= 2 ? new Rect(0f, 0f, 1f, 0.5f) : new Rect(0f, 0.5f, 1f, 0.5f);
         }
 
         public RaceViewMode Mode => mode;
