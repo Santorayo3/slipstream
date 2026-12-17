@@ -143,9 +143,12 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
 * **Additive loading**: `ConfigurationScene.Load(fromRace)` / `Unload()`.
   * `MenuController` opens it from the start menu's `OPT4` row (Configuration, row index 3) as an
     additive overlay over `11_Menus` and unloads it on close.
-  * `RaceSession` opens it additively from the race on Pause/Escape (or `OpenConfiguration()`),
-    freezing the `SimulationRunner` while it is up, and unpauses after unload.  That path calls
-    `SetFromRace(true)`: `[0x47230] = 0`, so Difficulty is locked and `CNFBLOCK` is shown.
+  * `RaceSession` opens it additively from the in-race pause menu's Configuration row (or
+    `OpenConfiguration()`), freezing the `SimulationRunner` while it is up.  When it closes, the
+    paused race stays frozen and the pause popup returns (the original's `FUN_00055FEA` restore); a
+    direct `OpenConfiguration()` resumes the race after unload.  That path calls `SetFromRace(true)`:
+    `[0x47230] = 0`, so Difficulty is locked and `CNFBLOCK` is shown.  See
+    [pause-menu.md](./pause-menu.md).
   * The race presentation consumes all five values live, both while racing and while a paused race
     is covered by the configuration overlay:
     * `speedDisplay` (`[0x492DE]`) drives `RaceHud.kilometres` (715/mph or 444/km/h).

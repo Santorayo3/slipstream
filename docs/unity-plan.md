@@ -1977,9 +1977,12 @@ tables render), `CNFBLOCK.SPR` at (163,65) when `[0x47230] == 0`, and the option
 `Assets/Scenes/12_Configuration.unity` is a pure uGUI scene authored in the asset - Canvas,
 `Image` backdrops/borders/CNFBLOCK, 14 `Button` rows and 19 TMP labels on the baked `cnffont.fnt`
 asset with `TmpFontHydrator`s - nothing is built at runtime.  `ConfigurationScene` loads it
-additively: `MenuController` from the start menu's OPT4 row and `RaceSession` from Pause/Escape while
-the simulation runner is frozen (from the race the screen is in the `[0x47230] == 0` context, so
-Difficulty is locked and covered by `CNFBLOCK`).  Every setting saves immediately to the portable
+additively: `MenuController` from the start menu's OPT4 row and `RaceSession` from the in-race pause
+menu's Configuration row while the simulation runner is frozen (from the race the screen is in the
+`[0x47230] == 0` context, so Difficulty is locked and covered by `CNFBLOCK`).  The pause popup itself
+is `docs/formats/pause-menu.md`: Escape opens the original four-row Continue Race / Configuration /
+Quit Race / Exit To Dos uGUI menu in `20_Race` and freezes the runner; closing Configuration returns
+to the paused popup, Quit Race loads `11_Menus` and Exit To Dos calls `Application.Quit()`.  Every setting saves immediately to the portable
 `slipstream-config.json` beside the executable (the Editor uses the project folder), with the
 shipped image's defaults; `RaceHud`'s speed unit follows `speedDisplay`.  `ConfigurationTests` and
 `ConfigurationPlayModeTests` cover the tables, the palette/crops, the settings file, the language

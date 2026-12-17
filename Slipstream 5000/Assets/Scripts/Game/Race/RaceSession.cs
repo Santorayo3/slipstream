@@ -26,6 +26,8 @@ using Slipstream.Content;
 using Slipstream.Sim;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
+using UnityEngine.Serialization;
 
 namespace Slipstream.Game
 {
@@ -82,9 +84,13 @@ namespace Slipstream.Game
         [Tooltip("Draw the opponent cars the state carries.")]
         [SerializeField] bool showOpponents = true;
 
-        [Tooltip("Escape / Pause opens the Configuration scene additively while the race is frozen " +
-                 "(the same screen the front end opens; docs/formats/configuration.md).")]
-        [SerializeField] bool configurationOnPause = true;
+        [FormerlySerializedAs("configurationOnPause")]
+        [Tooltip("Escape / Pause opens the original's in-race pause menu while the race is frozen " +
+                 "(docs/formats/pause-menu.md).")]
+        [SerializeField] bool pauseMenuOnEscape = true;
+
+        [Tooltip("The scene's uGUI pause popup (four Buttons, Images and TMP labels).")]
+        [SerializeField] RacePauseMenu pauseMenu;
 
         [Header("Presentation")]
         [Tooltip("How far behind the newest original frame the picture is placed, in original frames.  " +
@@ -125,7 +131,9 @@ namespace Slipstream.Game
 
         bool _configurationOpen;
         bool _configurationClosing;
+        bool _configurationFromPause;
         ConfigurationScreen _configuration;
+        bool _paused;
 
         /// <summary>
         /// The craft root's scale: the ship model's own unit against the race's world unit - the same
@@ -281,6 +289,9 @@ namespace Slipstream.Game
 
         void OnDestroy()
         {
+            if ((_paused || _configurationOpen) && _runner != null) _runner.enabled = true;
+            if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
+            UnwirePauseMenu();
             if (_runner != null) _runner.Attach(null);
             if (_craftShadows != null)
                 for (int i = 0; i < _craftShadows.Length; i++)
@@ -297,34 +308,132 @@ namespace Slipstream.Game
             _machine = null;
         }
 
-        // ---------------------------------------------------------------- configuration overlay
+        // ---------------------------------------------------------------- pause menu and configuration overlay
+
+        public const string MenuSceneName = "11_Menus";
+
+        /// <summary>True while the in-race pause popup (or its Configuration overlay) is up.</summary>
+        public bool Paused => _paused;
+
+        /// <summary>The scene's pause popup, once wired (null in a scene without one).</summary>
+        public RacePauseMenu PauseMenu => pauseMenu;
+
+        void WirePauseMenu()
+        {
+            if (pauseMenu == null) pauseMenu = FindFirstObjectByType<RacePauseMenu>();
+            if (pauseMenu == null) return;
+            if (!pauseMenu.Ready) pauseMenu.SetUp();
+            pauseMenu.ContinueRequested -= OnContinueRequested;
+            pauseMenu.ContinueRequested += OnContinueRequested;
+            pauseMenu.ConfigurationRequested -= OnConfigurationRequested;
+            pauseMenu.ConfigurationRequested += OnConfigurationRequested;
+            pauseMenu.QuitRaceRequested -= OnQuitRaceRequested;
+            pauseMenu.QuitRaceRequested += OnQuitRaceRequested;
+            pauseMenu.ExitToDesktopRequested -= OnExitToDesktopRequested;
+            pauseMenu.ExitToDesktopRequested += OnExitToDesktopRequested;
+            pauseMenu.Close();
+        }
+
+        void UnwirePauseMenu()
+        {
+            if (pauseMenu == null) return;
+            pauseMenu.ContinueRequested -= OnContinueRequested;
+            pauseMenu.ConfigurationRequested -= OnConfigurationRequested;
+            pauseMenu.QuitRaceRequested -= OnQuitRaceRequested;
+            pauseMenu.ExitToDesktopRequested -= OnExitToDesktopRequested;
+        }
 
         /// <summary>
-        /// Escape (the Pause action) opens the Configuration scene additively, as the original's
-        /// FUN_00055fea does from the race setup: the simulation runner is switched off while the
-        /// scene is up, so the race is frozen behind the menu, and closing it unloads the scene and
-        /// resumes the race.  Gameplay (the original machine) is untouched.
+        /// Escape (the Pause action) toggles the original's pause state (0x58D5E): phase 1 shows the
+        /// four-row popup and freezes the simulation runner while it is up, and the same key resumes.
+        /// The pause menu itself handles pointer hover, click and keyboard navigation.
         /// </summary>
         void Update()
         {
-            if (!configurationOnPause || _configurationOpen || State == null) return;
-            if (_runner == null || !_runner.enabled) return;
+            if (!pauseMenuOnEscape || State == null) return;
+            if (_configurationOpen || _configurationClosing) return;
 
+            if (_paused)
+            {
+                if (PausePressed()) ClosePauseMenu();
+                return;
+            }
+
+            if (_runner == null || !_runner.enabled) return;
+            if (PausePressed()) OpenPauseMenu();
+        }
+
+        bool PausePressed()
+        {
             bool pressed = _input != null && _input.Pressed(InputRouter.ActionPause);
             if (!pressed)
             {
                 var keyboard = Keyboard.current;
                 pressed = keyboard != null && keyboard.escapeKey.wasPressedThisFrame;
             }
-            if (pressed) OpenConfiguration();
+            return pressed;
         }
 
-        /// <summary>Freezes the race and loads the Configuration scene additively over it.</summary>
+        /// <summary>Freezes the race and shows the pause popup (Continue Race / Configuration / Quit Race / Exit To Dos).</summary>
+        public void OpenPauseMenu()
+        {
+            if (_paused || _configurationOpen || _configurationClosing) return;
+            _paused = true;
+            if (_runner != null) _runner.enabled = false;
+            WirePauseMenu();
+            if (pauseMenu != null) pauseMenu.Open();
+        }
+
+        /// <summary>Continue Race (or Escape): hides the popup and resumes the race.</summary>
+        public void ClosePauseMenu()
+        {
+            if (!_paused) return;
+            _paused = false;
+            _configurationFromPause = false;
+            if (pauseMenu != null) pauseMenu.Close();
+            if (!_configurationOpen && !_configurationClosing && _runner != null)
+                _runner.enabled = true;
+        }
+
+        void OnContinueRequested() => ClosePauseMenu();
+        void OnConfigurationRequested() => OpenConfiguration();
+
+        void OnQuitRaceRequested() => QuitRace();
+
+        /// <summary>Quit Race (row 3): back to the front end; the machine is released with the scene.</summary>
+        public void QuitRace()
+        {
+            _paused = false;
+            if (pauseMenu != null) pauseMenu.Close();
+            if (_runner != null) _runner.enabled = true;
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap != null) bootstrap.GoTo(MenuSceneName);
+            else SceneManager.LoadScene(MenuSceneName);
+        }
+
+        void OnExitToDesktopRequested() => ExitToDesktop();
+
+        /// <summary>Exit To Dos (row 4): the original's stack-restoring exit, Application.Quit here.</summary>
+        public void ExitToDesktop()
+        {
+            _paused = false;
+            if (pauseMenu != null) pauseMenu.Close();
+            if (_runner != null) _runner.enabled = true;
+            Application.Quit();
+        }
+
+        /// <summary>
+        /// Opens the Configuration scene additively over the frozen race (pause menu row 2, or a probe).
+        /// Closing it unloads the scene: when it was opened from the pause menu the popup returns and
+        /// the race stays paused, as FUN_00055FEA's restore at 0x58F95..0x58FF7 does.
+        /// </summary>
         public void OpenConfiguration()
         {
-            if (_configurationOpen) return;
+            if (_configurationOpen || _configurationClosing) return;
             _configurationOpen = true;
+            _configurationFromPause = _paused;
             if (_runner != null) _runner.enabled = false;
+            if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
             StartCoroutine(OpenConfigurationRoutine());
         }
 
@@ -334,13 +443,27 @@ namespace Slipstream.Game
             yield return ConfigurationScene.Load(true, loaded => screen = loaded);
             if (screen == null)
             {
-                if (_runner != null) _runner.enabled = true;
                 _configurationOpen = false;
+                RestoreAfterConfiguration();
                 yield break;
             }
 
             _configuration = screen;
             _configuration.CloseRequested += OnConfigurationClosed;
+        }
+
+        void RestoreAfterConfiguration()
+        {
+            bool fromPause = _configurationFromPause;
+            _configurationFromPause = false;
+            if (fromPause && _paused)
+            {
+                if (_runner != null) _runner.enabled = false;
+                if (pauseMenu != null) pauseMenu.Open();
+                return;
+            }
+            if (!_configurationOpen && !_configurationClosing && _runner != null)
+                _runner.enabled = true;
         }
 
         void OnConfigurationClosed()
@@ -357,16 +480,19 @@ namespace Slipstream.Game
             _configuration = null;
             _configurationClosing = false;
             _configurationOpen = false;
-            if (_runner != null) _runner.enabled = true;
+            RestoreAfterConfiguration();
         }
 
         void OnDisable()
         {
-            if (_configurationOpen && _runner != null) _runner.enabled = true;
+            if ((_configurationOpen || _paused) && _runner != null) _runner.enabled = true;
             if (_configuration != null) _configuration.CloseRequested -= OnConfigurationClosed;
             _configuration = null;
             _configurationClosing = false;
             _configurationOpen = false;
+            _configurationFromPause = false;
+            _paused = false;
+            if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
         }
 
         // ---------------------------------------------------------------- content
