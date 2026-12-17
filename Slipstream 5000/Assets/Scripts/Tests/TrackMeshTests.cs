@@ -1472,6 +1472,39 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TrackTexturesClampAtThePanelEdgeInsteadOfWrapping()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // Wide panels' texture coordinates are all inside [0, 1].  Repeating the picture made an
+            // interpolated V a hair over 1 (or under 0) sample the opposite edge, drawing thin seams
+            // along shared panel boundaries; NORWAY's nrrc1t3 rock-top strip is the reproduction case.
+            using (var archive = ResArchive.Open(Archive()).Value)
+            {
+                var palette = PaletteFile.ParseTrackPalette(
+                    archive.Read(ContentId.FromEntry("NORWAY", ".PAL")).Value, "NORWAY.PAL").Value;
+                Texture2D texture = null;
+                try
+                {
+                    texture = TrackMaterialBuilder.LoadTexture("nrrc1t3.spr", id =>
+                    {
+                        ContentId parsed;
+                        Assert.IsTrue(ContentId.TryParse(id, out parsed), id);
+                        return archive.Read(parsed).Value;
+                    }, palette, "NORWAY");
+                    Assert.IsNotNull(texture, "NORWAY's rock-top picture loads");
+                    Assert.AreEqual(FilterMode.Point, texture.filterMode);
+                    Assert.AreEqual(TextureWrapMode.Clamp, texture.wrapMode,
+                                    "a panel edge samples its own edge texel, not the wrapped opposite edge");
+                }
+                finally
+                {
+                    if (texture != null) UnityEngine.Object.DestroyImmediate(texture);
+                }
+            }
+        }
+
+        [Test]
         public void TheFlatSurfaceTakesItsColourFromTheRecordsShadeRamp()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");

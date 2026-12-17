@@ -366,7 +366,10 @@ drawn at all.
   The record's three bytes do **not** tint a textured surface either - they are the shade ramp of a
   *flat* one (CAN's water record is (166,170,9) while its picture is blue), and the panel's V counts down
   from the picture's top row, so `TrackMeshBuilder.TextureCoordinate` flips it for Unity's bottom-up
-  sampling.
+  sampling.  Track pictures are sampled with `TextureWrapMode.Clamp`: every wide panel's UVs lie inside
+  `[0, 1]`, and `Repeat` made interpolation at a shared panel edge wrap to the opposite edge of the
+  picture - hairline seams along NORWAY's snow-cap / rock / floor boundaries, removed by clamping each
+  panel edge to its own texel.
 * **A flat panel is a shade, not a colour.**  A `.MAT` record's bytes at +0x10/+0x11 are the two ends of
   a ramp of *palette indices*, and the renderer paints an untextured panel with an index inside it:
   `FUN_0001a290` / `FUN_0001A1C8` do `EAX = mat[+0x14] - mat[+0x10]; MUL BP; SHRD AX,DX,0xe; ADD EAX,mat[+0x10]`

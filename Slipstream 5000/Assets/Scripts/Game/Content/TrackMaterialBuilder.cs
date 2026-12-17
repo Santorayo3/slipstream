@@ -124,7 +124,11 @@ namespace Slipstream.Game
             }
 
             var texture = SpriteTexture.Build(sprite.Value, palette, label + " " + id.FileName);
-            if (texture != null) texture.wrapMode = TextureWrapMode.Repeat;   // panels tile their picture
+            // Every wide panel's UVs lie inside [0, 1] (docs/formats/trc-geometry.md, "the corner
+            // payload").  Wrapping a UV that interpolation pushes a hair past 1 samples the opposite
+            // edge of the picture instead of clamping to its own edge, which drew hairline seams along
+            // shared panel edges (NORWAY's rock caps and rock/floor boundaries).
+            if (texture != null) texture.wrapMode = TextureWrapMode.Clamp;
             return texture;
         }
     }
