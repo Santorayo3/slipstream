@@ -19,6 +19,12 @@ namespace Slipstream.Tests
 {
     public class TrackSelectTests
     {
+        [SetUp]
+        public void UseDefaultLanguage()
+        {
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+        }
+
         static string Archive()
         {
             string path = Path.Combine(BuildAudit.RepositoryRoot(), "res", "game", "SLIPCD.RES");

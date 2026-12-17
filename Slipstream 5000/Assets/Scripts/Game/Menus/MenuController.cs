@@ -11,6 +11,7 @@
 // (0x4D13E-0x4D166) and back to 0 over the same 70 frames when a row is confirmed (0x4D1CA).  The
 // confirmed row keeps level 0xFFFF, so it stays whole while the rest go (FUN_0004D2C5).
 using Slipstream.Sim;
+using System.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -48,6 +49,9 @@ namespace Slipstream.Game
         [Tooltip("The race-type row that opens the vehicle screen (1 = Single Race).")]
         [SerializeField] int singleRaceRow = 1;
 
+        [Tooltip("The row of the main menu that opens the Configuration scene additively (3 = OPT4).")]
+        [SerializeField] int configurationRow = 3;
+
         enum Phase
         {
             Idle,
@@ -65,6 +69,10 @@ namespace Slipstream.Game
         int _to;
         int _step;
         float _clock;
+
+        /// <summary>The additive Configuration scene while it is up over the front end.</summary>
+        bool _configurationOpen;
+        ConfigurationScreen _configuration;
 
         /// <summary>
         /// Which of the two kinds of screen is up: the list widget's menus (MenuScreen) or the vehicle
@@ -87,6 +95,7 @@ namespace Slipstream.Game
         public int SelectedWeaponLeft { get; private set; } = -1;
         public int SelectedWeaponRight { get; private set; } = -1;
         public int SelectedTurbo { get; private set; }
+        public RaceLoadout SelectedLoadout { get; private set; } = RaceLoadout.None;
 
         /// <summary>The mode the race-type menu last selected ([0x543F0]), or null.</summary>
         public RaceBootMode? SelectedMode { get; private set; }
@@ -177,6 +186,9 @@ namespace Slipstream.Game
 
         void Update()
         {
+            // The Configuration scene is an additive overlay that owns the input while it is up.
+            if (_configurationOpen) return;
+
             if (_stage == Stage.Vehicle)
             {
                 TickVehicle();
@@ -309,14 +321,18 @@ namespace Slipstream.Game
         /// end publishes (docs/formats/race-config.md), so the selection is kept where the boot path can
         /// read it and the scene is loaded.
         /// </summary>
-        void OnStartRace(int leftWeapon, int rightWeapon, int turbo)
+        void OnStartRace(RaceLoadout loadout)
         {
-            SelectedWeaponLeft = leftWeapon;
-            SelectedWeaponRight = rightWeapon;
-            SelectedTurbo = turbo;
+            SelectedLoadout = loadout;
+            SelectedWeaponLeft = loadout.LeftWeapon;
+            SelectedWeaponRight = loadout.RightWeapon;
+            SelectedTurbo = loadout.Turbo;
 
             Debug.Log("MenuController: Start Race - track " + SelectedTrack +
-                      ", weapons " + leftWeapon + "/" + rightWeapon + ", turbo " + turbo);
+                      ", weapons " + loadout.LeftWeapon + "/" + loadout.RightWeapon +
+                      ", rounds " + loadout.LeftAmmo + "/" + loadout.RightAmmo +
+                      ", turbo " + loadout.Turbo + ", systems 0x" + loadout.Systems.ToString("x") +
+                      ", cash " + loadout.Cash);
 
             var bootstrap = FindFirstObjectByType<GameBootstrap>();
             if (bootstrap == null)
@@ -331,14 +347,55 @@ namespace Slipstream.Game
                 return;
             }
 
-            // the words the original's setup reads: the mode [0x543F0] the race-type row wrote and the
-            // track id [0x543FC] the confirmed row answered with (docs/formats/race-config.md)
-            var race = RaceConfig.Track(SelectedMode ?? RaceBootMode.SingleRace, SelectedTrack);
+            // the words the original's setup reads: the mode [0x543F0] the race-type row wrote, the
+            // track id [0x543FC] the confirmed row answered with (docs/formats/race-config.md) and
+            // the loadout the garage wrote into the player's driver record (docs/formats/garage.md)
+            var race = RaceConfig.Track(SelectedMode ?? RaceBootMode.SingleRace, SelectedTrack, loadout);
             bootstrap.StartRace(RaceSceneName, race);
         }
 
         /// <summary>The race scene, committed under Assets/Scenes.</summary>
         public const string RaceSceneName = "20_Race";
+
+        /// <summary>
+        /// Opens Configuration (the start menu's OPT4 row) as an additive scene over the front end.
+        /// The configuration screen is its own scene so the same asset can also be loaded over a
+        /// paused race (docs/formats/configuration.md); nothing in it is built at run time.
+        /// </summary>
+        void OpenConfiguration()
+        {
+            if (_configurationOpen) return;
+            _configurationOpen = true;
+            _current.SetHover(-1);
+            StartCoroutine(OpenConfigurationRoutine());
+        }
+
+        IEnumerator OpenConfigurationRoutine()
+        {
+            ConfigurationScreen screen = null;
+            yield return ConfigurationScene.Load(false, loaded => screen = loaded);
+            if (screen == null)
+            {
+                _configurationOpen = false;
+                yield break;
+            }
+
+            _configuration = screen;
+            _configuration.CloseRequested += OnConfigurationClosed;
+        }
+
+        void OnConfigurationClosed()
+        {
+            if (_configuration != null) _configuration.CloseRequested -= OnConfigurationClosed;
+            _configuration = null;
+            StartCoroutine(CloseConfigurationRoutine());
+        }
+
+        IEnumerator CloseConfigurationRoutine()
+        {
+            yield return ConfigurationScene.Unload();
+            _configurationOpen = false;
+        }
 
         /// <summary>
         /// The garage, as the other screens: a canvas in the scene whose layers are assigned to
@@ -404,10 +461,16 @@ namespace Slipstream.Game
         {
             if (_current == startMenu)
             {
+                if (row == configurationRow)
+                {
+                    OpenConfiguration();
+                    return;
+                }
+
                 if (row != onePlayerRow)
                 {
-                    // Two Players / Saved Game / Configuration / Best Drivers open their own screens in
-                    // the original (0x4CDDC branches 2..4); they are not built yet, and the menu stays put.
+                    // Two Players / Saved Game / Best Drivers open their own screens in the original
+                    // (0x4CDDC branches 2..4); they are not built yet, and the menu stays put.
                     Debug.Log("MenuController: \"" + _current.name + "\" row " + row +
                               " has no screen yet - the row is inert");
                     return;

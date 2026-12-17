@@ -262,8 +262,9 @@ namespace Slipstream.Game
 
         async Task<string> ReadStringAsync()
         {
+            string idText = Localisation.ResolveTableId(stringTableId);
             ContentId id;
-            if (!ContentId.TryParse(stringTableId, out id)) return text;
+            if (!ContentId.TryParse(idText, out id)) return text;
             if (!ContentRuntime.Ready && !ContentPreview.EnsureStarted(null)) return text;
 
             var bytes = await ContentRuntime.Store.ReadAsync(id);

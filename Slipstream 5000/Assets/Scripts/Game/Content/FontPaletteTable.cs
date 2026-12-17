@@ -31,6 +31,12 @@ namespace Slipstream.Game
             // the opponent comment's rank line (docs/race-screen.md section 16): drawn during a race
             // in ink 0xFE, i.e. the track palette's system tail
             { "small.fnt", SpritePaletteTable.TrackPalette },
+
+            // the Configuration screen's font (docs/formats/configuration.md): CNFFONT's glyph bytes
+            // are indices into GARAGEA.SPR's palette - the face 0xB1 is VGA (60,60,63), the drop
+            // shadow 0x72 is (5,10,13) and the highlight 0x2A is (54,54,54) (measured in the
+            // archive's own GARAGEA palette block; GARAGEB carries the same 248 entries)
+            { "cnffont.fnt", "garagea.spr" },
         };
 
         /// <summary>The `.SPR` whose palette this font's indices were authored against, or null.</summary>

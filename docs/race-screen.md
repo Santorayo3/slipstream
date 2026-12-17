@@ -634,12 +634,12 @@ correction was caught.
 | clock, speed, lap number, rank, countdown, damage bars | implemented (Â§6) â€” the ink comes from the palette's system tail and is scaled six-bit â†’ eight-bit |
 | turbo lamp, weapon name, READY/LOADING, weapon charge bar | implemented (Â§7) â€” the lamp's flags come from the entity's vehicle block, the names/READY/LOADING strings are read from the user's image (`0x5D612`, `0x5BF29`, `0x5C221`/`0x5C229`), and the bar is `FUN_0005733B`'s two three-row pieces |
 | console sprites `CON<n>_TN1` / `CON<n>_BN1` / `CONS_EXT` | implemented (Â§5) |
-| minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4) |
+| minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4).  Gated live by the General Track map setting (Â§14) |
 | weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (Â§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something |
 | the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a **stripe of world geometry** per shot from the position its body stored last frame to its live position: three rows of the original's 200-row view - red above and below a yellow core (both bytes of the ink word `0xFD00FE`) - at the render's own resolution, two-sided and depth-tested by `Slipstream/Tracer`, so the track hides a shot behind it and a shot crossing the view is never edge-on; both ends are blended between the two original frames around the render moment (`RaceSession.PresentedFrames`, `FrameTimeline`), so the bolt slides at the render's frame rate instead of stepping at the machine's; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices.  Still owed: the distance-scaled streak (the queue entry's size field, applied at flush) |
 | the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the filled turned quad the vanish bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
-| rear-view mirror box | implemented (§14) — `RaceMirror` renders the scene into a 90×47 `RenderTexture` from the main view's eye turned 180° about its up axis with the original's fixed focal (64 px), and the scene carries the box, its one-pixel frame and the centred `Rear` label at (210,99)-(301,147) anchored bottom-right |
+| rear-view mirror and weapons monitor box | implemented (§14) — `RaceMirror` renders the shared box's scene into a `RenderTexture`: the main view's eye turned 180° about its up axis for Rear Monitor, or the active player-fired monitored shot's own pose and `TIME.FNT` weapon name for Weapons Monitor.  The scene carries the box, its one-pixel frame and the centred label at (210,99)-(301,147) anchored bottom-right; both General options gate it live |
 | view mask, underwater far clip and fog | implemented (§17) — `RaceAtmosphere` follows the current box layer mask, fills the underwater background with the `UnderSea` palette colour, applies the 14.89-unit far clip and the decoded fog curve per panel/face in `PaletteLit`/`PaletteTexturedLit`, and toggles scenery by its mask bit |
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
@@ -1261,9 +1261,12 @@ primitives are `FUN_0002CDBE`/`FUN_0002CC14`'s 1-pixel line, filled rect and pix
 turns the buffer into a 320x200 texture on the scene's `HUD` canvas, flipped once on upload because a
 texture's first row is its bottom one.  The parity evidence is the third test: the recorded frame's
 centreline projected with that frame's own pose lands on the original's outline ink for over 90 % of
-its pixels.
+its pixels.  The race loop's own gate at `0x58B52` (`FUN_00049E78` -> `[0x492FE]`) is wired to the
+General configuration's Track map option: `RaceMinimap` polls the saved setting each frame, stops
+rendering and clears the texture while it is Off, and redraws on the next frame after it is turned
+back On (including while a paused race is covered by the configuration scene).
 
-## 14. The rear-view mirror box (`FUN_00044A25`, called at `0x58BA0..0x58BD8`)
+## 14. The rear-view mirror and weapons monitor box (`FUN_00044A25`, `FUN_00044946`)
 
 The race loop does not draw a second view from scratch: it hands `FUN_00044A25` a rectangle in the
 four argument registers and the player's view handle in `ESI`, and the routine re-renders the scene
@@ -1275,7 +1278,7 @@ the Rear View camera mode (`0x44F64`, which draws the whole screen the other way
 | step | site | what it does |
 |---|---|---|
 | caller | `0x58BA0..0x58BBD` | `EAX, EBX, ECX, EDX = 0xD2, 0x63, 0x12D, 0x93` (left, top, right, bottom on the 320x200 screen) |
-| gate | `0x58BB5..0x58BD8` | the message window `0x44946` draws the same box when `[0x492DC]` is set and a message is up, and its carry then skips the mirror; the mirror itself is drawn when `[0x492DA]` is set (`0x49F36` toggles it with `@`; the shipped image has it clear) |
+| gate | `0x58BB5..0x58BD8` | `FUN_00049F3F` reads `[0x492DC]`: when set, `FUN_00044946` (the weapons monitor) draws the same box when `[0x43237]` names an active monitored shot, and its carry clear then skips the mirror; when it returns carry set, `FUN_00049F2E` reads `[0x492DA]` and, when set, `FUN_00044A25` draws the mirror (`0x49F36` toggles it with `@`; the shipped image has it clear) |
 | outline | `0x44A2C`, `0x2CCD0` | `EBP = 0x8000`: bit 15 selects the four-line rectangle path of `FUN_0002CCD0`, so the box is outlined in ink `BP & 0x7FFF` = **0** (black) |
 | interior | `0x44A36..0x44A39` | `INC EAX, INC EBX, DEC ECX, DEC EDX`: the 3D viewport is the box minus one pixel on every side, **(211,100)-(300,146)**, 90x47 |
 | centre | `0x44A3C..0x44A44` | `EBP = (x1 + x0) >> 1`, `EDI = (y1 + y0) >> 1`, passed to `FUN_00018B71`: **(255,123)** |
@@ -1300,6 +1303,24 @@ axis**.  The mirror's eye is therefore exactly the main view's eye (the cockpit'
 3, the chase point in mode 4, the head again in mode 5, where the mirror then shows the forward view)
 and its up is the main view's up, so a banked cockpit shows a banked mirror.
 
+**The weapons monitor (`FUN_00044946`, called at `0x58BBF`).** This routine draws into the **same
+box** as the mirror: `EBP = 0x8000` outline, inset to `(211,100)-(300,146)`, centre `(255,123)`,
+projection `0x4000` (focal 64 px), and the same centred `TIME.FNT` label row `102` in ink `0xFF`.
+Its camera is not the view's: it reads the active player-fired shot `[0x43237]` through
+`FUN_000271B0` (position) and `FUN_0002723A` (the shot's attitude at `+0x48`, copied from the shooter
+when it spawned), with no 180-degree turn, then draws the scene through the same `0x42C40` callback.
+The label text comes from `FUN_0005D5F8` (`dword[shot + 0x60]` -> `FUN_0005C00F`) using the 12-name
+table at `0x5D612` (Blaster .. Mini Mines) with no upgrade digit (`-1`).
+
+`FUN_00043E92` stores a newly fired shot handle in `[0x43237]` only when the firing entity is the
+player (`word[0x543DD]`), and only the eight weapon helpers that spawn a monitored projectile do so:
+ids **2, 3, 4, 5, 10** (`MissileBody 0x5D24B`), **6, 8** (`EnergyBody 0x5CB03`) and **7**
+(`ScramblerBody 0x5D33A`).  Those helpers also write the shot's weapon id at `+0x60`, their second argument at
+`+0x68` and the shooter entity handle at `+0x6A`; `FUN_00043E7F`'s release callback clears
+`[0x43237]` when that shot is freed.  Blaster (0), Disrupter (1), Smoker (9) and Mini Mines (11) do
+not register the monitor.  `FUN_00044946` returns carry set when `[0x43237]` is zero, letting the
+race loop fall through to the mirror.
+
 **The projection.** The mirror saves the screen's projection (`FUN_00018CC0`, `0x44A50`), sets
 `FUN_00018C29(0x4000)` (`0x44A5B`) and restores it after the label (`0x44AE4`).  With the race
 screen's `[0x18104] = 0x100` (set at `0x1E2AD`; the 3D library's own init sets `[0x18100] = 0x10000`
@@ -1316,8 +1337,16 @@ degrees** down.  The vertical centre is the middle of the 47 rows; the horizonta
 original's integer average, half a pixel left of the box's middle.
 
 **The port.** `RaceMirror` holds the same constants (box, border, label, projection, focal), creates
-a point-sampled `RenderTexture` and each frame puts its camera at the main view camera's position
-with `rotation * Quaternion.Euler(0, 180, 0)` and renders the scene into it.  The texture follows the
+a point-sampled `RenderTexture` and each frame chooses the branch the race loop chooses:
+`ResolveMonitor` checks the General configuration's Weapons Monitor (`[0x492DC]`) and active
+player monitored shot first, then Rear Monitor (`[0x492DA]`), otherwise hides the box.  For the
+mirror it puts its camera at the main view camera's position with
+`rotation * Quaternion.Euler(0, 180, 0)`; for the weapons monitor it uses the shot record's own
+position and attitude with no turn, and sets the `TIME.FNT` label to the shader's weapon name (read
+from the machine's `0x5D612` table through `RaceSession.ImageText`; no machine leaves it blank).
+It tracks `[0x43237]` over the 64 entity records: the newest player-monitored shot becomes active,
+and the active handle clears when that shot is freed.  The shared box renders the scene into the
+point-sampled `RenderTexture` below.  The texture follows the
 port's native-resolution policy: the box is `InteriorHeight * screenHeight / 200` rows on screen, so at
 1080p it is 254 rows tall and 486 texels wide (the width keeps the 90:47 grid the projection assumes,
 i.e. 1.2 texels per screen pixel because the original's columns are 5:6); `OriginalResolution = true`
@@ -1325,13 +1354,14 @@ renders the original's own 90x47 and is the hook the display configuration will 
 the box on the `HUD` canvas anchored to the screen's bottom-right (18 columns from the right
 edge, 52 rows from the bottom, 92x49 columns/rows), with a black `Image` as the one-pixel frame, the
 `RawImage` inset by one column/row, and the `Rear` label in `TIME.FNT` at row 102 centred over the
-interior.  The projection is the original's fixed one independent of the view camera's field of view
-(the routine sets 0x4000 itself), so the box always covers the original's 70.3 x 40.3 degrees even
-though the port's view FOV is its own (Tier B) - the reason the mirror reads a little narrower here
-than it did next to the original's 62.7 x 35.1 degree view.  The port's mirror starts visible because
-the screenshot of the original it is checked against has it on; the original's own flag starts clear.
-The centre message window (`0x44946`) is not implemented, so there is nothing for the mirror to yield
-to yet.
+interior (the same label is set to the weapon name while the weapons monitor is drawn).  The projection
+is the original's fixed one independent of the view camera's field of view (both routines set 0x4000
+themselves), so the box always covers the original's 70.3 x 40.3 degrees even though the port's view
+FOV is its own (Tier B) - the reason the mirror reads a little narrower here than it did next to the
+original's 62.7 x 35.1 degree view.  The image defaults (`rearMonitor=false`,
+`weaponsMonitor=true`, `trackMap=true`) leave the box hidden until a player monitored shot is fired
+(or Rear Monitor is turned on); both options are read live from `ConfigurationSettings`, including
+while a paused race is covered by the configuration scene.
 
 ## 15. The race's sound (the module under `0x4b000`)
 

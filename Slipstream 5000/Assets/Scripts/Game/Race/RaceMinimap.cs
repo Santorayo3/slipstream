@@ -88,6 +88,9 @@ namespace Slipstream.Game
             set => paletteId = value;
         }
 
+        /// <summary>The map is on screen this frame (a race exists and the track-map setting is on).</summary>
+        public bool IsVisible { get; private set; }
+
         /// <summary>The centreline table of the track in play, or null before it could be read.</summary>
         public TrackSlotGraph Graph
         {
@@ -103,7 +106,12 @@ namespace Slipstream.Game
             if (session == null) session = FindFirstObjectByType<RaceSession>();
             EnsureTexture();
             EnsureColours();
-            if (session == null || session.State == null)
+
+            // 0x58B52: the race loop skips FUN_0003AF50 when [0x492FE] is clear.  LateUpdate still
+            // runs while a paused race is covered by the configuration scene, so the toggle applies
+            // live.
+            if (!TrackMapEnabled(ConfigurationSettings.EnsureLoaded()) ||
+                session == null || session.State == null)
             {
                 // Before a race there is nothing to show: a RawImage with no texture draws the
                 // default white quad, so the map stays transparent until the first frame is drawn.
@@ -113,21 +121,27 @@ namespace Slipstream.Game
             Render(session.State);
         }
 
+        /// <summary>The General configuration's Track map flag ([0x492FE]; on by default).</summary>
+        public static bool TrackMapEnabled(ConfigurationSettings settings) =>
+            settings == null || settings.trackMap;
+
         /// <summary>Hides the element (and its texture) until there is a race to draw.</summary>
         void Show(bool visible)
         {
+            IsVisible = visible;
             if (target != null)
             {
                 var colour = target.color;
                 colour.a = visible ? 1f : 0f;
                 target.color = colour;
-                if (visible && target.texture == null) target.texture = _texture;
+                target.texture = visible ? _texture : null;
             }
             if (!visible && _pixels != null && !_cleared)
             {
                 for (int i = 0; i < _pixels.Length; i++) _pixels[i] = default;
                 Upload();
                 _cleared = true;
+                if (target != null) target.texture = null;
             }
         }
 

@@ -237,8 +237,15 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
   entries at `0x586C9` swapped by `FUN_000242C0`) and then builds the records, so the field is
   *derived* by the builder, not published as a word.  Whether the shuffle's seed (the PRNG at
   `[0x24254]`, part of the simulation-state record) is configurable is unmeasured.
-* **The player's tuned record.**  The garage writes damage/power/weapon fields into record 0; whether
-  that happens before or after `FUN_00058448` decides whether a config can carry a tuned car.
+* **The player's tuned record — answered 2026-12-17.**  The garage (`FUN_00055FEA` from the race
+  loop's pause menu) runs *after* `FUN_00058448` and edits the built player record in place:
+  cash `+0x04`, pod weapons `+0x32`/`+0x36`, rounds `+0x3A`/`+0x3E`, turbo `+0x42`, systems mask
+  `+0x46` (docs/formats/garage.md).  `FUN_000586F2` does not reset those fields, so writing them
+  into record 0 (the record whose `+0x02` is 0) after the fixture is applied and before the guest
+  starts is exactly the state the original garage leaves.  The plugin's `slip_race_config` now
+  carries that loadout (`has_loadout` + `slip_loadout`), and `slip_loadout_set` writes it on a
+  parked machine for the front-end-walk fallback (measured in a fixture run: the fields survive
+  the setup and the first frames, and the player's entity sees them).
 * **Difficulty / number of laps.**  `[0x5440E]` (laps) is read by the HUD and written by the front
   end; not measured as a menu choice yet.
 * **Championship state** (round, points carried between races): the mode's branch reads `[0x543FE]`

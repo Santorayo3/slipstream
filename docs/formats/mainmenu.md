@@ -153,8 +153,8 @@ The confirmed row keeps level `0xFFFF` while the others leave (`FUN_0004D2C5` fo
 rows keep the original's own pixel numbers and the 320x200 rect is stretched vertically to the 320x240
 design frame the CanvasScaler declares, which makes the picture 4:3 and each pixel 5/6 as wide as it
 is tall.  `MenuArt` builds each row exactly as the widget does - the rectangle from the sprite header
-and the archive's own `MAINBT_`/`MAINBTH` bitmaps - and `MenuRow` puts the `.ST0` label over it as a
-TMP line with `MENUFONT` (the box, measure and pen row above), which `MenuDissolve.shader` runs on the
+and the archive's own `MAINBT_`/`MAINBTH` bitmaps - and `MenuRow` puts the current language table's
+label over it as a TMP line with `MENUFONT` (the box, measure and pen row above), which `MenuDissolve.shader` runs on the
 picture and `Slipstream/TMP Bitmap Palette` on the text, with `MenuController` tweening the level
 0 → 0xFFFF and back over 70 steps.  `MenuTests` pins the three measurable parts against the original:
 the sequence's first values, the level's "draw when below" rule, and the label's box, measure and
@@ -164,10 +164,19 @@ One Player opens the race-type screen; the other four main-menu rows show and hi
 nowhere yet, and confirming a race type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record
 field instead of opening the vehicle screen.
 
-One Player opens the race-type screen; the other four main-menu rows show and highlight but lead
-nowhere yet, and confirming a race type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record
-field instead of opening the vehicle screen.
+Still owed, in the order the original takes them: the Two Players / Saved Game / Best Drivers
+screens, Select Vehicle (`0x4D4BB`), Choose Track (`0x59E90`), the driver profile and the attract
+timeout.  Configuration is now its own additive scene (`docs/formats/configuration.md`), and the
+language switch is implemented (`Localisation` reads `mainmenu.st0`/`.st1`/`.st2` through
+`ConfigurationSettings.Changed`; the rows relabel live).
 
-Still owed, in the order the original takes them: the Two Players / Saved Game / Configuration / Best
-Drivers screens, Select Vehicle (`0x4D4BB`), the garage (`0x4DB5F`, `0x4E4A8`), Choose Track
-(`0x59E90`), the driver profile, the attract timeout, and the `.ST1`/`.ST2` language switch.
+**Scene-authored UI (2026-12-17).**  Every front-end screen in `11_Menus.unity` is pure uGUI scene
+content: the Start Menu and Race Type rows and their TMP labels, the Vehicle Select images/crafts/
+title/portrait/model window/slot and View-description labels, the Track Select starfield/globe/title/
+ten rows and their TMP labels, and the garage layers and labels are serialized references on their
+screen components.  No screen constructs a UI `Image`, `RawImage` or TMP label at run time; `ScreenText`
+only places text in its measured box.  (`VehicleModelView` and `TrackGlobeView` remain 3D content
+builders: their cameras/globe/mesh children are assembled from the archive at run time, as the race's
+track hydrators are.)  `MenuScreen`, `VehicleScreen`, `TrackSelectScreen` and
+`VehicleLoadoutScreen` listen to `ConfigurationSettings.Changed` (subscribing/unsubscribing with
+their lifetime) and re-read the language table in place.

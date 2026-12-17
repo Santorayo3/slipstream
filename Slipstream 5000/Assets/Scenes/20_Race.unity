@@ -2368,7 +2368,6 @@ MonoBehaviour:
   target: {fileID: 1702499993}
   label: {fileID: 606440158}
   paletteId: CAN.pal
-  shown: 1
   originalResolution: 0
 --- !u!114 &1229943641
 MonoBehaviour:

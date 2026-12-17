@@ -6,6 +6,7 @@ using NUnit.Framework;
 using Slipstream.Content;
 using Slipstream.Editor;
 using Slipstream.Game;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -33,6 +34,12 @@ namespace Slipstream.Tests
             var opened = ContentRuntime.Initialize(settings);
             Assert.IsTrue(opened.Ok, opened.Problem?.ToString());
             return settings;
+        }
+
+        [SetUp]
+        public void UseDefaultLanguage()
+        {
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
         }
 
         /// <summary>
@@ -160,10 +167,13 @@ namespace Slipstream.Tests
 
             var settings = OpenContent();
             var go = new GameObject("row", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            var labelGo = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer),
+                                         typeof(TextMeshProUGUI));
+            labelGo.transform.SetParent(go.transform, false);
             try
             {
                 var row = go.AddComponent<MenuRow>();
-                row.Configure(1, "OPT1");
+                row.Configure(1, "OPT1", labelGo.GetComponent<TMP_Text>());
                 Assert.IsTrue(row.Build(out var problem), problem?.ToString());
 
                 var image = go.GetComponent<Image>();

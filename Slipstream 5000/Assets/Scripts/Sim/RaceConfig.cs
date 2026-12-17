@@ -16,18 +16,66 @@ using System;
 namespace Slipstream.Sim
 {
     /// <summary>
+    /// The garage's loadout as the player's driver record carries it (docs/formats/garage.md):
+    /// the two pods' weapon ids and rounds (+0x32/+0x3A and +0x36/+0x3E), the fitted turbo
+    /// (+0x42), the systems mask (+0x46: bit 0 Charger, bit 1 Targetter, bit 2 Loader) and the
+    /// cash left (+0x04).  <see cref="Supplied"/> false means the fixture's record is kept.
+    /// </summary>
+    public readonly struct RaceLoadout
+    {
+        public RaceLoadout(int leftWeapon, int leftAmmo, int rightWeapon, int rightAmmo,
+                           int turbo, int systems, int cash)
+        {
+            Supplied = true;
+            LeftWeapon = leftWeapon;
+            LeftAmmo = leftAmmo;
+            RightWeapon = rightWeapon;
+            RightAmmo = rightAmmo;
+            Turbo = turbo;
+            Systems = systems;
+            Cash = cash;
+        }
+
+        public bool Supplied { get; }
+
+        /// <summary>Record +0x32: weapon id 0..11, or -1 for an empty pod.</summary>
+        public int LeftWeapon { get; }
+
+        /// <summary>Record +0x3A: rounds in the left pod, -1 for the Blaster.</summary>
+        public int LeftAmmo { get; }
+
+        /// <summary>Record +0x36: weapon id 0..11, or -1 for an empty pod.</summary>
+        public int RightWeapon { get; }
+
+        /// <summary>Record +0x3E: rounds in the right pod, -1 for the Blaster.</summary>
+        public int RightAmmo { get; }
+
+        /// <summary>Record +0x42: fitted turbo index 0..4, or -1 for none.</summary>
+        public int Turbo { get; }
+
+        /// <summary>Record +0x46: bit 0 Charger, bit 1 Targetter, bit 2 Loader.</summary>
+        public int Systems { get; }
+
+        /// <summary>Record +0x04: the cash left after the purchases.</summary>
+        public int Cash { get; }
+
+        public static RaceLoadout None => default;
+    }
+
+    /// <summary>
     /// The measured race words (docs/formats/race-config.md): mode, vehicle, track.  Built
     /// through <see cref="Fixture"/> or <see cref="Track"/> so a value nobody measured has no
     /// way in.
     /// </summary>
     public readonly struct RaceConfig
     {
-        RaceConfig(RaceBootMode mode, int trackId, int trackRow, int vehicle)
+        RaceConfig(RaceBootMode mode, int trackId, int trackRow, int vehicle, RaceLoadout loadout)
         {
             Mode = mode;
             TrackId = trackId;
             TrackRow = trackRow;
             Vehicle = vehicle;
+            Loadout = loadout;
         }
 
         /// <summary>[0x543F0] as the fixture recorded it - the mode this race is.</summary>
@@ -42,15 +90,25 @@ namespace Slipstream.Sim
         /// <summary>[0x543F8] the vehicle, 0 = the fixture's own.</summary>
         public int Vehicle { get; }
 
+        /// <summary>The garage's loadout to write into the player's driver record.</summary>
+        public RaceLoadout Loadout { get; }
+
         /// <summary>The fixture's own race: nothing is written.</summary>
-        public static RaceConfig Fixture(RaceBootMode mode) => new RaceConfig(mode, 0, 0, 0);
+        public static RaceConfig Fixture(RaceBootMode mode) => new RaceConfig(mode, 0, 0, 0, RaceLoadout.None);
 
         /// <summary>A race on another track, by the game's own track id (1..10).</summary>
-        public static RaceConfig Track(RaceBootMode mode, int trackId)
+        public static RaceConfig Track(RaceBootMode mode, int trackId) =>
+            Track(mode, trackId, RaceLoadout.None);
+
+        /// <summary>
+        /// A race on another track with the garage's loadout written into the player's driver
+        /// record before the original's setup runs.
+        /// </summary>
+        public static RaceConfig Track(RaceBootMode mode, int trackId, RaceLoadout loadout)
         {
             if (trackId < 1 || trackId > 10)
                 throw new ArgumentOutOfRangeException(nameof(trackId), "a track id is 1..10");
-            return new RaceConfig(mode, trackId, 0, 0);
+            return new RaceConfig(mode, trackId, 0, 0, loadout);
         }
 
         /// <summary>
@@ -61,7 +119,7 @@ namespace Slipstream.Sim
         {
             if (row < 1 || row > 10)
                 throw new ArgumentOutOfRangeException(nameof(row), "a track row is 1..10");
-            return new RaceConfig(mode, 0, row, 0);
+            return new RaceConfig(mode, 0, row, 0, RaceLoadout.None);
         }
 
         /// <summary>[0x543F0] as the word the machine holds.</summary>

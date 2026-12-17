@@ -147,7 +147,10 @@ namespace Slipstream.Game
                 var metrics = new GlyphMetrics(font.Width, font.Height, 0f, font.Height, font.Advance(character));
                 var glyph = new Glyph((uint)character, metrics, AtlasRect(font, character), 1f, 0);
                 glyphs.Add(glyph);
-                characters.Add(new TMP_Character((uint)character, asset, glyph));
+                // the .FNT's codes are CP437 bytes and the strings are decoded to Unicode
+                // (StringTableFile -> Cp437), so TMP has to look the glyph up under the decoded
+                // character - otherwise 'é' (0x82) would ask for U+00E9 and miss the font
+                characters.Add(new TMP_Character(Cp437.Decode((byte)character), asset, glyph));
             }
 
             int width = AtlasWidth(font);

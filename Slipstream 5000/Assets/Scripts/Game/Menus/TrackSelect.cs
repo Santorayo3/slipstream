@@ -60,8 +60,11 @@ namespace Slipstream.Game
         /// <summary>The title bar, 176x15 at (72,3) (0x5ae5c loads it, 0x5b2e2 blits it at its header).</summary>
         public const string TitleId = "ch_track.spr";
 
-        /// <summary>The screen's own string table; TITL is the title (0x5ae2f opens CHTRACK, 0x5ae89 reads TITL).</summary>
-        public const string StringTableId = "chtrack.st0";
+        /// <summary>The stem of the screen's own string table; TITL is its only tag (CHTRACK.ST&lt;n&gt;).</summary>
+        public const string TableStem = "chtrack";
+
+        /// <summary>The English table; the current language's table is <see cref="Localisation.TableId"/>.</summary>
+        public const string StringTableId = TableStem + ".st0";
 
         public const string TitleTag = "TITL";
 

@@ -405,7 +405,11 @@ first `slip_run_*`/`slip_step`, entering the recorded entry); `slip_race_config_
 len)` writes the words while the guest has not run - the track (row, and the id derived from the
 guest's own `byte[0x54E0F+row]`) is settable, the mode and the vehicle are *checked* against the
 fixture and refused when they differ (those words were consumed before the recorded entry), and a
-row/id pair that disagrees with the guest's table is refused too.  Measured: race at
+row/id pair that disagrees with the guest's table is refused too.  With `has_loadout` set, the
+same call writes the garage's loadout into the player's driver record (cash `+0x04`, pod weapon
+ids and rounds, turbo `+0x42`, systems mask `+0x46`); `slip_loadout_set` writes the same fields on
+a parked machine for the front-end-walk fallback, which has no fixture to write them earlier.
+Measured: race at
 37 223 520 polls in **2.0 s** per session (walked path: 7.2 s), `parity: identical` over 200 frames
 for two sessions in one process, and the same fixture with row 2 loads track 1, no script.
 

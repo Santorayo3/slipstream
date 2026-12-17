@@ -1,44 +1,35 @@
-﻿// The rear-view mirror, transcribed from the race loop's call to FUN_00044A25 (docs/race-screen.md
-// section 14).
+﻿// The rear-view mirror and the weapons monitor, transcribed from the race loop's calls to
+// FUN_00044A25 and FUN_00044946 (docs/race-screen.md section 14).
 //
-// The race loop (FUN_000586F2) hands the routine the box in registers at 0x58BA0..0x58BB4 and the
-// player's view handle in ESI at 0x58BD1, and FUN_00044A25 does, in order:
+// The race loop (FUN_000586F2) calls them in order:
 //
-//   0x44A26  FUN_00026A75                   mark the player's view active
-//   0x44A2C  EBP = 0x8000; FUN_0002CCD0     draw the box's outline (bit 15 of EBP = outline) in ink 0
-//   0x44A36  INC/DEC the four edges          the interior is the box inset by one pixel
-//   0x44A46  FUN_00018B71                    set the viewport, centred on the interior's middle pixel
-//   0x44A4B  FUN_00018A97                    begin the 3D scene
-//   0x44A50  FUN_00018CC0 / FUN_00018C29     save the projection, set it to 0x4000
-//   0x44A60  FUN_000271B0 / FUN_0002723A     the *current* view's camera position and rotation
-//   0x44A6A  NEG words +0,+2,+4 (right row) and +0xC,+0xE,+0x10 (forward row), keeping the up row:
-//                                            the camera looks the other way
-//   0x44A81  ESI = 0; FUN_000270ED/27152     put that pose on the render view (handle 0)
-//   0x44A8D  FUN_00019268 / FUN_00034187     draw the scene (the per-track callback at 0x42C40)
-//   0x44AA6  FUN_00018BAD .. 0x44ADE         draw the label at 0x44AF1: TIME.FNT (0x4319D), ink 0xFF,
-//                                            centred (mode 2) on the interior's top row + 2
-//   0x44AE4  FUN_00018C29                    restore the projection
+//   if ([0x492FE] != 0) FUN_0003AF50        the track map (RaceMinimap)
+//   if ([0x492DC] != 0) FUN_00044946        the weapons monitor; carry clear = drawn, skip mirror
+//   if ([0x492DA] != 0) FUN_00044A25        the rear-view mirror
 //
-// The mirror therefore sits at the eye of whatever camera the current view installed (the cockpit's
-// `head` node for mode 3, the chase point for mode 4, ...), turned 180 degrees about that camera's up
-// axis, with the original's own fixed projection for the box: [0x18100] = 0x4000 over the screen's
-// [0x18104] = 0x100 (set at 0x1E2AD), so FUN_00018C91 gives a focal length of 0x40 = 64 pixels - a
-// quarter of the race view's 0x100 = 256, so the box (a little over a quarter of the screen's width)
-// shows a wider angle than the view behind it.
+// Both box routines draw the same authored box at (0xD2, 0x63)-(0x12D, 0x93), inset by one pixel,
+// with the same centred `TIME.FNT` label at the interior's top row + 2 in ink 0xFF.  The mirror
+// (FUN_00044A25) takes the player's view pose and turns it 180 degrees about its own up axis.  The
+// weapons monitor (FUN_00044946) instead renders from the active player-fired shot `[0x43237]`: its
+// pose (`FUN_000271B0`/`FUN_0002723A`) and its weapon name (`FUN_0005D5F8` -> `FUN_0005C00F`,
+// table 0x5D612) with no turn.  When `[0x43237]` is zero the routine returns carry set and the race
+// loop falls through to the mirror.
 //
-// The mirror is not drawn while the centre message window is up (0x44946 draws that in the same box
-// and returns carry clear) and only when the flag [0x492DA] is set (0x49F36 toggles it; the shipped
-// image has it clear).  The message window is not implemented in the port, so only the flag has a
-// counterpart here - `shown` - and it starts on, because the race the original shows in
-// build32 screenshots has the mirror up.
+// `[0x43237]` is set by `FUN_00043E92` when the firing entity is the player's craft (`[0x543DD]`),
+// for exactly the eight weapon helpers that spawn a monitored projectile body (0x5CB03, 0x5D24B,
+// 0x5D33A); the body's free callback (`FUN_00043E7F`) clears it when that shot is released.  The
+// port tracks the same new-shot/lifetime transitions over the race state's entity records.
 //
-// The scene content is the original's: the mirror renders the same 3D scene the main view does, into a
-// point-sampled render texture the size of the box on screen (the original's own 90x47 when
-// OriginalResolution is set), which the HUD canvas displays in the interior rectangle.  The projection
-// is the original's fixed 64-pixel focal whatever the view camera's field of view is - 0x44A25 sets
-// 0x4000 itself - so the box keeps the original's own framing (70.3 x 40.3 degrees).  Nothing is
-// placed by eye; the box, the inset, the label, the focal length and the pose are the constants above.
+// The scene content is the original's: both monitors render the same 3D scene the main view does,
+// into a point-sampled render texture the size of the box on screen (the original's own 90x47 when
+// OriginalResolution is set), which the HUD canvas displays in the interior rectangle.  The
+// projection is the original's fixed 64-pixel focal whatever the view camera's field of view is -
+// both routines set 0x4000 themselves - so the box keeps the original's own framing (70.3 x 40.3
+// degrees).  Nothing is placed by eye; the box, the inset, the label, the focal length and the poses
+// are the constants above.  The General configuration's Rear Monitor / Weapons Monitor flags gate
+// the two branches live (`docs/formats/configuration.md`).
 using Slipstream.Content;
+using Slipstream.Sim;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -68,6 +59,22 @@ namespace Slipstream.Game
         /// <summary>The 3D viewport FUN_00018B71 installs: 90 x 47 pixels.</summary>
         public const int InteriorWidth = InteriorRight - InteriorLeft + 1;
         public const int InteriorHeight = InteriorBottom - InteriorTop + 1;
+
+        /// <summary>The two 3D-entity bodies the eight monitored weapon helpers spawn.</summary>
+        public const uint MissileBody = 0x5D24B;   // Frag 2, Super Frag 3, Seeker 4, Super Seeker 5, Bomber 10
+        public const uint EnergyBody = 0x5CB03;    // Ambler 6, Hyper Neuro 8
+        public const uint ScramblerBody = 0x5D33A; // Scrambler 7
+
+        /// <summary>The weapon ids whose fire helpers call `FUN_00043E92` (the weapons monitor's set).</summary>
+        public static readonly int[] MonitoredWeapons = { 2, 3, 4, 5, 6, 7, 8, 10 };
+
+        /// <summary>Which branch of the shared box is on screen.</summary>
+        public enum MonitorKind
+        {
+            None = 0,
+            RearView = 1,
+            WeaponMonitor = 2,
+        }
 
         // ---- the label (0x44AA6..0x44ADE, FUN_0002A5FD/FUN_0002A631/FUN_0002A62A/FUN_00029DF4) ---
 
@@ -148,9 +155,6 @@ namespace Slipstream.Game
         [Tooltip("The race palette the label's ink index is read from; empty = the track's own.")]
         [SerializeField] string paletteId = "";
 
-        [Tooltip("0x492DA: draw the mirror box.  The shipped image has this clear; the port starts it on.")]
-        [SerializeField] bool shown = true;
-
         [Tooltip("Render the box at the original 90 x 47 pixels.  Off = one texel per screen pixel, the " +
                  "same policy as the main view; the display config will drive this later.")]
         [SerializeField] bool originalResolution;
@@ -158,6 +162,13 @@ namespace Slipstream.Game
         RenderTexture _texture;
         bool _cameraConfigured;
         bool _coloursApplied;
+        string _labelText;
+
+        // [0x43237]: the active player-fired monitored shot, as a handle, maintained whether or not
+        // the monitor is drawn; the bits hold the player's monitored shots seen on the previous frame.
+        int _monitorHandle = -1;
+        ulong _monitorSeen;
+        int _monitorPlayer = -1;
 
         // ---- public surface -----------------------------------------------------------------------
 
@@ -208,12 +219,14 @@ namespace Slipstream.Game
             set => paletteId = value;
         }
 
-        /// <summary>0x492DA: whether the box is drawn at all.</summary>
-        public bool Shown
-        {
-            get => shown;
-            set => shown = value;
-        }
+        /// <summary>The branch currently drawn (None when both settings are off or no shot is active).</summary>
+        public MonitorKind Showing { get; private set; }
+
+        /// <summary>
+        /// 0x43237: the handle of the active player-fired shot for the weapons monitor, or -1 when
+        /// the original's word would be zero.  Kept up to date even while the option is off.
+        /// </summary>
+        public int WeaponMonitorHandle => _monitorHandle;
 
         /// <summary>
         /// True = the mirror renders at the original's 90 x 47 pixels.  Off (the default) it renders at
@@ -248,12 +261,121 @@ namespace Slipstream.Game
             rotation = RearViewRotation(viewCamera.rotation);
         }
 
+        /// <summary>True for the eight weapon ids whose fire helpers set the weapons monitor.</summary>
+        public static bool MonitorsWeapon(int weaponId)
+        {
+            for (int i = 0; i < MonitoredWeapons.Length; i++)
+                if (MonitoredWeapons[i] == weaponId) return true;
+            return false;
+        }
+
+        /// <summary>The projectile body the helper for <paramref name="weaponId"/> spawns, or 0.</summary>
+        public static uint ShotBodyOf(int weaponId)
+        {
+            switch (weaponId)
+            {
+                case 2: case 3: case 4: case 5: case 10: return MissileBody;
+                case 6: case 8: return EnergyBody;
+                case 7: return ScramblerBody;
+                default: return 0;
+            }
+        }
+
+        /// <summary>
+        /// A live record that `FUN_00043E92` would accept for `[0x43237]`: a shot with one of the
+        /// eight monitored bodies and matching weapon id, fired by <paramref name="playerEntity"/>
+        /// (its +0x6A owner is the shooter's handle, the original's SI, and the player's handle is
+        /// `EntityRecordTable.HandleOf(playerEntity)`).
+        /// </summary>
+        public static bool IsMonitoredShot(EntityRecordTable entities, int record, int playerEntity,
+                                           out int weaponId)
+        {
+            weaponId = -1;
+            if (entities == null || record <= 0 || record >= EntityRecordTable.Records) return false;
+            if (!entities.Live(record)) return false;
+            int id = entities.ShotWeaponId(record);
+            uint body = entities.Handler(record);
+            if (body != ShotBodyOf(id) || body == 0) return false;
+            if (playerEntity <= 0 || entities.ShotOwner(record) != EntityRecordTable.HandleOf(playerEntity))
+                return false;
+            weaponId = id;
+            return true;
+        }
+
+        /// <summary>
+        /// Maintains the port's `[0x43237]`: a newly seen player monitored shot becomes the active
+        /// one at fire time, and the active shot clears when its record stops being one (the
+        /// original's free callback).  Returns the active shot's weapon id, or -1 without one.
+        /// </summary>
+        public static int AdvanceWeaponMonitor(RaceState state, int playerEntity, ref ulong seen,
+                                               ref int handle)
+        {
+            if (state == null || playerEntity <= 0)
+            {
+                seen = 0;
+                handle = -1;
+                return -1;
+            }
+
+            EntityRecordTable entities = state.Entities;
+            ulong current = 0;
+            int newest = -1;
+            for (int record = 1; record < EntityRecordTable.Records; record++)
+            {
+                if (!IsMonitoredShot(entities, record, playerEntity, out _)) continue;
+                ulong bit = 1UL << record;
+                current |= bit;
+                if ((seen & bit) == 0) newest = record;
+            }
+            if (newest >= 0) handle = EntityRecordTable.HandleOf(newest);
+
+            int active = EntityRecordTable.RecordOfHandle(handle);
+            int weaponId = -1;
+            if (active <= 0 || !IsMonitoredShot(entities, active, playerEntity, out weaponId))
+            {
+                handle = -1;
+                weaponId = -1;
+            }
+            seen = current;
+            return weaponId;
+        }
+
+        /// <summary>
+        /// FUN_00044946's pose: the shot record's own position (+0x14..+0x1C) and attitude matrix
+        /// (+0x48, copied from the shooter at fire time), with no mirror turn.
+        /// </summary>
+        public static void WeaponMonitorPose(RaceState state, int shotEntity, out Vector3 position,
+                                             out Quaternion rotation)
+        {
+            position = RaceSession.WorldOf(state, shotEntity);
+            rotation = RaceSession.HeadingOf(state, shotEntity);
+        }
+
+        /// <summary>FUN_0005D5F8 -> FUN_0005C00F: the shot's weapon name from table 0x5D612.</summary>
+        public static string WeaponMonitorName(RaceSession race, int weaponId)
+        {
+            if (race == null || !RaceWeapons.HasName(weaponId)) return null;
+            return race.ImageText(RaceWeapons.NameAddress(weaponId));
+        }
+
+        /// <summary>
+        /// The race loop's branch order: an active player shot takes the box when the weapons
+        /// monitor is on (`0x492DC`); without one the rear mirror draws when it is on (`0x492DA`);
+        /// otherwise the box is hidden.
+        /// </summary>
+        public static MonitorKind ResolveMonitor(bool weaponsMonitor, bool rearMonitor, bool weaponShotActive)
+        {
+            if (weaponsMonitor && weaponShotActive) return MonitorKind.WeaponMonitor;
+            if (rearMonitor) return MonitorKind.RearView;
+            return MonitorKind.None;
+        }
+
         // ---- the frame ----------------------------------------------------------------------------
 
         void Awake()
         {
             EnsureTexture();
-            if (label != null) label.text = LabelText;
+            SetLabel(LabelText);
             SetVisible(false);
         }
 
@@ -268,11 +390,35 @@ namespace Slipstream.Game
 
             EnsureTexture();
 
-            // The box is drawn only from the race loop, and only when [0x492DA] is set.
-            bool visible = shown && mirror != null && view != null && target != null &&
-                           session != null && session.State != null;
-            if (!visible)
+            RaceState state = session != null ? session.State : null;
+            if (state == null)
             {
+                ResetWeaponMonitor();
+                Showing = MonitorKind.None;
+                SetVisible(false);
+                return;
+            }
+
+            int player = session.PlayerEntity;
+            if (player != _monitorPlayer)
+            {
+                _monitorPlayer = player;
+                _monitorSeen = 0;
+                _monitorHandle = -1;
+            }
+            int weaponId = AdvanceWeaponMonitor(state, player, ref _monitorSeen, ref _monitorHandle);
+
+            ConfigurationSettings settings = ConfigurationSettings.EnsureLoaded();
+            bool weaponsMonitor = settings != null && settings.weaponsMonitor;
+            bool rearMonitor = settings != null && settings.rearMonitor;
+            bool haveBox = mirror != null && view != null && target != null;
+
+            MonitorKind kind = ResolveMonitor(weaponsMonitor, rearMonitor, weaponId >= 0);
+            bool weapon = kind == MonitorKind.WeaponMonitor && haveBox;
+            bool rear = kind == MonitorKind.RearView && haveBox;
+            if (!weapon && !rear)
+            {
+                Showing = MonitorKind.None;
                 SetVisible(false);
                 return;
             }
@@ -284,7 +430,20 @@ namespace Slipstream.Game
 
             Vector3 position;
             Quaternion rotation;
-            RearViewPose(view.transform, out position, out rotation);
+            if (weapon)
+            {
+                int record = EntityRecordTable.RecordOfHandle(_monitorHandle);
+                WeaponMonitorPose(state, record, out position, out rotation);
+                Showing = MonitorKind.WeaponMonitor;
+                SetLabel(WeaponMonitorName(session, weaponId));
+            }
+            else
+            {
+                RearViewPose(view.transform, out position, out rotation);
+                Showing = MonitorKind.RearView;
+                SetLabel(LabelText);
+            }
+
             mirror.transform.SetPositionAndRotation(position, rotation);
             if (!mirror.enabled) mirror.enabled = true;
 
@@ -292,9 +451,29 @@ namespace Slipstream.Game
             SetVisible(true);
         }
 
-        void OnDisable() => SetVisible(false);
+        void OnDisable()
+        {
+            Showing = MonitorKind.None;
+            SetVisible(false);
+        }
 
         void OnDestroy() => ReleaseTexture();
+
+        void ResetWeaponMonitor()
+        {
+            _monitorHandle = -1;
+            _monitorSeen = 0;
+            _monitorPlayer = -1;
+        }
+
+        void SetLabel(string text)
+        {
+            if (label == null) return;
+            string value = text ?? string.Empty;
+            if (_labelText == value && label.text == value) return;
+            _labelText = value;
+            label.text = value;
+        }
 
         // ---- the texture and the camera ------------------------------------------------------------
 
@@ -316,7 +495,7 @@ namespace Slipstream.Game
             };
             _texture.Create();
             if (mirror != null) mirror.targetTexture = _texture;
-            if (target != null) target.texture = _texture;
+            if (target != null && IsVisible) target.texture = _texture;
         }
 
         void ReleaseTexture()
@@ -355,11 +534,12 @@ namespace Slipstream.Game
             if (box != null) box.gameObject.SetActive(visible);
             if (target != null)
             {
-                // a RawImage with no texture draws white, so the authored element starts transparent
+                // a RawImage with no texture draws white, so the authored element is transparent and
+                // untextured while hidden
                 Color colour = target.color;
                 colour.a = visible ? 1f : 0f;
                 target.color = colour;
-                if (visible && _texture != null) target.texture = _texture;
+                target.texture = visible ? _texture : null;
             }
             if (mirror != null && mirror.targetTexture == _texture) mirror.enabled = visible;
         }

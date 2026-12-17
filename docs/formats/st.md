@@ -15,6 +15,15 @@ The Tier B plan expected images here (`.ST0` alongside `.SPR` as "screens and bi
 
 Status: **decoded and proved 2026-12-07**.
 
+**Port status (2026-12-17):** `Localisation` (`Slipstream.Game`) maps the configuration's language word
+(`[0x492E8]`, 0 English / 1 French / 2 German) to `<stem>.st<n>` and reads a table/tag for every
+screen.  `ConfigurationSettings.Changed` makes live changes reach every implemented front-end screen:
+the start and race-type menus (`mainmenu`), the vehicle showroom and View panel (`ch_team`, `viewcar`),
+the Choose Track title (`chtrack`), the garage rows and grid cancels (`garage`) and the Configuration
+panels (`config`, `general`).  `TmpFontHydrator` rewrites any scene-authored `.st0` preview binding to
+the current language before it reads.  Still the original's own limits: track names in `CHTRACK`,
+weapon/turbo names and the garage panel's English words are not `.ST` content and stay as authored.
+
 ## Layout
 
 An entry is a chain of chunks, each one a key/value pair, closed by a four-byte terminator:

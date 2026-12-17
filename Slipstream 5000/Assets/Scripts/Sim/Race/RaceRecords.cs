@@ -219,9 +219,23 @@ namespace Slipstream.Sim
         /// <summary>
         /// +0x60: the bonus type, 0..5, written by `FUN_00042A9A` after the `-1` random pick and the
         /// mode's two substitutions (type 4 -> 2 outside a Championship, 0 and 1 -> 2 in a two-player
-        /// race).  It is also the index of the picture (`BONUS&lt;type&gt;.SPR`).
+        /// race).  It is also the index of the picture (`BONUS&lt;type&gt;.SPR`).  On a shot record the
+        /// same dword is the weapon id (`ShotWeaponId`).
         /// </summary>
         public int BonusType(int record) => I32(record, 0x60);
+
+        /// <summary>
+        /// +0x60 on a shot record: the weapon id of the projectile (the fire helpers write the
+        /// weapon-table index here; `FUN_0005D5F8` reads it back for the weapons monitor label).
+        /// </summary>
+        public int ShotWeaponId(int record) => I32(record, 0x60);
+
+        /// <summary>
+        /// +0x6A on a shot record: the entity handle that fired it - the fire helpers' SI argument,
+        /// which `FUN_00043E92` compares with the player's handle `[0x543DD]` before storing the shot
+        /// in `[0x43237]`.
+        /// </summary>
+        public int ShotOwner(int record) => U16(record, 0x6A);
 
         /// <summary>
         /// +0x64: the bonus lifetime in ms, `-1` = forever.  `FUN_00042BD5` (the record's `+0x38`
@@ -336,6 +350,15 @@ namespace Slipstream.Sim
         public void SetHandler(int record, uint handler) => W32(record, 0x38, handler);
         public void SetHandlerArgument(int record, uint value) => W32(record, 0x3C, value);
         public void SetPower(int record, int value) => W32(record, 0x6C, (uint)value);
+        public void SetLive(int record, bool value) => W16(record, 0x00, (ushort)(value ? 1 : 0));
+        public void SetShotWeaponId(int record, int value) => W32(record, 0x60, (uint)value);
+        public void SetShotOwner(int record, int handle) => W16(record, 0x6A, (ushort)handle);
+        public void SetAttitude(int record, int index, int value) =>
+            W16(record, 0x48 + index * 2, (ushort)(short)value);
+
+        /// <summary>The record a handle names (`handle = record * 0xAE`), or -1 when it is not one.</summary>
+        public static int RecordOfHandle(int handle) =>
+            handle > 0 && handle % Stride == 0 && handle / Stride < Records ? handle / Stride : -1;
 
         /// <summary>The whole array from bytes, e.g. one of the contract's 3480-byte blocks.</summary>
         public void Load(byte[] block, int offset)
@@ -351,6 +374,12 @@ namespace Slipstream.Sim
                                            (_records[OffsetOf(r) + off + 2] << 16) | (_records[OffsetOf(r) + off + 3] << 24));
         int I32(int r, int off) => (int)U32(r, off);
         int I16(int r, int off) => (short)U16(r, off);
+
+        void W16(int r, int off, ushort value)
+        {
+            _records[OffsetOf(r) + off] = (byte)value;
+            _records[OffsetOf(r) + off + 1] = (byte)(value >> 8);
+        }
 
         void W32(int r, int off, uint value)
         {

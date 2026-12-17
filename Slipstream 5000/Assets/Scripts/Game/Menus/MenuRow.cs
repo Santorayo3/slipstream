@@ -41,6 +41,9 @@ namespace Slipstream.Game
         public string Tag => stringTag;
         public bool HasArt => _art.IsValid;
         public bool Built { get; private set; }
+
+        /// <summary>The line the row currently shows, for tests and probes.</summary>
+        public string LabelText => _label != null ? _label.text : null;
         public int X { get { return _art.IsValid ? _art.X : 0; } }
         public int Y { get { return _art.IsValid ? _art.Y : 0; } }
         public int Width { get { return _art.IsValid ? _art.Width : 120; } }
@@ -91,6 +94,14 @@ namespace Slipstream.Game
             if (_rect == null) _rect = (RectTransform)transform;
 
             Built = false;
+            if (previewLabel == null) previewLabel = GetComponentInChildren<TMP_Text>(true);
+            if (previewLabel == null)
+            {
+                problem = new ContentProblem(ContentError.MissingEntry,
+                    "the row has no TMP label in the scene", stringTag);
+                return false;
+            }
+
             if (!MenuArt.TryReadLabel(stringTag, out string label, out problem)) return false;
             if (!MenuArt.TryBuild(number, out _art, out problem)) return false;
 
@@ -114,16 +125,27 @@ namespace Slipstream.Game
             return true;
         }
 
+        /// <summary>Re-reads the row's label in the current language after the configuration changed.</summary>
+        public bool ReloadLabel(out ContentProblem problem)
+        {
+            if (!Built || _label == null)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the menu row has not been built", stringTag);
+                return false;
+            }
+
+            if (!MenuArt.TryReadLabel(stringTag, out string label, out problem)) return false;
+            _label.text = label ?? string.Empty;
+            return true;
+        }
+
         /// <summary>
-        /// The row's line: the authored TMP label when the scene has one (with its baked MENUFONT and
-        /// the menu's palette), otherwise one built here.  Its box is the bitmap's own width, the string
-        /// centred, the pen at row 2 (FUN_0005b9a4, measured at x 15..104 on a 120-pixel button).
+        /// The row's line: the authored TMP label in the scene (with its baked MENUFONT and the
+        /// menu's palette).  Its box is the bitmap's own width, the string centred, the pen at row 2
+        /// (FUN_0005b9a4, measured at x 15..104 on a 120-pixel button).
         /// </summary>
         void BuildLabel(string text)
         {
-            if (previewLabel == null)
-                previewLabel = ScreenText.Create(transform, "Label", MenuArt.FontId, string.Empty);
-
             _label = previewLabel;
             _label.text = text ?? string.Empty;
             _label.gameObject.SetActive(true);

@@ -440,6 +440,65 @@ failed:
     return 0;
 }
 
+/* The player's driver record - the one whose +0x02 word is 0, the record the garage's own
+ * FUN_0004BAEF finds (docs/formats/garage.md) - or 0 when the fixture has none. */
+static uint32_t player_driver_record(void)
+{
+    unsigned count = guest_u16(0x54444u);
+    for (unsigned r = 0; r < count; r++) {
+        uint32_t p = 0x54446u + r * 0x4eu;
+        if (guest_u16(p + 2u) == 0) return p;
+    }
+    return 0;
+}
+
+/* Writes the garage's loadout exactly where the original's garage writes it: record +0x04
+ * cash, +0x32/+0x36 weapon ids, +0x3A/+0x3E rounds, +0x42 turbo index, +0x46 systems mask
+ * (docs/formats/garage.md: 0x4C05F/0x4C07C, 0x4C0BE/0x4C0DB, 0x4C19A, 0x4C3F0/0x4C3F8). */
+static int apply_loadout(const slip_loadout *lo, const char *caller)
+{
+    uint32_t rec;
+    if (!lo) return 1;
+    if (lo->left_weapon < -1 || lo->left_weapon > 11 ||
+        lo->right_weapon < -1 || lo->right_weapon > 11) {
+        set_error("slip_loadout_set: a weapon id is -1 (empty) or 0..11");
+        return 0;
+    }
+    if (lo->left_ammo < -1 || lo->left_ammo > 9 || lo->right_ammo < -1 || lo->right_ammo > 9) {
+        set_error("slip_loadout_set: the rounds are -1 (Blaster) or 0..9");
+        return 0;
+    }
+    if (lo->turbo < -1 || lo->turbo > 4) {
+        set_error("slip_loadout_set: the turbo index is -1 (none) or 0..4");
+        return 0;
+    }
+    if (lo->systems < 0 || lo->systems > 7) {
+        set_error("slip_loadout_set: the systems mask is 0..7");
+        return 0;
+    }
+    if (lo->cash < 0) {
+        set_error("slip_loadout_set: the cash cannot be negative");
+        return 0;
+    }
+    rec = player_driver_record();
+    if (!rec) {
+        set_error("slip_loadout_set: no player driver record (+0x02 == 0) in the driver table "
+                  "at 0x54444 - the machine has not built its records yet");
+        return 0;
+    }
+    mem_write32(rec + 0x04u, (uint32_t)lo->cash);
+    mem_write32(rec + 0x32u, (uint32_t)lo->left_weapon);
+    mem_write32(rec + 0x36u, (uint32_t)lo->right_weapon);
+    mem_write32(rec + 0x3au, (uint32_t)lo->left_ammo);
+    mem_write32(rec + 0x3eu, (uint32_t)lo->right_ammo);
+    mem_write32(rec + 0x42u, (uint32_t)lo->turbo);
+    mem_write32(rec + 0x46u, (uint32_t)lo->systems);
+    fprintf(stderr, "plugin: %s: record 0x%x cash %d weapons %d/%d (%d/%d rounds) turbo %d systems 0x%x\n",
+            caller, rec, lo->cash, lo->left_weapon, lo->right_weapon, lo->left_ammo,
+            lo->right_ammo, lo->turbo, lo->systems);
+    return 1;
+}
+
 /* The configuration the fixture cannot honour is refused, not silently ignored: the words
  * the setup has already consumed are checked so a caller learns at once that (say) the
  * car cannot change from this fixture (docs/formats/race-config.md, "What the fixture
@@ -510,7 +569,24 @@ int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
         fprintf(stderr, "plugin: race config: row %u -> track id %u (mode 0x%x, vehicle %u, AX %u -> %u)\n",
                 row, id, mode, vehicle, (unsigned)before, (unsigned)id);
     }
+    if (cfg->has_loadout && !apply_loadout(&cfg->loadout, "race config")) goto failed;
     g_error[0] = 0;                              /* the last call did not fail */
+    return 1;
+
+failed:
+    if (err && err_len) snprintf(err, err_len, "%s", g_error);
+    return 0;
+}
+
+int slip_loadout_set(const slip_loadout *loadout, char *err, int err_len)
+{
+    if (err && err_len) err[0] = 0;
+    if (!g_open) {
+        set_error("slip_loadout_set: no machine is open");
+        goto failed;
+    }
+    if (!apply_loadout(loadout, "loadout")) goto failed;
+    g_error[0] = 0;
     return 1;
 
 failed:

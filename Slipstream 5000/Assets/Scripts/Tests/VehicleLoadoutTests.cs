@@ -12,6 +12,12 @@ namespace Slipstream.Tests
 {
     public class VehicleLoadoutTests
     {
+        [SetUp]
+        public void UseDefaultLanguage()
+        {
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+        }
+
         [Test]
         public void TheFourRowsAreTheMeasuredRectangles()
         {
@@ -292,6 +298,32 @@ namespace Slipstream.Tests
             Assert.AreEqual(0x2B, GarageArt.RowEdgeLeft);
             Assert.AreEqual(0x0A, GarageArt.RowEdgeBottomRight);
             Assert.AreEqual(5, GarageArt.LabelOffset);
+        }
+
+        [Test]
+        public void AFreshGarageCarriesAnEmptyLoadoutWithTheStartingTurbo()
+        {
+            // a fresh driver record is +0x32/+0x36 = -1, +0x3A/+0x3E = 0, +0x42 = 0 (the
+            // Delphine Injection), +0x46 = 0 and cash 750 (FUN_000585D1)
+            var go = new GameObject();
+            try
+            {
+                var screen = go.AddComponent<VehicleLoadoutScreen>();
+                screen.Reset();
+                var selection = screen.Selection;
+                Assert.IsTrue(selection.Supplied);
+                Assert.AreEqual(-1, selection.LeftWeapon);
+                Assert.AreEqual(0, selection.LeftAmmo);
+                Assert.AreEqual(-1, selection.RightWeapon);
+                Assert.AreEqual(0, selection.RightAmmo);
+                Assert.AreEqual(0, selection.Turbo);
+                Assert.AreEqual(0, selection.Systems);
+                Assert.AreEqual(VehicleLoadoutScreen.StartCash, selection.Cash);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
         }
 
         [Test]

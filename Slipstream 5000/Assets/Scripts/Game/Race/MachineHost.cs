@@ -30,6 +30,7 @@ namespace Slipstream.Game
         static string _res = "";
         static string _fixture = "";
         static RaceConfig _config;
+        static RaceLoadout _loadout;
         static RaceBootMode _mode;
         static bool _aiPlayer;
 
@@ -76,9 +77,18 @@ namespace Slipstream.Game
         /// capture scripts use so the program's own AI drives the player's craft and a race can reach
         /// its standings.  Off for anything a person plays.
         /// </param>
-        public static bool Start(string exePath, string resRoot, RaceBootMode mode, bool aiPlayer = false)
+        public static bool Start(string exePath, string resRoot, RaceBootMode mode, bool aiPlayer = false) =>
+            Start(exePath, resRoot, mode, aiPlayer, RaceLoadout.None);
+
+        /// <summary>
+        /// The front-end walk with a loadout: no fixture writes the words before the guest
+        /// starts, so the host applies the loadout once the race has been reached (the player's
+        /// driver record then exists and the guest is parked before the spawn pass).
+        /// </summary>
+        public static bool Start(string exePath, string resRoot, RaceBootMode mode, bool aiPlayer,
+                                 RaceLoadout loadout)
         {
-            return Start(exePath, resRoot, "", default, mode, aiPlayer);
+            return Start(exePath, resRoot, "", default, mode, aiPlayer, loadout);
         }
 
         /// <summary>
@@ -92,11 +102,11 @@ namespace Slipstream.Game
                                             RaceConfig config, bool aiPlayer = false)
         {
             if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)) return false;
-            return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer);
+            return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer, config.Loadout);
         }
 
         static bool Start(string exePath, string resRoot, string fixture, RaceConfig config,
-                          RaceBootMode mode, bool aiPlayer)
+                          RaceBootMode mode, bool aiPlayer, RaceLoadout loadout)
         {
             Stop();
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
@@ -110,6 +120,7 @@ namespace Slipstream.Game
                 _res = resRoot;
                 _fixture = fixture ?? "";
                 _config = config;
+                _loadout = loadout;
                 _mode = mode;
                 _aiPlayer = aiPlayer;
                 _log = LogPath();
@@ -200,7 +211,7 @@ namespace Slipstream.Game
                         return;
                     }
                     if (!machine.SetRaceConfig(_config.ModeWord, _config.Vehicle,
-                                               _config.TrackRow, _config.TrackId))
+                                               _config.TrackRow, _config.TrackId, _config.Loadout))
                     {
                         string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
                         lock (Gate) _error = "machine: race config: " + why;
@@ -242,6 +253,16 @@ namespace Slipstream.Game
                 }
                 if (!_abort && machine != null && machine.IsRace)
                 {
+                    // A fixture boot already wrote the loadout before the guest started; the
+                    // front-end walk has no fixture, so its player record exists only now (and
+                    // the guest is parked before the spawn pass, so the record is still the
+                    // setup's input).
+                    if (_loadout.Supplied && _fixture.Length == 0 && !machine.SetLoadout(_loadout))
+                    {
+                        string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                        lock (Gate) _error = "machine: loadout: " + why;
+                        return;
+                    }
                     ulong polls = machine.Polls;
                     bool adopted = false;
                     lock (Gate)

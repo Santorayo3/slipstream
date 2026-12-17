@@ -158,11 +158,12 @@ Once the level reaches 0x4000 (`0x45d1f`) the screen loads the art for the chose
 **The port draws those labels as TMP lines, not into the pictures.**  `FUN_0005B9A4` is the variant
 blitter: it fills the glyph mask with one ink index (`0xFF`) instead of the font's own, which is why
 the labels are plain white.  `VehicleArt` therefore leaves `DRIVER<n>A/B/C.SPR` and the portrait as
-the archive's own pixels and exposes `VehiclePanelArt.Labels` + `LabelInk`; `VehicleScreen` puts one
-`ScreenText` label per slot into the slot's box (`ScreenText.Create` with `solidInk`), hanging off the
-portrait so the zoom and the panel's hide take them along.  The title is the same path (`TextOf` +
-ink `0x90` through the showroom's palette).  Both pictures therefore differ from the DOS frames in
-exactly the label pixels - those are the label's, not the picture's.
+the archive's own pixels and exposes `VehiclePanelArt.Labels` + `LabelInk`; the scene-authored
+`Slot 1`..`Slot 3` TMP labels are children of the portrait and `VehicleScreen` fills their text,
+ink and measured slot boxes (`solidInk`), so the zoom and the panel's hide take them along.  The
+title is the scene-authored `Title` TMP label (`TextOf` + ink `0x90` through the showroom's palette).
+Both pictures therefore differ from the DOS frames in exactly the label pixels - those are the
+label's, not the picture's.
 
 The static draw (`0x45f43`) is the background patch, then the portrait at `(27,10)`.  The panel's
 hit list is `FUN_0005B84E` over four records with the pointer moved by `-(27,10)` (`0x4603c`):
@@ -210,7 +211,9 @@ The craft centre is `(x + w / 2, y + h / 2)` of the FR1 rectangle (`0x45ec6`).
 
 ## 8. What is implemented
 
-`VehicleScreen` (one uGUI Canvas, `11_Menus.unity` → `Vehicle Select`):
+`VehicleScreen` (one uGUI Canvas, `11_Menus.unity` → `Vehicle Select`; all its images and TMP lines
+are scene-authored children referenced by the component - `Background`, `Craft 1..10`, `Title`,
+`Portrait`/`Slot 1..3`, `Model`, `Description 1..5`; `Vehicle Model View` lives under `Menu Flow`):
 
 * the showroom: `CH_TEAM.SPR`, the `TITL` / `PLY1` / `PLY2` title at `(0,10)` in ink `0x90`, ten
   crafts at their header rectangles, the `.ZON` hover, the 100 ms frame cycle, the ink-`0xFF` labels;
@@ -220,15 +223,19 @@ The craft centre is `(x + w / 2, y + h / 2)` of the FR1 rectangle (`0x45ec6`).
 * `MenuController`: One Player → Race Type → **Single Race** now opens it (Practice and Championship
   still only record the mode word, because their next screen is not read);
 * the **View panel** (§8b): `viewcar<n>.spr` in the portrait's place, the description stamped from
-  `viewdesc.fnt` / `viewcar.st0` by the three layout rules, the `.ART` assembly turning in the window
-  `(31,14)-(287,183)` through the original's off-centre projection (`VehicleModelView` writes the
-  projection matrix: focal 256, centre `(159, 98 + rowOffset)`), the material ramps resolved through the
-  picture's own palette (`ShipAssemblyHydrator.PaletteOverride`), and the voice line played from sound
-  bank 2;
+  `viewdesc.fnt` / `viewcar.st0` by the three layout rules into five scene-authored `Description`
+  TMP lines (`VehicleView.MaxLines`, the largest wrapped count across all languages), the `.ART`
+  assembly turning in the window `(31,14)-(287,183)` through the original's off-centre projection
+  (`VehicleModelView` writes the projection matrix: focal 256, centre `(159, 98 + rowOffset)`), the
+  material ramps resolved through the picture's own palette
+  (`ShipAssemblyHydrator.PaletteOverride`), and the voice line played from sound bank 2;
 * the **craft theme** ([hmp.md](./hmp.md), "The craft themes"): the panel's opening (`0x45D37`) names
   the craft's theme branch (`FUN_00055EFC(zone)` → table `0x55F24`, `VehicleThemes`) and Cancel
   (`0x46172`) names the default one (`0x3F`); the driver jumps `INTRO.HMP` to that branch at its next
-  controller 119 trigger, so the ten craft themes and the default are the eleven sections of one entry.
+  controller 119 trigger, so the ten craft themes and the default are the eleven sections of one entry;
+* **languages**: `VehicleArt` reads `ch_team.st<0|1|2>` and `viewcar.st<0|1|2>`; `VehicleScreen`
+  listens to `ConfigurationSettings.Changed` and updates the title, the panel slot labels (while the
+  panel is up) and the open View description's wrapped lines in place.
 
 Verified: `VehicleTests` pins the `.ZON` format and two measured zones, the ten craft rectangles and
 their four frames, the one-ink title, the labels landing in the panel's slots and button pictures, the
@@ -345,7 +352,7 @@ cannot close it again.  The caller then re-uploads the portrait's and the backgr
   `(98,29)-(147,80)`, `(109,29)-(143,61)`, `(136,42)-(175,76)`, `(141,34)-(188,76)`; what draws them
   is not established - the port uses the craft's sprite rectangle instead, which is what the record
   answers (Accept) and never visible.
-* **Languages.**  `CH_TEAM.ST1`/`ST2` (French/German) and `VIEWCAR.ST1`/`ST2` are the same tags; the
-  port reads `ST0` only, like the rest of the front end so far.
+* **Languages.**  `CH_TEAM.ST1`/`ST2` (French/German) and `VIEWCAR.ST1`/`ST2` are implemented
+  through `Localisation` (the title, panel labels and view descriptions switch live).
 * **The idle timeout** (`0x3E8` ms at `[0x46A90]`, which walks the hit list with the pointer hidden,
   `0x45a8a`..`0x45acf`) is not implemented.

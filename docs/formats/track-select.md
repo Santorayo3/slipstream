@@ -324,3 +324,10 @@ sphere (pole along the site direction, cloth on the meridian's north tangent); a
 frames put the hovered site at `(-0.16, 0.36, -0.86)` in view space - up and left of the disc's centre -
 with meridian north at `(0.17, 0.94, 0.31)`.  The port's `SiteRotation` reproduces the ten fitted
 rotations to a mean of 23.6 degrees.
+
+**Scene-authored UI (2026-12-17).**  `TrackSelectScreen` no longer constructs its layers or labels:
+`Globe view` (RawImage + `TrackGlobeView`), `Title`/`Title text` and ten `Row`/`Row text` pairs are
+children of the scene's `Screen` rect in `11_Menus.unity`, serialized on the component.  The title is
+read from `CHTRACK.ST<language>` through `Localisation` and refreshed live through
+`ConfigurationSettings.Changed`; the ten row names come from the original's `0x54e21` pointers (not
+`.ST` content) and stay as authored.

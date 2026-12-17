@@ -5,13 +5,14 @@
 // FUN_0004BF26 / FUN_0004C9B2, the loadout panel at (137,83) with the cash, the two pods, the three
 // systems and the fitted turbo.  The category screens are the three grid panels (GARBOX2/3/4): the
 // Weapons row opens a pod first (Left Pod / Right Pod), then the weapon grid; Turbo opens its grid
-// directly; Systems' items are not decoded yet, so that row is inert and says so.
+// directly; Systems is FUN_0004C19F's one row of three upgrades and Exit (docs/formats/garage.md).
 //
 // The panel's lines are the original's own strings (docs/formats/garage.md section 3), the item
 // tables are Garage's, and a hovered tile's price is stamped over it in green when the cash covers it
 // and red when it does not.
 using System;
 using Slipstream.Content;
+using Slipstream.Sim;
 using UnityEngine;
 using TMPro;
 using UnityEngine.UI;
@@ -81,9 +82,9 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The three systems the panel lists (the image's name table at 0x4B9C8: Charger, Targetter,
-        /// Loader).  GARBOX4 draws one cell for each of them plus a cancel cell, and the pictures of the
-        /// three upgrades are already in that bitmap.  What each costs and which words a purchase writes
-        /// is still unread, so the screen shows the panel and buys nothing (docs/formats/garage.md 7.5).
+        /// Loader).  GARBOX4 draws one cell for each of them plus a cancel cell; FUN_0004C19F buys
+        /// one for the price at 0x4C46A and sets its bit in the record's +0x46 mask, and the
+        /// loadout's Selection carries that mask into the race (docs/formats/garage.md 7.5).
         /// </summary>
         public static readonly string[] Systems = { "Charger", "Targetter", "Loader" };
 
@@ -136,13 +137,33 @@ namespace Slipstream.Game
         float _repeat;
 
         /// <summary>Raised when Start Race is taken, with the loadout the player has chosen.</summary>
-        public event Action<int, int, int> StartRaceRequested;   // weapon left, weapon right, turbo
+        public event Action<RaceLoadout> StartRaceRequested;
 
         public Stage Phase => _stage;
         public int Cash => _cash;
         public int Pod => _pod;
         public int WeaponIn(int pod) => _weapons[Mathf.Clamp(pod, 0, 1)];
         public int Turbo => _turbo;
+
+        /// <summary>
+        /// The loadout as the original garage leaves it in the player's driver record: the two
+        /// pod ids and rounds, the fitted turbo, the systems mask (bit 0 Charger, bit 1 Targetter,
+        /// bit 2 Loader) and the cash left.  An empty pod has no rounds (the record's builder
+        /// starts +0x3A/+0x3E at 0).
+        /// </summary>
+        public RaceLoadout Selection
+        {
+            get
+            {
+                int systems = 0;
+                for (int i = 0; i < _fitted.Length; i++)
+                    if (_fitted[i]) systems |= 1 << i;
+
+                return new RaceLoadout(_weapons[0], _weapons[0] >= 0 ? _ammo[0] : 0,
+                                       _weapons[1], _weapons[1] >= 0 ? _ammo[1] : 0,
+                                       _turbo, systems, _cash);
+            }
+        }
         public int HoveredRow => _hoveredRow;
         public int HoveredTile => _hoveredTile;
 
@@ -152,6 +173,11 @@ namespace Slipstream.Game
         public bool Visible { get; private set; }
         public bool Ready { get; private set; }
         public string Problem { get; private set; }
+
+        /// <summary>The text a row label currently shows, for tests and probes.</summary>
+        public string DisplayedRowLabel(int index) =>
+            rowTexts != null && index >= 0 && index < rowTexts.Length && rowTexts[index] != null
+                ? rowTexts[index].text : null;
 
         /// <summary>Loads the screen's pictures and fonts from the user's archive.</summary>
         public bool SetUp()
@@ -167,7 +193,7 @@ namespace Slipstream.Game
             }
 
             _art = new GarageArt();
-            if (!_art.TryBuild(Vehicle, out ContentProblem problem))
+            if (!_art.TryBuild(Vehicle, Localisation.Language, out ContentProblem problem))
             {
                 Problem = problem.ToString();
                 return false;
@@ -206,9 +232,42 @@ namespace Slipstream.Game
             SetUp();
         }
 
+        void OnEnable()
+        {
+            ConfigurationSettings.Changed += OnConfigurationChanged;
+            if (Ready) RefreshLanguage();
+        }
+
+        void OnDisable()
+        {
+            ConfigurationSettings.Changed -= OnConfigurationChanged;
+        }
+
         void OnDestroy()
         {
+            ConfigurationSettings.Changed -= OnConfigurationChanged;
             _art?.Release();
+        }
+
+        void OnConfigurationChanged()
+        {
+            RefreshLanguage();
+        }
+
+        /// <summary>Re-reads GARAGE.ST&lt;language&gt; and redraws the rows and grids' labels.</summary>
+        public bool RefreshLanguage()
+        {
+            if (_art == null || !Ready) return false;
+            int language = Localisation.Language;
+            if (language == _art.Language) return true;
+            if (!_art.ReloadStrings(language, out ContentProblem problem))
+            {
+                Debug.LogError("VehicleLoadoutScreen: the language table failed: " + problem, this);
+                return false;
+            }
+
+            Refresh();
+            return true;
         }
 
         /// <summary>Back to a fresh garage: menu, nothing hovered, the starting loadout.</summary>
@@ -336,7 +395,7 @@ namespace Slipstream.Game
                         break;
                     case StartRow:
                         _repeat = RepeatSeconds;
-                        StartRaceRequested?.Invoke(_weapons[0], _weapons[1], _turbo);
+                        StartRaceRequested?.Invoke(Selection);
                         return;
                 }
 
@@ -718,16 +777,20 @@ namespace Slipstream.Game
         public bool IsFitted(int system) => system >= 0 && system < _fitted.Length && _fitted[system];
 
         /// <summary>The labels the grid draws: the weapons for sale, then Cancel; the turbos, then Cancel.</summary>
-        public static string[] TileLabelsForTest(GarageGrid kind) => TileLabels(kind);
+        public static string[] TileLabelsForTest(GarageGrid kind) => TileLabels(kind, "Cancel", "Exit");
 
-        static string[] TileLabels(GarageGrid kind)
+        /// <summary>The same labels in the current language (GARAGE.ST's CANC / EXIT).</summary>
+        public string[] TileLabels(GarageGrid kind) =>
+            TileLabels(kind, Label("CANC", "Cancel"), Label("EXIT", "Exit"));
+
+        static string[] TileLabels(GarageGrid kind, string cancel, string exit)
         {
             if (kind == GarageGrid.Systems)
             {
                 // the systems grid's fourth cell is the EXIT tag, not CANC
                 var systems = new string[Systems.Length + 1];
                 for (int i = 0; i < Systems.Length; i++) systems[i] = Systems[i];
-                systems[Systems.Length] = "Exit";
+                systems[Systems.Length] = exit;
                 return systems;
             }
 
@@ -735,13 +798,13 @@ namespace Slipstream.Game
             {
                 var labels = new string[Garage.Turbos.Length + 1];
                 for (int i = 0; i < Garage.Turbos.Length; i++) labels[i] = Garage.Turbos[i].Name.ToUpperInvariant();
-                labels[Garage.Turbos.Length] = "Cancel";
+                labels[Garage.Turbos.Length] = cancel;
                 return labels;
             }
 
             var weapons = new string[Garage.Weapons.Length];
             for (int i = 1; i < Garage.Weapons.Length; i++) weapons[i - 1] = Garage.Weapons[i].Name.ToUpperInvariant();
-            weapons[Garage.Weapons.Length - 1] = "Cancel";
+            weapons[Garage.Weapons.Length - 1] = cancel;
             return weapons;
         }
 

@@ -361,6 +361,24 @@ namespace Slipstream.Game
         {
             if (status != null) status.gameObject.SetActive(showStatus);
             ApplyColours();
+            ApplyConfiguration();
+            ConfigurationSettings.Changed += ApplyConfiguration;
+        }
+
+        void OnDestroy()
+        {
+            ConfigurationSettings.Changed -= ApplyConfiguration;
+        }
+
+        /// <summary>
+        /// The speed row's choice: [0x492de] 0 prints mph over 715, 1 prints km/h over 444
+        /// (docs/formats/configuration.md).  The configuration screen raises Changed after saving,
+        /// so a choice made from the pause overlay updates the live HUD too.
+        /// </summary>
+        void ApplyConfiguration()
+        {
+            var settings = ConfigurationSettings.EnsureLoaded();
+            kilometres = settings != null && settings.Kilometres;
         }
 
         void Update()

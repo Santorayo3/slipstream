@@ -84,7 +84,8 @@ namespace Slipstream.Game
         /// <summary>CH_TEAM.SPR's own palette names the screen's colours (0x45a1a).</summary>
         public const string BackgroundId = "ch_team.spr";
         public const string ZoneMapId = "ch_teamz.zon";
-        public const string StringTableId = "ch_team.st0";
+        public const string TableStem = "ch_team";
+        public const string StringTableId = TableStem + ".st0";
 
         /// <summary>
         /// The title's font: FUN_0004706e selects TEAMFONT.FNT before drawing TITL (0x47089), and its
@@ -154,12 +155,18 @@ namespace Slipstream.Game
 
         public StringTableFile Strings { get; private set; }
 
+        /// <summary>The language <see cref="Strings"/> was read in.</summary>
+        public int Language { get; private set; }
+
         /// <summary>Every craft loaded and the map decoded.</summary>
         public bool Built { get; private set; }
 
-        public bool TryBuild(out ContentProblem problem)
+        public bool TryBuild(out ContentProblem problem) => TryBuild(Localisation.Language, out problem);
+
+        public bool TryBuild(int language, out ContentProblem problem)
         {
             Built = false;
+            Language = Localisation.Clamp(language);
 
             if (!Read(BackgroundId, out byte[] backgroundBytes, out problem)) return false;
             var background = SpriteFile.Parse(backgroundBytes, BackgroundId);
@@ -177,13 +184,7 @@ namespace Slipstream.Game
                 return false;
             }
 
-            if (!Read(StringTableId, out byte[] tableBytes, out problem)) return false;
-            var strings = StringTableFile.Parse(tableBytes, StringTableId);
-            if (!strings.Ok)
-            {
-                problem = strings.Problem;
-                return false;
-            }
+            if (!Localisation.TryReadTable(TableStem, Language, out var strings, out problem)) return false;
 
             if (!Read(TitleFontId, out byte[] fontBytes, out problem)) return false;
             var font = FontFile.Parse(fontBytes, TitleFontId);
@@ -212,7 +213,7 @@ namespace Slipstream.Game
             Background = Own(SpriteTexture.ToSprite(
                 SpriteTexture.Build(background.Value, Palette, BackgroundId), BackgroundId));
             Zones = zones.Value;
-            Strings = strings.Value;
+            Strings = strings;
             TitleFont = font.Value;
             LabelFont = labelFont.Value;
 
@@ -224,6 +225,22 @@ namespace Slipstream.Game
 
             Built = true;
             problem = null;
+            return true;
+        }
+
+        /// <summary>Re-reads CH_TEAM.ST&lt;language&gt; after the configuration language changed.</summary>
+        public bool ReloadStrings(int language, out ContentProblem problem)
+        {
+            problem = null;
+            if (!Built)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the vehicle art is not built");
+                return false;
+            }
+
+            if (!Localisation.TryReadTable(TableStem, language, out var strings, out problem)) return false;
+            Strings = strings;
+            Language = Localisation.Clamp(language);
             return true;
         }
 
@@ -414,7 +431,10 @@ namespace Slipstream.Game
         /// panel's picture, the driver's name already printed in it - and the description stamped under
         /// it in VIEWDESC.FNT, laid out by the front end's own three rules (see <see cref="VehicleView"/>).
         /// </summary>
-        public bool TryBuildView(int zone, out VehicleViewArt view, out ContentProblem problem)
+        public bool TryBuildView(int zone, out VehicleViewArt view, out ContentProblem problem) =>
+            TryBuildView(zone, Localisation.Language, out view, out problem);
+
+        public bool TryBuildView(int zone, int language, out VehicleViewArt view, out ContentProblem problem)
         {
             view = null;
             if (!Built)
@@ -458,20 +478,16 @@ namespace Slipstream.Game
                 return false;
             }
 
-            if (!Read(VehicleView.StringTableId, out byte[] stringBytes, out problem)) return false;
-            var strings = StringTableFile.Parse(stringBytes, VehicleView.StringTableId);
-            if (!strings.Ok)
-            {
-                problem = strings.Problem;
+            if (!Localisation.TryReadTable(VehicleView.TableStem, language, out var strings, out problem))
                 return false;
-            }
 
             string tag = VehicleView.DescriptionTag(zone);
-            string description = strings.Value.Get(tag);
+            string description = strings.Get(tag);
             if (string.IsNullOrEmpty(description))
             {
                 problem = new ContentProblem(ContentError.MissingEntry,
-                    "the view screen's table has no tag \"" + tag + "\"", VehicleView.StringTableId);
+                    "the view screen's table has no tag \"" + tag + "\"",
+                    Localisation.TableId(VehicleView.TableStem, language));
                 return false;
             }
 
@@ -522,6 +538,7 @@ namespace Slipstream.Game
             Background = null;
             Zones = null;
             Crafts = null;
+            Strings = null;
             Built = false;
         }
 

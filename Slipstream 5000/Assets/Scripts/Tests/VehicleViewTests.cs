@@ -17,6 +17,12 @@ namespace Slipstream.Tests
 {
     public class VehicleViewTests
     {
+        [SetUp]
+        public void UseDefaultLanguage()
+        {
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+        }
+
         static string Archive()
         {
             string path = Path.Combine(BuildAudit.RepositoryRoot(), "res", "game", "SLIPCD.RES");

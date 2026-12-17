@@ -36,10 +36,17 @@ namespace Slipstream.Game
         MenuRow[] _rows;
         int _hovered = -1;
         Canvas _canvas;
+        int _language;
 
         public int RowCount => _rows != null ? _rows.Length : 0;
         public RectTransform Screen => screen;
         public int Hovered => _hovered;
+        public int Language => _language;
+
+        /// <summary>The text a row's TMP label currently shows, for tests and probes.</summary>
+        public string RowLabelText(int index) =>
+            _rows != null && index >= 0 && index < _rows.Length && _rows[index] != null
+                ? _rows[index].LabelText : null;
 
         /// <summary>
         /// The last dissolve level handed to the rows (the widget's [0x4D434]).
@@ -77,6 +84,7 @@ namespace Slipstream.Game
             if (screen == null) screen = transform as RectTransform;
             _rows = GetComponentsInChildren<MenuRow>(true);
             System.Array.Sort(_rows, (a, b) => a.Number.CompareTo(b.Number));
+            _language = Localisation.Language;
 
             Ready = _rows.Length > 0;
             for (int i = 0; i < _rows.Length; i++)
@@ -94,6 +102,40 @@ namespace Slipstream.Game
                 }
                 row.SetLevel(0);
             }
+
+            ConfigurationSettings.Changed -= OnConfigurationChanged;
+            ConfigurationSettings.Changed += OnConfigurationChanged;
+        }
+
+        void OnDestroy()
+        {
+            ConfigurationSettings.Changed -= OnConfigurationChanged;
+        }
+
+        void OnConfigurationChanged()
+        {
+            RefreshLanguage();
+        }
+
+        /// <summary>Re-reads every row's label in the current language (after General's Language row).</summary>
+        public bool RefreshLanguage()
+        {
+            int language = Localisation.Language;
+            if (language == _language) return true;
+
+            bool ok = true;
+            if (_rows != null)
+            {
+                for (int i = 0; i < _rows.Length; i++)
+                {
+                    if (_rows[i] == null || _rows[i].ReloadLabel(out ContentProblem problem)) continue;
+                    ok = false;
+                    Debug.LogError("MenuScreen: row " + (i + 1) + " could not be relabelled: " + problem, this);
+                }
+            }
+
+            _language = language;
+            return ok;
         }
 
         /// <summary>The row under (x, y) measured from the screen's top-left, or -1.</summary>

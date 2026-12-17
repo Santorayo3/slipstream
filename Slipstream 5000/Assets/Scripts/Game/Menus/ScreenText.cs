@@ -53,39 +53,6 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// A TMP line for a screen that builds its layers in code: the font comes from the user's `.FNT`
-        /// through a <see cref="TmpFontHydrator"/>, so it works in the Editor and in a player alike (the
-        /// bake is stripped from a build).
-        /// </summary>
-        public static TMP_Text Create(Transform parent, string name, string fontId, string paletteId,
-                                      bool solidInk = false)
-        {
-            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer),
-                                    typeof(TextMeshProUGUI));
-            go.transform.SetParent(parent, false);
-            go.SetActive(false);            // configure the hydrator before its OnEnable runs
-            var rect = (RectTransform)go.transform;
-            rect.localScale = Vector3.one;
-
-            var text = go.GetComponent<TextMeshProUGUI>();
-            text.text = string.Empty;
-            text.alignment = TextAlignmentOptions.Top;
-            text.textWrappingMode = TextWrappingModes.NoWrap;
-            text.overflowMode = TextOverflowModes.Overflow;
-            text.raycastTarget = false;
-            text.richText = false;
-            text.color = Color.white;
-
-            var hydrator = go.AddComponent<TmpFontHydrator>();
-            hydrator.Configure(fontId, string.Empty);
-            hydrator.ConfigurePalette(paletteId);
-            hydrator.SolidInk = solidInk;
-            hydrator.ForceRuntimePath = true;
-            go.SetActive(true);
-            return text;
-        }
-
-        /// <summary>
         /// Puts a label in a box given in its parent's pixels (origin top-left, as every screen's
         /// coordinates are): <paramref name="left"/>..<paramref name="right"/> wide and one glyph cell
         /// tall from <paramref name="top"/>.

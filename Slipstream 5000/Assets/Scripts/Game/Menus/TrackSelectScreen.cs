@@ -45,19 +45,29 @@ namespace Slipstream.Game
         [Tooltip("The 320x200 rect the screen lives in.")]
         [SerializeField] RectTransform screen;
 
+        [Tooltip("The starfield Image (STARS.SPR at 0,0).")]
+        [SerializeField] Image _backdrop;
+
+        [Tooltip("The CH_TRACK title bar Image.")]
+        [SerializeField] Image _title;
+
+        [Tooltip("The RawImage the 3D globe renders into (over the starfield, under the title and rows).")]
+        [SerializeField] RawImage _globeImage;
+
+        [Tooltip("The globe's 3D pass (GLOBE.SHP, GLOBE.MAT, FLAG.SHP).")]
+        [SerializeField] TrackGlobeView _globe;
+
+        [Tooltip("The ten row Images, in row order TRKBT_0..9 / TRKBTH0..9.")]
+        [SerializeField] Image[] _rows = new Image[TrackSelect.RowCount];
+
         [Tooltip("The title's TMP line (a child of the Title image).")]
         [SerializeField] TMP_Text titleText;
 
         [Tooltip("One TMP line per row, children of the row images.")]
-        [SerializeField] TMP_Text[] rowTexts = new TMP_Text[10];
+        [SerializeField] TMP_Text[] rowTexts = new TMP_Text[TrackSelect.RowCount];
 
         Canvas _canvas;
         TrackSelectArt _art;
-        TrackGlobeView _globe;
-        Image _backdrop;
-        Image _title;
-        RawImage _globeImage;
-        Image[] _rows;
         Material[] _rowMaterials;
         Texture2D _pattern;
 
@@ -100,6 +110,14 @@ namespace Slipstream.Game
         public TrackSelectArt Art => _art;
         public TrackGlobeView Globe => _globe;
 
+        /// <summary>The title line's current text, for tests and probes.</summary>
+        public string TitleText => titleText != null ? titleText.text : null;
+
+        /// <summary>One row name's current text, for tests and probes.</summary>
+        public string RowText(int index) =>
+            rowTexts != null && index >= 0 && index < rowTexts.Length && rowTexts[index] != null
+                ? rowTexts[index].text : null;
+
         /// <summary>For the scene builder and the tests.</summary>
         public void Configure(RectTransform screenRect) => screen = screenRect;
 
@@ -109,13 +127,46 @@ namespace Slipstream.Game
             if (screen == null) screen = transform as RectTransform;
         }
 
+        void OnEnable()
+        {
+            ConfigurationSettings.Changed += OnConfigurationChanged;
+            if (Ready) RefreshLanguage();
+        }
+
+        void OnDisable()
+        {
+            ConfigurationSettings.Changed -= OnConfigurationChanged;
+        }
+
         void OnDestroy()
         {
+            ConfigurationSettings.Changed -= OnConfigurationChanged;
             if (_pattern != null) Destroy(_pattern);
             if (_rowMaterials != null)
                 for (int i = 0; i < _rowMaterials.Length; i++)
                     if (_rowMaterials[i] != null) Destroy(_rowMaterials[i]);
             _art?.Release();
+        }
+
+        void OnConfigurationChanged()
+        {
+            RefreshLanguage();
+        }
+
+        /// <summary>Re-reads CHTRACK.ST&lt;language&gt;'s title after the configuration language changed.</summary>
+        public bool RefreshLanguage()
+        {
+            if (_art == null || !Ready) return false;
+            int language = Localisation.Language;
+            if (language == _art.Language) return true;
+            if (!_art.ReloadTitle(language, out ContentProblem problem))
+            {
+                Debug.LogError("TrackSelectScreen: the title table failed: " + problem, this);
+                return false;
+            }
+
+            if (titleText != null) titleText.text = _art.TitleText ?? string.Empty;
+            return true;
         }
 
         /// <summary>Builds the screen from the user's archive.  Safe to call once per scene.</summary>
@@ -129,33 +180,39 @@ namespace Slipstream.Game
                 return false;
             }
 
+            if (_backdrop == null || _title == null || _globeImage == null || _globe == null ||
+                _rows == null || _rows.Length < TrackSelect.RowCount || titleText == null ||
+                rowTexts == null || rowTexts.Length < TrackSelect.RowCount)
+            {
+                problem = new ContentProblem(ContentError.MissingEntry,
+                    "the track screen's layers are not all assigned in the scene");
+                return false;
+            }
+
+            for (int i = 0; i < TrackSelect.RowCount; i++)
+            {
+                if (_rows[i] != null && rowTexts[i] != null) continue;
+                problem = new ContentProblem(ContentError.MissingEntry,
+                    "the track screen's row " + (i + 1) + " is not assigned in the scene");
+                return false;
+            }
+
             _art = new TrackSelectArt();
             if (!_art.TryBuild(out problem)) return false;
 
-            BuildChildren();
-
+            _backdrop.raycastTarget = false;
+            _backdrop.preserveAspect = false;
             _backdrop.sprite = _art.Backdrop;
             Place(_backdrop, 0, 0, TrackSelect.ScreenWidth, TrackSelect.ScreenHeight);
 
+            _title.raycastTarget = false;
+            _title.preserveAspect = false;
             _title.sprite = _art.Title;
             Place(_title, TrackSelect.TitleX, TrackSelect.TitleY,
                   TrackSelect.TitleWidth, TrackSelect.TitleHeight);
 
-            // the globe's camera renders into the RawImage that sits over the starfield
-            var globeObject = new GameObject("Globe view", typeof(RectTransform), typeof(CanvasRenderer),
-                                             typeof(RawImage));
-            globeObject.transform.SetParent(screen, false);
-            var globeRect = (RectTransform)globeObject.transform;
-            globeRect.anchorMin = new Vector2(0f, 1f);
-            globeRect.anchorMax = new Vector2(0f, 1f);
-            globeRect.pivot = new Vector2(0f, 1f);
-            Place(globeRect, 0, 0, TrackSelect.ScreenWidth, TrackSelect.ScreenHeight);
-
-            _globeImage = globeObject.GetComponent<RawImage>();
             _globeImage.raycastTarget = false;
             _globeImage.texture = null;
-
-            _globe = globeObject.AddComponent<TrackGlobeView>();
             if (!_globe.SetUp(_art.Palette))
             {
                 problem = new ContentProblem(ContentError.MissingEntry,
@@ -164,13 +221,28 @@ namespace Slipstream.Game
             }
 
             _globeImage.texture = _globe.Texture;
-            globeObject.transform.SetSiblingIndex(1);   // over the starfield, under the title and rows
 
-            for (int i = 0; i < _rows.Length; i++)
+            _pattern = MenuArt.Pattern(TrackSelect.RowWidth, TrackSelect.RowHeight);
+            _rowMaterials = new Material[TrackSelect.RowCount];
+            var shader = Shader.Find("Slipstream/Menu Dissolve");
+            for (int i = 0; i < TrackSelect.RowCount; i++)
             {
                 var row = _art.Rows[i];
+                _rows[i].raycastTarget = false;
+                _rows[i].preserveAspect = false;
                 Place(_rows[i], row.X, row.Y, row.Width, row.Height);
                 _rows[i].sprite = row.Normal;
+
+                if (shader == null) continue;
+                var material = new Material(shader)
+                {
+                    name = "track row " + (i + 1) + " (dissolve)",
+                    hideFlags = HideFlags.DontSave,
+                };
+                material.SetTexture("_Pattern", _pattern);
+                material.SetFloat("_Level", TrackSelect.DissolveOpaque);
+                _rows[i].material = material;
+                _rowMaterials[i] = material;
             }
 
             PlaceLabels();
@@ -190,76 +262,16 @@ namespace Slipstream.Game
             var font = ScreenText.FontOf(TrackSelect.FontId);
             int glyph = font != null && font.Height > 0 ? font.Height : TrackSelect.TitleHeight;
 
-            if (titleText == null) titleText = ScreenText.Create(_title.transform, "Title text",
-                                                                 TrackSelect.FontId, TrackSelect.BackdropId);
-            if (titleText != null)
-            {
-                titleText.text = _art.TitleText ?? string.Empty;
-                ScreenText.Place(titleText, 0f, TrackSelect.LabelTop, TrackSelect.TitleWidth - 1, glyph,
-                                 ScreenText.AlignCentre);
-            }
+            titleText.text = _art.TitleText ?? string.Empty;
+            ScreenText.Place(titleText, 0f, TrackSelect.LabelTop, TrackSelect.TitleWidth - 1, glyph,
+                             ScreenText.AlignCentre);
 
-            if (rowTexts == null || rowTexts.Length != _art.Rows.Length) rowTexts = new TMP_Text[_art.Rows.Length];
             for (int i = 0; i < rowTexts.Length && i < _art.Rows.Length; i++)
             {
-                if (rowTexts[i] == null)
-                    rowTexts[i] = ScreenText.Create(_rows[i].transform, "Row text", TrackSelect.FontId,
-                                                    TrackSelect.BackdropId);
                 rowTexts[i].text = i < _art.RowLabels.Length ? _art.RowLabels[i] : string.Empty;
                 ScreenText.Place(rowTexts[i], 0f, TrackSelect.LabelTop, _art.Rows[i].Width - 1, glyph,
                                  ScreenText.AlignCentre);
             }
-        }
-
-        void BuildChildren()
-        {
-            _backdrop = NewImage("Starfield", screen.Find("Starfield"));
-            _title = NewImage("Title", screen.Find("Title"));
-
-            _rows = new Image[TrackSelect.RowCount];
-            _rowMaterials = new Material[TrackSelect.RowCount];
-            _pattern = MenuArt.Pattern(TrackSelect.RowWidth, TrackSelect.RowHeight);
-
-            for (int i = 0; i < _rows.Length; i++)
-            {
-                _rows[i] = NewImage("Row " + (i + 1), screen.Find("Row " + (i + 1)));
-
-                var shader = Shader.Find("Slipstream/Menu Dissolve");
-                if (shader == null) continue;
-
-                var material = new Material(shader)
-                {
-                    name = "track row " + (i + 1) + " (dissolve)",
-                    hideFlags = HideFlags.DontSave,
-                };
-                material.SetTexture("_Pattern", _pattern);
-                material.SetFloat("_Level", TrackSelect.DissolveOpaque);
-                _rows[i].material = material;
-                _rowMaterials[i] = material;
-            }
-        }
-
-        Image NewImage(string name, Transform existing)
-        {
-            Image image;
-            if (existing != null && existing.TryGetComponent(out image))
-            {
-            }
-            else
-            {
-                var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-                go.transform.SetParent(screen, false);
-                image = go.GetComponent<Image>();
-
-                var rect = (RectTransform)go.transform;
-                rect.anchorMin = new Vector2(0f, 1f);
-                rect.anchorMax = new Vector2(0f, 1f);
-                rect.pivot = new Vector2(0f, 1f);
-            }
-
-            image.raycastTarget = false;
-            image.preserveAspect = false;
-            return image;
         }
 
         static void Place(Image image, int x, int y, int width, int height) =>

@@ -51,13 +51,23 @@ namespace Slipstream.Sim
                                            byte[] error, int errorLen);
 
         [StructLayout(LayoutKind.Sequential)]
+        struct NativeLoadout
+        {
+            public int LeftWeapon, LeftAmmo, RightWeapon, RightAmmo, Turbo, Systems, Cash;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         struct NativeRaceConfig
         {
-            public int Mode, Vehicle, TrackRow, TrackId;
+            public int Mode, Vehicle, TrackRow, TrackId, HasLoadout;
+            public NativeLoadout Loadout;
         }
 
         [DllImport(Dll, EntryPoint = "slip_race_config_set", CallingConvention = CallingConvention.Cdecl)]
         static extern int RaceConfigSet(ref NativeRaceConfig cfg, byte[] error, int errorLen);
+
+        [DllImport(Dll, EntryPoint = "slip_loadout_set", CallingConvention = CallingConvention.Cdecl)]
+        static extern int LoadoutSet(ref NativeLoadout loadout, byte[] error, int errorLen);
 
         [DllImport(Dll, EntryPoint = "slip_set_log", CallingConvention = CallingConvention.Cdecl)]
         static extern void SetLogNative([MarshalAs(UnmanagedType.LPStr)] string path);
@@ -268,9 +278,25 @@ namespace Slipstream.Sim
         /// or vehicle that the fixture cannot honour is refused with the reason, because the
         /// setup has already consumed those words before the recorded entry.
         /// </summary>
-        public bool SetRaceConfig(int mode, int vehicle, int trackRow, int trackId)
+        public bool SetRaceConfig(int mode, int vehicle, int trackRow, int trackId) =>
+            SetRaceConfig(mode, vehicle, trackRow, trackId, RaceLoadout.None);
+
+        /// <summary>
+        /// The same, with the garage's loadout written into the player's driver record
+        /// (docs/formats/garage.md): the fields the original's garage writes.  A loadout
+        /// not <see cref="RaceLoadout.Supplied"/> leaves the fixture's record alone.
+        /// </summary>
+        public bool SetRaceConfig(int mode, int vehicle, int trackRow, int trackId, RaceLoadout loadout)
         {
-            var cfg = new NativeRaceConfig { Mode = mode, Vehicle = vehicle, TrackRow = trackRow, TrackId = trackId };
+            var cfg = new NativeRaceConfig
+            {
+                Mode = mode,
+                Vehicle = vehicle,
+                TrackRow = trackRow,
+                TrackId = trackId,
+                HasLoadout = loadout.Supplied ? 1 : 0,
+                Loadout = ToNative(loadout),
+            };
             Array.Clear(_error, 0, _error.Length);
             if (RaceConfigSet(ref cfg, _error, _error.Length) == 0)
             {
@@ -279,6 +305,35 @@ namespace Slipstream.Sim
             }
             return true;
         }
+
+        /// <summary>
+        /// Writes the garage's loadout into the player's driver record of an open machine.
+        /// The machine must be parked; a race reached by the front-end walk uses this when
+        /// there is no fixture to write the words before the guest starts.
+        /// </summary>
+        public bool SetLoadout(RaceLoadout loadout)
+        {
+            if (!loadout.Supplied) return true;
+            var native = ToNative(loadout);
+            Array.Clear(_error, 0, _error.Length);
+            if (LoadoutSet(ref native, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            return true;
+        }
+
+        static NativeLoadout ToNative(RaceLoadout loadout) => new NativeLoadout
+        {
+            LeftWeapon = loadout.LeftWeapon,
+            LeftAmmo = loadout.LeftAmmo,
+            RightWeapon = loadout.RightWeapon,
+            RightAmmo = loadout.RightAmmo,
+            Turbo = loadout.Turbo,
+            Systems = loadout.Systems,
+            Cash = loadout.Cash,
+        };
 
         /// <summary>The front-end script, in polls (the harness's SLIP_PRESS / SLIP_MOUSE).</summary>
         public bool Press(ulong at, ulong releaseAt, int scan) => ScriptPress(at, releaseAt, scan) != 0;

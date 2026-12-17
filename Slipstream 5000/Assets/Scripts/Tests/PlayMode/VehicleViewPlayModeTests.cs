@@ -9,6 +9,7 @@ using NUnit.Framework;
 using Slipstream.Content;
 using Slipstream.Game;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
 namespace Slipstream.PlayMode.Tests
@@ -36,24 +37,34 @@ namespace Slipstream.PlayMode.Tests
         public IEnumerator TheShipIsDrawnIntoThePanelAndTurns()
         {
             if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
             OpenContent();
 
-            var canvasObject = new GameObject("vehicle view test", typeof(Canvas));
-            var canvas = canvasObject.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-
-            var screenObject = new GameObject("Screen", typeof(RectTransform));
-            screenObject.transform.SetParent(canvasObject.transform, false);
-            var screenRect = (RectTransform)screenObject.transform;
-            screenRect.sizeDelta = new Vector2(320, 200);
-
-            var vehicle = canvasObject.AddComponent<VehicleScreen>();
-            vehicle.Configure(screenRect);
-
+            // The screen is the authored one in 11_Menus, not constructed here: its images and TMP
+            // labels are scene content (docs/formats/vehicle-select.md section 8).
+            var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
+            Assert.IsNotNull(loading, "11_Menus is in the build settings");
+            while (!loading.isDone) yield return null;
             yield return null;
 
-            Assert.IsTrue(vehicle.SetUp(out var problem), problem?.ToString());
+            var scene = SceneManager.GetSceneByName("11_Menus");
+            Assert.IsTrue(scene.IsValid() && scene.isLoaded);
+
+            var controller = Object.FindFirstObjectByType<MenuController>();
+            if (controller != null) controller.enabled = false;
+
+            VehicleScreen vehicle = null;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                vehicle = root.GetComponentInChildren<VehicleScreen>(true);
+                if (vehicle != null) break;
+            }
+
+            Assert.IsNotNull(vehicle, "the authored Vehicle Select screen is in the scene");
+            Assert.IsTrue(vehicle.Ready, "the scene's MenuController set the authored screen up");
+            vehicle.SetVisible(true);
             vehicle.Reset();
+            yield return null;
 
             // the panel up for craft 1, then its View slot - the hit list's third record.
             // Point (145,136) is inside CAR0_FR1 (docs/formats/vehicle-select.md, the measured zones)
@@ -105,7 +116,10 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsFalse(model.Visible, "the model is put away");
             Assert.IsNull(vehicle.ViewArt, "the view's pictures are released");
 
-            Object.Destroy(canvasObject);
+            var unload = SceneManager.UnloadSceneAsync(scene);
+            if (unload != null) while (!unload.isDone) yield return null;
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
             yield return null;
         }
     }

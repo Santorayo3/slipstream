@@ -3,6 +3,7 @@
 using System.Linq;
 using NUnit.Framework;
 using Slipstream.Game;
+using Slipstream.Sim;
 
 namespace Slipstream.Tests
 {
@@ -88,6 +89,28 @@ namespace Slipstream.Tests
             Assert.IsTrue(Garage.CanAfford(750, 750), "exactly enough is enough");
             Assert.IsFalse(Garage.CanAfford(750, 800));
             Assert.IsFalse(Garage.CanAfford(0, 1));
+        }
+
+        [Test]
+        public void TheRaceConfigCarriesTheGaragesLoadout()
+        {
+            // the original garage writes the loadout into the player's driver record; the
+            // config handed to the race must keep all of it (docs/formats/garage.md)
+            var loadout = new RaceLoadout(2, 3, 7, 6, 3, 5, 200);
+            Assert.IsTrue(loadout.Supplied);
+            Assert.AreEqual(2, loadout.LeftWeapon);
+            Assert.AreEqual(3, loadout.LeftAmmo);
+            Assert.AreEqual(7, loadout.RightWeapon);
+            Assert.AreEqual(6, loadout.RightAmmo);
+            Assert.AreEqual(3, loadout.Turbo);
+            Assert.AreEqual(5, loadout.Systems);
+            Assert.AreEqual(200, loadout.Cash);
+
+            var race = RaceConfig.Track(RaceBootMode.SingleRace, 6, loadout);
+            Assert.IsTrue(race.Loadout.Supplied, "the config carried the loadout");
+            Assert.AreEqual(5, race.Loadout.Systems);
+            Assert.IsFalse(RaceConfig.Track(RaceBootMode.SingleRace, 6).Loadout.Supplied,
+                           "a race without a loadout leaves the fixture's record alone");
         }
     }
 }

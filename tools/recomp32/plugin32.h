@@ -54,24 +54,45 @@ SLIP_API int slip_machine_open(const char *exe_path, const char *res_root, char 
 SLIP_API int slip_machine_open_state(const char *exe_path, const char *res_root,
                                      const char *fixture, char *err, int err_len);
 
+/* The garage's loadout, as the original's garage writes it into the player's driver record
+ * (docs/formats/garage.md): the two pods' weapon ids and rounds at +0x32/+0x3A and
+ * +0x36/+0x3E, the fitted turbo index at +0x42, the systems mask at +0x46 (bit 0 Charger,
+ * bit 1 Targetter, bit 2 Loader) and the cash left at +0x04. */
+typedef struct {
+    int left_weapon;   /* 0..11, or -1 for an empty pod */
+    int left_ammo;     /* rounds, or -1 for the Blaster */
+    int right_weapon;  /* 0..11, or -1 for an empty pod */
+    int right_ammo;    /* rounds, or -1 for the Blaster */
+    int turbo;         /* 0..4, or -1 for none */
+    int systems;       /* bit mask, 0..7 */
+    int cash;          /* non-negative */
+} slip_loadout;
+
 /* The race configuration, as the measured words (docs/formats/race-config.md).  A field
  * set to 0 keeps the fixture's value.  Only the words a fixture captured at the race
  * setup's entry can still honour are settable: the track (the row the menu would have
- * chosen, and the id it maps to).  The mode and the vehicle are *checked* against the
- * fixture and refused when they differ, because the countdown and the driver records are
- * built before that entry - writing them there would build a race the fields do not
- * describe. */
+ * chosen, and the id it maps to) and, when has_loadout is 1, the garage's loadout.  The
+ * mode and the vehicle are *checked* against the fixture and refused when they differ,
+ * because the countdown and the driver records are built before that entry - writing them
+ * there would build a race the fields do not describe. */
 typedef struct {
     int mode;        /* 0x11 Practice / 0x12 Single Race / 0x13 Championship, or 0 */
     int vehicle;     /* 1..10, or 0 */
     int track_row;   /* 1..10, or 0 - the Choose Track row */
     int track_id;    /* 1..10, or 0 to derive it from the guest's byte[0x54E0F + row] */
+    int has_loadout; /* 1 = write the loadout into the player's driver record */
+    slip_loadout loadout;
 } slip_race_config;
 
 /* Writes the configuration into the open machine.  Must be called after
  * slip_machine_open_state() and before the guest is started (it changes guest RAM the
  * setup reads as soon as it runs).  Returns 1, or 0 with the reason in `err`. */
 SLIP_API int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len);
+
+/* The loadout alone, writable on any open machine while the guest is parked: the
+ * front-end walk has no fixture to write it before the guest starts, so the host applies
+ * it once the race has been reached.  Returns 1, or 0 with the reason in `err`. */
+SLIP_API int slip_loadout_set(const slip_loadout *loadout, char *err, int err_len);
 
 SLIP_API void slip_machine_close(void);
 

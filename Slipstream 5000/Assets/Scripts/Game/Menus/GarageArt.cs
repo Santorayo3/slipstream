@@ -76,11 +76,11 @@ namespace Slipstream.Game
         /// which is what the reference frame shows.
         /// </summary>
         public const string PriceFontId = "results.fnt";
-        /// <summary>The screen's own string table - the archive entry the loader at 0x4723c reads with the other
-        /// four: REP3 "Ok", BUT1..BUT4 the menu rows, WEP0 "Load...", WEP1/WEP2 the pods, CANC "Cancel".
-        /// The English table is garage.st0; .st1 and .st2 are the French and German ones.
-        /// </summary>
-        public const string StringsId = "garage.st0";
+        /// <summary>The stem of the screen's own string table (GARAGE.ST&lt;language&gt;).</summary>
+        public const string TableStem = "garage";
+
+        /// <summary>The English table; the current language's table is <see cref="Localisation.TableId"/>.</summary>
+        public const string StringsId = TableStem + ".st0";
 
         /// <summary>
         /// CNFBLOCK.SPR: the 119x19 half-tone block the loader reads, a checkerboard whose first and last
@@ -209,6 +209,8 @@ namespace Slipstream.Game
         public FontFile PanelFont;
 
         StringTableFile _strings;
+        /// <summary>The language <see cref="_strings"/> was read in.</summary>
+        public int Language { get; private set; }
         byte[] _hover;
         int _hoverWidth;
         int _hoverHeight;
@@ -246,11 +248,16 @@ namespace Slipstream.Game
         public int PanelWidth => _panelWidth;
         public int PanelHeight => _panelHeight;
 
-        /// <summary>Loads the screen for one craft zone (1..10): the value the showroom accepted.</summary>
-        public bool TryBuild(int vehicle, out ContentProblem problem)
+        /// <summary>Loads the screen for one craft zone (1..10) in the current language.</summary>
+        public bool TryBuild(int vehicle, out ContentProblem problem) =>
+            TryBuild(vehicle, Localisation.Language, out problem);
+
+        /// <summary>Loads the screen for one craft zone (1..10) and one language table.</summary>
+        public bool TryBuild(int vehicle, int language, out ContentProblem problem)
         {
             Built = false;
             Vehicle = vehicle;
+            Language = Localisation.Clamp(language);
 
             string backdropId = BackdropIdFor(vehicle);
             string overlayId = OverlayIdFor(vehicle);
@@ -281,15 +288,8 @@ namespace Slipstream.Game
             if (!TryFont(PanelFontId, out PanelFont, out problem)) return false;
             if (!TryFont(PriceFontId, out PriceFont, out problem)) return false;
 
-            if (!MenuArt.TryRead(StringsId, out byte[] stringBytes, out problem)) return false;
-            var strings = StringTableFile.Parse(stringBytes, StringsId);
-            if (!strings.Ok)
-            {
-                problem = strings.Problem;
-                return false;
-            }
-
-            _strings = strings.Value;
+            if (!Localisation.TryReadTable(TableStem, Language, out var strings, out problem)) return false;
+            _strings = strings;
 
             if (!TryPicture(HoverPatternId, out var hover, out problem)) return false;
             _hover = hover.Indices;
@@ -333,6 +333,22 @@ namespace Slipstream.Game
 
             Built = true;
             problem = null;
+            return true;
+        }
+
+        /// <summary>Re-reads the screen's string table after the configuration language changed.</summary>
+        public bool ReloadStrings(int language, out ContentProblem problem)
+        {
+            problem = null;
+            if (!Built)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "the garage art is not built");
+                return false;
+            }
+
+            if (!Localisation.TryReadTable(TableStem, language, out var strings, out problem)) return false;
+            _strings = strings;
+            Language = Localisation.Clamp(language);
             return true;
         }
 
@@ -665,6 +681,7 @@ namespace Slipstream.Game
                     else Object.DestroyImmediate(owned);
                 }
             _owned.Clear();
+            _strings = null;
             Built = false;
         }
     }

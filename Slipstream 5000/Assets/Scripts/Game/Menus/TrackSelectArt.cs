@@ -44,16 +44,22 @@ namespace Slipstream.Game
 
         public bool Built { get; private set; }
 
-        /// <summary>The title's text (CHTRACK.ST0's TITL tag), or null when the table has no such tag.</summary>
+        /// <summary>The title's text (CHTRACK.ST&lt;n&gt;'s TITL tag), or null when the table has no such tag.</summary>
         public string TitleText { get; private set; }
 
-        /// <summary>The ten row names in row order, for the screen's TMP labels (CHTRACK.ST0).</summary>
+        /// <summary>The language <see cref="TitleText"/> was read in.</summary>
+        public int Language { get; private set; }
+
+        /// <summary>The ten row names in row order, for the screen's TMP labels (not localised in the archive).</summary>
         public string[] RowLabels { get; private set; }
 
-        public bool TryBuild(out ContentProblem problem)
+        public bool TryBuild(out ContentProblem problem) => TryBuild(Localisation.Language, out problem);
+
+        public bool TryBuild(int language, out ContentProblem problem)
         {
             Built = false;
             TitleText = null;
+            Language = Localisation.Clamp(language);
 
             if (!TryRead(TrackSelect.BackdropId, out byte[] backdropBytes, out problem)) return false;
             var backdrop = SpriteFile.Parse(backdropBytes, TrackSelect.BackdropId);
@@ -88,7 +94,7 @@ namespace Slipstream.Game
                 return false;
             }
 
-            TitleText = ReadTitle(out _);
+            TitleText = ReadTitle(Language, out _);
             Title = Own(SpriteTexture.ToSprite(ToTexture(title.Value, Palette),
                                                TrackSelect.TitleId));
 
@@ -141,28 +147,36 @@ namespace Slipstream.Game
             return true;
         }
 
-        /// <summary>The title string: CHTRACK.ST0's TITL tag (0x5ae89), or null.</summary>
-        public string ReadTitle(out ContentProblem problem)
+        /// <summary>The title string in the current language, or null with the reason.</summary>
+        public string ReadTitle(out ContentProblem problem) => ReadTitle(Localisation.Language, out problem);
+
+        /// <summary>CHTRACK.ST&lt;language&gt;'s TITL tag (0x5ae89), or null with the reason.</summary>
+        public string ReadTitle(int language, out ContentProblem problem)
         {
-            if (!TryRead(TrackSelect.StringTableId, out byte[] bytes, out problem)) return null;
-
-            var parsed = StringTableFile.Parse(bytes, TrackSelect.StringTableId);
-            if (!parsed.Ok)
-            {
-                problem = parsed.Problem;
+            if (!Localisation.TryReadTable(TrackSelect.TableStem, language, out var table, out problem))
                 return null;
-            }
 
-            string text = parsed.Value.Get(TrackSelect.TitleTag);
+            string text = table.Get(TrackSelect.TitleTag);
             if (text == null)
             {
                 problem = new ContentProblem(ContentError.MissingEntry,
-                    "the string table has no tag \"" + TrackSelect.TitleTag + "\"", TrackSelect.StringTableId);
+                    "the string table has no tag \"" + TrackSelect.TitleTag + "\"",
+                    Localisation.TableId(TrackSelect.TableStem, language));
                 return null;
             }
 
             problem = null;
             return text;
+        }
+
+        /// <summary>Re-reads the title after the configuration language changed.</summary>
+        public bool ReloadTitle(int language, out ContentProblem problem)
+        {
+            string title = ReadTitle(language, out problem);
+            if (title == null) return false;
+            TitleText = title;
+            Language = Localisation.Clamp(language);
+            return true;
         }
 
         public void Release()

@@ -34,8 +34,11 @@ namespace Slipstream.Game
         /// <summary>The font the labels are drawn with, and whose palette they resolve through.</summary>
         public const string FontId = "menufont.fnt";
 
-        /// <summary>The table that names all four menus (OPT1..OPT5, OP11..OP13, OP21..OP22, LNK1..LNK4).</summary>
-        public const string StringTableId = "mainmenu.st0";
+        /// <summary>The stem of the table that names all four menus (OPT1..OPT5, OP11..OP13, OP21..OP22, LNK1..LNK4).</summary>
+        public const string TableStem = "mainmenu";
+
+        /// <summary>The English table; the current language's table is <see cref="Localisation.TableId"/>.</summary>
+        public const string StringTableId = TableStem + ".st0";
 
         static Texture2D _pattern;
         static int _patternWidth, _patternHeight;
@@ -46,30 +49,13 @@ namespace Slipstream.Game
         /// </summary>
         public const int LabelTop = 2;
 
-        /// <summary>The label for one tag, or false with the reason.</summary>
-        public static bool TryReadLabel(string tag, out string text, out ContentProblem problem)
-        {
-            text = null;
-            if (!TryRead(StringTableId, out byte[] bytes, out problem)) return false;
+        /// <summary>The label for one tag in the current language, or false with the reason.</summary>
+        public static bool TryReadLabel(string tag, out string text, out ContentProblem problem) =>
+            TryReadLabel(tag, Localisation.Language, out text, out problem);
 
-            var parsed = StringTableFile.Parse(bytes, StringTableId);
-            if (!parsed.Ok)
-            {
-                problem = parsed.Problem;
-                return false;
-            }
-
-            text = parsed.Value.Get(tag);
-            if (text == null)
-            {
-                problem = new ContentProblem(ContentError.MissingEntry,
-                    "the string table has no tag \"" + tag + "\"", StringTableId);
-                return false;
-            }
-
-            problem = null;
-            return true;
-        }
+        /// <summary>The label for one tag in <paramref name="language"/> (0 English, 1 French, 2 German).</summary>
+        public static bool TryReadLabel(string tag, int language, out string text, out ContentProblem problem) =>
+            Localisation.TryReadText(TableStem, language, tag, out text, out problem);
 
         /// <summary>
         /// Row <paramref name="number"/> (1-based, the archive's own MAINBT_1..MAINBT_6).  The bitmaps are

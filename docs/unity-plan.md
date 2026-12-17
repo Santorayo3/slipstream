@@ -1967,6 +1967,42 @@ it out over 0.35 s once `RaceSession.PlayerAtStart` holds: the player's entity e
 non-zero world position, and both frames the presentation blends are past that spawn.  Verified
 in Play Mode on the Single Race fixture (`RaceLoadingPlayModeTests`).
 
+**Progress (2026-12-16): the Configuration screen is its own scene.**  `docs/formats/configuration.md`
+records the decode and the implementation: `FUN_000472fb` / `FUN_0004746a` (root) and `FUN_0004796a`
+/ `FUN_00047a67` (General) with the measured hit tables (`0x4754c`, `0x47c44`), the `FUN_0005609f`
+button routine (`GARAGEA`/`GARAGEB` interior slices, border indices `0x25`/`0x2b`/`0x0a`), the five
+General values and their image globals, `CNFFONT`'s palette (`FontPaletteTable` -> `garagea.spr`,
+re-baked; `TmpFontBuilder` now keys glyphs under their CP437 Unicode character so the French/German
+tables render), `CNFBLOCK.SPR` at (163,65) when `[0x47230] == 0`, and the option-list arrays.
+`Assets/Scenes/12_Configuration.unity` is a pure uGUI scene authored in the asset - Canvas,
+`Image` backdrops/borders/CNFBLOCK, 14 `Button` rows and 19 TMP labels on the baked `cnffont.fnt`
+asset with `TmpFontHydrator`s - nothing is built at runtime.  `ConfigurationScene` loads it
+additively: `MenuController` from the start menu's OPT4 row and `RaceSession` from Pause/Escape while
+the simulation runner is frozen (from the race the screen is in the `[0x47230] == 0` context, so
+Difficulty is locked and covered by `CNFBLOCK`).  Every setting saves immediately to the portable
+`slipstream-config.json` beside the executable (the Editor uses the project folder), with the
+shipped image's defaults; `RaceHud`'s speed unit follows `speedDisplay`.  `ConfigurationTests` and
+`ConfigurationPlayModeTests` cover the tables, the palette/crops, the settings file, the language
+cycle and the real additive scene.  The race's `RaceHud`, `RaceMinimap` and `RaceMirror` now consume
+`speedDisplay`, `trackMap`, `rearMonitor` and `weaponsMonitor` live (`docs/formats/configuration.md`);
+the weapons monitor tracks `[0x43237]` and draws the active player shot's pose and `TIME.FNT` weapon
+name in the shared mirror box.  Still owed: the Controls, Detail, Difficulty and Sound panels (their
+rows hover and draw, confirm says so).
+
+**Progress (2026-12-17): one front-end UI system, and the language applies everywhere.**
+All front-end uGUI screens in `11_Menus.unity` are now authored scene content with serialized
+references - `ScreenText` only places text.  The missing Vehicle Select and Track Select layers were
+added to the scene (`Craft 1..10`, `Title`, `Portrait`, `Slot 1..3`, `Model`, `Description 1..5`,
+`Globe view`, `Title text`, `Row 1..10`/`Row text`) and the screens no longer construct UI
+elements at run time.  `Localisation` (`Game/Content/Localisation.cs`) maps the language word to `<stem>.st<n>`;
+`MenuScreen`, `VehicleScreen`, `TrackSelectScreen`, `VehicleLoadoutScreen`, `ConfigurationScreen` and
+`RaceHud` subscribe to `ConfigurationSettings.Changed` and refresh live.  `TmpFontHydrator` rewrites
+scene `.st0` bindings to the current language.  Verified by `LocalisationTests` (three tables for
+every implemented screen, the maximum five View lines), `MenusLocalisationPlayModeTests` (the real
+`11_Menus` scene relabels to French live, including the garage on activation) and the updated
+`VehicleViewPlayModeTests` (View from the authored scene).  Still owed, as above: the remaining
+Configuration panels; the race monitor and track-map options are wired (`RaceMirror`, `RaceMinimap`).
+
 ### Step 6 â€” Presentation pass
 
 **Work.**

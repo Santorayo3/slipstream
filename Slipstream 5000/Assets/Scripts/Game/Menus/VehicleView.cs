@@ -93,7 +93,10 @@ namespace Slipstream.Game
         public const string FontId = "viewdesc.fnt";
 
         /// <summary>The archive the picture, the font and the text come from (0x46f94, opened at 0x46ae1).</summary>
-        public const string StringTableId = "viewcar.st0";
+        public const string TableStem = "viewcar";
+
+        /// <summary>The English table; the current language's table is <see cref="Localisation.TableId"/>.</summary>
+        public const string StringTableId = TableStem + ".st0";
 
         /// <summary>The description's tag: "CAR" with the digit written over the terminator (0x46ab0).</summary>
         public static string DescriptionTag(int zone) => "CAR" + Digit(zone);
@@ -114,9 +117,11 @@ namespace Slipstream.Game
         public const int TextBandTop = 0x82;
         public const int TextBandBottom = 0xB3;
 
+        /// <summary>The largest line count across every description in all three tables (measured).</summary>
+        public const int MaxLines = 5;
+
         /// <summary>The 3D window (0x18b71's arguments at 0x46c42..0x46c56) and its projection centre.</summary>
-        public const int ViewLeft = 0x1F;
-        public const int ViewTop = 0x0E;
+        public const int ViewLeft = 0x1F;        public const int ViewTop = 0x0E;
         public const int ViewRight = 0x11F;
         public const int ViewBottom = 0xB7;
         public const int CentreX = 0x9F;

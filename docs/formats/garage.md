@@ -160,9 +160,10 @@ items' names must be reached through a table rather than a string match.
 * `MENUFONT.FNT`, `SELECT.SPR` (in the data before `0x4DA90` and `0x4E390`), and the weapons' own tile
   pictures, whose family names are not yet read.
 * Cash is driver record `+0x04` (`docs/formats/records.md`: 750 on a fresh profile).
-* The loadout is written into the player's driver record: the inventory fields are `+0x32`, `+0x36`,
-  `+0x42` (docs/formats/constants.md section 8 reads them when it cycles the selected weapon), so the
-  purchase screen's state is those words plus `+0x14` (the selected weapon).
+* The loadout is written into the player's driver record: the pod ids `+0x32`/`+0x36`, their
+  rounds `+0x3A`/`+0x3E`, the turbo index `+0x42`, the systems mask `+0x46` and the cash `+0x04`.
+  `FUN_00051248` cycles the *selected* weapon type in the vehicle block's `+0x14` using those
+  inventory fields (`+0x42 != -1` makes type 3, Turbo, available).
 
 ## 6. What is owed before this screen can be transcribed
 
@@ -209,6 +210,12 @@ tables), in the same `tag + u16 length + NUL-terminated text` form as the other 
     BUT4 "Start Race"  WEP0 "Load..."     WEP1 "Left Pod"   WEP2 "Right Pod"
     CANC "Cancel"      EXIT "Exit"
 
+The port reads all three (`GarageArt.TryBuild(vehicle, language, ...)` / `ReloadStrings` via
+`Localisation`): the four row labels, the pod-chooser labels, and the grids' `CANC`/`EXIT` tiles
+follow the live language setting (`VehicleLoadoutScreen.TileLabels`).  Weapon/turbo names and the
+panel's `Cash:`/`Charger:`/`Turbo:` lines are the image's own English table and are not localised by
+the original.
+
 ### 7.2 The pod chooser is four rows, not two
 
 `FUN_0004BF26` draws `WEP0` with the button routine at screen rect `(13,83)-(113,105)` and then
@@ -242,21 +249,26 @@ earlier version did) cropped the top and bottom.
 ### 7.5 Still owed
 
 1. **The button chrome.**  The rows are drawn as a filled rectangle with a one-pixel outline in the
-   port's own colours; the original's routine is undecoded (`FUN_0005609F`'s four `FUN_0002CDBE`
-   calls).  The rectangles, the labels and the hover behaviour are the original's.
+   port's own colours; the original's routine is `FUN_0005609F` - four `FUN_0002CDBE` line calls in
+   palette indices `0x25` (top), `0x2b` (left), `0x0a` (bottom/right), then the interior clipped
+   blit and the centred label at row top + 5 (decoded in [configuration.md](./configuration.md)).
+   The rectangles, the labels and the hover behaviour are the original's.
 2. **`CNFBLOCK.SPR`** (119x19, a 50 % checkerboard whose first and last rows are empty) is loaded -
-   what the screen blits it for is not read.  The port loads it and nothing draws it yet.
+   what the screen blits it for is not read.  It is not used by the garage itself; the Configuration
+   screen's root panel is the reader ([configuration.md](./configuration.md)): it blits it at (163,65)
+   over the Difficulty button when the screen is opened from the race (`[0x47230] == 0`).
 3. **The grid's own drawing loop** (`FUN_0004C476`, `FUN_0004C6FE`): the cells, the pen rows and the
    two price colours are now read out of those loops and their tables (§7.7), so the remaining gap is
    only the *fitted* marks the systems grid blits (`0x4C444`) and whatever the purchase sub-panels draw.
-4. **The systems' items.**  `GARBOX4` is a single row of four cells - charger, targetter, loader and
-   cancel - with the three upgrades' pictures already in the bitmap, so the port draws that panel and
-   labels the cells with the panel's own names.  What each upgrade costs and which words a purchase
-   writes is still unread (the systems body is `FUN_0004E4A8` or a body reached from `FUN_000472FB`;
-   `FUN_0004DB5F`, which this document used to name, is a serial/modem text-entry screen).  Nothing is
-   bought: a click on those cells returns to the menu and logs it.
-5. The race set-up the original runs between this screen and the race itself: the port publishes the
-   picked track and the loadout and loads `20_Race`.
+4. **The systems' items — read (2026-12-17).**  The systems screen is `FUN_0004C19F` (called from
+   the garage loop's row 3, `0x4BE27`), not `FUN_0004E4A8`, and `FUN_0004DB5F` is the serial/modem
+   text-entry screen.  Its prices are the dwords at `0x4C46A` (300 / 500 / 700); a purchase sets bit
+   `cell - 1` of the mask and the exit cell (4) writes the mask back to record `+0x46` and the cash
+   to `+0x04` (`0x4C3F0`/`0x4C3F8`).  The port's `BuySystem` keeps that mask in `_fitted` and
+   writes it into the player's record with the rest of the loadout.
+5. The race set-up between this screen and the race: the port publishes the picked track and the
+   loadout and loads `20_Race`; the machine writes the loadout into the player's driver record
+   before the original's setup reads it (§7.6).
 
 ### 7.10 The pod's rounds and the panel's opening
 
@@ -337,7 +349,8 @@ and that is the whole of the "highlight".  The port composes the four lines in `
 and puts a `Hover patch` RawImage (the GARAGE?A texture, cropped by `uvRect` to the row) over the
 overlay for the hovered row.
 
-`CNFBLOCK.SPR` is not part of this routine; it stays unread.
+`CNFBLOCK.SPR` is not part of this routine; it is the Configuration screen's Difficulty blocker
+([configuration.md](./configuration.md)).
 
 ### 7.7 The cells and the text inside them (read out of the drawing loops)
 
@@ -363,16 +376,27 @@ The panel's two pod boxes are the picture's own dark cells, `x 16..79` and `x 85
 ### 7.6 The race hand-off
 
 `MenuController.OnStartRace` publishes the words the original's own setup reads - the mode `[0x543F0]`
-the race-type row wrote and the track id `[0x543FC]` the confirmed row answered with - as a
-`Slipstream.Sim.RaceConfig` on `GameBootstrap`, the one object that survives a scene load
-(`GameBootstrap.StartRace`), and loads `20_Race`.  It also keeps `SelectedVehicle`,
-`SelectedWeaponLeft/Right` and `SelectedTurbo`; those are *not* carried into the machine yet, because
-the words they would write are consumed before the fixture's entry (see the open questions in
-[race-config.md](./race-config.md)).  The race scene takes the published words before it does anything
-else (`RaceSession.Awake`): `trackId` and `bootMode` become the chosen track and mode, so the machine's
-fixture boot writes the same track into the guest (`MachineHost.StartFromFixture` ->
-`RaceConfig.Track`), and the scene's own content - the track model, the sky, the minimap, the palette
-ids it resolves - is the chosen track's.  The guest needs **both** copies of the id: `[0x543FC]` is
+the race-type row wrote, the track id `[0x543FC]` the confirmed row answered with and the garage's
+loadout - as a `Slipstream.Sim.RaceConfig` on `GameBootstrap`, the one object that survives a scene
+load (`GameBootstrap.StartRace`), and loads `20_Race`.  The loadout is a `RaceLoadout` carrying
+exactly the fields the original garage writes into the player's driver record: cash at `+0x04`, the
+two pod weapon ids at `+0x32`/`+0x36`, their rounds at `+0x3A`/`+0x3E` (the loader doubles them at
+purchase, capped at 9), the turbo index at `+0x42` (default 0, the Delphine Injection) and the
+systems mask at `+0x46` (bit 0 Charger, bit 1 Targetter, bit 2 Loader).  That record is the one at
+`0x54446` whose `+0x02` word is 0, the record `FUN_0004BAEF` selects for the garage.
+`slip_race_config_set` writes those fields on a fixture boot before the guest starts; the record
+builder `FUN_00058448` has already run by the fixture's entry, and `FUN_000586F2` does not reset the
+loadout words (the race's own `+0x201` reset only clears the record's race counters), so the original
+race code sees the same inventory it would have seen after the garage: `FUN_00051248` cycles the
+selected weapon across slots 1..3 when `+0x32`/`+0x36`/`+0x42` are in use, `FUN_000521E4` names
+them, the fire body decrements `+0x3A`/`+0x3E`, the charger reads bit 0 of `+0x46`, and the turbo
+update reads the table record at `+0x42`.  The front-end-walk fallback has no fixture to write the
+words earlier, so `MachineHost` applies the same `slip_loadout_set` once the race has been reached
+(before the spawn pass, while the guest is parked).  The race scene takes the published words before
+it does anything else (`RaceSession.Awake`): `trackId`, `bootMode` and the loadout become the chosen
+track and mode, so the machine's fixture boot writes the same track and loadout into the guest
+(`MachineHost.StartFromFixture` -> `RaceConfig.Track`), and the scene's own content - the track
+model, the sky, the minimap, the palette ids it resolves - is the chosen track's.  The guest needs **both** copies of the id: `[0x543FC]` is
 what the asset loader reads, `[0x592D6]` (and the `AX` the setup saves into it) is what the globe,
 the per-track tables and the start grid read - writing only the word draws the chosen track's mesh
 over the fixture's grid (measured 2026-12-14, [race-config.md](./race-config.md) "The id lives in two

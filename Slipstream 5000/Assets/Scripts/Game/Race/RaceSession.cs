@@ -19,11 +19,13 @@
 // the machine produced, blended on the guest's clock by FrameTimeline (a race frame is 71-114 ms, not
 // one 70 Hz step, so the renderer fills five draws out of six).
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using Slipstream.Content;
 using Slipstream.Sim;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Slipstream.Game
 {
@@ -80,6 +82,10 @@ namespace Slipstream.Game
         [Tooltip("Draw the opponent cars the state carries.")]
         [SerializeField] bool showOpponents = true;
 
+        [Tooltip("Escape / Pause opens the Configuration scene additively while the race is frozen " +
+                 "(the same screen the front end opens; docs/formats/configuration.md).")]
+        [SerializeField] bool configurationOnPause = true;
+
         [Header("Presentation")]
         [Tooltip("How far behind the newest original frame the picture is placed, in original frames.  " +
                  "A race frame lasts 71-114 ms on the machine's clock: 0 is a 12 Hz staircase, and just " +
@@ -110,11 +116,16 @@ namespace Slipstream.Game
         uint _skyFarAccumulator;
 
         OriginalMachine _machine;
+        RaceLoadout _loadout = RaceLoadout.None;
         bool _hostStarted;
         ulong _guestBaseMs;
         long _simBaseMs = -1;
         double _simNowMs;
         RaceSource _source;
+
+        bool _configurationOpen;
+        bool _configurationClosing;
+        ConfigurationScreen _configuration;
 
         /// <summary>
         /// The craft root's scale: the ship model's own unit against the race's world unit - the same
@@ -236,6 +247,7 @@ namespace Slipstream.Game
             {
                 trackId = race.Value.TrackId;
                 bootMode = race.Value.Mode;
+                _loadout = race.Value.Loadout;
             }
 
             _runner = GetComponent<SimulationRunner>();
@@ -283,6 +295,78 @@ namespace Slipstream.Game
             MachineHost.Stop();
             _hostStarted = false;
             _machine = null;
+        }
+
+        // ---------------------------------------------------------------- configuration overlay
+
+        /// <summary>
+        /// Escape (the Pause action) opens the Configuration scene additively, as the original's
+        /// FUN_00055fea does from the race setup: the simulation runner is switched off while the
+        /// scene is up, so the race is frozen behind the menu, and closing it unloads the scene and
+        /// resumes the race.  Gameplay (the original machine) is untouched.
+        /// </summary>
+        void Update()
+        {
+            if (!configurationOnPause || _configurationOpen || State == null) return;
+            if (_runner == null || !_runner.enabled) return;
+
+            bool pressed = _input != null && _input.Pressed(InputRouter.ActionPause);
+            if (!pressed)
+            {
+                var keyboard = Keyboard.current;
+                pressed = keyboard != null && keyboard.escapeKey.wasPressedThisFrame;
+            }
+            if (pressed) OpenConfiguration();
+        }
+
+        /// <summary>Freezes the race and loads the Configuration scene additively over it.</summary>
+        public void OpenConfiguration()
+        {
+            if (_configurationOpen) return;
+            _configurationOpen = true;
+            if (_runner != null) _runner.enabled = false;
+            StartCoroutine(OpenConfigurationRoutine());
+        }
+
+        IEnumerator OpenConfigurationRoutine()
+        {
+            ConfigurationScreen screen = null;
+            yield return ConfigurationScene.Load(true, loaded => screen = loaded);
+            if (screen == null)
+            {
+                if (_runner != null) _runner.enabled = true;
+                _configurationOpen = false;
+                yield break;
+            }
+
+            _configuration = screen;
+            _configuration.CloseRequested += OnConfigurationClosed;
+        }
+
+        void OnConfigurationClosed()
+        {
+            if (_configurationClosing) return;
+            _configurationClosing = true;
+            if (_configuration != null) _configuration.CloseRequested -= OnConfigurationClosed;
+            StartCoroutine(CloseConfigurationRoutine());
+        }
+
+        IEnumerator CloseConfigurationRoutine()
+        {
+            yield return ConfigurationScene.Unload();
+            _configuration = null;
+            _configurationClosing = false;
+            _configurationOpen = false;
+            if (_runner != null) _runner.enabled = true;
+        }
+
+        void OnDisable()
+        {
+            if (_configurationOpen && _runner != null) _runner.enabled = true;
+            if (_configuration != null) _configuration.CloseRequested -= OnConfigurationClosed;
+            _configuration = null;
+            _configurationClosing = false;
+            _configurationOpen = false;
         }
 
         // ---------------------------------------------------------------- content
@@ -360,7 +444,7 @@ namespace Slipstream.Game
             if (fixture.Length > 0 && File.Exists(fixture))
             {
                 if (!MachineHost.StartFromFixture(exe, source, fixture,
-                                                  RaceConfig.Track(bootMode, trackId), aiPlayer))
+                                                  RaceConfig.Track(bootMode, trackId, _loadout), aiPlayer))
                 {
                     Status = "cannot boot from " + Path.GetFileName(fixture);
                     Debug.LogError("RaceSession: " + Status, this);
@@ -370,7 +454,7 @@ namespace Slipstream.Game
                 Status = "booting the original machine from " + Path.GetFileName(fixture);
                 return true;
             }
-            if (!MachineHost.Start(exe, source, bootMode, aiPlayer))
+            if (!MachineHost.Start(exe, source, bootMode, aiPlayer, _loadout))
             {
                 Status = "no SLIPSTRM.EXE in the content source - using the capture";
                 Debug.LogError("RaceSession: " + Status, this);
