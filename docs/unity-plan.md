@@ -2057,6 +2057,31 @@ Player 2's Start Race now publishes `RaceConfig.SplitScreen(...)` and loads `20_
   the published split config (`GameBootstrap.DeferSceneLoad` keeps the single-mode scene load out
   of the test runner's scene).
 
+**Progress (2026-12-18): the finished-position camera (race view mode 2).**
+The run-out the original plays when a human record finishes is now presented
+(`docs/race-screen.md` §3 row 2, §8, `docs/formats/race-config.md` "Difficulty / number of laps").
+
+* **View index** - `RaceCamera` reads `[0x42DAE]` (player 1) / `[0x42DB0]` (player 2) once per
+  original frame (`OriginalFrameAdvanced`, the `RaceComments` pattern); when the word is 2
+  (`FUN_000441E2`, called at `0x5A69A` when `FUN_0005A4EC` writes the record's finished byte) the
+  new `RaceViewMode.FinishedPosition` wins over the port's own view keys and clears the view-name
+  timers.
+* **Camera** - `FUN_00044CCC`: `CameraFile.Nearest` of the presented craft's 16.16 position over
+  the track's `.CAM` (loaded beside `.TRD`/`.TRC` as `RaceSession.Cameras`; the original copies the
+  same 720 bytes to `0x42E1C`), camera at the station, orientation from `FUN_0002260A`'s basis
+  (column 2 = direction craft − station, column 0 = horizontal `(z, 0, −x)`, column 1 = `dir ×
+  right`, the `0x22690`/`0x226a4` constants straight up/down).  The craft is drawn while the
+  station camera is up (`RaceSession.SetFinishedView`); `RaceAtmosphere` follows the new position.
+* **Line and HUD** - `FUN_00044CCC` does not call `FUN_000453B8`: the HUD text (clock, lap-time
+  line, lap, speed, rank sprite, countdown) is hidden and the console compositor's art, bars and
+  gauges stay.  A scene-authored `Finished Position` TMP label (TIME.FNT, ink `0xFE`, centred at
+  `y0 + 5`) on each of `HUD`/`HUD 2` shows `"Finished Position " + (rank & 0x7FFF)`.
+* **Tests** - `RaceFinishCameraTests` (EditMode: the station pick's `-1` skip, tie to the lower
+  index and 16.16 units; the basis axes and the straight-up/down constants) and
+  `RaceSceneFinishCameraPlayModeTests` (PlayMode: the original's finish path writes 2, the camera sits at
+  the nearest station aiming at the craft, the line shows the rank, the HUD text is hidden and the
+  results screen appears after the 5 000 ms run-out).
+
 **Progress (2026-12-17, third pass): the race results, the best-lap book and the Best Drivers screen.**
 The tail of a Single Race is read and transcribed (`docs/formats/results.md`): the race loop
 `FUN_000586F2` returns into the front end (`0x55BC9`), which shows the results screen

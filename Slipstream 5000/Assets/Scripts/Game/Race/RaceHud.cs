@@ -184,6 +184,7 @@ namespace Slipstream.Game
         [SerializeField] TMP_Text lap;
         [SerializeField] TMP_Text speed;
         [SerializeField] TMP_Text countdown;
+        [SerializeField] TMP_Text finishedPosition;
         [SerializeField] TMP_Text status;
         [SerializeField] Image rank;
         [SerializeField] Image consoleTop;
@@ -314,6 +315,16 @@ namespace Slipstream.Game
             set => countdown = value;
         }
 
+        /// <summary>
+        /// The finished-position line (FUN_00044CCC): "Finished Position %d" in TIME.FNT, ink 0xFE,
+        /// centred on columns 0..0x13F at row y0 + 5 (the countdown's own row).
+        /// </summary>
+        public TMP_Text FinishedPosition
+        {
+            get => finishedPosition;
+            set => finishedPosition = value;
+        }
+
         public TMP_Text Status
         {
             get => status;
@@ -430,6 +441,7 @@ namespace Slipstream.Game
             Place(bestLap, -ClockRight * PixelAspect, -(y0 + BestLapDy));
             Place(lap, -LapRight * PixelAspect, -(y0 + LapDy));
             Place(countdown, 0f, -(y0 + CountdownDy));
+            Place(finishedPosition, 0f, -(y0 + CountdownDy));
 
             if (consoleRoot != null)
             {
@@ -506,33 +518,58 @@ namespace Slipstream.Game
 
             if (!_coloursApplied) ApplyColours();
 
-            // clock: the record's +0x0E, formatted by FUN_00017DB4 (docs/race-screen.md 6.1)
-            SetText(clock, FormatClock(drivers.LapMs(record)));
+            bool finishedView = view != null && view.Mode == RaceViewMode.FinishedPosition;
 
-            // best lap: the second clock, drawn only when 0x456BC is not -1
-            ushort best = drivers.BestLapMs(record);
-            SetVisible(bestLap, best != 0);
-            if (best != 0) SetText(bestLap, FormatClock(best));
-
-            // lap number: "=%2ld" of the record's +0x20, at y0 + 0xF.  TIME.FNT's '=' glyph is the
-            // word "LAP" (its advance is 23 and its ink is L-A-P), and the original skips the whole
-            // line while the lap is 0 (`CMP [0x456B4],0` at 0x4550E).
+            // lap number is kept for the diagnostic status line below
             int lapNumber = drivers.Lap(record);
-            SetVisible(lap, lapNumber != 0);
-            if (lapNumber != 0) SetText(lap, "=" + lapNumber.ToString().PadLeft(2));
 
-            // speed: FUN_00052014's value over the divisor, then the unit glyph (':' is the SPEED font's
-            // "mph" glyph, ';' its "km/h")
-            int divisor = kilometres ? KilometreDivisor : MilesDivisor;
-            SetText(speed, (session.PlayerSpeedOf(player) / divisor) + (kilometres ? ";" : ":"));
+            if (finishedView)
+            {
+                // FUN_00044CCC does not call FUN_000453B8: the clock, the lap-time line, the lap,
+                // the speed, the rank sprite and the countdown are not drawn.  The console
+                // compositor (FUN_0004429D) still draws the console, bars and gauges, and the view
+                // draws its own "Finished Position %d" line (string 0x44D9E, argument [0x44DCA] =
+                // FUN_00051F85 & 0x7FFF) centred on columns 0..0x13F at row y0 + 5.
+                SetVisible(clock, false);
+                SetVisible(bestLap, false);
+                SetVisible(lap, false);
+                SetVisible(speed, false);
+                SetVisible(rank, false);
+                SetVisible(countdown, false);
+                SetText(finishedPosition, "Finished Position " + (drivers.Rank(record) & 0x7fff));
+                SetVisible(finishedPosition, true);
+            }
+            else
+            {
+                SetVisible(finishedPosition, false);
 
-            // rank sprite: POS<rank-1>.SPR at (x1-0x1A, y0+4); rank 0 means "not drawn"
-            SetRank(drivers.Rank(record));
+                // clock: the record's +0x0E, formatted by FUN_00017DB4 (docs/race-screen.md 6.1)
+                SetText(clock, FormatClock(drivers.LapMs(record)));
 
-            // countdown: "Prepare to Race <n>" while 0x54408 is non-zero
-            ushort countdownValue = state.Countdown;
-            SetVisible(countdown, countdownValue != 0);
-            if (countdownValue != 0) SetText(countdown, "Prepare to Race " + (char)('0' + countdownValue));
+                // best lap: the second clock, drawn only when 0x456BC is not -1
+                ushort best = drivers.BestLapMs(record);
+                SetVisible(bestLap, best != 0);
+                if (best != 0) SetText(bestLap, FormatClock(best));
+
+                // lap number: "=%2ld" of the record's +0x20, at y0 + 0xF.  TIME.FNT's '=' glyph is the
+                // word "LAP" (its advance is 23 and its ink is L-A-P), and the original skips the whole
+                // line while the lap is 0 (`CMP [0x456B4],0` at 0x4550E).
+                SetVisible(lap, lapNumber != 0);
+                if (lapNumber != 0) SetText(lap, "=" + lapNumber.ToString().PadLeft(2));
+
+                // speed: FUN_00052014's value over the divisor, then the unit glyph (':' is the SPEED font's
+                // "mph" glyph, ';' its "km/h")
+                int divisor = kilometres ? KilometreDivisor : MilesDivisor;
+                SetText(speed, (session.PlayerSpeedOf(player) / divisor) + (kilometres ? ";" : ":"));
+
+                // rank sprite: POS<rank-1>.SPR at (x1-0x1A, y0+4); rank 0 means "not drawn"
+                SetRank(drivers.Rank(record));
+
+                // countdown: "Prepare to Race <n>" while 0x54408 is non-zero
+                ushort countdownValue = state.Countdown;
+                SetVisible(countdown, countdownValue != 0);
+                if (countdownValue != 0) SetText(countdown, "Prepare to Race " + (char)('0' + countdownValue));
+            }
 
             // the two bars, percent of the 16.16 damage fields
             SetBar(barEngine, drivers.EngineDamage(record));
@@ -585,6 +622,7 @@ namespace Slipstream.Game
             if (bestLap != null) bestLap.color = clockColour;
             if (lap != null) lap.color = clockColour;
             if (countdown != null) countdown.color = clockColour;
+            if (finishedPosition != null) finishedPosition.color = clockColour;
             if (speed != null) speed.color = HudContent.Colour(palette, SpeedColour, _speedFallback);
 
             Color32 barColour = HudContent.Colour(palette, BarColour, _barFallback);
@@ -650,7 +688,11 @@ namespace Slipstream.Game
             }
             // the scene's hydrator may overwrite the Image with its placeholder after the race began,
             // so the comparison is against the sprite we want, not against "already assigned"
-            if (_rankId != null && rank.sprite != null && rank.sprite.name == _rankId) return;
+            if (_rankId != null && rank.sprite != null && rank.sprite.name == _rankId)
+            {
+                SetVisible(rank, true);
+                return;
+            }
 
             Sprite sprite = _rankId != null ? HudContent.Sprite(_rankId, _resolvedPalette) : null;
             SetVisible(rank, sprite != null);

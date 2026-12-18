@@ -58,7 +58,7 @@ forward vector.
 |---|---|---|---|---|
 | 0 | *(empty)* | â€“ | `0x44B85` | chase camera, distance `0x42DB4/8` shrinking with speed from `0xE000` to `0x1CCC`; when it clamps the view **auto-switches** to cockpit (`;`) or TV (`>`) |
 | 1 | *(empty)* | â€“ | `0x44DCC` â†’ `0x44FB4` | external camera |
-| 2 | *(empty)* | â€“ | `0x44CCC` | **the finished-position camera** (`FUN_000441E2` sets it when the record's finished byte is written, `0x5A69A`): the camera sits at the track `.CAM` station nearest to the craft (`0x42E1C`, 60 records, `-1` empty) and aims at it, and the view draws the yellow `"Finished Position %d"` line (string `0x44D9E`, argument `[0x44DCA]` = `FUN_00051F85` & 0x7FFF, TIME.FNT, ink `0xFE`) centred at `y0 + 5` |
+| 2 | *(empty)* | â€“ | `0x44CCC` | **the finished-position camera** (`FUN_000441E2` sets it when the record's finished byte is written, `0x5A69A`): the camera sits at the track `.CAM` station nearest to the craft (`0x42E1C`, 60 records, `-1` empty) and aims at it — the basis is `FUN_0002260A`'s: column 2 = the direction craft − station, column 0 = the horizontal right `(z, 0, −x)` normalized (`FUN_00022826` on AX = z, BX = −x), column 1 = `dir × right` (`FUN_00022407` with BP = 0, then `FUN_00022314` / `FUN_00022734`); the constants at `0x22690` / `0x226a4` are the bases for a direction straight up / straight down. The view draws the yellow `"Finished Position %d"` line (string `0x44D9E`, argument `[0x44DCA]` = `FUN_00051F85` & 0x7FFF, TIME.FNT, ink `0xFE`) centred on columns `0..0x13F` at `y0 + 5`, and **does not call `FUN_000453B8`** — the HUD text is not drawn, only the console compositor (`FUN_0004429D`) and this line |
 | 3 | `Cockpit View` | `;` / `@` | `0x44AF6` | first person, camera on the model node `head` of model `main`, then the cockpit overlay sprite |
 | 4 | `Chase Camera` | `<` / `A` | `0x44DFE` (activate `0x44DD2`) | chase: `d = 0x5000 + speed/16`, offset `d/2 >> 14` along âˆ’forward, plus a random shake |
 | 5 | `Rear View` | `=` / `B` | `0x44F64` | the whole screen from the `head` node looking back: `FUN_0002723A`'s matrix with its right and forward rows negated (0x44A6A's rule), then `FUN_00044906`; the boxed `Rear` mirror is a separate, always-available element (§14) |
@@ -635,6 +635,7 @@ The earlier `ModelYawOffset` stand-in (direction to the `head` mount) is gone; w
 camera pointed 180 degrees away from the direction the craft was flying in, which is how that
 correction was caught.
 | chase camera, `d = 0x5000 + speed>>4`, `offset = d/2 >> 14` | implemented (mode 4) |
+| finished-position camera (mode 2, `0x44CCC`) and its line | implemented 2026-12-18 — `RaceCamera` reads the machine's view index (`[0x42DAE]` player 1, `[0x42DB0]` player 2) once per original frame; while it is 2 the finished camera wins over the port's own keys: the station is `CameraFile.Nearest` of the presented craft's 16.16 position (from the track's own `.CAM` entry loaded beside `.TRD`/`.TRC` as `RaceSession.Cameras` — the original copies the same 720 bytes to `0x42E1C`, `docs/formats/cam.md`), the basis is `FUN_0002260A`'s (`dir`, horizontal right `(z, 0, −x)`, `dir × right`, and the `0x22690`/`0x226a4` constants straight up/down), and the player's craft is drawn (the station looks at it; the original draws every car through its assembly body). `RaceHud` hides the HUD text (`clock`, `bestLap`, `lap`, `speed`, rank sprite, `countdown`), keeps the console compositor's art, bars and gauges, and shows the scene-authored `Finished Position` TMP label on each canvas (`HUD`, `HUD 2`) at `y0 + 5` in TIME.FNT ink `0xFE`: `"Finished Position " + (rank & 0x7FFF)`. Per player in the split screen. Tests: `RaceFinishCameraTests` (EditMode), `RaceSceneFinishCameraPlayModeTests` (PlayMode: the original's finish block writes 2, the camera/line/HUD follow and the results screen appears after the 5 s run-out) |
 | view keys `;` `<` and the chase â‡„ dropped cycle | implemented |
 | rear / TV / external cameras | **not implemented** â€” mode 5's rule is read (`0x44F64`: the `head` node, the matrix's right and forward rows negated, the whole screen); TV (6, `0x45196`), External (7, `0x44FB4`) and Dropped (8, `0x45356`) are not |
 | viewport rectangle, HUD anchors | implemented (Â§4) â€” the elements are **scene content**: they live on the `HUD` canvas in `20_Race.unity`, anchored to the screen's top-left (speed), top-right (rank, clock, lap, best lap) and bottom centre (console + bars), each text's `localScale.x` set to the original column aspect (5/6) so the glyphs keep the shape they had on the 4:3 screen; `RaceHud` only feeds them values and never builds one |
@@ -695,7 +696,10 @@ the bar first and the name after (`0x5C1A5`, `0x5C1AB`), so the console's childr
 same way in `20_Race.unity` and the name draws on top.
 
 Not transcribed: player 2's view keys (0x42DB0's second key row: the split screen lets player 2
-pick a view too), the split-screen divider art and the "who has finished" camera handover.
+pick a view too) and the split-screen divider art.  The "who has finished" camera handover is
+implemented (§3 row 2, §8): each player's `RaceCamera` reads its own view index word (`0x42DAE` /
+`0x42DB0`) and, while it is 2, shows the finished-position camera; that player's `RaceHud` hides
+its HUD text and shows its own `Finished Position` line, with the viewports unchanged.
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
 

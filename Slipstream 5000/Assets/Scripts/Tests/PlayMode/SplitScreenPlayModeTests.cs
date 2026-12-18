@@ -201,6 +201,15 @@ namespace Slipstream.PlayMode.Tests
                             "the console is 312 columns wide at 5/6 a row each, like the one-player art");
             Assert.AreEqual(consoleOne.sizeDelta.x, consoleTwo.sizeDelta.x, 1e-3f);
 
+            // the finished-position line is scene-authored on both canvases and sits on each
+            // player's viewport row y0 + 5 (the countdown's own row, FUN_00044CCC)
+            Assert.IsNotNull(hudOne.FinishedPosition, "HUD authors the finished-position line");
+            Assert.IsNotNull(hudTwo.FinishedPosition, "HUD 2 authors the finished-position line");
+            Assert.AreEqual(-(RaceHud.SplitTopY0 + 5f),
+                            ((RectTransform)hudOne.FinishedPosition.transform).anchoredPosition.y, 1e-3f);
+            Assert.AreEqual(-(RaceHud.SplitBottomY0 + 5f),
+                            ((RectTransform)hudTwo.FinishedPosition.transform).anchoredPosition.y, 1e-3f);
+
             // the weapon display is centred in the console: the charge bar spans 0x89..0xB6 and the
             // name is centred in the 0x80..0xBF clip (FUN_0002A439 mode 2)
             RectTransform chargeRect = (RectTransform)hudOne.WeaponBar.transform;

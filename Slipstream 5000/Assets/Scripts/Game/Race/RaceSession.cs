@@ -120,6 +120,7 @@ namespace Slipstream.Game
         int _frameHead;                                                       // the oldest frame's slot
 
         TrackModel _track;
+        CameraFile _cameras;
         TrackSky _sky;
         uint _skyNearAccumulator;
         uint _skyFarAccumulator;
@@ -194,6 +195,23 @@ namespace Slipstream.Game
         /// </summary>
         public bool ShowOwnCraft { get; set; }
 
+        readonly bool[] _finishedView = new bool[3];
+
+        /// <summary>
+        /// Tells the session that player <paramref name="player"/>'s view is the finished-position
+        /// camera (FUN_00044CCC), which sits at a track station looking at the craft.  The original
+        /// draws every car entity through its assembly draw body; the port hides the player's hull
+        /// only for the first-person view, so the subject of the station camera is drawn.
+        /// </summary>
+        public void SetFinishedView(int player, bool active)
+        {
+            if (player >= 1 && player < _finishedView.Length) _finishedView[player] = active;
+        }
+
+        /// <summary>True while any player's finished-position camera is up.</summary>
+        public bool FinishedViewActive =>
+            _finishedView[1] || (_splitScreen && _finishedView[2]);
+
         /// <summary>True while the state is a captured trace rather than a live source.</summary>
         public bool IsTrace => _source == RaceSource.Trace;
 
@@ -212,6 +230,13 @@ namespace Slipstream.Game
 
         /// <summary>The track graph (null when the content source could not be read).</summary>
         public TrackModel Track => _track;
+
+        /// <summary>
+        /// The track's `.CAM` camera stations (docs/formats/cam.md).  Loaded from the track's own
+        /// entry the way the `.TRD`/`.TRC` are; the original copies the same 720 bytes to 0x42E1C and
+        /// FUN_00044CCC walks that copy (cam.md's proof: the live copy equals the entry byte for byte).
+        /// </summary>
+        public CameraFile Cameras => _cameras;
 
         /// <summary>The track's sky billboards, or null when the track has none (docs/race-screen.md section 10).</summary>
         public TrackSky Sky => _sky;
@@ -556,6 +581,17 @@ namespace Slipstream.Game
                 }
 
                 _track = TrackModel.Parse(name.ToLowerInvariant(), trd, trc);
+                byte[] cam;
+                if (ContentRuntime.Store.TryRead(ContentId.FromEntry(name, ".CAM"), out cam, out problem))
+                {
+                    var parsed = CameraFile.Parse(cam, name + ".CAM");
+                    if (parsed.Ok) _cameras = parsed.Value;
+                    else Debug.LogError("RaceSession: " + parsed.Problem + " on " + name + ".CAM", this);
+                }
+                else
+                {
+                    Debug.LogError("RaceSession: " + problem + " on " + name + ".CAM", this);
+                }
                 _sky = TrackSky.ForTrack(name);
                 ShowTrackObject(name);
             }
@@ -1423,17 +1459,18 @@ namespace Slipstream.Game
                 craft.position = PresentedPositionOf(entity);
                 craft.rotation = PresentedRotationOf(entity, entity == playerTwo ? 2 : 1);
 
+                bool ownCraft = ShowOwnCraft || FinishedViewActive;
                 bool player = entity == playerOne || entity == playerTwo;
                 if (player && _craftRenderers[entity] != null)
                     foreach (var renderer in _craftRenderers[entity])
-                        if (renderer != null) renderer.enabled = ShowOwnCraft;
+                        if (renderer != null) renderer.enabled = ownCraft;
                 else if (!player)
                     craft.gameObject.SetActive(showOpponents);
 
                 var shadow = _craftShadows != null ? _craftShadows[entity] : null;
                 if (shadow != null)
                 {
-                    bool shown = player ? ShowOwnCraft : showOpponents;
+                    bool shown = player ? ownCraft : showOpponents;
                     shadow.SetVisible(shown);
                     if (shown) shadow.Place(craft, _track);
                 }

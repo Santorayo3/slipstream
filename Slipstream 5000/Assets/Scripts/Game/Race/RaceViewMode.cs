@@ -15,8 +15,12 @@ namespace Slipstream.Game
         /// <summary>0x44DCC → 0x44FB4 — unnamed external camera.</summary>
         ExternalNear = 1,
 
-        /// <summary>0x44CCC — a second chase variant.</summary>
-        ChaseVariant = 2,
+        /// <summary>
+        /// 0x44CCC — the finished-position camera: FUN_000441E2 sets the index to 2 when a human
+        /// record's finished byte is written (0x5A69A), and the routine sits at the track's .CAM
+        /// station nearest to the craft aimed at it, drawing "Finished Position %d".
+        /// </summary>
+        FinishedPosition = 2,
 
         /// <summary>0x44AF6 — "Cockpit View", the camera on the model's `head` node.</summary>
         Cockpit = 3,
@@ -96,6 +100,7 @@ namespace Slipstream.Game
 
         /// <summary>True once the routine behind the mode has been transcribed into this port.</summary>
         public static bool IsTranscribed(RaceViewMode mode) =>
-            mode == RaceViewMode.Cockpit || mode == RaceViewMode.ChaseSpring;
+            mode == RaceViewMode.Cockpit || mode == RaceViewMode.ChaseSpring ||
+            mode == RaceViewMode.FinishedPosition;
     }
 }
