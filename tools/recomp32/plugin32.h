@@ -74,7 +74,10 @@ typedef struct {
  * chosen, and the id it maps to) and, when has_loadout is 1, the garage's loadout.  The
  * mode and the vehicle are *checked* against the fixture and refused when they differ,
  * because the countdown and the driver records are built before that entry - writing them
- * there would build a race the fields do not describe.
+ * there would build a race the fields do not describe.  Two exceptions: a Practice fixture
+ * (mode 0x11, one driver record) takes the showroom's craft, which is FUN_00058448's AX to
+ * FUN_0005854F and is written into record 0 and [0x543F8]; and a two_player configuration
+ * rewrites the driver records for the split screen (below).
  *
  * two_player turns the race into the split-screen two-player race the front end's
  * Two Players -> Split Screen branch builds (docs/formats/race-config.md, "Two players"):

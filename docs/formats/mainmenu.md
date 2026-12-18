@@ -163,9 +163,17 @@ the sequence's first values, the level's "draw when below" rule, and the label's
 One Player opens the race-type screen; Two Players opens `Split Screen / Serial / Modem / Network`,
 Split Screen opens `Head to Head / Single Race`, and both mode rows lead into the split-screen front
 end (below).  Saved Game shows and highlights but leads nowhere yet; Best Drivers opens the
-fastest-laps screen (`BestDriversScreen`, `docs/formats/results.md`).  Confirming a race
-type records the mode word (`0x11`/`0x12`/`0x13`) and the ten-record field instead of opening the
-vehicle screen.
+fastest-laps screen (`BestDriversScreen`, `docs/formats/results.md`).  Confirming a race type records
+the mode word (`0x11`/`0x12`/`0x13`) and the ten-record field (`0x4CED6`) and, for **Practice**
+(`0x11`, `0x55A16`) and **Single Race** (`0x12`, `0x55ADF`), opens the vehicle showroom
+`FUN_000458C8`; the showroom's Accept leads to the track list (`FUN_0005AD44`).  **Practice then
+starts the race directly** (`0x55AD0`): there is no garage (`FUN_0004BAEE`), no countdown/key
+recorder (`0x5BC8C`) and no results screen - `[0x54444]` = 1 record is built by `FUN_00058448` and
+the race runs from the `race-0x11.slips32` fixture with the showroom's craft written into record 0's
+vehicle word and `[0x543F8]` (`docs/formats/race-config.md`, "Where the setup begins", and
+`MenuController.StartPracticeRace`).  Single Race opens the garage after the track list; the
+Championship row records the mode and stops there - its branch (`0x55C09`, the series screens after
+the results) is not built yet.
 
 **Two Players → Split Screen (2026-12-17).**  The branch is read out of `FUN_0004CD6B` and
 `FUN_000557B6` and transcribes as:

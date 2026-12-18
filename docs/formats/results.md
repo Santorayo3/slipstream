@@ -54,7 +54,10 @@ machine never reaches in the fixture boot.
 * Continue runs the best-lap update, the unlock step, saves the book, queues a name entry for
   every entry it filled, and loads `11_Menus`, whose `MenuController` opens the Best Drivers
   screen in name-entry mode (the original's `FUN_00042389`, called from inside `0x422EC`);
-* a Practice race goes straight back to the menu.
+* a Practice race goes straight back to the menu: the Practice branch of `FUN_000557B6`
+  (`0x55AD0`..`0x55ADA`) calls the race loop, then `0x20104` and jumps to the front-end loop
+  `0x557D1` - no results screen and no best-lap update.  `RaceSession.OnRaceLoopReturned` loads
+  `11_Menus` (the port's front end).
 
 ### 1.2 The replay - `FUN_0005A80C`, the key recorder and `[0x543D9]`
 

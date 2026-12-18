@@ -12,17 +12,21 @@ still missing.
 ## 1. Where it sits
 
 ```
-One Player → Race Type ("OP11".."OP13") → Single Race ─┐
-Two Players → LNK1 (Split Screen) → OP21..OP22 ──┴→ this screen → Accept → Choose Track → garage
+One Player → Race Type → Practice ─────────────────┐
+One Player → Race Type → Single Race ──────────────┤
+Two Players → LNK1 (Split Screen) → OP21..OP22 ────┴→ this screen → Accept → Choose Track → garage (not Practice)
 ```
 
 `FUN_0004CD6B` is the menu tree that walks the list screens ([mainmenu.md](./mainmenu.md)).
-The mode branch of the front-end loop `FUN_000557B6` calls this screen (`0x55AE9`, AX = `[0x53FDC]`
-= 0, result stored to `[0x543F8]`).  On the split-screen path (`[0x543F4] == 1`) it is called a
-second time for player 2 (`0x55B11`), with player 1's vehicle in AX (saved to `[0x457F4]` and
+The mode branch of the front-end loop `FUN_000557B6` calls this screen for all three one-player
+modes (`0x55A22` Practice, `0x55AE9` Single Race, `0x55C13` Championship; AX = `[0x53FDC]` = 0,
+result stored to `[0x543F8]`).  On the split-screen path (`[0x543F4] == 1`) it is called a second
+time for player 2 (`0x55B11`), with player 1's vehicle in AX (saved to `[0x457F4]` and
 `[0x543FA]`).  Accept answers the zone in AX; the mode branch then calls `FUN_0005AD44` (the track
-list, `0x55B33`) and the garage `FUN_0004BAEE` (`0x55B72`/`0x55B85`).  The port uses the list
-widget's 70-frame dissolve to enter this canvas.
+list, `0x55A6A`/`0x55B33`).  Single Race and Championship continue to the garage `FUN_0004BAEE`
+(`0x55B72`/`0x55B85`, `0x55CEA`); Practice has no garage and calls `FUN_00058448` and the race
+loop (`0x55AAA`..`0x55AD0`) with one record.  The port uses the list widget's 70-frame dissolve to
+enter this canvas.
 
 ## 2. The screen's own state
 

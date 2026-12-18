@@ -12,9 +12,13 @@
 // words are consumed before that entry (the countdown and the driver records are already
 // built).  A field left 0 means "the fixture's own value".
 //
-// The one exception is the two-player split-screen race (<see cref="SplitScreen"/>): the
-// plugin rebuilds the driver records the way FUN_00058448 builds them for two players, so
-// both vehicles are writable there (docs/formats/race-config.md, "Two players").
+// Two exceptions are written from the builder's own code instead of refused:
+//   * the two-player split-screen race (<see cref="SplitScreen"/>): the plugin rebuilds the
+//     driver records the way FUN_00058448 builds them for two players, so both vehicles are
+//     writable there (docs/formats/race-config.md, "Two players");
+//   * the Practice race (<see cref="Practice"/>): FUN_00058448 builds one record and its only
+//     vehicle-dependent word is FUN_0005854F's AX (record +0x00, plus [0x543F8] for the
+//     console), so the showroom's craft is written into that record.
 using System;
 
 namespace Slipstream.Sim
@@ -132,6 +136,24 @@ namespace Slipstream.Sim
             if (trackId < 1 || trackId > 10)
                 throw new ArgumentOutOfRangeException(nameof(trackId), "a track id is 1..10");
             return new RaceConfig(mode, trackId, 0, 0, loadout, false, 0, RaceLoadout.None, 0);
+        }
+
+        /// <summary>
+        /// The one-player Practice race (mode 0x11, docs/formats/race-config.md "Where the setup
+        /// begins"): FUN_000557B6's Practice branch seeds the showroom, the track list, and
+        /// FUN_00058448 builds one driver record, so the plugin writes the showroom's craft into
+        /// record 0's vehicle word (+0x00, FUN_0005854F's AX) and [0x543F8].  There is no garage
+        /// (the loadout stays the builder's empty weapon block), no countdown and no results
+        /// screen.  A <paramref name="vehicle"/> of 0 keeps the fixture's own craft.
+        /// </summary>
+        public static RaceConfig Practice(int trackId, int vehicle)
+        {
+            if (trackId < 1 || trackId > 10)
+                throw new ArgumentOutOfRangeException(nameof(trackId), "a track id is 1..10");
+            if (vehicle < 0 || vehicle > 10)
+                throw new ArgumentOutOfRangeException(nameof(vehicle), "a vehicle is 1..10");
+            return new RaceConfig(RaceBootMode.Practice, trackId, 0, vehicle, RaceLoadout.None,
+                                  false, 0, RaceLoadout.None, 0);
         }
 
         /// <summary>

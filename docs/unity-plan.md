@@ -2057,6 +2057,40 @@ Player 2's Start Race now publishes `RaceConfig.SplitScreen(...)` and loads `20_
   the published split config (`GameBootstrap.DeferSceneLoad` keeps the single-mode scene load out
   of the test runner's scene).
 
+**Progress (2026-12-18): the Practice mode.**  The One Player → Practice row was the last inert
+one-player mode (`MenuController.Confirm` only opened the showroom for Single Race); it now runs
+the original's Practice branch (`FUN_000557B6` at `0x55A16`) end to end.
+
+* **Front end** - confirming OP11 row 0 records mode `0x11` / `[0x54440] = 10` (as the menu's
+  `0x4CED6` does) and opens the vehicle showroom `FUN_000458C8`, like Single Race; Accept leads to
+  Choose Track `FUN_0005AD44`.  A confirmed track on the Practice path calls
+  `MenuController.StartPracticeRace` instead of opening the garage: the branch has no
+  `FUN_0004BAEE` call and no countdown `0x5BC8C`, so `[0x54444] = 1` and `FUN_000586F2` runs
+  directly (`0x55AD0`, docs/formats/race-config.md "Where the setup begins").  Cancel in the track
+  list still returns to the showroom, as `0x55A16` restarts the branch.
+* **Craft** - the showroom's accepted zone is `FUN_00058448`'s AX to `FUN_0005854F`; the fixture
+  (`race-0x11.slips32`) holds one record built with the measured default craft 7, so the plugin's
+  new `apply_practice_vehicle` writes the vehicle into record 0's `+0x00` and into `[0x543F8]`
+  (the console index at `0x43CF8`) when `slip_race_config_set` sees a Practice fixture
+  (`RaceConfig.Practice(trackId, vehicle)`).  The rest of the Practice record is
+  vehicle-independent (`0x5854F` writes the fixed cash 750, empty weapon block and field index 1).
+  Measured: `tools/machinecheck --plugin build64plugin --no-reference --no-image --fixture
+  build32/cfg-practice.slips32 --mode practice --vehicle 3 --track 6` -> `record 0: vehicle 3 ->
+  racer2.art`, one record, phase `0x11`, track 6; the default fixture (vehicle 7) still matches
+  the harness reference on 20 frames.
+* **Race** - `20_Race` boots from `race-0x11.slips32` with the chosen track (the plugin writes
+  `[0x543FC]`, `[0x592D6]` and AX), presents one craft (`RACER<vehicle-1>.ART`), no countdown and
+  no results screen; `OnRaceLoopReturned` already returns to `11_Menus` for Practice (no results
+  or best-lap update, `docs/formats/results.md`).  The front-end walk fallback still runs the
+  measured script's craft and now logs a warning when the requested vehicle differs.
+* **Tests** - `PracticeModeTests` (EditMode: the config's words and validation) and
+  `PracticeFlowPlayModeTests` (PlayMode: the authored `11_Menus` flow One Player -> Practice ->
+  showroom -> Accept -> Choose Track -> race published with mode `0x11`, track, craft and no
+  loadout/garage; and the race booted from the Practice fixture with 1 record, vehicle 3,
+  CON2 console family and no countdown).
+* **Still owed** - the Championship front end (`0x55C09`, series screens); the walk fallback's
+  craft/track are still the measured script's.
+
 **Progress (2026-12-19): the view keys and all nine cameras.**
 `docs/race-screen.md` Â§3 now carries the keys as the **scan codes** they are (`0x3B..0x3F` = F1..F5,
 `0x40..0x44` = F6..F10; the earlier reading of them as the characters `; < = > ?` / `@ A B C D` is
@@ -2148,9 +2182,10 @@ The tail of a Single Race is read and transcribed (`docs/formats/results.md`): t
 * **Still owed** (in `docs/formats/results.md`): the `RACER<n>.SHP` craft in the Best Drivers row
   windows with the rotation/dissolve animation, the `[0x422E4] & 1` idle timeout of that screen,
   the Choose Track list's own gate on `[0x493E6]` (`FUN_0005B339`: the allowed-track count the
-  unlock advances is stored but the rows are not yet dimmed or refused), the Championship branch
-  after the results, and the Practice branch's return to the front end is a plain scene load
-  rather than the original's menu loop.
+  unlock advances is stored but the rows are not yet dimmed or refused), and the Championship
+  branch after the results.  (The Practice branch's return to the front end is a scene load to
+  `11_Menus`; the original's `0x55AD5` jumps to its own menu loop `0x557D1` - the port's front end
+  is the scene, so that is its equivalent.)
 
 **Progress (2026-12-18, second pass): the Replay.**  The results screen's Replay is the original's
 replay, not a fresh race (`docs/formats/results.md` §1.2): the Single Race front end installs the

@@ -719,6 +719,11 @@ namespace Slipstream.Game
             if (trackId != DefaultTrackId)
                 Debug.LogWarning("RaceSession: no fixture for " + bootMode + " - the measured walk starts " +
                                  "track " + DefaultTrackId + ", not " + trackId, this);
+            // The walk's showroom click is the measured craft too (the Practice fixture's 7); the
+            // showroom's craft is written by the fixture path only.
+            if (bootMode == RaceBootMode.Practice && _raceConfig.HasValue && _raceConfig.Value.Vehicle > 0)
+                Debug.LogWarning("RaceSession: no Practice fixture - the measured walk picks the scripted " +
+                                 "craft, not vehicle " + _raceConfig.Value.Vehicle, this);
             return true;
         }
 

@@ -53,6 +53,9 @@ namespace Slipstream.Game
         [Tooltip("The row of the main menu that opens the race-type menu (0 = One Player).")]
         [SerializeField] int onePlayerRow = 0;
 
+        [Tooltip("The race-type row that opens the vehicle screen (0 = Practice).")]
+        [SerializeField] int practiceRow = 0;
+
         [Tooltip("The race-type row that opens the vehicle screen (1 = Single Race).")]
         [SerializeField] int singleRaceRow = 1;
 
@@ -178,13 +181,15 @@ namespace Slipstream.Game
                               VehicleScreen vehicle = null, int singleRace = 1,
                               TrackSelectScreen track = null, VehicleLoadoutScreen loadout = null,
                               MenuScreen twoPlayers = null, MenuScreen twoPlayerMode = null,
-                              int twoPlayersRowIndex = 1, int splitScreenRowIndex = 0)
+                              int twoPlayersRowIndex = 1, int splitScreenRowIndex = 0,
+                              int practice = 0)
         {
             startMenu = start;
             raceTypeMenu = raceType;
             onePlayerRow = onePlayer;
             vehicleScreen = vehicle;
             singleRaceRow = singleRace;
+            practiceRow = practice;
             trackScreen = track;
             loadoutScreen = loadout;
             twoPlayerMenu = twoPlayers;
@@ -457,9 +462,60 @@ namespace Slipstream.Game
             }
 
             SelectedTrack = track.TrackId;
+            if (SelectedMode == RaceBootMode.Practice && SelectedLink == 0)
+            {
+                // 0x55A16: the Practice branch calls the showroom and the track list, then
+                // FUN_00058448 builds one driver record and 0x55AD0 calls the race - there is
+                // no garage (0x4BAEE) and no countdown/key recorder (0x5BC8C).
+                Debug.Log("MenuController: track " + SelectedTrack + " (" + TrackSelect.LabelOf(track.ChosenRow) +
+                          ") chosen - Practice starts the race directly (0x55AD0)");
+                StartPracticeRace();
+                return;
+            }
+
             Debug.Log("MenuController: track " + SelectedTrack + " (" + TrackSelect.LabelOf(track.ChosenRow) +
                       ") chosen - the garage follows (docs/formats/garage.md)");
             OpenLoadout();
+        }
+
+        /// <summary>
+        /// The Practice branch of FUN_000557B6: one driver record and straight into the race at
+        /// 0x55AD0.  The craft the showroom accepted is FUN_00058448's AX to FUN_0005854F, the
+        /// record builder; the plugin writes it into record 0 and [0x543F8].  There is no garage
+        /// to write a loadout, so the record keeps the builder's own empty weapon block.
+        /// </summary>
+        void StartPracticeRace()
+        {
+            var bootstrap = FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap == null)
+            {
+                Debug.LogWarning("MenuController: there is no GameBootstrap to load the race scene");
+                return;
+            }
+            if (SelectedTrack < 1)
+            {
+                Debug.LogWarning("MenuController: Practice without a confirmed track - staying here", this);
+                return;
+            }
+
+            RaceConfig race;
+            try
+            {
+                race = RaceConfig.Practice(SelectedTrack, SelectedVehicle);
+            }
+            catch (ArgumentException e)
+            {
+                Debug.LogWarning("MenuController: Practice race not started: " + e.Message, this);
+                return;
+            }
+
+            SelectedLoadout = RaceLoadout.None;
+            SelectedWeaponLeft = -1;
+            SelectedWeaponRight = -1;
+            SelectedTurbo = 0;
+            Debug.Log("MenuController: Practice - track " + SelectedTrack + ", vehicle " + SelectedVehicle +
+                      ", one driver record, no garage and no countdown");
+            bootstrap.StartRace(RaceSceneName, race);
         }
 
         /// <summary>Shows the garage - the screen a confirmed track leads to (FUN_000472FB).</summary>
@@ -829,9 +885,10 @@ namespace Slipstream.Game
                 Debug.Log("MenuController: mode " + SelectedMode + " (" + (int)SelectedMode +
                           "), " + SelectedField + " driver records");
 
-                if (row == singleRaceRow && vehicleScreen != null)
+                if ((row == practiceRow || row == singleRaceRow) && vehicleScreen != null)
                 {
-                    // 0x4CEAC's Single Race row is the one whose next screen is the vehicle selection
+                    // 0x4CEAC's Practice row (0x55A16) and Single Race row (0x55ADF) both open
+                    // the vehicle showroom FUN_000458C8 first; Championship is its own branch.
                     _pendingVehicle = true;
                     _pendingPlayer = 0;
                     BeginOut(row);

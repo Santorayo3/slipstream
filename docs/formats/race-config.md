@@ -167,14 +167,19 @@ slip_run_to_race(20000);
   every later read uses that copy - see "The id lives in two places" below;
 * `mode` and `vehicle` are **checked**, not written: they must equal the fixture's (`0x12`, `7`) or
   the call fails with the reason (`FUN_00058448` has already built the records and the countdown is
-  already set), so a caller learns at once that the car cannot change from this fixture - except in
-  the two-player race, whose two records are rebuilt instead of checked ("Two players" below);
+  already set), so a caller learns at once that the car cannot change from this fixture - except
+  in two cases: the two-player race, whose records are rebuilt instead of checked ("Two players"
+  below), and the **Practice** fixture (mode `0x11`, one driver record), where the showroom's craft
+  is the only vehicle-dependent word `FUN_00058448` consumed (`FUN_0005854F`'s AX, written to record
+  0's `+0x00` and `[0x543F8]`, the console's index at `0x43CF8`; the plugin's
+  `apply_practice_vehicle`, written through `RaceConfig.Practice(trackId, vehicle)`);
 * measured with the plugin: race at 37 223 520 polls in 2.0 s (walked path 7.2 s),
   `parity: identical` over 200 frames for two sessions in one process, and `row 2` on the same
   fixture loads **track 1** with ten driver records and no script.
 
 The Unity side is `Slipstream.Sim.RaceConfig` (the typed mirror: `Fixture(mode)`,
-`Track(mode, id)`, `Row(mode, row)`) and `Slipstream.Game.MachineHost.StartFromFixture`, which
+`Track(mode, id)`, `Row(mode, row)` and, for the Practice branch, `Practice(trackId, vehicle)` with
+the showroom's craft) and `Slipstream.Game.MachineHost.StartFromFixture`, which
 `RaceSession` prefers over the walk when a fixture exists.  The fixture is looked for at
 `SLIP_RACE_FIXTURE` or `<persistentDataPath>/race-0x<mode>.slips32` - one file per mode, because the
 mode is consumed before the fixture's entry and a mismatch is refused, not guessed.  Verified in
@@ -233,7 +238,15 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
 
 ## Open questions (what a later session owes)
 
-* **The vehicle/driver choice** - blocked above; needs the car screen's rect table or its key path.
+* **The vehicle/driver choice** - open for Single Race, measured for Practice.  The Unity showroom
+  is the car screen and returns the craft in `SelectedVehicle`; on the Practice fixture the record
+  builder's only vehicle-dependent word is `FUN_0005854F`'s AX, so `slip_race_config_set` writes it
+  into record 0's `+0x00` and `[0x543F8]` (measured with `tools/machinecheck --plugin build64plugin
+  --no-reference --no-image --fixture build32/cfg-practice.slips32 --mode practice --vehicle 3
+  --track 6`: `record 0: vehicle 3 -> racer2.art`, one record, no fault).  Single Race still
+  checks the vehicle: `FUN_00058448` shuffles the ten entrants at `0x586C9` and assigns the AI
+  records the remaining vehicles from that same permutation, so a different player craft rebuilds
+  the whole field rather than one word.
 * **Opponents and their order.**  `FUN_00058448` shuffles the ten entrants (`0x58467-0x584A7`: ten
   entries at `0x586C9` swapped by `FUN_000242C0`) and then builds the records, so the field is
   *derived* by the builder, not published as a word.  Whether the shuffle's seed (the PRNG at

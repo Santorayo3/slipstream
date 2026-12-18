@@ -698,6 +698,41 @@ static int apply_two_player(const slip_race_config *cfg, unsigned mode, unsigned
     return 1;
 }
 
+/* The Practice race's one driver record (docs/formats/race-config.md, "Where the setup
+ * begins"): FUN_00058448 builds records from the count at [0x54444], so a Practice fixture
+ * holds one record built by FUN_0005854F with AX = [0x543F8].  The builder's only word that
+ * depends on the showroom's craft is that vehicle argument (`[ESI] = AX` at 0x5854F) and the
+ * console later reads [0x543F8] directly (0x43CF8), so the showroom's choice is written to
+ * both.  Nothing else in the record depends on it (the cash is 0x2ee and the empty weapon
+ * block is fixed for a single player, 0x585D1). */
+static int apply_practice_vehicle(unsigned vehicle, char *err, int err_len)
+{
+    unsigned mode = (unsigned)guest_u32(0x543f0u);
+    unsigned count = guest_u16(0x54444u);
+    if (mode != 0x11u) {
+        set_error("slip_race_config_set: the practice vehicle needs the Practice mode (0x11)");
+        return 0;
+    }
+    if (count != 1u) {
+        set_error("slip_race_config_set: the practice vehicle needs the one-record Practice fixture");
+        return 0;
+    }
+    if (vehicle < 1u || vehicle > 10u) {
+        set_error("slip_race_config_set: the practice vehicle is 1..10");
+        return 0;
+    }
+    if (guest_u16(0x54446u + 0x02u) != 0u) {
+        set_error("slip_race_config_set: record 0 of the Practice fixture is not player 1 (+0x02 = 0)");
+        return 0;
+    }
+    mem_write16(0x54446u, (uint16_t)vehicle);   /* FUN_0005854F: MOV word ptr [ESI],AX */
+    mem_write16(0x543f8u, (uint16_t)vehicle);   /* 0x43CF8 reads the craft index */
+    fprintf(stderr, "plugin: race config: practice vehicle %u (record 0 +0x00, [0x543f8])\n",
+            vehicle);
+    (void)err; (void)err_len;
+    return 1;
+}
+
 /* The configuration the fixture cannot honour is refused, not silently ignored: the words
  * the setup has already consumed are checked so a caller learns at once that (say) the
  * car cannot change from this fixture (docs/formats/race-config.md, "What the fixture
@@ -731,11 +766,16 @@ int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
         if (!apply_two_player(cfg, mode, vehicle, err, err_len)) goto failed;
     } else {
         if (cfg->vehicle && (unsigned)cfg->vehicle != vehicle) {
-            fprintf(stderr, "plugin: race config refused: vehicle asked %d, the fixture is %u\n",
-                    cfg->vehicle, vehicle);
-            set_error("the vehicle is decided before the fixture's entry (FUN_00058448 has built the "
-                      "driver records); capture the fixture earlier to choose it");
-            goto failed;
+            if (mode == 0x11u) {
+                if (!apply_practice_vehicle((unsigned)cfg->vehicle, err, err_len)) goto failed;
+                vehicle = (unsigned)cfg->vehicle;
+            } else {
+                fprintf(stderr, "plugin: race config refused: vehicle asked %d, the fixture is %u\n",
+                        cfg->vehicle, vehicle);
+                set_error("the vehicle is decided before the fixture's entry (FUN_00058448 has built the "
+                          "driver records); capture the fixture earlier to choose it");
+                goto failed;
+            }
         }
         if (cfg->second_vehicle || cfg->has_second_loadout || cfg->field) {
             set_error("slip_race_config_set: second_vehicle, has_second_loadout and field are "
