@@ -264,6 +264,16 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
   `[0x5440C] = 0x1388` (`0x5A78A`) when no unfinished human record remains, the loop counts it down
   (`0x5909C`), and `FUN_0005A461` then writes estimated totals for the records still racing and flags
   them finished too (see `docs/formats/results.md`).
+  What the player sees and hears when the flag falls (the run-out's feedback):
+  * `FUN_000441E2` (`0x5A69A`, human records only) sets the view index `[0x42DAE]`/`[0x42DB0]` to **2**
+    and clears the view-name timers: the finished-position camera `FUN_00044CCC` - the track `.CAM`
+    station nearest to the craft, aimed at it - with the yellow `"Finished Position %d"` line
+    (`0x44D9E`, the rank from `FUN_00051F85`) centred at `y0 + 5` (`docs/race-screen.md` Â§3);
+  * the lap crossing also runs the lap-complete block, so the player's just-completed lap time is
+    latched for 4 000 ms (`FUN_0004422D`, `[0x42E08]`/`[0x42E0C]`) and shown under the lap clock, and
+    the announcer asks for the rank line (`FUN_000530B8(dword[0x5A7A4 + 4*rank])`, ids 65..74);
+  * an **AI** record's finish plays that driver's line instead (`0x5A6B4`, ids 75..84), and the comment
+    box prints `"FINISHED"` in place of the rank for any finished speaker (`0x58C42`).
 * **Championship state** (round, points carried between races): the mode's branch reads `[0x543FE]`
   (the round) before the track; unmeasured.
 * **Two players - implemented 2026-12-18, see "Two players" below.**

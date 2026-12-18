@@ -58,7 +58,7 @@ forward vector.
 |---|---|---|---|---|
 | 0 | *(empty)* | â€“ | `0x44B85` | chase camera, distance `0x42DB4/8` shrinking with speed from `0xE000` to `0x1CCC`; when it clamps the view **auto-switches** to cockpit (`;`) or TV (`>`) |
 | 1 | *(empty)* | â€“ | `0x44DCC` â†’ `0x44FB4` | external camera |
-| 2 | *(empty)* | â€“ | `0x44CCC` | second chase variant (uses `FUN_00051F85`) |
+| 2 | *(empty)* | â€“ | `0x44CCC` | **the finished-position camera** (`FUN_000441E2` sets it when the record's finished byte is written, `0x5A69A`): the camera sits at the track `.CAM` station nearest to the craft (`0x42E1C`, 60 records, `-1` empty) and aims at it, and the view draws the yellow `"Finished Position %d"` line (string `0x44D9E`, argument `[0x44DCA]` = `FUN_00051F85` & 0x7FFF, TIME.FNT, ink `0xFE`) centred at `y0 + 5` |
 | 3 | `Cockpit View` | `;` / `@` | `0x44AF6` | first person, camera on the model node `head` of model `main`, then the cockpit overlay sprite |
 | 4 | `Chase Camera` | `<` / `A` | `0x44DFE` (activate `0x44DD2`) | chase: `d = 0x5000 + speed/16`, offset `d/2 >> 14` along âˆ’forward, plus a random shake |
 | 5 | `Rear View` | `=` / `B` | `0x44F64` | the whole screen from the `head` node looking back: `FUN_0002723A`'s matrix with its right and forward rows negated (0x44A6A's rule), then `FUN_00044906`; the boxed `Rear` mirror is a separate, always-available element (§14) |
@@ -167,7 +167,7 @@ y down; `x0,y0,x1,y1` are the viewport of Â§4 and the rows below use `x0 + dx`
 |---|---|---|---|---|
 | rank | `POS<rank-1>.SPR` | â€“ | `(x1 - 0x1A, y0 + 4)` | `FUN_00051F85` AX & 0x7FFF = driver record `+0x24`; 0 = not drawn |
 | lap clock | `TIME.FNT` | `0xFE` | `(x1 - 0x3C, y0 + 6)` | driver record `+0x0E`, ms (Â§6.1) |
-| best lap | `TIME.FNT` | `0xFE` | `(x1 - 0x3C, y0 + 0x18)` | `0x456BC`, drawn only when not `-1` |
+| lap time flash | `TIME.FNT` | `0xFE` | `(x1 - 0x3C, y0 + 0x18)` | `0x456BC`, drawn only when not `-1`. `FUN_0004422D` (called at the lap crossing, `0x5A5FE`/`0x5A626`) latches the lap just completed (`[0x42E0C]` player 1, `[0x42E10]` player 2) and arms a 4 000 ms timer (`[0x42E08]`/`[0x42E0A]`), ticked by `FUN_00044011` (`0x43F87`); `FUN_000453B8` (`0x453F0`..`0x45420`) copies the latched value into `0x456BC` while the timer is non-zero, so the second clock is **the completed lap's time for 4 s**, not the record's best lap `+0x16` |
 | lap number | `TIME.FNT` | `0xFE` | centred in clip `x 0xFD..0x123`, `y0 + 0xF` | driver record `+0x20`, format `=%2ld`; **not drawn while the lap is 0** (`CMP [0x456B4],0` at `0x4550E`) |
 | speed | `SPD.FNT` | `0xFC` | `(x0 + 0xA, y0 + 6)` | `FUN_00052014` = the object's `+0x2C`, divided by 715 (metric) or 444 (imperial, `0x49EF3`), printed as `%d` followed by the glyph `:` or `;` |
 | FPS | `0x54382` font | â€“ | | only when `0x53FF0` is set |
@@ -179,7 +179,7 @@ mode 0 and 1 keep the caller's `CX`, mode 2 **centres** the line in the clip rec
 `0x29D64` is the line's advance width measured by `FUN_0002A408`), and mode 3 right-aligns it
 (`CX = [0x29CBA] - width`, `0x2A4AC`).  So the lap row is **centred** in `0xFD..0x123`: "LAP  1"
 advances 28 columns and starts at `0xFD + (39 - 28) / 2 = 258`, which is where the original's
-framebuffer puts its ink.  The clock, the best lap and the speed are not text-mode calls at all -
+framebuffer puts its ink.  The clock, the lap-time line and the speed are not text-mode calls at all -
 they go through the blitter with an explicit column (`0x32B94` for the two clocks, `FUN_00029DF4`
 in mode 0 for the speed), so those three stay left-aligned where the code points them.
 
