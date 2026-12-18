@@ -22,11 +22,13 @@ The mode branch of the front-end loop `FUN_000557B6` calls this screen for all t
 modes (`0x55A22` Practice, `0x55AE9` Single Race, `0x55C13` Championship; AX = `[0x53FDC]` = 0,
 result stored to `[0x543F8]`).  On the split-screen path (`[0x543F4] == 1`) it is called a second
 time for player 2 (`0x55B11`), with player 1's vehicle in AX (saved to `[0x457F4]` and
-`[0x543FA]`).  Accept answers the zone in AX; the mode branch then calls `FUN_0005AD44` (the track
-list, `0x55A6A`/`0x55B33`).  Single Race and Championship continue to the garage `FUN_0004BAEE`
-(`0x55B72`/`0x55B85`, `0x55CEA`); Practice has no garage and calls `FUN_00058448` and the race
-loop (`0x55AAA`..`0x55AD0`) with one record.  The port uses the list widget's 70-frame dissolve to
-enter this canvas.
+`[0x543FA]`).  Accept answers the zone in AX; Practice and Single Race continue to the track list
+`FUN_0005AD44` (`0x55A6A`/`0x55B33`), while the Championship branch (`0x55C09`) turns the round
+into the track (`byte[0x54e0f + [0x543fe]]`) and calls the track introduction `FUN_000573b7`
+([track-intro.md](./track-intro.md)).  Single Race and Championship continue to the garage
+`FUN_0004BAEE` (`0x55B72`/`0x55B85`, `0x55CEA`); Practice has no garage and calls `FUN_00058448`
+and the race loop (`0x55AAA`..`0x55AD0`) with one record.  The port uses the list widget's
+70-frame dissolve to enter this canvas.
 
 ## 2. The screen's own state
 
@@ -232,8 +234,9 @@ are scene-authored children referenced by the component - `Background`, `Craft 1
 * the grey fade of the showroom (`MenuGrey.shader`), the sixteen-frame zoom out of the craft's centre,
   the panel in colour with the portrait and the lit pictures composed into it, the four-record hit
   list, Cancel (mouse or Escape) reversing it all;
-* `MenuController`: One Player → Race Type → **Single Race** opens it (Practice and Championship
-  still only record the mode word, because their next screen is not read); Two Players →
+* `MenuController`: One Player → Race Type → **Single Race** opens it (Practice and Championship);
+  Championship's Accept leads to the round's track introduction ([track-intro.md](./track-intro.md))
+  instead of the track list; Two Players →
   **Split Screen** → OP21/OP22 opens it once for player 1 and again for player 2 (with player 1's
   vehicle reserved, `CAR<n>P1.SPR` drawn at the `0x47128` position, and the split-screen title
   alternation);

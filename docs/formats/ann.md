@@ -2,17 +2,31 @@
 
 The `.ANN` files are not track geometry.  Each one names a **screen** and then holds the script that
 screen plays: waits, string tags and a terminator.  The eight bytes at the front are the screen's name
-(`NORPREV `, `CHIPREV `, `AMAPREV ` ...), and that name is a `.ST0`/`.ST1`/`.ST2` entry - so a tag in
+(`NORPREV `, `CHIPREV `, `CHIINT  ` ...), and that name is a `.ST0`/`.ST1`/`.ST2` entry - so a tag in
 the script resolves to the screen's own **localized text**, which is the check that makes this a
 script and not a table of numbers.
 
+There are **two record layouts** under the same extension:
+
+* the nine `*PREV.ANN` entries (156..272 bytes, no `CAN.ANN`) - the track-preview scripts this file
+  originally mapped; their record layout is decoded and proved, their numeric meanings are not;
+* the twenty `*INT.ANN` / `*IN1.ANN` entries for the track introduction screen `FUN_000573b7`
+  (both variants are decoded, implemented and documented in
+  [track-intro.md](./track-intro.md)); the format and kinds are summarised below.
+
 The reader is `AnnotationFile` in
-[AnnotationFile.cs](../../Slipstream%205000/Assets/Scripts/Content/AnnotationFile.cs).
+[AnnotationFile.cs](../../Slipstream%205000/Assets/Scripts/Content/AnnotationFile.cs) for the PREV
+records, `TrackIntroScript` in
+[TrackIntroScript.cs](../../Slipstream%205000/Assets/Scripts/Content/TrackIntroScript.cs) for the
+INT/IN1 records, and `FaceAnimScript` in
+[FaceAnimScript.cs](../../Slipstream%205000/Assets/Scripts/Content/FaceAnimScript.cs) for the face
+streams a kind-4 INT record carries.
 
-**Status: the record layout is decoded and proved (it tiles every entry exactly and every tag resolves
-in the screen's string table); the meaning of the two header words and of the numeric values is not.**
+**Status of the PREV records: the record layout is decoded and proved (it tiles every entry exactly
+and every tag resolves in the screen's string table); the meaning of the two header words and of the
+numeric values is not.**  The INT/IN1 records are decoded and implemented (section 2 below).
 
-## Byte map
+## 1. The PREV records
 
 The nine entries that exist are **156 .. 272 bytes**; the ten tracks have nine of them, because the
 shipped archive has no `CAN.ANN`.
@@ -47,13 +61,43 @@ Every entry tiles exactly, with nothing left over and no other kind:
 | TOKYO | `TOKPREV` | 222 | 6 | 5 | 1 | 10 | 15 |
 | CAVE | `CAVPREV` | 216 | 5 | 3 | 1 | 11 | 14 |
 
-The archive also holds `HAWINT.ANN`, `COLINT.ANN`, `CHIINT.ANN`, `AMAINT.ANN`, `EGYINT.ANN`,
-`NORINT.ANN`, `CAVINT.ANN`, `TOKINT.ANN`, `NYCINT.ANN`, `LONINT.ANN` - the same shape for the
-`xxxINT` screens - and the front end's own `*.ANN` files, 32 in all.  Their names sit in the image next
-to `GLOBE.MAT`, `STARFONT.FNT`, `CH_TRACK.SPR`, `STARS.SPR`, `GLOBE.SHP` and `FLAG.SHP` (Ghidra's
-strings at `0x57930`..`0x57a04`), i.e. the track-selection globe screen's assets.
+The archive also holds the twenty **INT/IN1** entries (`HAWINT.ANN`, `COLINT.ANN`, `CHIINT.ANN`,
+`AMAINT.ANN`, `EGYINT.ANN`, `NORINT.ANN`, `CAVINT.ANN`, `TOKINT.ANN`, `NYCINT.ANN`, `LONINT.ANN` and
+their `*IN1.ANN` twins), 32 `.ANN` files in all.  They sit next to `GLOBE.MAT`, `STARFONT.FNT`,
+`CH_TRACK.SPR`, `STARS.SPR`, `GLOBE.SHP` and `FLAG.SHP` (Ghidra's strings at
+`0x57930`..`0x57a04`), i.e. the track-selection globe screen's assets - the introduction variant.
 
-## Proof
+## 2. The track introduction scripts (`*INT.ANN`, `*IN1.ANN`)
+
+These use a different header and record set from the PREV files; the full semantics are in
+[track-intro.md](./track-intro.md).  Header (0x10 bytes):
+
+```
++0x00 char[8] the screen name, space padded     (`CHIINT  `, `COLIN1  ` ...) -> <screen>.ST0/.ST1/.ST2
++0x08 u32     face set: 0 = FACE.SPR + plain families, 1 = FFACE.SPR + F-prefixed families (0x41c0a)
++0x0C u32     0 on all twenty entries
+```
+
+Records (`TrackIntroScript`):
+
+```
+kind 1, 4 bytes:  u16 kind, u16 waitMs
+kind 2, 8 bytes:  u16 kind, char[4] tag, u16 trailing   (voice + caption; InitScript patches trailing)
+kind 3, 2 bytes:  u16 kind                              (wait for the voice, then leave; always last)
+kind 4, 4+N:      u16 kind, u16 faceLength, byte[faceLength]  (embedded 0x41da2 face stream)
+kind 5, 6 bytes:  u16 kind, char[4] tag                 (caption only)
+```
+
+All twenty entries tile exactly and end on kind 3.  Kind 2 samples are named by replacing the tag's
+first character with the language letter `E`/`F`/`G` and adding `.SMP` (`EC01.SMP`); the embedded
+streams are linear timelines ending in op 5 (face bytecode in [track-intro.md](./track-intro.md)).
+Five tracks (`TOK`, `COL`, `AMA`, `LON`, `NYC`) carry face set 1 in both their INT and IN1 files.
+Proof: [TrackIntroScriptTests.cs](../../tools/contenttests/TrackIntroScriptTests.cs) parses all 20
+entries, checks the exact tiling, the kind lists, the string-table tags and the embedded streams;
+[TrackIntroTests.cs](../../Slipstream%205000/Assets/Scripts/Tests/TrackIntroTests.cs) runs the
+Chicago stream through `FaceAnimator` and wraps every caption in all three languages.
+
+## Proof for the PREV records
 
 1. **The records tile the entries.**  The four kinds' sizes add up to `length - 0x10` on all nine
    entries, and every entry ends on the kind-3 record.  A name is therefore known for every byte; no
@@ -67,7 +111,7 @@ strings at `0x57930`..`0x57a04`), i.e. the track-selection globe screen's assets
    kind-2 step tagged `EN03`, and its first kind-6 step carries `14864980` with flags `2` and tag
    `EN09` - pinned in the test, so a layout change cannot pass silently.
 
-## What is not decoded
+## What is not decoded (the PREV records)
 
 * `+0x08` (0) and `+0x0C` (`0x2AF8`) - the second is the same on every entry, so it is a constant of
   the format and not a per-screen value; a "total duration in ms" reading is plausible and unproved.

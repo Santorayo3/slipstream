@@ -149,6 +149,13 @@ namespace Slipstream.Game
             return track > 0 ? TrackLabels[track] : null;
         }
 
+        /// <summary>The label of a track id (1..10), the table at 0x54e25 the track introduction's title uses.</summary>
+        public static string LabelOfTrack(int track)
+        {
+            if (track < 1 || track >= TrackLabels.Length) return null;
+            return TrackLabels[track];
+        }
+
         public static TrackSite SiteOfTrack(int track) =>
             track >= 1 && track <= RowCount ? TrackSites[track] : new TrackSite(0, 0);
 

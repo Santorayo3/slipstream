@@ -171,9 +171,14 @@ starts the race directly** (`0x55AD0`): there is no garage (`FUN_0004BAEE`), no 
 recorder (`0x5BC8C`) and no results screen - `[0x54444]` = 1 record is built by `FUN_00058448` and
 the race runs from the `race-0x11.slips32` fixture with the showroom's craft written into record 0's
 vehicle word and `[0x543F8]` (`docs/formats/race-config.md`, "Where the setup begins", and
-`MenuController.StartPracticeRace`).  Single Race opens the garage after the track list; the
-Championship row records the mode and stops there - its branch (`0x55C09`, the series screens after
-the results) is not built yet.
+`MenuController.StartPracticeRace`).  Single Race opens the garage after the track list.  The
+**Championship** row (mode `0x13`) opens the showroom, sets the round (`[0x543FE]`, 1) and the
+round's track (`byte[0x54E0F + round]`, track 6 Arizona for round 1), builds the ten driver records
+and calls the track introduction `FUN_000573b7` (`0x55C09`).  The introduction screen - the globe
+with the reporter, the caption script and the voice sample - is implemented in
+[track-intro.md](./track-intro.md); the 3D track preview that follows it, and the rest of the
+Championship series after that, are not built yet and the port stops at the introduction (it logs
+the stop and returns to the Start Menu).
 
 **Two Players → Split Screen (2026-12-17).**  The branch is read out of `FUN_0004CD6B` and
 `FUN_000557B6` and transcribes as:
@@ -209,10 +214,11 @@ is typed.
 **Scene-authored UI (2026-12-17).**  Every front-end screen in `11_Menus.unity` is pure uGUI scene
 content: the Start Menu and Race Type rows and their TMP labels, the Vehicle Select images/crafts/
 title/portrait/model window/slot and View-description labels, the Track Select starfield/globe/title/
-ten rows and their TMP labels, and the garage layers and labels are serialized references on their
-screen components.  No screen constructs a UI `Image`, `RawImage` or TMP label at run time; `ScreenText`
+ten rows and their TMP labels, the Track Introduce starfield/globe/title/reporter face and its nine
+caption line pairs, and the garage layers and labels are serialized references on their screen
+components.  No screen constructs a UI `Image`, `RawImage` or TMP label at run time; `ScreenText`
 only places text in its measured box.  (`VehicleModelView` and `TrackGlobeView` remain 3D content
 builders: their cameras/globe/mesh children are assembled from the archive at run time, as the race's
-track hydrators are.)  `MenuScreen`, `VehicleScreen`, `TrackSelectScreen` and
+track hydrators are.)  `MenuScreen`, `VehicleScreen`, `TrackSelectScreen`, `TrackIntroScreen` and
 `VehicleLoadoutScreen` listen to `ConfigurationSettings.Changed` (subscribing/unsubscribing with
 their lifetime) and re-read the language table in place.

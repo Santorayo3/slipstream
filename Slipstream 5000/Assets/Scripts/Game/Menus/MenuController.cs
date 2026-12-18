@@ -47,6 +47,9 @@ namespace Slipstream.Game
         [Tooltip("The track list the vehicle panel's Accept opens (FUN_0005ad44).")]
         [SerializeField] TrackSelectScreen trackScreen;
 
+        [Tooltip("The Championship track introduction (FUN_000573b7): globe, reporter, caption and voice.")]
+        [SerializeField] TrackIntroScreen introScreen;
+
         [Tooltip("The garage the track list's confirm opens; built at run time when it is not in the scene.")]
         [SerializeField] VehicleLoadoutScreen loadoutScreen;
 
@@ -58,6 +61,9 @@ namespace Slipstream.Game
 
         [Tooltip("The race-type row that opens the vehicle screen (1 = Single Race).")]
         [SerializeField] int singleRaceRow = 1;
+
+        [Tooltip("The race-type row that opens the vehicle screen and the track intro (2 = Championship).")]
+        [SerializeField] int championshipRow = 2;
 
         [Tooltip("The row of the main menu that opens the Configuration scene additively (3 = OPT4).")]
         [SerializeField] int configurationRow = 3;
@@ -114,6 +120,9 @@ namespace Slipstream.Game
             Vehicle,
             Track,
 
+            /// <summary>The Championship track introduction (FUN_000573b7), before the track preview.</summary>
+            Intro,
+
             /// <summary>The garage after the track choice (docs/formats/garage.md).</summary>
             Loadout,
         }
@@ -138,6 +147,15 @@ namespace Slipstream.Game
         public MenuScreen CurrentMenu => _current;
         public VehicleScreen CurrentVehicle => _stage == Stage.Vehicle ? vehicleScreen : null;
         public TrackSelectScreen CurrentTrack => _stage == Stage.Track ? trackScreen : null;
+
+        /// <summary>The Championship track introduction, whether or not it is the screen that is up.</summary>
+        public TrackIntroScreen CurrentIntro => introScreen;
+
+        /// <summary>
+        /// The Championship round the next intro is for ([0x543FE], 1 for the first round).  The
+        /// round indexes the row-to-track table at 0x54e0f: round 1 -> track 6, Arizona.
+        /// </summary>
+        public int ChampionshipRound { get; set; } = 1;
 
         /// <summary>The garage, whether or not it is the screen that is up.</summary>
         public VehicleLoadoutScreen CurrentLoadout => loadoutScreen;
@@ -182,7 +200,7 @@ namespace Slipstream.Game
                               TrackSelectScreen track = null, VehicleLoadoutScreen loadout = null,
                               MenuScreen twoPlayers = null, MenuScreen twoPlayerMode = null,
                               int twoPlayersRowIndex = 1, int splitScreenRowIndex = 0,
-                              int practice = 0)
+                              int practice = 0, TrackIntroScreen intro = null, int championship = 2)
         {
             startMenu = start;
             raceTypeMenu = raceType;
@@ -196,6 +214,8 @@ namespace Slipstream.Game
             twoPlayerModeMenu = twoPlayerMode;
             twoPlayersRow = twoPlayersRowIndex;
             splitScreenRow = splitScreenRowIndex;
+            introScreen = intro;
+            championshipRow = championship;
         }
 
         void Awake()
@@ -249,6 +269,14 @@ namespace Slipstream.Game
                 trackScreen.SetVisible(false);
             }
 
+            if (introScreen != null)
+            {
+                if (!introScreen.SetUp(out var problem))
+                    Debug.LogError("MenuController: the track introduction could not be built: " + problem,
+                                   introScreen);
+                introScreen.SetVisible(false);
+            }
+
             EnsureLoadout();
 
             // the race's results screen leaves a new best-lap entry here for its name to be typed
@@ -284,6 +312,12 @@ namespace Slipstream.Game
             if (_stage == Stage.Track)
             {
                 TickTrack();
+                return;
+            }
+
+            if (_stage == Stage.Intro)
+            {
+                TickIntro();
                 return;
             }
 
@@ -356,6 +390,14 @@ namespace Slipstream.Game
                 else
                 {
                     SelectedVehicle = vehicle.AcceptedZone;
+                }
+
+                // 0x55c09: the Championship branch does not open the track list - the round picks the
+                // track (byte[0x54e0f + [0x543fe]] -> [0x543fc]) and 0x573b7 shows its introduction.
+                if (SelectedMode == RaceBootMode.Championship && SelectedLink == 0)
+                {
+                    OpenChampionshipIntro();
+                    return;
                 }
 
                 OpenTrack();
@@ -476,6 +518,76 @@ namespace Slipstream.Game
             Debug.Log("MenuController: track " + SelectedTrack + " (" + TrackSelect.LabelOf(track.ChosenRow) +
                       ") chosen - the garage follows (docs/formats/garage.md)");
             OpenLoadout();
+        }
+
+        /// <summary>
+        /// The Championship branch's next screen (0x55c09): the round [0x543fe] (1 for the first
+        /// round) indexes the row-to-track table byte[0x54e0f + round], so the first round is track 6
+        /// (Arizona), and FUN_000573b7 opens the track introduction.  The 3D track preview that
+        /// follows the introduction is not built yet; the introduction stops there.
+        /// </summary>
+        void OpenChampionshipIntro()
+        {
+            if (introScreen == null)
+            {
+                Debug.LogWarning("MenuController: the Championship track introduction is not in the scene", this);
+                return;
+            }
+
+            int round = Mathf.Clamp(ChampionshipRound, 1, TrackSelect.RowCount);
+            int track = TrackIntro.TrackOfRound(round);
+            if (track < 1)
+            {
+                Debug.LogWarning("MenuController: Championship round " + ChampionshipRound +
+                                 " names no track (0x54e0f)", this);
+                return;
+            }
+
+            SelectedTrack = track;
+            vehicleScreen?.SetVisible(false);
+            trackScreen?.SetVisible(false);
+            if (!introScreen.Open(track, false, out var problem))
+            {
+                Debug.LogError("MenuController: the track introduction failed to open: " + problem, introScreen);
+                ReturnToMainMenu();
+                return;
+            }
+
+            _stage = Stage.Intro;
+            introScreen.SetVisible(true);
+            Debug.Log("MenuController: Championship round " + round + " -> track " + track + " (" +
+                      TrackIntro.TitleOfTrack(track) + ") - track introduction (0x573b7)");
+        }
+
+        void TickIntro()
+        {
+            var intro = introScreen;
+            if (intro == null) return;
+
+            intro.Tick(Time.unscaledDeltaTime, ConfirmPressed());
+            if (!intro.Finished) return;
+
+            Debug.Log("MenuController: Championship track introduction " + intro.Outcome +
+                      " - the track preview that follows is not built yet; returning to the front end");
+            ReturnToMainMenu();
+        }
+
+        /// <summary>Hides the Championship introduction and shows the start menu again (the built stop point).</summary>
+        void ReturnToMainMenu()
+        {
+            introScreen?.SetVisible(false);
+            vehicleScreen?.SetVisible(false);
+            trackScreen?.SetVisible(false);
+            _stage = Stage.Menu;
+            _player = 0;
+            _pending = null;
+            _pendingVehicle = false;
+            _pendingPlayer = 0;
+            _pinnedRow = -1;
+            _current = startMenu;
+            _current.SetHover(-1);
+            _current.SetVisible(true);
+            BeginIn();
         }
 
         /// <summary>
@@ -885,10 +997,12 @@ namespace Slipstream.Game
                 Debug.Log("MenuController: mode " + SelectedMode + " (" + (int)SelectedMode +
                           "), " + SelectedField + " driver records");
 
-                if ((row == practiceRow || row == singleRaceRow) && vehicleScreen != null)
+                if ((row == practiceRow || row == singleRaceRow || row == championshipRow) &&
+                    vehicleScreen != null)
                 {
-                    // 0x4CEAC's Practice row (0x55A16) and Single Race row (0x55ADF) both open
-                    // the vehicle showroom FUN_000458C8 first; Championship is its own branch.
+                    // 0x4CEAC's three rows all open the vehicle showroom FUN_000458C8 first
+                    // (0x55A16 Practice, 0x55ADF Single Race, 0x55C09 Championship); the mode
+                    // branches after the showroom differ.
                     _pendingVehicle = true;
                     _pendingPlayer = 0;
                     BeginOut(row);

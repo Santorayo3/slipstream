@@ -288,7 +288,10 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
   * an **AI** record's finish plays that driver's line instead (`0x5A6B4`, ids 75..84), and the comment
     box prints `"FINISHED"` in place of the rank for any finished speaker (`0x58C42`).
 * **Championship state** (round, points carried between races): the mode's branch reads `[0x543FE]`
-  (the round) before the track; unmeasured.
+  (the round, `ChampionshipRound` in `MenuController`, default 1) before the track and its
+  introduction ([track-intro.md](./track-intro.md)); the round is now read for the front end's
+  track lookup, while the series progression/points carried between races are not measured or
+  built.
 * **Two players - implemented 2026-12-18, see "Two players" below.**
 
 ## Two players (implemented 2026-12-18)

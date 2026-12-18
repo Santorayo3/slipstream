@@ -22,6 +22,7 @@
     <Compile Include="TrackTreeTests.cs" />
     <Compile Include="CameraTests.cs" />
     <Compile Include="AnnotationTests.cs" />
+    <Compile Include="TrackIntroScriptTests.cs" />
     <Compile Include="PaletteTests.cs" />
     <Compile Include="ShpTests.cs" />
     <Compile Include="ArtTests.cs" />
@@ -50,6 +51,8 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackScenery.cs" Link="Content\TrackScenery.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\CameraFile.cs" Link="Content\CameraFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\AnnotationFile.cs" Link="Content\AnnotationFile.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\TrackIntroScript.cs" Link="Content\TrackIntroScript.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\FaceAnimScript.cs" Link="Content\FaceAnimScript.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\PaletteFile.cs" Link="Content\PaletteFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ShpFile.cs" Link="Content\ShpFile.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Content\ArtFile.cs" Link="Content\ArtFile.cs" />

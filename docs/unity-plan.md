@@ -2088,8 +2088,12 @@ the original's Practice branch (`FUN_000557B6` at `0x55A16`) end to end.
   showroom -> Accept -> Choose Track -> race published with mode `0x11`, track, craft and no
   loadout/garage; and the race booted from the Practice fixture with 1 record, vehicle 3,
   CON2 console family and no countdown).
-* **Still owed** - the Championship front end (`0x55C09`, series screens); the walk fallback's
-  craft/track are still the measured script's.
+* **Championship track introduction** - the `0x55C09` branch's showroom -> round track ->
+  `0x573b7` flow is built: the authored `Track Introduce` canvas in `11_Menus.unity`, the
+  `TrackIntroScript` / `FaceAnimScript` readers, the `FaceAnimator` interpreter and
+  `TrackIntroArt`; `docs/formats/track-intro.md` is the record.  The 3D track preview after the
+  introduction and the rest of the Championship series (rounds after 1, the IN1 report caller, the
+  series screens) are still owed; the walk fallback's craft/track are still the measured script's.
 
 **Progress (2026-12-19): the view keys and all nine cameras.**
 `docs/race-screen.md` Â§3 now carries the keys as the **scan codes** they are (`0x3B..0x3F` = F1..F5,

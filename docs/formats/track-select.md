@@ -9,6 +9,10 @@ This is the design of record for `TrackSelect`, `TrackSelectArt`, `TrackSelectGl
 "What is owed" lists what is still missing, and it is not small - the globe draws, but it does not yet
 land where and how the original puts it.
 
+The Championship mode's track introduction (`FUN_000573b7`) reuses this screen's starfield, globe
+and title bar, replacing the ten rows with the reporter's face and a caption - it is a separate
+canvas and is documented in [track-intro.md](./track-intro.md).
+
 ## 1. Where it sits
 
 ```
