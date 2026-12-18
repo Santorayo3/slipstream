@@ -247,8 +247,23 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
   carries that loadout (`has_loadout` + `slip_loadout`), and `slip_loadout_set` writes it on a
   parked machine for the front-end-walk fallback (measured in a fixture run: the fields survive
   the setup and the first frames, and the player's entity sees them).
-* **Difficulty / number of laps.**  `[0x5440E]` (laps) is read by the HUD and written by the front
-  end; not measured as a menu choice yet.
+* **Difficulty / number of laps.**  `[0x5440E]` (laps) is read by the HUD (`0x4478F`, `0x51C8E`) and by
+  the finish test in `FUN_0005A4EC` (`0x5A66D`).  The image initialises it to **6** and nothing in the
+  front end writes another value: the listing's only writes are the attract-mode loop forcing `1`
+  (`0x55826`) and restoring the saved word afterwards (`0x558E5`).  So every Single Race and
+  Championship race is **six laps**, with no lap-count choice.
+  The finish rule (`FUN_0005A4EC`, `0x5A5C6`..`0x5A676`): on a `last -> first` slot transition the
+  record's lap counter `+0x20` is incremented (`0x5A62F`), and when the value **before** the increment
+  is `>= [0x5440E]` the finished byte `+0x0D` is set (`0x5A676`) and the rank `+0x24` becomes the
+  number of records already finished.  The first transition only moves the counter 0 -> 1 (the grid
+  sits in the track's last slot), so the flag falls on the crossing that completes lap 6.  The HUD's
+  "LAP n" is that counter as it stands (0 hides the line), so the sixth lap reads "LAP 6" and the
+  counter reads 7 while the race's own 5 000 ms run-out (`[0x5440C]`) elapses.
+  Practice (`[0x543F0] = 0x11`) skips the finish test entirely (`0x5A662`), so it has no lap limit.
+  The race itself ends 5 000 ms after the last human record is finished: `FUN_0005A4EC` arms
+  `[0x5440C] = 0x1388` (`0x5A78A`) when no unfinished human record remains, the loop counts it down
+  (`0x5909C`), and `FUN_0005A461` then writes estimated totals for the records still racing and flags
+  them finished too (see `docs/formats/results.md`).
 * **Championship state** (round, points carried between races): the mode's branch reads `[0x543FE]`
   (the round) before the track; unmeasured.
 * **Two players - implemented 2026-12-18, see "Two players" below.**
