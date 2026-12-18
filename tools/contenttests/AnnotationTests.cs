@@ -12,10 +12,13 @@ namespace ContentTests
     public class AnnotationTests
     {
         /// <summary>
-        /// The nine tracks that have a script: the shipped archive has no <c>CAN.ANN</c>, which is why
-        /// CAN appears in no other track-format test either.
+        /// The ten preview scripts: track ids 1..10 map to these archive entry names (the table at
+        /// 0x580d4).  Track 6's data lives under COLORADO.ANN while the gameplay files use CAN.
         /// </summary>
-        static readonly string[] Tracks = ContentRequirements.TrackNames.Where(t => t != "CAN").ToArray();
+        static readonly string[] Tracks =
+        {
+            "CHICAGO", "HAWAII", "TOKYO", "NORWAY", "CAVE", "COLORADO", "AMAZON", "LONDON", "EGYPT", "NEWYORK",
+        };
 
         static AnnotationFile Entry(string track)
         {
@@ -29,7 +32,7 @@ namespace ContentTests
         [Fact]
         public void EveryTrackScriptEndsOnTheKindThreeRecord()
         {
-            Assert.Equal(9, Tracks.Length);
+            Assert.Equal(10, Tracks.Length);
             foreach (string track in Tracks)
             {
                 AnnotationFile ann = Entry(track);
@@ -41,7 +44,7 @@ namespace ContentTests
                 Assert.Equal(AnnotationFile.HeaderBytes, ann.Steps[0].Offset);
                 foreach (var step in ann.Steps)
                 {
-                    Assert.Contains(step.Kind, new[] { 1, 2, 3, 6 });
+                    Assert.Contains(step.Kind, new[] { 0, 1, 2, 3, 4, 5, 6 });
                     Assert.True(step.Offset >= AnnotationFile.HeaderBytes);
                 }
                 Assert.True(covered > AnnotationFile.HeaderBytes);
@@ -85,7 +88,7 @@ namespace ContentTests
             Assert.Equal("NORPREV", ann.Screen);
             Assert.Equal(0, ann.Unknown08);
             Assert.Equal(0x2AF8, ann.Unknown0C);
-            Assert.Equal(24, ann.Steps.Count);
+            Assert.Equal(36, ann.Steps.Count);
             Assert.Equal(16, ann.Tags.Count);
 
             // the script opens with a 500 ms step and the tag EN03, and closes on the end record
@@ -95,12 +98,27 @@ namespace ContentTests
             Assert.Equal("EN03", ann.Steps[1].Tag);
             Assert.Equal(3, ann.Steps[ann.Steps.Count - 1].Kind);
 
-            // the kind-6 steps carry a countdown-shaped value and the flags word the files all use
-            var motion = ann.Steps.First(s => s.Kind == 6);
-            Assert.Equal(2, motion.Flags);
-            Assert.Equal(0, motion.Trailing);
+            // the kind-6 steps are 6-byte progress waits; the caption is the following kind-2 record
+            int motionIndex = ann.Steps.ToList().FindIndex(s => s.Kind == 6);
+            var motion = ann.Steps[motionIndex];
             Assert.Equal(14864980, motion.Value);
-            Assert.Equal("EN09", motion.Tag);
+            Assert.Equal(6, motion.Bytes);
+            Assert.Equal(2, ann.Steps[motionIndex + 1].Kind);
+            Assert.Equal("EN09", ann.Steps[motionIndex + 1].Tag);
+        }
+
+        [Fact]
+        public void ColoradoHasTheKindFiveCaptionAndTheKindSixPair()
+        {
+            AnnotationFile ann = Entry("COLORADO");
+            Assert.Equal("COLPREV", ann.Screen);
+            Assert.Equal(6800, ann.Unknown0C);
+            Assert.Contains(ann.Steps, s => s.Kind == 5 && s.Tag == "E13a");
+            Assert.Contains(ann.Steps, s => s.Kind == 5 && s.Tag == "E14a");
+            int index = ann.Steps.ToList().FindIndex(s => s.Kind == 6);
+            Assert.Equal(12307511, ann.Steps[index].Value);
+            Assert.Equal(2, ann.Steps[index + 1].Kind);
+            Assert.Equal("EZ09", ann.Steps[index + 1].Tag);
         }
 
         [Fact]

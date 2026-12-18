@@ -176,9 +176,10 @@ vehicle word and `[0x543F8]` (`docs/formats/race-config.md`, "Where the setup be
 round's track (`byte[0x54E0F + round]`, track 6 Arizona for round 1), builds the ten driver records
 and calls the track introduction `FUN_000573b7` (`0x55C09`).  The introduction screen - the globe
 with the reporter, the caption script and the voice sample - is implemented in
-[track-intro.md](./track-intro.md); the 3D track preview that follows it, and the rest of the
-Championship series after that, are not built yet and the port stops at the introduction (it logs
-the stop and returns to the Start Menu).
+[track-intro.md](./track-intro.md).  It is followed by the 3D track preview `FUN_00057a79`
+([track-preview.md](./track-preview.md)), the commentator's `*IN1` report (`FUN_000573b7` with
+EBX = 1) and the garage (`FUN_0004BAEE`); the series itself (later rounds, points and standings)
+and the results-screen entry point into the report remain owed.
 
 **Two Players → Split Screen (2026-12-17).**  The branch is read out of `FUN_0004CD6B` and
 `FUN_000557B6` and transcribes as:

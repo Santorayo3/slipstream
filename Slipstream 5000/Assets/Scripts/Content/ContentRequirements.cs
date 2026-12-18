@@ -44,7 +44,7 @@ namespace Slipstream.Content
         /// <summary>Required entries: MATHS.BIN and the ten tracks' six gameplay files each (61 ids).</summary>
         public static readonly IReadOnlyList<ContentId> V1TierA = BuildRequired();
 
-        /// <summary>The per-track annotations, which only nine of the ten tracks ship.</summary>
+        /// <summary>The per-track annotations and the intro/report scripts (table 0x580d4, 0x57930).</summary>
         public static readonly IReadOnlyList<ContentId> V1Optional = BuildOptional();
 
         static IReadOnlyList<ContentId> BuildRequired()
@@ -59,8 +59,21 @@ namespace Slipstream.Content
         static IReadOnlyList<ContentId> BuildOptional()
         {
             var ids = new List<ContentId>();
+            // the ten preview scripts: the gameplay's CAN entry has its annotation as COLORADO.ANN
             foreach (string track in TrackNames)
-                ids.Add(ContentId.FromEntry(track, ".ANN"));
+                if (track != "CAN") ids.Add(ContentId.FromEntry(track, ".ANN"));
+            ids.Add(ContentId.FromEntry("COLORADO", ".ANN"));
+
+            // the twenty introduction/report scripts (*INT.ANN, *IN1.ANN, table 0x57930)
+            string[] prefixes =
+            {
+                "CHI", "HAW", "TOK", "NOR", "CAV", "COL", "AMA", "LON", "EGY", "NYC",
+            };
+            foreach (string prefix in prefixes)
+            {
+                ids.Add(ContentId.FromEntry(prefix + "INT", ".ANN"));
+                ids.Add(ContentId.FromEntry(prefix + "IN1", ".ANN"));
+            }
             return ids;
         }
 

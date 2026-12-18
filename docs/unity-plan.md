@@ -886,8 +886,10 @@ is a plain `ContentId` -> entry map with an async-shaped store, not Addressables
 * **Cache** - [ContentCache.cs](../../Slipstream%205000/Assets/Scripts/Content/ContentCache.cs):
   `%LOCALAPPDATA%\Slipstream 5000\content` by default, `SLIP_CONTENT` overrides the root,
   `<first 16 hex of the archive's SHA-256>/manifest.txt` plus `entries/`.  It extracts the 61
-  required Tier A entries and the nine `.ANN`, reports progress, fails with `MissingEntry` before
-  writing anything, is a no-op on a second run and repairs a truncated entry.  The Editor drives it
+  required Tier A entries and the per-track `.ANN` annotations (ten PREV plus the twenty INT/IN1
+  scripts; the archive's remaining `.ANN` entries are optional), reports progress, fails with
+  `MissingEntry` before writing anything, is a no-op on a second run and repairs a truncated entry.
+  The Editor drives it
   through `Slipstream.Editor.ContentSetup` (menu item and a scriptable `Extract`).
 * **Registry and hydration skeleton** - `ContentId` (lowercase canonical string, deterministic
   GUID from `SHA-256("slipstream:" + id)`), `ContentRegistry` over **every** entry,
@@ -2088,12 +2090,17 @@ the original's Practice branch (`FUN_000557B6` at `0x55A16`) end to end.
   showroom -> Accept -> Choose Track -> race published with mode `0x11`, track, craft and no
   loadout/garage; and the race booted from the Practice fixture with 1 record, vehicle 3,
   CON2 console family and no countdown).
-* **Championship track introduction** - the `0x55C09` branch's showroom -> round track ->
-  `0x573b7` flow is built: the authored `Track Introduce` canvas in `11_Menus.unity`, the
-  `TrackIntroScript` / `FaceAnimScript` readers, the `FaceAnimator` interpreter and
-  `TrackIntroArt`; `docs/formats/track-intro.md` is the record.  The 3D track preview after the
-  introduction and the rest of the Championship series (rounds after 1, the IN1 report caller, the
-  series screens) are still owed; the walk fallback's craft/track are still the measured script's.
+* **Championship track introduction and preview** - the `0x55C09` branch's showroom -> round track
+  -> `0x573b7` intro -> `0x57a79` track preview -> `0x573b7` IN1 report -> `0x4baee` garage flow is
+  built: the authored `Track Introduce` and `Track Preview` canvases in `11_Menus.unity`, the
+  `TrackIntroScript` / `FaceAnimScript` / `AnnotationFile` readers, the `FaceAnimator` interpreter,
+  `TrackIntroArt`, `TrackPreviewView` and `TrackPreviewScreen`; `docs/formats/track-intro.md` and
+  `docs/formats/track-preview.md` are the records.  The preview's flight and `FUN_0003bd0d`
+  progress are the original machine's, running from a preview fixture captured at `FUN_00057a79`'s
+  entry (`MachineHost.StartPreview`); the remaining omissions (camera station hysteresis, effect
+  audio) and the rest of the Championship series (rounds after 1, points, standings, the
+  results-screen IN1 entry) are still owed; the walk fallback's craft/track are still the measured
+  script's.
 
 **Progress (2026-12-19): the view keys and all nine cameras.**
 `docs/race-screen.md` Â§3 now carries the keys as the **scan codes** they are (`0x3B..0x3F` = F1..F5,

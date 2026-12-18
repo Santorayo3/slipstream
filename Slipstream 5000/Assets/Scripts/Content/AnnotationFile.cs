@@ -1,64 +1,75 @@
-// The .ANN: a screen's caption script.  See docs/formats/ann.md.
+﻿//
+// The .ANN caption scripts: the track introduction scripts (CHIINT..NYCIN1, parsed by
+// TrackIntroScript) and the track-preview / countdown scripts (CHICAGO.ANN, COLORADO.ANN, ...)
+// share this header; this reader is the preview script format, transcribed from the runtime
+// dispatcher in FUN_00057a79 (docs/formats/ann.md).
 //
-// The first eight bytes name the screen the script belongs to - a .ST0/.ST1/.ST2 entry
-// (`NORPREV `, `CHIPREV `, ...) - and every 4-character tag in the script is a key of that screen's own
-// string table: all 128 tags of the nine track entries resolve there (proved in AnnotationTests).
+//   +0x00 char[8] the screen name (space padded) - a .ST0/.ST1/.ST2 entry
+//   +0x08 u32     header word; 0 in the shipped preview entries
+//   +0x0C u32     initial timer in milliseconds (FUN_00057a79 stores it at 0x5805A and then
+//                 0x5440A with [0x54408] = 1); it varies per track
+//   +0x10        the script: records of kinds 0..6 that tile the entry exactly and end on kind 3
 //
-//   +0x00 char[8] the screen name (space padded)
-//   +0x08 u32     0 on all nine entries
-//   +0x0C u32     0x2AF8 (11000) on all nine entries - not decoded
-//   +0x10        the script, four record kinds that tile the entry exactly:
+//     kind 0, 10 bytes: u16 kind, u32 value, u32 value2   wait until FUN_00035372 equals the pair
+//     kind 1,  4 bytes: u16 kind, u16 milliseconds          wait
+//     kind 2,  8 bytes: u16 kind, char[4] tag, u16 trailing caption + voice sample (trailing is
+//                                                          patched by FUN_0005816E)
+//     kind 3,  2 bytes: u16 kind                           wait for the voice, then end
+//     kind 4,  4+N    : u16 kind, u16 N, N bytes           skip N bytes
+//     kind 5,  6 bytes: u16 kind, char[4] tag              caption only
+//     kind 6,  6 bytes: u16 kind, u32 progress             wait while FUN_0003BD0D > progress
 //
-//     kind 1,  4 bytes: u16 kind, u16 value                  (500, 3500, 2500, 5000, 2000, 4000 ...)
-//     kind 2,  8 bytes: u16 kind, char[4] tag, u16 trailing  (trailing is 0 in every shipped record)
-//     kind 3,  2 bytes: u16 kind                             (one per file, always the last record)
-//     kind 6, 14 bytes: u16 kind, u32 value, u16 flags, char[4] tag, u16 trailing
-//                                                            (flags 2 and trailing 0 everywhere)
-//
-// What the values mean is not established; the layout is, because the four kinds tile all nine entries
-// with nothing left over and no unknown kind appears.
+// The earlier reader treated kind 6 as a combined 14-byte record (a misreading of the 6-byte
+// wait followed by the next kind-2 caption); the runtime treats them as two records.  Kind 5
+// occurs in COLORADO.ANN and kind 0 / 4 are part of the runtime switch though the shipped
+// preview entries use only 1, 2, 3, 5 and 6.
 using System;
 using System.Collections.Generic;
 
 namespace Slipstream.Content
 {
-    /// <summary>One step of a screen's script.</summary>
+    /// <summary>One step of a track preview script.</summary>
     public sealed class AnnotationStep
     {
-        public AnnotationStep(int offset, int kind, int value, int flags, string tag, int trailing)
+        public AnnotationStep(int offset, int kind, int value, int value2, string tag, int length)
         {
             Offset = offset;
             Kind = kind;
             Value = value;
-            Flags = flags;
+            Value2 = value2;
             Tag = tag;
-            Trailing = trailing;
+            Length = length;
         }
 
         /// <summary>The record's offset in the entry.</summary>
         public int Offset { get; }
-        /// <summary>1, 2, 3 or 6 - the only kinds the shipped entries use.</summary>
+        /// <summary>0..6 - the runtime's record kinds (docs/formats/ann.md).</summary>
         public int Kind { get; }
-        /// <summary>Kind 1: the word at +2.  Kind 6: the dword at +2.  Otherwise 0.</summary>
+        /// <summary>
+        /// Kind 0: the first dword at +2.  Kind 1: the wait word at +2.  Kind 2: the trailing word
+        /// at +6.  Kind 4: the byte count.  Kind 6: the progress threshold dword at +2.  Else 0.
+        /// </summary>
         public int Value { get; }
-        /// <summary>Kind 6: the word at +6 (2 on every shipped record).  Otherwise 0.</summary>
-        public int Flags { get; }
-        /// <summary>Kind 2 and 6: the 4-character string tag, or null.</summary>
+        /// <summary>Kind 0: the second dword at +6.  Otherwise 0.</summary>
+        public int Value2 { get; }
+        /// <summary>Kind 2 and 5: the 4-character string tag, or null.</summary>
         public string Tag { get; }
-        /// <summary>Kind 2: the word at +6.  Kind 6: the word at +12.  Both 0 in every shipped record.</summary>
-        public int Trailing { get; }
+        /// <summary>Kind 4: the number of bytes skipped after the header (Value also holds it).</summary>
+        public int Length { get; }
 
         /// <summary>Kind 3: the script's last record.</summary>
         public bool IsEnd => Kind == 3;
 
         /// <summary>The record's own size in the entry.</summary>
-        public int Bytes => Kind == 1 ? 4 : Kind == 2 ? 8 : Kind == 3 ? 2 : 14;
+        public int Bytes =>
+            Kind == 0 ? 10 : Kind == 1 ? 4 : Kind == 2 ? 8 : Kind == 3 ? 2 :
+            Kind == 4 ? 4 + Length : Kind == 5 ? 6 : Kind == 6 ? 6 : 0;
 
         public override string ToString() =>
             "step@0x" + Offset.ToString("x") + " kind " + Kind + (Tag != null ? " \"" + Tag + "\"" : "");
     }
 
-    /// <summary>A parsed .ANN: the screen it belongs to and its script.</summary>
+    /// <summary>A parsed .ANN preview script: the screen it belongs to and its steps.</summary>
     public sealed class AnnotationFile
     {
         public const int HeaderBytes = 0x10;
@@ -73,9 +84,12 @@ namespace Slipstream.Content
 
         /// <summary>The screen's name, trimmed - one of the .ST0/.ST1/.ST2 entries.</summary>
         public string Screen { get; }
-        /// <summary>The dword at +0x08: 0 on every shipped entry.</summary>
+        /// <summary>The dword at +0x08: 0 on every shipped preview entry.</summary>
         public int Unknown08 { get; }
-        /// <summary>The dword at +0x0C: 0x2AF8 on every shipped entry, not decoded.</summary>
+        /// <summary>
+        /// The dword at +0x0C: the initial timer in milliseconds (FUN_00057a79 stores it at
+        /// 0x5805A -> 0x5440A with [0x54408] = 1).  It varies per track (2000..18000).
+        /// </summary>
         public int Unknown0C { get; }
         /// <summary>The script, in file order.</summary>
         public IReadOnlyList<AnnotationStep> Steps { get; }
@@ -92,8 +106,8 @@ namespace Slipstream.Content
         }
 
         /// <summary>
-        /// Parses a .ANN entry.  The four record kinds have to tile the entry exactly and the script has
-        /// to end on the kind-3 record - the two things that make "this is a script" checkable.
+        /// Parses a preview .ANN entry.  The runtime's record kinds 0..6 have to tile the entry
+        /// exactly and the script has to end on the kind-3 record.
         /// </summary>
         public static ContentResult<AnnotationFile> Parse(byte[] bytes, string label = "annotations")
         {
@@ -112,41 +126,49 @@ namespace Slipstream.Content
                         "a record at 0x" + at.ToString("x") + " is cut short", label);
 
                 int kind = U16(bytes, at);
-                int size;
-                int value = 0, flags = 0, trailing = 0;
+                int value = 0, value2 = 0, length = 0;
                 string tag = null;
                 switch (kind)
                 {
+                    case 0:
+                        if (at + 10 > bytes.Length) return Cut(at, 10, bytes.Length, label);
+                        value = I32(bytes, at + 2);
+                        value2 = I32(bytes, at + 6);
+                        break;
                     case 1:
-                        size = 4;
-                        if (at + size > bytes.Length) return Cut(at, size, bytes.Length, label);
+                        if (at + 4 > bytes.Length) return Cut(at, 4, bytes.Length, label);
                         value = U16(bytes, at + 2);
                         break;
                     case 2:
-                        size = 8;
-                        if (at + size > bytes.Length) return Cut(at, size, bytes.Length, label);
+                        if (at + 8 > bytes.Length) return Cut(at, 8, bytes.Length, label);
                         tag = Ascii(bytes, at + 2);
-                        trailing = U16(bytes, at + 6);
+                        value = U16(bytes, at + 6);
                         break;
                     case 3:
-                        size = 2;
+                        break;
+                    case 4:
+                        if (at + 4 > bytes.Length) return Cut(at, 4, bytes.Length, label);
+                        length = U16(bytes, at + 2);
+                        value = length;
+                        if (at + 4 + length > bytes.Length) return Cut(at, 4 + length, bytes.Length, label);
+                        break;
+                    case 5:
+                        if (at + 6 > bytes.Length) return Cut(at, 6, bytes.Length, label);
+                        tag = Ascii(bytes, at + 2);
                         break;
                     case 6:
-                        size = 14;
-                        if (at + size > bytes.Length) return Cut(at, size, bytes.Length, label);
+                        if (at + 6 > bytes.Length) return Cut(at, 6, bytes.Length, label);
                         value = I32(bytes, at + 2);
-                        flags = U16(bytes, at + 6);
-                        tag = Ascii(bytes, at + 8);
-                        trailing = U16(bytes, at + 12);
                         break;
                     default:
                         return ContentResult<AnnotationFile>.Fail(ContentError.BadFormat,
-                            "record kind " + kind + " at 0x" + at.ToString("x") + " is not one of 1, 2, 3, 6",
+                            "record kind " + kind + " at 0x" + at.ToString("x") + " is not one of 0..6",
                             label);
                 }
 
-                steps.Add(new AnnotationStep(at, kind, value, flags, tag, trailing));
-                at += size;
+                var step = new AnnotationStep(at, kind, value, value2, tag, length);
+                steps.Add(step);
+                at += step.Bytes;
             }
 
             if (steps.Count == 0 || !steps[steps.Count - 1].IsEnd)

@@ -35,6 +35,23 @@ namespace Slipstream.Game
         static bool _aiPlayer;
         static string _replay = "";
 
+        static OriginalMachine _preview;
+        static Thread _previewThread;
+        static volatile bool _previewAbort;
+        static volatile bool _previewReady;
+        static int _previewTrack;
+        static string _previewError = "";
+        static string _previewTemp = "";
+
+        /// <summary>First instruction of the preview body (FUN_00057a79), where the preview fixture is taken.</summary>
+        public const int PreviewEntry = 0x57A79;
+        /// <summary>[0x543FC]: the track the setup's sound bank (0x4b298) and minimap (0x57cc4) read.</summary>
+        public const uint PreviewTrackGlobal = 0x543FC;
+        /// <summary>[0x5441C]: dword set while FUN_00057a79's preview is running (0x57a9d/0x57fdc).</summary>
+        public const uint PreviewActiveFlag = 0x5441C;
+        /// <summary>The fixture container's g_regs[0] (EAX): magic 8 + version/entry/target/esp 16 + polls/vt 16 + four 32-bit lengths 16.</summary>
+        public const int PreviewFixtureEaxOffset = 56;
+
         /// <summary>The poll build32/capture-practice-drive.ps1 sets [0x50254] at (SLIP_POKE's hex).</summary>
         public const ulong AiPlayerPokeAt = 0x3200000;
 
@@ -46,6 +63,32 @@ namespace Slipstream.Game
         public static OriginalMachine Current
         {
             get { lock (Gate) return _ready ? _machine : null; }
+        }
+
+        /// <summary>The machine once the track preview is up (at the first preview frame), or null.</summary>
+        public static OriginalMachine CurrentPreview
+        {
+            get { lock (Gate) return _previewReady ? _preview : null; }
+        }
+
+        /// <summary>True when the preview machine is parked at the preview, waiting to be stepped.</summary>
+        public static bool PreviewReady => CurrentPreview != null;
+
+        /// <summary>True while the preview boot thread is loading the fixture and running the preview setup.</summary>
+        public static bool PreviewBooting
+        {
+            get { lock (Gate) return _previewThread != null && !_previewReady && _previewError.Length == 0; }
+        }
+
+        /// <summary>Why the preview boot failed, or empty.</summary>
+        public static string PreviewError
+        {
+            get { lock (Gate) return _previewError; }
+        }
+
+        public static int PreviewTrack
+        {
+            get { lock (Gate) return _previewTrack; }
         }
 
         /// <summary>True when a race is running on the machine.</summary>
@@ -168,6 +211,26 @@ namespace Slipstream.Game
             {
                 return Path.Combine(UnityEngine.Application.persistentDataPath,
                                     "race-0x" + ((int)mode).ToString("x") + ".slips32");
+            }
+            catch (Exception)
+            {
+                return "";
+            }
+        }
+
+        /// <summary>
+        /// The preview fixture taken at the first entry of FUN_00057a79 (see
+        /// docs/formats/track-preview.md): <c>SLIP_PREVIEW_FIXTURE</c> when the environment names
+        /// one, otherwise <c>preview.slips32</c> in the player's data folder.  Its saved EAX is the
+        /// track the walk was on, so one capture serves all ten tracks.
+        /// </summary>
+        public static string PreviewFixturePath()
+        {
+            string named = Environment.GetEnvironmentVariable("SLIP_PREVIEW_FIXTURE");
+            if (!string.IsNullOrEmpty(named)) return named;
+            try
+            {
+                return Path.Combine(UnityEngine.Application.persistentDataPath, "preview.slips32");
             }
             catch (Exception)
             {
@@ -322,9 +385,194 @@ namespace Slipstream.Game
             }
         }
 
+        /// <summary>
+        /// Loads the preview fixture on its own thread and runs FUN_00057a79's setup and first
+        /// frame, leaving the machine parked at the first preview frame.  The fixture's saved EAX
+        /// is patched to <paramref name="trackId"/> (the preview body's argument) and [0x543FC] is
+        /// written before the first step (the setup's sound bank and minimap read that word).
+        /// Any previous machine is stopped first.
+        /// </summary>
+        public static bool StartPreview(string exePath, string resRoot, int trackId)
+        {
+            Stop();
+            if (trackId < 1 || trackId > 10)
+            {
+                lock (Gate) _previewError = "preview: no track id " + trackId;
+                return false;
+            }
+            string fixture = PreviewFixturePath();
+            if (fixture.Length == 0 || !File.Exists(fixture))
+            {
+                lock (Gate) _previewError = "preview: no fixture at " + fixture;
+                return false;
+            }
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
+            {
+                lock (Gate) _previewError = "preview: no SLIPSTRM.EXE at " + exePath;
+                return false;
+            }
+            lock (Gate)
+            {
+                _previewAbort = false;
+                _previewReady = false;
+                _previewError = "";
+                _previewTrack = trackId;
+                _log = LogPath();
+                _plugin = PluginPath();
+                var thread = new Thread(() => PreviewBoot(exePath, resRoot, fixture, trackId))
+                {
+                    IsBackground = true,
+                    Name = "slipstream preview",
+                };
+                _previewThread = thread;
+                thread.Start();
+            }
+            return true;
+        }
+
+        /// <summary>Stops the preview machine and its boot thread and removes the patched fixture copy.</summary>
+        public static void StopPreview()
+        {
+            Thread thread;
+            OriginalMachine machine;
+            string temp;
+            lock (Gate)
+            {
+                _previewAbort = true;
+                thread = _previewThread;
+                _previewThread = null;
+                machine = _preview;
+                _preview = null;
+                temp = _previewTemp;
+                _previewTemp = "";
+                _previewReady = false;
+                _previewTrack = 0;
+            }
+            if (thread != null && thread.IsAlive && !thread.Join(15000))
+                System.Diagnostics.Debug.WriteLine("MachineHost: the preview boot thread did not end");
+            machine?.Close();
+            if (temp.Length > 0)
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); }
+                catch (Exception) { }
+            }
+        }
+
+        static void PreviewBoot(string exePath, string resRoot, string fixture, int trackId)
+        {
+            OriginalMachine machine = null;
+            string temp = "";
+            try
+            {
+                string log, plugin;
+                lock (Gate)
+                {
+                    log = _log;
+                    plugin = _plugin;
+                }
+                if (log.Length > 0) OriginalMachine.SetLog(log);
+                if (!OriginalMachine.TryLocatePlugin(plugin, out string loadError))
+                {
+                    lock (Gate) _previewError = "preview: " + loadError;
+                    return;
+                }
+                byte[] bytes = File.ReadAllBytes(fixture);
+                if (!PatchPreviewFixture(bytes, trackId, out string patchError))
+                {
+                    lock (Gate) _previewError = "preview: " + patchError;
+                    return;
+                }
+                temp = Path.Combine(Path.GetTempPath(), "slipstream-preview-" + trackId + "-" +
+                                    Guid.NewGuid().ToString("N").Substring(0, 8) + ".slips32");
+                File.WriteAllBytes(temp, bytes);
+                machine = new OriginalMachine();
+                if (!machine.OpenState(exePath, resRoot, temp))
+                {
+                    string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                    lock (Gate) _previewError = "preview: " + why;
+                    return;
+                }
+                if (!machine.WriteWord(PreviewTrackGlobal, (ushort)trackId))
+                {
+                    lock (Gate) _previewError = "preview: cannot write the track word";
+                    return;
+                }
+                if (!machine.Step())
+                {
+                    string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                    lock (Gate) _previewError = "preview: " + (why.Length > 0 ? why : "the preview stopped");
+                    return;
+                }
+                byte[] flag = machine.Read(PreviewActiveFlag, 4);
+                if (flag == null || (flag[0] | (flag[1] << 8) | (flag[2] << 16) | (flag[3] << 24)) == 0)
+                {
+                    lock (Gate) _previewError = "preview: the fixture did not enter the preview (0x5441c = 0)";
+                    return;
+                }
+                ulong polls = machine.Polls;
+                lock (Gate)
+                {
+                    if (_previewAbort) return;
+                    _preview = machine;
+                    _previewTemp = temp;
+                    temp = "";
+                    _previewReady = true;
+                    machine = null;
+                }
+                UnityEngine.Debug.Log("preview: machine ready at poll " + polls + " for track " + trackId);
+            }
+            catch (Exception e)
+            {
+                lock (Gate) _previewError = "preview: " + e.GetType().Name + ": " + e.Message;
+            }
+            finally
+            {
+                if (machine != null) machine.Close();
+                if (temp.Length > 0)
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); }
+                    catch (Exception) { }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Patches the preview fixture's saved EAX (g_regs[0]) to <paramref name="trackId"/>: the
+        /// preview body takes the track as EAX and stores it into [0x5806b] on entry, and its
+        /// track data (.PAL, .TRD/.TRC, PREV script) is loaded from that argument after entry, so
+        /// one captured state serves every track.  The fixture must enter at the preview body.
+        /// </summary>
+        public static bool PatchPreviewFixture(byte[] bytes, int trackId, out string error)
+        {
+            error = null;
+            if (bytes == null || bytes.Length < PreviewFixtureEaxOffset + 4)
+            {
+                error = "the fixture is too short";
+                return false;
+            }
+            if (bytes[0] != (byte)'S' || bytes[1] != (byte)'L' || bytes[2] != (byte)'I' || bytes[3] != (byte)'P')
+            {
+                error = "not a fixture container";
+                return false;
+            }
+            int entry = bytes[12] | (bytes[13] << 8) | (bytes[14] << 16) | (bytes[15] << 24);
+            if (entry != PreviewEntry)
+            {
+                error = "the fixture enters at 0x" + entry.ToString("x") + ", not the preview entry 0x" +
+                        PreviewEntry.ToString("x");
+                return false;
+            }
+            bytes[PreviewFixtureEaxOffset] = (byte)trackId;
+            bytes[PreviewFixtureEaxOffset + 1] = (byte)(trackId >> 8);
+            bytes[PreviewFixtureEaxOffset + 2] = (byte)(trackId >> 16);
+            bytes[PreviewFixtureEaxOffset + 3] = (byte)(trackId >> 24);
+            return true;
+        }
+
         /// <summary>Parks and closes the machine, and waits for its thread to end.</summary>
         public static void Stop()
         {
+            StopPreview();
             Thread thread;
             OriginalMachine machine;
             lock (Gate)

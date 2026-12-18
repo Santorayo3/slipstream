@@ -194,12 +194,14 @@ interpreter at the selector-relative offset.
   `FUN_00043b4a` copies exactly 0x2D0 bytes to `0x42E1C` and an attract race on NORWAY leaves the entry
   there byte for byte, and `FUN_00044ccc` keeps the station nearest the subject (`-1` marks an empty
   slot).  Nothing to bake - the player reads it.
-* `.ANN` - **the record layout is done** (2026-12-08, [ann.md](./ann.md)): it is not track data but a
-  **screen caption script** - eight bytes name a `.ST` screen, then four record kinds (1, 2, 3, 6) that
-  tile all nine track entries exactly and end on the kind-3 terminator.  The reading is checked
-  cross-format: **128 of 128** tags in those scripts are keys of the screen's own string table.  What
-  the values mean (a wait in ms, a countdown-shaped dword) is **not** decoded and is documented as
-  such; no code path of the race reads a `.ANN`, so there is no watchpoint to settle it with.
+* `.ANN` - **decoded and implemented** (2026-12-08, corrected [ann.md](./ann.md)): it is not track
+  data but a **screen caption script** - eight bytes name a `.ST` screen, then the preview
+  dispatcher's record kinds 0..6 tile all ten entries exactly and end on the kind-3 terminator
+  (`FUN_00057a79`; track 6's entry is `COLORADO.ANN`).  The reading is checked cross-format: every
+  tag in those scripts is a key of the screen's own string table.  The INT/IN1 scripts are the
+  track introduction's (`0x573b7`, [track-intro.md](./track-intro.md)); the values are waits in
+  milliseconds, captions + voice samples, and kind-6 remaining-distance thresholds
+  ([track-preview.md](./track-preview.md)).
 
 ### The small unknowns, closed where they could be
 

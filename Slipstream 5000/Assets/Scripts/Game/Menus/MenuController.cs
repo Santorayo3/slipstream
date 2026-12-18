@@ -13,6 +13,7 @@
 using Slipstream.Sim;
 using System;
 using System.Collections;
+using System.IO;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
@@ -49,6 +50,9 @@ namespace Slipstream.Game
 
         [Tooltip("The Championship track introduction (FUN_000573b7): globe, reporter, caption and voice.")]
         [SerializeField] TrackIntroScreen introScreen;
+
+        [Tooltip("The 3D track preview after the introduction (FUN_00057a79).")]
+        [SerializeField] TrackPreviewScreen previewScreen;
 
         [Tooltip("The garage the track list's confirm opens; built at run time when it is not in the scene.")]
         [SerializeField] VehicleLoadoutScreen loadoutScreen;
@@ -123,6 +127,9 @@ namespace Slipstream.Game
             /// <summary>The Championship track introduction (FUN_000573b7), before the track preview.</summary>
             Intro,
 
+            /// <summary>The 3D track preview (FUN_00057a79), between the two introductions.</summary>
+            Preview,
+
             /// <summary>The garage after the track choice (docs/formats/garage.md).</summary>
             Loadout,
         }
@@ -150,6 +157,9 @@ namespace Slipstream.Game
 
         /// <summary>The Championship track introduction, whether or not it is the screen that is up.</summary>
         public TrackIntroScreen CurrentIntro => introScreen;
+
+        /// <summary>The 3D track preview, whether or not it is the screen that is up.</summary>
+        public TrackPreviewScreen CurrentPreview => previewScreen;
 
         /// <summary>
         /// The Championship round the next intro is for ([0x543FE], 1 for the first round).  The
@@ -200,7 +210,8 @@ namespace Slipstream.Game
                               TrackSelectScreen track = null, VehicleLoadoutScreen loadout = null,
                               MenuScreen twoPlayers = null, MenuScreen twoPlayerMode = null,
                               int twoPlayersRowIndex = 1, int splitScreenRowIndex = 0,
-                              int practice = 0, TrackIntroScreen intro = null, int championship = 2)
+                              int practice = 0, TrackIntroScreen intro = null, int championship = 2,
+                              TrackPreviewScreen preview = null)
         {
             startMenu = start;
             raceTypeMenu = raceType;
@@ -216,6 +227,7 @@ namespace Slipstream.Game
             splitScreenRow = splitScreenRowIndex;
             introScreen = intro;
             championshipRow = championship;
+            previewScreen = preview;
         }
 
         void Awake()
@@ -277,6 +289,14 @@ namespace Slipstream.Game
                 introScreen.SetVisible(false);
             }
 
+            if (previewScreen != null)
+            {
+                if (!previewScreen.SetUp(out var problem))
+                    Debug.LogError("MenuController: the track preview could not be built: " + problem,
+                                   previewScreen);
+                previewScreen.SetVisible(false);
+            }
+
             EnsureLoadout();
 
             // the race's results screen leaves a new best-lap entry here for its name to be typed
@@ -318,6 +338,12 @@ namespace Slipstream.Game
             if (_stage == Stage.Intro)
             {
                 TickIntro();
+                return;
+            }
+
+            if (_stage == Stage.Preview)
+            {
+                TickPreview();
                 return;
             }
 
@@ -523,8 +549,7 @@ namespace Slipstream.Game
         /// <summary>
         /// The Championship branch's next screen (0x55c09): the round [0x543fe] (1 for the first
         /// round) indexes the row-to-track table byte[0x54e0f + round], so the first round is track 6
-        /// (Arizona), and FUN_000573b7 opens the track introduction.  The 3D track preview that
-        /// follows the introduction is not built yet; the introduction stops there.
+        /// (Arizona), and FUN_000573b7 opens the track introduction.
         /// </summary>
         void OpenChampionshipIntro()
         {
@@ -546,6 +571,7 @@ namespace Slipstream.Game
             SelectedTrack = track;
             vehicleScreen?.SetVisible(false);
             trackScreen?.SetVisible(false);
+            previewScreen?.SetVisible(false);
             if (!introScreen.Open(track, false, out var problem))
             {
                 Debug.LogError("MenuController: the track introduction failed to open: " + problem, introScreen);
@@ -557,6 +583,17 @@ namespace Slipstream.Game
             introScreen.SetVisible(true);
             Debug.Log("MenuController: Championship round " + round + " -> track " + track + " (" +
                       TrackIntro.TitleOfTrack(track) + ") - track introduction (0x573b7)");
+
+            // The preview fixture takes several seconds to load and run FUN_00057a79's setup, so
+            // start it behind the reporter's introduction; the preview screen attaches when it
+            // is parked at the preview's first frame.
+            string source = ContentPreview.ResolveSourcePath();
+            string exe = string.IsNullOrEmpty(source) ? "" : Path.Combine(source, "SLIPSTRM.EXE");
+            if (MachineHost.StartPreview(exe, source, track))
+                Debug.Log("MenuController: loading the preview machine for track " + track +
+                          " during the introduction");
+            else
+                Debug.LogWarning("MenuController: the preview machine did not start: " + MachineHost.PreviewError, this);
         }
 
         void TickIntro()
@@ -564,18 +601,121 @@ namespace Slipstream.Game
             var intro = introScreen;
             if (intro == null) return;
 
-            intro.Tick(Time.unscaledDeltaTime, ConfirmPressed());
+            intro.Tick(Time.unscaledDeltaTime, ConfirmPressed() || CancelPressed());
             if (!intro.Finished) return;
 
-            Debug.Log("MenuController: Championship track introduction " + intro.Outcome +
-                      " - the track preview that follows is not built yet; returning to the front end");
-            ReturnToMainMenu();
+            if (!intro.Report)
+            {
+                // 0x55cb4 stops the intro music, 0x55cb9 runs the track preview (FUN_00057a79)
+                OpenChampionshipPreview();
+                return;
+            }
+
+            // 0x55cd6 returns from the report; 0x55cde/0x55cea opens player 1's garage
+            Debug.Log("MenuController: Championship track report " + intro.Outcome +
+                      " - the garage follows (0x4baee)");
+            introScreen.SetVisible(false);
+            OpenLoadout();
+        }
+
+        /// <summary>
+        /// 0x55cb9 FUN_00057a79: the track preview with the RACER0 craft and the TV camera while
+        /// the track's PREV script shows its captions.  The music switches to an INGAME sequence
+        /// (0x5801a's table) for the preview.
+        /// </summary>
+        void OpenChampionshipPreview()
+        {
+            introScreen?.SetVisible(false);
+            if (previewScreen == null)
+            {
+                Debug.LogWarning("MenuController: the track preview is not in the scene", this);
+                ReturnToMainMenu();
+                return;
+            }
+            if (!previewScreen.Ready && !previewScreen.SetUp(out var setupProblem))
+            {
+                Debug.LogError("MenuController: the track preview could not be set up: " + setupProblem,
+                               previewScreen);
+                ReturnToMainMenu();
+                return;
+            }
+            if (!previewScreen.Open(SelectedTrack, out var problem))
+            {
+                Debug.LogError("MenuController: the track preview failed for track " + SelectedTrack +
+                               ": " + problem, previewScreen);
+                ReturnToMainMenu();
+                return;
+            }
+
+            _stage = Stage.Preview;
+            previewScreen.SetVisible(true);
+
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap != null && bootstrap.Music != null)
+            {
+                bootstrap.Music.Stop();
+                bootstrap.Music.Play(TrackPreview.PickMusic());
+            }
+
+            Debug.Log("MenuController: Championship track preview (0x57a79) on track " + SelectedTrack +
+                      " (" + TrackIntro.TitleOfTrack(SelectedTrack) + ")");
+        }
+
+        void TickPreview()
+        {
+            var preview = previewScreen;
+            if (preview == null) return;
+
+            preview.Tick(Time.unscaledDeltaTime, ConfirmPressed() || CancelPressed());
+            if (!preview.Finished) return;
+
+            Debug.Log("MenuController: Championship track preview " + preview.Outcome +
+                      " - returning to the commentator (0x573b7 with EBX=1, IN1 script)");
+            OpenChampionshipReport();
+        }
+
+        /// <summary>
+        /// 0x55cbe..0x55cd6: start INTRO.HMP again, select the vehicle's theme (FUN_00055efc) and
+        /// call FUN_000573b7 with EBX = 1, which uses the track's *IN1.ANN report script.
+        /// </summary>
+        void OpenChampionshipReport()
+        {
+            previewScreen?.SetVisible(false);
+
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap != null && bootstrap.Music != null)
+            {
+                bootstrap.Music.Stop();
+                bootstrap.Music.Play(MusicTracks.Intro);
+                bootstrap.Music.SetTheme(VehicleThemes.ForZone(SelectedVehicle));
+            }
+
+            if (introScreen == null)
+            {
+                Debug.LogError("MenuController: the track report failed to open (no intro screen in the scene)");
+                ReturnToMainMenu();
+                return;
+            }
+            if (!introScreen.Open(SelectedTrack, true, out var problem))
+            {
+                Debug.LogError("MenuController: the track report failed to open: " + problem, introScreen);
+                ReturnToMainMenu();
+                return;
+            }
+
+            _stage = Stage.Intro;
+            introScreen.SetVisible(true);
+            Debug.Log("MenuController: Championship track report (0x573b7 EBX=1) on track " + SelectedTrack);
         }
 
         /// <summary>Hides the Championship introduction and shows the start menu again (the built stop point).</summary>
         void ReturnToMainMenu()
         {
             introScreen?.SetVisible(false);
+            previewScreen?.SetVisible(false);
+            MachineHost.StopPreview();
             vehicleScreen?.SetVisible(false);
             trackScreen?.SetVisible(false);
             _stage = Stage.Menu;
@@ -642,6 +782,8 @@ namespace Slipstream.Game
             }
 
             trackScreen?.SetVisible(false);
+            introScreen?.SetVisible(false);
+            previewScreen?.SetVisible(false);
             _stage = Stage.Loadout;
             _player = SelectedLink == 1 ? 1 : 0;
             loadout.SetVehicle(SelectedVehicle);

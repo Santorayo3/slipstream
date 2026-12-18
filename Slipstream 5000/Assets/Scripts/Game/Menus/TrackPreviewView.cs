@@ -1,0 +1,523 @@
+//
+// The 3D pass of the track preview (FUN_00057a79): the selected track, one RACER0 craft and the
+// track's .CAM stations used as the TV camera (mode 6, 0x45196).  The render lands in a
+// RenderTexture that the scene's Track Preview RawImage displays, the same pattern as
+// TrackGlobeView.
+//
+// What is transcribed: the track and craft come from the archive through TrackMeshHydrator and
+// ShipAssemblyHydrator; the camera station is CameraFile.Nearest and RaceCamera.FinishedBasis
+// (0x2260a); the sky is the track's own SkyRamp.
+//
+// The flight itself is the original's: the preview machine loaded from the preview fixture
+// (MachineHost.StartPreview, frozen at FUN_00057a79's first entry) runs the AI controller
+// (0x5135E), the vehicle update (0x51B0A) and the track-cell lookahead on every stepped frame.
+// This view steps it with the frame time and reads the craft entity's position (entity +0x14)
+// and attitude matrix (+0x48: right, up, forward) - the same rows RaceSession.HeadingOf uses -
+// so the curves, bank and speed come from the original code and not from a spline.  The
+// script's kind-6 progress (FUN_0003BD0D) is read from the same machine: the follower's cell
+// (+0x1E), the cell's origin and its cumulative remaining distance (+0x24), plus the
+// original's 0x21F87 distance (RaceAudio.Distance).
+using Slipstream.Content;
+using Slipstream.Sim;
+using UnityEngine;
+
+namespace Slipstream.Game
+{
+    [AddComponentMenu("Slipstream/Track preview view")]
+    public sealed class TrackPreviewView : MonoBehaviour
+    {
+        /// <summary>Render texture pixels per original pixel (Tier B: the resolution is a free choice).</summary>
+        public const int RenderScale = 4;
+
+        const float Near = 0.3f;
+        const float Far = 30000f;
+        const float FocalPixels = 256f;
+
+        Camera _camera;
+        RenderTexture _texture;
+        GameObject _root;
+        TrackMeshHydrator _track;
+        Transform _craft;
+        Light _light;
+        Material _sky;
+        Material _previousSky;
+        Texture2D _skyPalette;
+        Texture2D _panelTexture;
+        Texture _previousPanel;
+        float _previousPanelWidth;
+        bool _panelGlobalSet;
+
+        CameraFile _cameras;
+        OriginalMachine _machine;
+        ulong _machineStartMs;
+        double _machineElapsedMs;
+        bool _machineDone;
+        bool _basesRead;
+        uint _trdBase;
+        uint _followerBase;
+        readonly byte[] _entityRecord = new byte[SimulationState.EntityStride];
+        readonly byte[] _scratch = new byte[4];
+        readonly byte[] _cell = new byte[0x20];
+        TrackModel _trackModel;
+        CraftShadow _shadow;
+        bool _visible;
+
+        public bool Ready { get; private set; }
+        public string Problem { get; private set; }
+        public Camera Camera => _camera;
+        public RenderTexture Texture => _texture;
+        public bool Visible => _visible;
+        public CameraFile Cameras => _cameras;
+        public TrackSlotGraph Graph { get; private set; }
+        public float ProgressRaw { get; private set; }
+        public Vector3 CraftPosition { get; private set; }
+        public Quaternion CraftRotation { get; private set; } = Quaternion.identity;
+        public bool HasMachine => _machine != null;
+        public bool MachineDone => _machineDone;
+        public bool HasShadow => _shadow != null;
+        public string ShadowMesh => _shadow != null ? _shadow.MeshName : null;
+
+        /// <summary>
+        /// Hands the preview view the original preview machine (parked at FUN_00057a79's frame).
+        /// The view then steps it with the frame time and reads the craft pose from it.
+        /// </summary>
+        public void AttachMachine(OriginalMachine machine)
+        {
+            _machine = machine;
+            _machineDone = false;
+            _basesRead = false;
+            _machineElapsedMs = 0;
+            if (machine != null)
+            {
+                _machineStartMs = machine.GuestMilliseconds;
+                ReadCraft(machine);
+            }
+        }
+
+        /// <summary>Builds the track, craft, camera, light and sky for track <paramref name="trackId"/>.</summary>
+        public bool SetUp(int trackId, out ContentProblem problem)
+        {
+            Ready = false;
+            Problem = null;
+            Teardown();
+
+            if (trackId < 1 || trackId > 10)
+            {
+                problem = new ContentProblem(ContentError.NotFound, "there is no track id " + trackId);
+                Problem = problem.Message;
+                return false;
+            }
+
+            string name = ContentRequirements.TrackName(trackId);
+            string lower = name.ToLowerInvariant();
+
+            if (!MenuArt.TryRead(lower + ".trd", out byte[] trdBytes, out problem)) return false;
+            var graph = TrackSlotGraph.Parse(trdBytes, lower + ".trd");
+            if (!graph.Ok)
+            {
+                problem = graph.Problem;
+                Problem = problem.Message;
+                return false;
+            }
+            Graph = graph.Value;
+            if (!graph.Value.TryGet(graph.Value.First, out TrackSlot start))
+            {
+                problem = new ContentProblem(ContentError.BadFormat,
+                    lower + ".trd has no first slot for the preview");
+                Problem = problem.Message;
+                return false;
+            }
+            CraftPosition = new Vector3(start.Origin.X, start.Origin.Y, start.Origin.Z);
+            CraftRotation = Quaternion.identity;
+
+            // The vehicle shadow needs the road panel under the craft (TrackModel, docs/race-screen.md
+            // section 18); the .TRC is the same entry the track mesh is built from.
+            if (MenuArt.TryRead(lower + ".trc", out byte[] trcBytes, out ContentProblem trcProblem))
+            {
+                try
+                {
+                    _trackModel = TrackModel.Parse(lower, trdBytes, trcBytes);
+                }
+                catch (System.InvalidOperationException)
+                {
+                    _trackModel = null;
+                }
+            }
+
+            if (MenuArt.TryRead(lower + ".cam", out byte[] camBytes, out problem))
+            {
+                var parsedCam = CameraFile.Parse(camBytes, lower + ".cam");
+                if (parsedCam.Ok) _cameras = parsedCam.Value;
+            }
+            if (_cameras == null)
+            {
+                problem = new ContentProblem(ContentError.NotFound, lower + ".cam has no camera stations");
+                Problem = problem.Message;
+                return false;
+            }
+
+            EnsureCamera();
+            _root = new GameObject("Track preview 3D");
+            _root.transform.SetParent(null, false);
+
+            var trackObject = new GameObject("Track");
+            trackObject.transform.SetParent(_root.transform, false);
+            _track = trackObject.AddComponent<TrackMeshHydrator>();
+            _track.ForceRuntimePath = true;
+            _track.ShowTrack(lower + ".trd");
+            if (_track.LastProblem != null || _track.Built == null)
+            {
+                problem = _track.LastProblem ?? new ContentProblem(ContentError.NotFound, "the track did not build");
+                Problem = problem.Message;
+                return false;
+            }
+
+            if (!BuildCraft(lower, out problem)) return false;
+            BuildLight();
+            BuildSky(trackId, _track.Palette);
+            BuildPanelData();
+
+            _visible = false;
+            SetVisible(false);
+            Advance(0f);
+            Ready = true;
+            problem = null;
+            return true;
+        }
+
+        /// <summary>One frame: step the preview machine, then read the craft pose and point the TV station at it.</summary>
+        public void Advance(float deltaTime)
+        {
+            if (!Ready) return;
+            if (_machine != null) AdvanceMachine(deltaTime);
+            if (_craft != null)
+            {
+                _craft.position = CraftPosition;
+                _craft.rotation = CraftRotation;
+                if (_shadow != null) _shadow.Place(_craft, _trackModel);
+            }
+            UpdateCamera();
+        }
+
+        /// <summary>
+        /// Steps the original machine to the guest-millisecond target for this frame (the same
+        /// pacing as RaceSession.StepOriginal, 1 guest ms per frame millisecond), then reads the
+        /// preview craft and its FUN_0003BD0D progress from guest memory.
+        /// </summary>
+        void AdvanceMachine(float deltaTime)
+        {
+            _machineElapsedMs += Mathf.Max(0f, deltaTime) * 1000.0;
+            ulong target = _machineStartMs + (ulong)_machineElapsedMs;
+            for (int ran = 0; ran < 8 && !_machineDone && _machine.GuestMilliseconds < target; ran++)
+            {
+                OriginalMachine machine = _machine;
+                ulong before = machine.GuestMilliseconds;
+                if (!machine.Step())
+                {
+                    _machineDone = true;
+                    break;
+                }
+                if (!PreviewRunning(machine))
+                {
+                    _machineDone = true;
+                    break;
+                }
+                if (machine.GuestMilliseconds == before) break;
+            }
+            if (_machine != null) ReadCraft(_machine);
+        }
+
+        bool PreviewRunning(OriginalMachine machine)
+        {
+            if (!machine.Read(MachineHost.PreviewActiveFlag, _scratch, 4)) return false;
+            return (_scratch[0] | (_scratch[1] << 8) | (_scratch[2] << 16) | (_scratch[3] << 24)) != 0;
+        }
+
+        /// <summary>
+        /// Reads the preview craft (entity 1, handle 0xAE) from the entity pool at [0x26628]:
+        /// position +0x14/+0x18/+0x1C (16.16, world units = /65536) and the attitude matrix
+        /// +0x48 (rows right, up, forward).  The forward/up rows drive LookRotation, which is
+        /// RaceSession.HeadingOf's mapping - so bank comes straight from the vehicle update.
+        /// </summary>
+        void ReadCraft(OriginalMachine machine)
+        {
+            if (!machine.Read(0x26628, _scratch, 4)) return;
+            uint pool = U32(_scratch, 0);
+            if (pool == 0) return;
+            if (!machine.Read(pool + SimulationState.EntityStride, _entityRecord, _entityRecord.Length)) return;
+            if (U16(_entityRecord, 0) == 0) return;
+
+            int rawX = I32(_entityRecord, 0x14);
+            int rawY = I32(_entityRecord, 0x18);
+            int rawZ = I32(_entityRecord, 0x1C);
+            CraftPosition = new Vector3(rawX / 65536f, rawY / 65536f, rawZ / 65536f);
+
+            var forward = new Vector3(I16(_entityRecord, 0x48 + 6 * 2), I16(_entityRecord, 0x48 + 7 * 2),
+                                      I16(_entityRecord, 0x48 + 8 * 2));
+            var up = new Vector3(I16(_entityRecord, 0x48 + 3 * 2), I16(_entityRecord, 0x48 + 4 * 2),
+                                 I16(_entityRecord, 0x48 + 5 * 2));
+            CraftRotation = forward.sqrMagnitude > 1e-6f && up.sqrMagnitude > 1e-6f
+                ? Quaternion.LookRotation(forward, up)
+                : Quaternion.identity;
+            ReadProgress(machine, rawX, rawY, rawZ);
+        }
+
+        /// <summary>
+        /// FUN_0003BD0D's progress: the craft's 0x21F87 distance from its follower's cell origin
+        /// plus the cell's cumulative distance (+0x24, filled by FUN_0003BAF8 at track load).
+        /// The follower sits at [0x33DE8] + word[entity+0x0E]; its current slot pointer is
+        /// dword[follower+0xD0], the slot's cell offset word[slot+0x1E], and cells are relative
+        /// to the .TRD load at [0x33D40] (the 0x3bd1f instruction between 0x36e57 and 0x3bd25
+        /// is MOV EDI,[EDI+0xD0], followed by MOVZX EDI,[EDI+0x1E] + base).
+        /// </summary>
+        void ReadProgress(OriginalMachine machine, int rawX, int rawY, int rawZ)
+        {
+            if (!_basesRead)
+            {
+                if (!machine.Read(0x33D40, _scratch, 4)) return;
+                _trdBase = U32(_scratch, 0);
+                if (!machine.Read(0x33DE8, _scratch, 4)) return;
+                _followerBase = U32(_scratch, 0);
+                _basesRead = _trdBase != 0 && _followerBase != 0;
+                if (!_basesRead) return;
+            }
+            int followerOffset = U16(_entityRecord, 0x0E);
+            if (followerOffset == 0) return;
+            if (!machine.Read(_followerBase + (uint)followerOffset + 0xD0, _scratch, 4)) return;
+            uint slot = U32(_scratch, 0);
+            if (slot == 0) return;
+            if (!machine.Read(slot + 0x1E, _scratch, 2)) return;
+            int cellOffset = U16(_scratch, 0);
+            if (cellOffset == 0) return;
+            if (!machine.Read(_trdBase + (uint)cellOffset + 0x0C, _cell, 0x20)) return;
+            int dx = rawX - I32(_cell, 0x00);
+            int dy = rawY - I32(_cell, 0x04);
+            int dz = rawZ - I32(_cell, 0x08);
+            ProgressRaw = RaceAudio.Distance(dx, dy, dz) + I32(_cell, 0x18);
+        }
+
+        static ushort U16(byte[] b, int o) => (ushort)(b[o] | (b[o + 1] << 8));
+        static int I16(byte[] b, int o) => (short)U16(b, o);
+        static uint U32(byte[] b, int o) =>
+            (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24));
+        static int I32(byte[] b, int o) => (int)U32(b, o);
+
+        public void SetVisible(bool visible)
+        {
+            _visible = visible;
+            if (_camera != null) _camera.enabled = visible;
+            if (_root != null) _root.SetActive(visible);
+            if (_shadow != null) _shadow.SetVisible(visible);
+            if (visible)
+            {
+                if (_sky != null)
+                {
+                    _previousSky = RenderSettings.skybox;
+                    RenderSettings.skybox = _sky;
+                }
+            }
+            else if (_previousSky != null && RenderSettings.skybox == _sky)
+            {
+                RenderSettings.skybox = _previousSky;
+                _previousSky = null;
+            }
+        }
+
+        public void Teardown()
+        {
+            Ready = false;
+            if (_root != null) Discard(_root);
+            _root = null;
+            _craft = null;
+            _track = null;
+            _light = null;
+            if (_camera != null) Discard(_camera.gameObject);
+            _camera = null;
+            if (_texture != null) Discard(_texture);
+            _texture = null;
+            if (_previousSky != null && RenderSettings.skybox == _sky) RenderSettings.skybox = _previousSky;
+            _previousSky = null;
+            if (_sky != null) Discard(_sky);
+            _sky = null;
+            if (_skyPalette != null) Discard(_skyPalette);
+            _skyPalette = null;
+            if (_panelGlobalSet)
+            {
+                Shader.SetGlobalTexture("_SlipPanelData", _previousPanel);
+                Shader.SetGlobalFloat("_SlipPanelWidth", _previousPanelWidth);
+                Shader.SetGlobalFloat("_SlipFogActive", 0f);
+                _panelGlobalSet = false;
+            }
+            if (_panelTexture != null) Discard(_panelTexture);
+            _panelTexture = null;
+            if (_shadow != null) _shadow.Destroy();
+            _shadow = null;
+            _trackModel = null;
+            _machine = null;
+            _cameras = null;
+            Graph = null;
+        }
+
+        void OnDestroy() => Teardown();
+
+        void UpdateCamera()
+        {
+            if (_camera == null || _cameras == null) return;
+
+            int rawX = Mathf.RoundToInt(CraftPosition.x * 65536f);
+            int rawY = Mathf.RoundToInt(CraftPosition.y * 65536f);
+            int rawZ = Mathf.RoundToInt(CraftPosition.z * 65536f);
+            CameraStation station = _cameras.Nearest(rawX, rawY, rawZ);
+            Vector3 stationPosition = new Vector3(station.X, station.Y, station.Z);
+            _camera.transform.position = stationPosition;
+            _camera.transform.rotation = RaceCamera.FinishedBasis(CraftPosition - stationPosition);
+        }
+
+        void EnsureCamera()
+        {
+            int width = TrackPreview.ScreenWidth * RenderScale;
+            int height = TrackPreview.ScreenHeight * RenderScale;
+            if (_texture == null || _texture.width != width || _texture.height != height)
+            {
+                if (_texture != null) Discard(_texture);
+                _texture = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32)
+                {
+                    name = "track preview",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    antiAliasing = 1,
+                };
+            }
+
+            if (_camera == null)
+            {
+                var go = new GameObject("Track preview camera");
+                go.transform.SetParent(null, false);
+                _camera = go.AddComponent<Camera>();
+                _camera.clearFlags = CameraClearFlags.SolidColor;
+                _camera.backgroundColor = Color.black;
+                _camera.allowHDR = false;
+                _camera.allowMSAA = false;
+                _camera.useOcclusionCulling = false;
+                _camera.nearClipPlane = Near;
+                _camera.farClipPlane = Far;
+                _camera.fieldOfView = Mathf.Rad2Deg * 2f * Mathf.Atan(100f / FocalPixels);
+                _camera.cullingMask = ~0;
+            }
+
+            _camera.enabled = true;
+            _camera.targetTexture = _texture;
+        }
+
+        bool BuildCraft(string lower, out ContentProblem problem)
+        {
+            problem = null;
+            var root = new GameObject("Craft");
+            root.transform.SetParent(_root.transform, false);
+            root.transform.localScale = Vector3.one * RaceSession.CraftScale;
+
+            var assembly = new GameObject("Assembly");
+            assembly.transform.SetParent(root.transform, false);
+            assembly.transform.localRotation = Quaternion.identity;
+
+            ContentPreview.EnsureStarted(null);
+            var hydrator = assembly.AddComponent<ShipAssemblyHydrator>();
+            hydrator.Configure(TrackPreview.CraftModelId, TrackPreview.CraftMaterialId, lower + ".pal");
+            hydrator.LoadContentAsync().GetAwaiter().GetResult();
+            if (hydrator.Assembly == null || hydrator.MeshCount == 0)
+            {
+                problem = hydrator.LastProblem ?? new ContentProblem(ContentError.NotFound,
+                    "the craft " + TrackPreview.CraftModelId + " did not hydrate");
+                Problem = problem.Message;
+                return false;
+            }
+
+            _craft = root.transform;
+            CentreOnBounds(_craft);
+            // The same bank-2 silhouette the race draws under each car (CraftShadow): rotated with
+            // the craft and laid on the road panel under it.
+            _shadow = CraftShadow.Attach(TrackPreview.CraftModelId, null);
+            return true;
+        }
+
+        static void CentreOnBounds(Transform root)
+        {
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0) return;
+            var bounds = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
+            Vector3 localCentre = root.InverseTransformPoint(bounds.center);
+            localCentre.y = 0f;
+            for (int i = 0; i < root.childCount; i++) root.GetChild(i).localPosition -= localCentre;
+        }
+
+        /// <summary>
+        /// The track materials carry _UsePanelData: every panel's visibility comes from the global
+        /// _SlipPanelData texture RaceAtmosphere fills during a race.  The preview has no RaceSession
+        /// to drive that atmosphere, so it publishes an all-visible panel table itself - otherwise
+        /// the track's panels sample the missing texture and are discarded.
+        /// </summary>
+        void BuildPanelData()
+        {
+            int count = _track != null && _track.Built != null && _track.Built.PanelInstances != null
+                ? _track.Built.PanelInstances.Count : 0;
+            int width = Mathf.NextPowerOfTwo(Mathf.Max(1, count));
+            var colors = new Color[width];
+            for (int i = 0; i < width; i++)
+                colors[i] = i < count ? new Color(0f, 1f, 0f, 1f) : new Color(0f, 0f, 0f, 1f);
+            _panelTexture = new Texture2D(width, 1, TextureFormat.RGBAFloat, false, true)
+            {
+                name = "Track preview panel data",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.HideAndDontSave,
+            };
+            _panelTexture.SetPixelData(colors, 0);
+            _panelTexture.Apply(false, false);
+
+            _previousPanel = Shader.GetGlobalTexture("_SlipPanelData");
+            _previousPanelWidth = Shader.GetGlobalFloat("_SlipPanelWidth");
+            Shader.SetGlobalTexture("_SlipPanelData", _panelTexture);
+            Shader.SetGlobalFloat("_SlipPanelWidth", Mathf.Max(1, width));
+            Shader.SetGlobalFloat("_SlipFogActive", 0f);
+            _panelGlobalSet = true;
+        }
+
+        void BuildLight()
+        {
+            var go = new GameObject("Track preview light");
+            go.transform.SetParent(_root.transform, false);
+            go.transform.rotation = Quaternion.Euler(45f, 150f, 0f);
+            _light = go.AddComponent<Light>();
+            _light.type = LightType.Directional;
+            _light.color = Color.white;
+            _light.intensity = 1.15f;
+            _light.shadows = LightShadows.None;
+        }
+
+        void BuildSky(int trackId, PaletteFile palette)
+        {
+            SkyRamp ramp = SkyRamp.ForTrack(ContentRequirements.TrackName(trackId));
+            if (ramp == null || palette == null) return;
+            Shader shader = Shader.Find("Slipstream/PaletteSky");
+            if (shader == null) return;
+
+            _skyPalette = ShpMeshBuilder.PaletteTexture(palette, "Track preview sky");
+            _sky = new Material(shader) { name = "Track preview sky " + ramp.Track };
+            _sky.SetTexture("_Palette", _skyPalette);
+            _sky.SetFloat("_TopIndex", ramp.TopIndex);
+            _sky.SetFloat("_BaseIndex", ramp.BaseIndex);
+            _sky.SetFloat("_Levels", ramp.Levels);
+            _sky.SetFloat("_Compression", ramp.Compression);
+            _sky.SetFloat("_GroundIndex", ramp.GroundIndex);
+            if (_camera != null) _camera.clearFlags = CameraClearFlags.Skybox;
+        }
+
+        static void Discard(Object value)
+        {
+            if (value == null) return;
+            if (Application.isPlaying) Destroy(value);
+            else DestroyImmediate(value);
+        }
+    }
+}

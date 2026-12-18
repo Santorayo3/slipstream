@@ -17,7 +17,9 @@ One Player -> Race Type -> Championship -> vehicle showroom (FUN_000458c8) -> Ac
   -> round = [0x543FE] (1)
   -> track = byte[0x54E0F + round] = 6 (Arizona for round 1)
   -> FUN_000573b7(AX = track, EBX = 0)   <- this screen (the INT script)
-  -> (the 3D track preview that follows is not built yet)
+  -> FUN_00057a79                        - the 3D track preview (track-preview.md)
+  -> FUN_000573b7(AX = track, EBX = 1)   - the commentator's IN1 report
+  -> FUN_0004BAEE(1)                    - the garage / loadout
 ```
 
 The branch is at `0x55C09` in `FUN_000557B6` (see [mainmenu.md](./mainmenu.md)):
@@ -34,9 +36,10 @@ The table at `0x54E0F` is the same permutation the Choose Track rows use (`0x54E
 (Arizona), 2 -> 1 (Chicago), 3 -> 7 (Amazon), 4 -> 8 (London), 5 -> 4 (Norway), 6 -> 9 (Egypt),
 7 -> 5 (France), 8 -> 2 (Hawaii), 9 -> 3 (Tokyo), 10 -> 10 (New York).
 
-The same function runs a second variant with `EBX = 1` after the race (`0x55CD6` loads the `*IN1`
-script and the F face set when the script header asks for it); that caller is the after-race report,
-not the Championship front end, and its results-screen entry point is still owed.
+The same function runs a second variant with `EBX = 1` after the preview (`0x55CD6` loads the `*IN1`
+script and the F face set when the script header asks for it); that caller is implemented in
+`MenuController.OpenChampionshipReport`, and the results-screen entry point that reuses it after a
+race is still owed.
 
 ## 2. The script files and the string tables
 
@@ -297,8 +300,9 @@ is 130, the first line starts at x = 189 in the dark box and 190 in the highligh
   captions, face binding, voice AudioSource, globe (`TrackGlobeView`), and the skip/complete outcome.
 * `MenuController` - the Championship branch from the Race Type row (`championshipRow = 2`) through
   the showroom to `OpenChampionshipIntro` (`ChampionshipRound` default 1), then to the intro; when
-  the intro finishes or is skipped the flow logs that the preview is not built and returns to the
-  Start Menu (`ReturnToMainMenu`).
+  the intro finishes or is skipped it opens the track preview (`Stage.Preview`), then the IN1
+  report (`Stage.Intro`, `Report = true`) and finally the garage (`Stage.Loadout`); see
+  [track-preview.md](./track-preview.md).
 * `11_Menus.unity` - `Track Introduce`: the `Screen` rect (320x200, scale (1,1.2,1)) with
   `Starfield`, `Globe view`, `Face`, `Mouth`, `Eyes`, `Lids`, `Brows`, `Title`/`Title text`, and nine
   `Caption n` / `Caption Glow n` TMP pairs (SMALL.FNT, solid ink, authored inactive, bound by
@@ -310,16 +314,15 @@ Chicago timeline, malformed entries), `TrackIntroTests` (EditMode: mappings, lay
 blink, Chicago lip-sync timeline, every caption in every language, Chicago caption layout, art for
 both face sets and the palette), `ChampionshipFlowPlayModeTests` (PlayMode: One Player -> Race Type
 -> Championship -> showroom -> Accept -> INTRO track 6 Arizona with COLINT and F set -> caption ->
-skip -> Start Menu).
+skip -> track preview COLPREV -> skip -> IN1 report COLIN1 -> skip -> garage).
 
 ## 9. Still owed / not decoded
 
-* **The 3D track preview** that follows the introduction (`0x55CB4`/`0x55CB9` and the fly-through)
-  is not built.  The flow stops after the intro and returns to the Start Menu.
+* **The track preview** that follows the introduction (`0x55CB4`/`0x55CB9`, `FUN_00057a79`) is
+  implemented in [track-preview.md](./track-preview.md); its flight and kind-6 progress come from
+  the captured preview state of the original machine (its remaining omissions are listed there).
 * The Championship **series** beyond round 1 (round advance, points, the later rounds' garages and
-  races), and the `*IN1` after-race report caller (`0x55CD6`) are not built.  `TrackIntroScreen`
-  can already open the IN1 variant (`Open(track, report)`), and its F-set art/9-line caption
-  capacity are in the scene.
+  races) and the results-screen entry point for the `*IN1` after-race report are not built.
 * The caption gate globals `[0x54084]` and `[0x492e4]`, and the `[0x53FD8]` override of the round,
   are not decoded/implemented (`ChampionshipRound` is a property defaulting to 1).
 * The original screen's timing is real milliseconds from `0x12e7b`; Unity passes

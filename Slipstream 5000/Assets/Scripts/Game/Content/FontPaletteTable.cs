@@ -32,6 +32,11 @@ namespace Slipstream.Game
             // in ink 0xFE, i.e. the track palette's system tail
             { "small.fnt", SpritePaletteTable.TrackPalette },
 
+            // the track preview's caption (docs/race-screen.md / track-preview.md): SHADE.FNT's
+            // glyphs are palette indices into the selected track's palette; the preview screen
+            // overrides this per track, and this row is the fallback for a baked label
+            { "shade.fnt", SpritePaletteTable.TrackPalette },
+
             // the Configuration screen's font (docs/formats/configuration.md): CNFFONT's glyph bytes
             // are indices into GARAGEA.SPR's palette - the face 0xB1 is VGA (60,60,63), the drop
             // shadow 0x72 is (5,10,13) and the highlight 0x2A is (54,54,54) (measured in the

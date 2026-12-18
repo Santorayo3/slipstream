@@ -46,7 +46,7 @@ namespace ContentTests
                 Assert.Equal(2448, manifest.Entries.Count);
                 Assert.Equal(archivePath, manifest.SourcePath);
                 Assert.Equal(58778788L, manifest.ArchiveBytes);
-                Assert.Equal(61 + 9, manifest.Extracted.Count);   // Tier A plus the nine .ANN files
+                Assert.Equal(61 + 30, manifest.Extracted.Count);   // Tier A plus ten PREV and twenty INT/IN1 .ANN files
                 Assert.Equal(64, manifest.ArchiveSha256.Length);
 
                 string entriesDirectory = Path.Combine(Path.GetDirectoryName(first.Value.ManifestPath),

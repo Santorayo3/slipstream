@@ -1,8 +1,9 @@
 // The Championship branch of the front end in the authored 11_Menus scene: OPT1 -> OP11 row 2
 // (mode 0x13) opens the vehicle showroom, Accept takes round 1 ([0x543FE] = 1), whose track is
 // byte[0x54e0f + 1] = 6 (Arizona), and 0x573b7 opens the track introduction - the globe with the
-// reporter, the caption script and the voice - instead of the Choose Track list.  The preview
-// that follows the introduction is not built yet, so the screen returns to the start menu.
+// reporter, the caption script and the voice.  The introduction hands over to the track preview
+// (FUN_00057a79), which hands back to the commentator with the *IN1 report script (0x573b7 with
+// EBX = 1) and then into the garage (0x4baee).
 using System.Collections;
 using System.IO;
 using NUnit.Framework;
@@ -69,7 +70,7 @@ namespace Slipstream.PlayMode.Tests
         }
 
         [UnityTest]
-        public IEnumerator ChampionshipOpensTheRoundOneTrackIntroductionAndSkipsBackToTheStartMenu()
+        public IEnumerator ChampionshipRunsIntroductionPreviewReportAndGarage()
         {
             if (Archive() == null) Assert.Ignore("no res/game copy here");
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
@@ -129,15 +130,116 @@ namespace Slipstream.PlayMode.Tests
             // Enter or the left mouse button skips the introduction at any frame (0x5787b)
             intro.Tick(0f, true);
             Assert.AreEqual(TrackIntroScreen.Result.Skipped, intro.Outcome);
-            yield return WaitMenu(controller, "Start Menu");
-            Assert.AreEqual(MenuController.Stage.Menu, controller.CurrentStage);
+
+            // 0x55cb9: the track preview opens on the same track
+            yield return WaitUntil(() => controller.CurrentStage == MenuController.Stage.Preview &&
+                                        controller.CurrentPreview != null && controller.CurrentPreview.Visible &&
+                                        controller.CurrentPreview.Ready,
+                                   "the track preview", 20f);
+            var preview = controller.CurrentPreview;
+            Assert.IsFalse(intro.Visible, "the introduction is hidden under the preview");
+            Assert.AreEqual(6, preview.TrackId);
+            Assert.AreEqual("COLPREV", preview.Script.Screen);
+            Assert.IsNotNull(preview.View);
+            Assert.IsTrue(preview.View.Ready, preview.View.Problem);
+            Assert.IsNotNull(preview.View.Texture);
+            Assert.IsNotNull(preview.View.Cameras);
+            Assert.AreEqual(preview.View.Texture, controller.CurrentPreview.View.Texture);
+
+            // the preview's first caption arrives after its 1.9 s wait (COLORADO.ANN); the wait
+            // begins once the preview machine is up (the intro usually finishes booting it)
+            yield return WaitUntil(() => preview.CaptionTag != null, "the preview's first caption", 25f);
+            Assert.AreEqual("EZ03", preview.CaptionTag);
+            Assert.IsFalse(string.IsNullOrEmpty(preview.CaptionText));
+            Assert.Greater(preview.CaptionLineCount, 0);
+            Assert.LessOrEqual(preview.CaptionLineCount, TrackPreview.CaptionMaxLines);
+            Assert.IsNotNull(preview.View.Camera);
+            Assert.AreNotEqual(Vector3.zero, preview.View.CraftPosition,
+                               "the preview's craft starts at the track's first slot");
+            Assert.IsTrue(preview.MapVisible, "the track map is on by default (0x492fe = 1)");
+            Assert.IsNotNull(preview.MapTexture);
+
+            // Escape (0x01), Enter (0x1c) or the mouse button (0x80) leaves the preview
+            preview.Tick(0f, true);
+            Assert.AreEqual(TrackPreviewScreen.Result.Skipped, preview.Outcome);
+
+            // 0x55cd6: back to the commentator with the IN1 report script
+            yield return WaitUntil(() => controller.CurrentStage == MenuController.Stage.Intro &&
+                                        controller.CurrentIntro != null && controller.CurrentIntro.Visible &&
+                                        controller.CurrentIntro.Report,
+                                   "the track report", 12f);
+            Assert.IsFalse(preview.Visible, "the preview is hidden under the report");
+            Assert.AreEqual("COLIN1", intro.Script.Screen);
+            Assert.AreEqual(6, intro.TrackId);
+            Assert.IsTrue(intro.FSet, "COLIN1.ANN's header +0x08 is 1: the F face set");
+            Assert.AreEqual(intro.Art.Backdrop, intro.BackdropSprite);
+
+            intro.Tick(0f, true);
+            Assert.AreEqual(TrackIntroScreen.Result.Skipped, intro.Outcome);
+
+            // 0x55cde..0x55cea: player 1's garage follows the report
+            yield return WaitUntil(() => controller.CurrentStage == MenuController.Stage.Loadout &&
+                                        controller.CurrentLoadout != null && controller.CurrentLoadout.Visible,
+                                   "the garage after the report", 8f);
             Assert.IsFalse(intro.Visible);
-            Assert.IsTrue(controller.CurrentMenu != null && controller.CurrentMenu.Visible);
+            Assert.IsFalse(preview.Visible);
+            Assert.AreEqual(6, controller.SelectedTrack);
+            Assert.AreEqual(RaceBootMode.Championship, controller.SelectedMode);
 
             var unload = SceneManager.UnloadSceneAsync(scene);
             if (unload != null) while (!unload.isDone) yield return null;
             ContentRuntime.Shutdown();
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator PreviewMachineDrivesTheCraftFromTheCapturedPreviewState()
+        {
+            string fixture = MachineHost.PreviewFixturePath();
+            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture))
+                Assert.Ignore("no preview fixture at " + fixture);
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            OpenContent();
+
+            string source = Path.GetDirectoryName(Archive());
+            string exe = Path.Combine(source, "SLIPSTRM.EXE");
+            Assert.IsTrue(MachineHost.StartPreview(exe, source, 6), MachineHost.PreviewError);
+            float deadline = Time.realtimeSinceStartup + 30f;
+            while (!MachineHost.PreviewReady && MachineHost.PreviewBooting && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            if (!MachineHost.PreviewReady)
+            {
+                string why = MachineHost.PreviewError;
+                MachineHost.StopPreview();
+                Assert.Fail("the preview machine did not reach the preview: " + why);
+            }
+
+            var go = new GameObject("preview view test");
+            TrackPreviewView view = go.AddComponent<TrackPreviewView>();
+            try
+            {
+                Assert.IsTrue(view.SetUp(6, out ContentProblem problem), problem?.ToString());
+                Assert.IsTrue(view.HasShadow, "the preview craft carries the race's vehicle shadow");
+                Assert.IsNotEmpty(view.ShadowMesh, "the shadow mesh comes from the model's bank 2");
+                view.AttachMachine(MachineHost.CurrentPreview);
+                Assert.IsTrue(view.HasMachine);
+                Vector3 start = view.CraftPosition;
+                for (int i = 0; i < 220; i++) view.Advance(0.05f);   // 11 s: past the 6.8 s gate
+                Assert.AreNotEqual(start, view.CraftPosition, "the original AI flies the craft along the track");
+                Assert.Greater(view.ProgressRaw, 0f, "FUN_0003BD0D progress comes from the follower's cell");
+                Assert.AreNotEqual(Quaternion.identity, view.CraftRotation,
+                                   "the attitude matrix gives the craft its heading");
+            }
+            finally
+            {
+                view.Teardown();
+                MachineHost.StopPreview();
+                Object.DestroyImmediate(go);
+                ContentRuntime.Shutdown();
+                ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            }
             yield return null;
         }
     }
