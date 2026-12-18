@@ -2194,13 +2194,23 @@ void simstate_build(uint8_t *rec)
     memcpy(rec + SIM_OFF_TRACK, g_mem + 0x543fc, 2);
     memcpy(rec + SIM_OFF_LAPS, g_mem + 0x5440e, 2);
     memcpy(rec + SIM_OFF_COUNTDOWN, g_mem + 0x54408, 2);
-    memcpy(rec + SIM_OFF_DRIVERS, g_mem + 0x54444, 2);
+    /* [0x592D0] is the race loop's current driver-record table: 0x54444 on a race's first
+     * run, and 0x54A68 during the original's Replay, which copies the saved snapshot there
+     * (0x58746).  The game reads the records through it, so the contract does too; before
+     * the setup's entry (a fixture, the config writes) it is still 0 and the fixture's own
+     * table at 0x54444 is the one. */
+    {
+        uint32_t drivers = gm32(0x592d0);
+        if (drivers < 0x10000u || (uint64_t)drivers + 2u + SIM_DRIVER_BYTES > GUEST_RAM_SIZE)
+            drivers = 0x54444u;
+        memcpy(rec + SIM_OFF_DRIVERS, g_mem + drivers, 2);
+        memcpy(rec + SIM_OFF_DRIVERS_RAW, g_mem + drivers + 2u, SIM_DRIVER_BYTES);
+    }
     memcpy(rec + SIM_OFF_OPPONENTS, g_mem + 0x54440, 2);
     memcpy(rec + SIM_OFF_AI_PLAYER, g_mem + 0x50254, 2);
     memcpy(rec + SIM_OFF_AXIS_YAW, g_mem + 0x54420, 4);
     memcpy(rec + SIM_OFF_AXIS_PITCH, g_mem + 0x54422, 4);
     memcpy(rec + SIM_OFF_AXIS_ROLL, g_mem + 0x54424, 4);
-    memcpy(rec + SIM_OFF_DRIVERS_RAW, g_mem + 0x54446, SIM_DRIVER_BYTES);
     ents = gm32(0x26628);
     /* the pool is a fixed array of word[0x26630] slots (100) and every freed slot's live word is
      * zeroed, so the copy is simply the first SIM_ENTITY_COUNT of them */

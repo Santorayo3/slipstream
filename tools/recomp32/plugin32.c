@@ -68,6 +68,7 @@ static __declspec(thread) LONG t_session;   /* the guest thread's own session id
 static volatile LONG g_open;
 static int g_started;
 static uint32_t g_guest_entry;      /* what the guest thread enters: 0 = the program's own */
+static uint32_t g_entry_esp;        /* the fixture's ESP at that entry (the replay re-enters with it) */
 static int g_from_fixture;          /* 1 = opened with slip_machine_open_state */
 static char g_error[512];
 static char g_log_path[1024];       /* where the guest's own diagnoses go (slip_set_log) */
@@ -134,10 +135,35 @@ static const unsigned char g_player2_keys[7] = {
     SCAN2_THROTTLE, SCAN2_FIRE, SCAN2_SELECT, SCAN2_UP, SCAN2_DOWN, SCAN2_LEFT, SCAN2_RIGHT,
 };
 
+/* One key tap queued by the host (`slip_tap_key`): the race screen's view keys are function
+ * keys read straight out of the guest's own key table - FUN_00043EA3 tests the scan code with
+ * FUN_000204F5, which *tests and clears* bit 0 of word [[0x1FC0C] + scan] - so the tap has to
+ * go through the machine's keyboard path (guest_key), not be written into a variable.  The
+ * make code goes in at the next frame boundary and the break one frame later. */
+#define MAX_TAPS 8
+static uint8_t g_taps[MAX_TAPS];
+static volatile LONG g_tap_count;
+static uint8_t g_tap_down[MAX_TAPS];
+static int g_tap_down_count;
+
+static void apply_taps(void)
+{
+    for (int i = 0; i < g_tap_down_count; i++) guest_key((uint8_t)(g_tap_down[i] | 0x80));
+    g_tap_down_count = 0;
+    LONG n = InterlockedCompareExchange(&g_tap_count, 0, 0);
+    if (n > MAX_TAPS) n = MAX_TAPS;
+    for (LONG i = 0; i < n; i++) {
+        guest_key(g_taps[i]);
+        g_tap_down[g_tap_down_count++] = g_taps[i];
+    }
+    g_tap_count = 0;
+}
+
 static void apply_controls(void)
 {
     apply_key_set(&g_want, &g_applied, g_player1_keys);
     apply_key_set(&g_want2, &g_applied2, g_player2_keys);
+    apply_taps();
 }
 
 static int guest_u32(uint32_t addr)
@@ -406,6 +432,7 @@ static int machine_open_common(const char *exe_path, const char *res_root, char 
     g_frames = 0;
     g_started = 0;
     g_guest_entry = 0;
+    g_entry_esp = 0;
     g_from_fixture = 0;
     g_seen_phase = ~0u;
     g_open = 1;
@@ -449,6 +476,7 @@ int slip_machine_open_state(const char *exe_path, const char *res_root,
         goto failed;
     }
     g_guest_entry = st.target ? st.target : st.entry;
+    g_entry_esp = st.entry_esp;
     state_free(&st);
     g_from_fixture = 1;
     /* The machine is entered at a body's first instruction with a stack this host builds, so a
@@ -660,6 +688,11 @@ static int apply_two_player(const slip_race_config *cfg, unsigned mode, unsigned
     mem_write16(0x543fau, (uint16_t)v2);
     mem_write32(0x543f4u, 1);
     mem_write16(0x54402u, 1);
+    /* The key recorder installed before the race sized its record by the player count
+     * (0x55B99: AX = 6, +6 when [0x543F4] == 1), and the fixture was captured with the
+     * one-player size.  Two players record both control records (0x54420..0x5442B), which
+     * the replay path (0x58E70) spreads back to 0x5442C/0x54430. */
+    mem_write32(0x20dacu, 12u);
     fprintf(stderr, "plugin: race config: two players, field %u, vehicles %u/%u, vehicles: "
                     "p1 %u, p2 %u\n", field, v1, v2, v1, v2);
     return 1;
@@ -773,6 +806,297 @@ int slip_loadout_set(const slip_loadout *loadout, char *err, int err_len)
     return 1;
 
 failed:
+    if (err && err_len) snprintf(err, err_len, "%s", g_error);
+    return 0;
+}
+
+int slip_replay_start(unsigned track_id, char *err, int err_len)
+{
+    if (err && err_len) err[0] = 0;
+    if (!g_open) {
+        set_error("slip_replay_start: no machine is open");
+        goto failed;
+    }
+    if (!g_from_fixture || g_guest_entry != RACE_SETUP_ENTRY) {
+        set_error("slip_replay_start: the machine was not opened at the race setup's entry "
+                  "(FUN_000586F2) from a fixture");
+        goto failed;
+    }
+    if (track_id < 1u || track_id > 10u) {
+        set_error("slip_replay_start: the track id is 1..10");
+        goto failed;
+    }
+    if (!InterlockedCompareExchange(&g_ended, 1, 1)) {
+        set_error("slip_replay_start: the race loop has not returned");
+        goto failed;
+    }
+
+    /* The thread that ran the race returned; its handle is done.  The events are
+     * auto-reset, and the ending thread signalled them, so clear them before the new
+     * thread can wait on them. */
+    if (g_thread) { CloseHandle(g_thread); g_thread = NULL; }
+    ResetEvent(g_go);
+    ResetEvent(g_parked);
+    ResetEvent(g_closed);
+    InterlockedExchange(&g_ended, 0);
+    InterlockedExchange(&g_closing, 0);
+    g_started = 0;
+    g_frames = 0;
+    g_guest_entry = RACE_SETUP_ENTRY;
+
+    /* The original's Replay (FUN_0005A80C): the race loop's replay flag, then the loop is
+     * entered again with AX = the track id ([0x543FC]) and EBX = 0.  The replay branch of
+     * the setup (0x5873C) copies the saved record snapshot (0x5475A) to 0x54A68 and makes
+     * that the current table ([0x592D0]), restores the RNG state ([0x54752]/[0x54756] ->
+     * FUN_00024273) and, as each frame reads its controls, plays the next recorded control
+     * record back into 0x54420 (0x58E60 -> 0x5BCFA -> 0x20F0F/0x20F27).  The entry stack is
+     * the fixture's (the setup pushes its six registers on it and pops them again), ESI
+     * the record pointer of the first entry (the replay branch does not read it). */
+    mem_write32(0x543d9u, 1u);
+    R32(0x000) = track_id;
+    R32(0x00c) = 0u;
+    R32(0x018) = 0x00054444u;
+    R32(0x010) = g_entry_esp;
+    fprintf(stderr, "plugin: replay: [0x543D9] = 1, race loop re-entered at poll %llu "
+                    "(recorder %s, record %u bytes)\n",
+            host_polls(), guest_u32(0x20d94u) == 0xffffffffu ? "installed" : "absent",
+            (unsigned)guest_u32(0x20dacu));
+    if (!start_guest()) goto failed;
+    g_error[0] = 0;
+    return 1;
+
+failed:
+    if (err && err_len) snprintf(err, err_len, "%s", g_error);
+    return 0;
+}
+
+/* ---- the debug replay recording (docs/formats/results.md, "A recorded replay") ---------
+ *
+ * The original's Replay replays a race that has just run on the same machine: the race
+ * loop's replay branch (0x5873C) restores the driver-record snapshot the first run saved at
+ * 0x5871E (0x5475A -> 0x54A68, [0x592D0]) and the RNG state saved at 0x5872A ([0x54752]/
+ * [0x54756] -> FUN_00024273), and 0x20F27 plays the controls the key recorder captured
+ * (0x21100, buffer [0x20DA4]..[0x20DA8]) back to 0x54420.  A recording kept in a file is
+ * those pieces: slip_replay_save() takes them from a machine whose race loop has returned,
+ * and slip_replay_load() gives them to a machine opened at the race setup's entry with
+ * [0x543D9] = 1, so a recorded race can be replayed without having run it on that machine.
+ * The file layout is in plugin32.h and documented in results.md. */
+
+#define REPLAY_MAGIC            "SLIPRPL1"
+#define REPLAY_HEADER           64u
+#define REPLAY_SNAPSHOT_ADDR    0x0005475au   /* the records saved at 0x5871E */
+#define REPLAY_TABLE_ADDR       0x00054444u   /* the array the results screen reads (0x5ACF0) */
+#define REPLAY_RNG_A_ADDR       0x00054752u   /* saved at 0x5872A */
+#define REPLAY_RNG_B_ADDR       0x00054756u
+#define REPLAY_REC_INSTALLED    0x00020d94u   /* -1: the recorder is installed */
+#define REPLAY_REC_FLAG         0x0005bc88u   /* the same flag the caller keeps */
+#define REPLAY_REC_ALLOC        0x00020d98u   /* buffer size (0x186A0) */
+#define REPLAY_REC_END          0x00020da0u   /* base + size */
+#define REPLAY_REC_BASE         0x00020da4u
+#define REPLAY_REC_CURSOR       0x00020da8u   /* the write cursor: base + the recorded bytes */
+#define REPLAY_REC_SIZE         0x00020dacu   /* 6, or 12 in the split screen */
+#define REPLAY_REC_CB_RESET     0x00020dd0u   /* 0x586F1: a one-byte RET */
+#define REPLAY_REC_CB_PLAY      0x00020dd4u
+#define REPLAY_NO_OP_CALLBACK   0x000586f1u
+#define REPLAY_SNAPSHOT_BYTES   0x30eu        /* 0x5475A..0x54A68: the count word + ten records */
+#define REPLAY_MIN_ALLOC        0x1000u
+
+static void replay_put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t replay_get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+int slip_write(uint32_t addr, const void *src, int len)
+{
+    if (!g_open || !src || len < 0) return 0;
+    if ((uint64_t)addr + (uint64_t)len > GUEST_RAM_SIZE) return 0;
+    memcpy(g_mem + addr, src, (size_t)len);
+    return len;
+}
+
+int slip_replay_save(const char *path, char *err, int err_len)
+{
+    uint8_t *blob = NULL;
+    FILE *f = NULL;
+    uint32_t track, mode, laps, ai, rec_size, base, alloc, end, cursor, bytes;
+    size_t total;
+
+    if (err && err_len) err[0] = 0;
+    g_error[0] = 0;
+    if (!path || !*path) { set_error("slip_replay_save: no path"); goto failed; }
+    if (!g_open) { set_error("slip_replay_save: no machine is open"); goto failed; }
+    if (!InterlockedCompareExchange(&g_ended, 1, 1)) {
+        set_error("slip_replay_save: the race loop has not returned (a recording is complete "
+                  "when the race is over)");
+        goto failed;
+    }
+    if (guest_u32(REPLAY_REC_INSTALLED) != 0xffffffffu) {
+        set_error("slip_replay_save: no key recorder is installed on this machine (this was "
+                  "not a race the front end records)");
+        goto failed;
+    }
+    track = (uint32_t)guest_u16(0x543fcu);
+    mode = (uint32_t)guest_u32(0x543f0u);
+    laps = (uint32_t)guest_u16(0x5440eu);
+    ai = (uint32_t)guest_u16(0x50254u);
+    rec_size = (uint32_t)guest_u32(REPLAY_REC_SIZE);
+    base = (uint32_t)guest_u32(REPLAY_REC_BASE);
+    alloc = (uint32_t)guest_u32(REPLAY_REC_ALLOC);
+    end = (uint32_t)guest_u32(REPLAY_REC_END);
+    cursor = (uint32_t)guest_u32(REPLAY_REC_CURSOR);
+    if (rec_size != 6u && rec_size != 12u) {
+        set_error("slip_replay_save: the recorder's record size is neither 6 nor 12");
+        goto failed;
+    }
+    if (base < 0x10000u || alloc < REPLAY_MIN_ALLOC || (uint64_t)base + alloc > GUEST_RAM_SIZE ||
+        end != base + alloc || cursor < base || cursor > end) {
+        set_error("slip_replay_save: the recorder's buffer is not a sane range");
+        goto failed;
+    }
+    bytes = cursor - base;
+    if (bytes % (2u + rec_size) != 0u) {
+        set_error("slip_replay_save: the recorder's cursor is not on a record boundary");
+        goto failed;
+    }
+    if (bytes == 0u) { set_error("slip_replay_save: the recorder captured no record"); goto failed; }
+
+    total = (size_t)REPLAY_HEADER + 2u * REPLAY_SNAPSHOT_BYTES + (size_t)bytes;
+    blob = (uint8_t *)calloc(1, total);
+    if (!blob) { set_error("slip_replay_save: out of memory"); goto failed; }
+    memcpy(blob, REPLAY_MAGIC, 8);
+    replay_put32(blob + 8, track);
+    replay_put32(blob + 12, mode);
+    replay_put32(blob + 16, laps);
+    replay_put32(blob + 20, ai);
+    replay_put32(blob + 24, rec_size);
+    replay_put32(blob + 28, base);
+    replay_put32(blob + 32, end);
+    replay_put32(blob + 36, alloc);
+    replay_put32(blob + 40, bytes);
+    replay_put32(blob + 44, REPLAY_SNAPSHOT_BYTES);
+    replay_put32(blob + 48, REPLAY_SNAPSHOT_BYTES);
+    replay_put32(blob + 52, (uint32_t)guest_u32(REPLAY_RNG_A_ADDR));
+    replay_put32(blob + 56, (uint32_t)guest_u32(REPLAY_RNG_B_ADDR));
+    replay_put32(blob + 60, 0u);
+    memcpy(blob + REPLAY_HEADER, g_mem + REPLAY_SNAPSHOT_ADDR, REPLAY_SNAPSHOT_BYTES);
+    memcpy(blob + REPLAY_HEADER + REPLAY_SNAPSHOT_BYTES,
+           g_mem + REPLAY_TABLE_ADDR, REPLAY_SNAPSHOT_BYTES);
+    memcpy(blob + REPLAY_HEADER + 2u * REPLAY_SNAPSHOT_BYTES, g_mem + base, (size_t)bytes);
+
+    f = fopen(path, "wb");
+    if (!f) { set_error("slip_replay_save: cannot write the file"); goto failed; }
+    if (fwrite(blob, 1, total, f) != total) {
+        set_error("slip_replay_save: the file was not written completely");
+        goto failed;
+    }
+    fclose(f);
+    f = NULL;
+    free(blob);
+    blob = NULL;
+    fprintf(stderr, "plugin: replay saved %s: track %u, mode 0x%x, laps %u, AI %u, "
+                    "%u record(s) of %u bytes, poll %llu\n",
+            path, track, mode, laps, ai, bytes / (2u + rec_size), rec_size, host_polls());
+    return 1;
+
+failed:
+    if (f) fclose(f);
+    free(blob);
+    if (err && err_len) snprintf(err, err_len, "%s", g_error);
+    return 0;
+}
+
+int slip_replay_load(const char *path, char *err, int err_len)
+{
+    uint8_t *file = NULL;
+    size_t len = 0, need;
+    uint32_t track, mode, laps, ai, rec_size, base, alloc, end, bytes, snap_bytes, table_bytes;
+    uint32_t rng_a, rng_b;
+
+    if (err && err_len) err[0] = 0;
+    g_error[0] = 0;
+    if (!path || !*path) { set_error("slip_replay_load: no path"); goto failed; }
+    if (!g_open) { set_error("slip_replay_load: no machine is open"); goto failed; }
+    if (!g_from_fixture || g_guest_entry != RACE_SETUP_ENTRY) {
+        set_error("slip_replay_load: the machine was not opened at the race setup's entry "
+                  "(FUN_000586F2) from a fixture");
+        goto failed;
+    }
+    if (g_started) {
+        set_error("slip_replay_load: the recording must be installed before the guest starts");
+        goto failed;
+    }
+    if (!read_file(path, &file, &len)) {
+        set_error("slip_replay_load: cannot read the recording");
+        goto failed;
+    }
+    if (len < REPLAY_HEADER || memcmp(file, REPLAY_MAGIC, 8) != 0) {
+        set_error("slip_replay_load: the file is not a replay recording");
+        goto failed;
+    }
+    track = replay_get32(file + 8);
+    mode = replay_get32(file + 12);
+    laps = replay_get32(file + 16);
+    ai = replay_get32(file + 20);
+    rec_size = replay_get32(file + 24);
+    base = replay_get32(file + 28);
+    end = replay_get32(file + 32);
+    alloc = replay_get32(file + 36);
+    bytes = replay_get32(file + 40);
+    snap_bytes = replay_get32(file + 44);
+    table_bytes = replay_get32(file + 48);
+    rng_a = replay_get32(file + 52);
+    rng_b = replay_get32(file + 56);
+    if (snap_bytes != REPLAY_SNAPSHOT_BYTES || table_bytes != REPLAY_SNAPSHOT_BYTES) {
+        set_error("slip_replay_load: the file's record blocks are not 0x30E bytes");
+        goto failed;
+    }
+    if (rec_size != 6u && rec_size != 12u) {
+        set_error("slip_replay_load: the file's record size is neither 6 nor 12");
+        goto failed;
+    }
+    if (base < 0x10000u || alloc < REPLAY_MIN_ALLOC || (uint64_t)base + alloc > GUEST_RAM_SIZE ||
+        end != base + alloc || bytes > alloc || bytes % (2u + rec_size) != 0u) {
+        set_error("slip_replay_load: the file's recorder buffer is not a sane range");
+        goto failed;
+    }
+    need = (size_t)REPLAY_HEADER + 2u * REPLAY_SNAPSHOT_BYTES + (size_t)bytes;
+    if (len < need) { set_error("slip_replay_load: the file is shorter than its header says"); goto failed; }
+    if (track != (uint32_t)guest_u16(0x543fcu) || mode != (uint32_t)guest_u32(0x543f0u)) {
+        set_error("slip_replay_load: the recording does not match the machine's race");
+        goto failed;
+    }
+
+    mem_write32(REPLAY_REC_INSTALLED, 0xffffffffu);
+    mem_write32(REPLAY_REC_FLAG, 0xffffffffu);
+    mem_write32(REPLAY_REC_ALLOC, alloc);
+    mem_write32(REPLAY_REC_SIZE, rec_size);
+    mem_write32(REPLAY_REC_BASE, base);
+    mem_write32(REPLAY_REC_END, end);
+    mem_write32(REPLAY_REC_CURSOR, base + bytes);
+    mem_write32(REPLAY_REC_CB_RESET, REPLAY_NO_OP_CALLBACK);
+    mem_write32(REPLAY_REC_CB_PLAY, REPLAY_NO_OP_CALLBACK);
+    memcpy(g_mem + base, file + REPLAY_HEADER + 2u * REPLAY_SNAPSHOT_BYTES, (size_t)bytes);
+    memcpy(g_mem + REPLAY_SNAPSHOT_ADDR, file + REPLAY_HEADER, REPLAY_SNAPSHOT_BYTES);
+    memcpy(g_mem + REPLAY_TABLE_ADDR, file + REPLAY_HEADER + REPLAY_SNAPSHOT_BYTES, REPLAY_SNAPSHOT_BYTES);
+    mem_write32(REPLAY_RNG_A_ADDR, rng_a);
+    mem_write32(REPLAY_RNG_B_ADDR, rng_b);
+    mem_write16(0x5440eu, (uint16_t)laps);
+    mem_write16(0x50254u, (uint16_t)ai);
+    mem_write32(0x543d9u, 1u);
+    free(file);
+    fprintf(stderr, "plugin: replay loaded %s: track %u, mode 0x%x, laps %u, AI %u, "
+                    "%u record(s) of %u bytes, [0x543D9] = 1\n",
+            path, track, mode, laps, ai, bytes / (2u + rec_size), rec_size);
+    return 1;
+
+failed:
+    free(file);
     if (err && err_len) snprintf(err, err_len, "%s", g_error);
     return 0;
 }
@@ -918,6 +1242,16 @@ void slip_set_controls(unsigned controls)
 void slip_set_controls2(unsigned controls)
 {
     InterlockedExchange(&g_want2, (LONG)controls);
+}
+
+int slip_tap_key(int scan)
+{
+    if (scan < 0 || scan > 0x7f) return 0;
+    LONG n = InterlockedCompareExchange(&g_tap_count, 0, 0);
+    if (n >= MAX_TAPS) return 0;
+    g_taps[n] = (uint8_t)scan;
+    InterlockedIncrement(&g_tap_count);
+    return 1;
 }
 
 unsigned long long slip_polls(void) { return host_polls(); }

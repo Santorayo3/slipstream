@@ -118,6 +118,10 @@ namespace Slipstream.Game
             Music = GetComponent<MusicPlayer>();
             if (Music == null) Music = gameObject.AddComponent<MusicPlayer>();
             Music.MusicGroup = musicGroup;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            // F9 plays a recorded race back through the original's Replay (DebugReplay.cs)
+            if (GetComponent<DebugReplayKey>() == null) gameObject.AddComponent<DebugReplayKey>();
+#endif
         }
 
         void OnDestroy()

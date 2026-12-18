@@ -1,24 +1,40 @@
-// The race camera, transcribed from the original's view system (docs/race-screen.md section 3).
+// The race camera, the original's nine views (docs/race-screen.md section 3).
 //
-// Three of the nine views are read far enough to implement:
+// The view is **the machine's**: the table at 0x42CAB holds each entry's two keys (F1..F5 = scan
+// codes 0x3B..0x3F for player 1, F6..F10 = 0x40..0x44 for player 2), its name string and the routine
+// that places the camera.  FUN_00043EA3 polls the keys out of the guest's own key table (FUN_000204F5
+// tests and clears the table word), writes the index to [0x42DAE] (player 1) or [0x42DB0] (player 2),
+// sets the view-name timer [0x42E04]/[0x42E06] to 0x1770 and calls the entry's activate routine.  So
+// the port only delivers the key taps (OriginalMachine.TapKey) and reads the index and the timer back;
+// the 4 <-> 8 toggle of F2 and the two-player column are the machine's own rules, not copied here.
 //
-//  * Cockpit View (mode 3, FUN_00044AF6): the camera takes the world position of the model node `head`
-//    of model `main` (FUN_00011D36 walks the model's node table at [model+0x110], rotates the node's
-//    16.16 offset by the model matrix and adds the model's centre) and the craft's own rotation
-//    (FUN_000270ED/FUN_00027152).  The player's own craft is not drawn from inside it: the view renders
-//    the scene, never the player's model.
-//  * The screen's start camera (mode 0, FUN_00044B85): the craft's centre, backed off along -forward by
-//    a distance held in 0x42DB4/0x42DB8 (16.16, 0xE000 = 0.875 world units, floor 0x1CCC), with the
-//    craft's pitch halved (SAR word [matrix+2],1) before the camera takes its rotation.
-//  * The finished-position camera (mode 2, FUN_00044CCC): FUN_000441E2 writes the view index 2 when a
-//    human record's finished byte is set.  The camera sits at the track `.CAM` station nearest to the
-//    craft and aims at it, drawing "Finished Position %d" (the text is RaceHud's).  The live view
-//    index is read from the machine ([0x42DAE] player 1, [0x42DB0] player 2) and wins over the port's
-//    own keys while it says 2.
+// Not in entity 0: what the port reads instead.  A view routine writes its camera into entity record
+// 0 (FUN_000270ED position, FUN_00027152 matrix), but that record at the frame boundary is not the
+// view's camera - the rear-view mirror (0x44A25) and the console pass write it after the render -
+// and the routines' own state blocks are carried across frames (a damped basis, a distance spring,
+// a stale position from the last time the mode ran), which is what made the first cut of the port
+// jitter and dive into the hull.  So each mode is placed from what the original's *rule* is, on the
+// presented craft pose:
 //
-// Not implemented, because the routine's parameters are not read yet: Chase (4), Rear (5), TV (6),
-// External (7), Dropped (8) and the remaining internal camera (1).  Selecting one keeps the current
-// position and says so in the status line; the plan tracks them (docs/unity-plan.md, Step 3).
+//  * mode 3 Cockpit (0x44AF6): the `head` node of model `main` (FUN_00011D36) and the craft's own
+//    matrix (0x2723A -> 0x27254); the port's own anchor and the presented craft rotation.
+//  * mode 4 Chase (0x44DFE): d = 0x5000 + speed>>4, the camera d/2 behind the craft along -forward
+//    (0x44E84..0x44EC2, the multiply is >> 14 against the 14-bit basis row), turning with the craft.
+//    The routine also caps d by the clearance query 0x34CED; the port leaves that out - it is the
+//    cap that pulls the camera inside the craft when the ray behind hits a tunnel wall.
+//  * mode 5 Rear (0x44F64): the cockpit eye looking back: the craft's matrix with its right and
+//    forward rows negated (0x44F7E..0x44F91), a 180-degree turn about the camera's up axis.
+//  * mode 6 TV (0x45196): a track `.CAM` station aimed at the craft - the same station pick and
+//    0x2260A basis the finished-position camera (mode 2) uses.  The station hysteresis state
+//    (0x430EC/0x430F0/0x45340) is not read, so the nearest station is taken every frame.
+//  * mode 7 External (0x44FB4): the craft backed off along the basis [0x4516B]'s forward row by the
+//    distance [0x4517D] (0x4501E..0x45043: M * (0,0,-d) added to the craft, the multiply at 0x221ED
+//    with 0x4000 = 1.0) - the one camera the machine's own state still drives (its basis is turned
+//    by the player's keys), read as an offset from the presented craft so it rides it smoothly.
+//  * mode 8 Dropped (0x45356): the position the chase camera last saved ([0x42DC0]/[0x42DCC]) with
+//    the aim basis the routine writes to [0x453A6] (0x21F5C = 0x223B0 + 0x2260A from craft - camera).
+//  * mode 0 ChaseSpring (0x44B85) and mode 2 FinishedPosition (0x44CCC): the port's transcribed start
+//    and station cameras (docs/race-screen.md sections 3 and 14).
 using Slipstream.Content;
 using Slipstream.Sim;
 using UnityEngine;
@@ -42,15 +58,37 @@ namespace Slipstream.Game
         public const int ViewModeAddressPlayer1 = 0x42DAE;
         public const int ViewModeAddressPlayer2 = 0x42DB0;
 
+        /// <summary>The view-name message timers: [0x42E04] player 1, [0x42E06] player 2.</summary>
+        public const int ViewNameTimerAddressPlayer1 = 0x42E04;
+        public const int ViewNameTimerAddressPlayer2 = 0x42E06;
+
+        /// <summary>The chase camera's position, written at 0x44EDC (16.16 per axis).</summary>
+        public const int ChasePositionAddressPlayer1 = 0x42DC0;
+        public const int ChasePositionAddressPlayer2 = 0x42DCC;
+
+        /// <summary>The chase camera's rendered basis: 0x42DD8/0x42DEA copied to 0x44F52 and turned by 0x22B40.</summary>
+        public const int ChaseBasisAddress = 0x44F52;
+
+        /// <summary>The external camera's state: craft position 0x4515D, basis 0x4516B, distance 0x4517D (16.16).</summary>
+        public const int ExternalCraftAddress = 0x4515D;
+        public const int ExternalBasisAddress = 0x4516B;
+        public const int ExternalDistanceAddress = 0x4517D;
+
+        /// <summary>The camera-dropped aim basis, written by 0x21F5C at 0x4538C.</summary>
+        public const int DroppedBasisAddress = 0x453A6;
+
         /// <summary>The table index FUN_000441E2 writes when a human record finishes (mode 2, 0x44CCC).</summary>
         public const int FinishedViewIndex = 2;
+
+        /// <summary>A basis word is 14-bit fixed point: 0x4000 = 1.0 (docs/formats/records.md +0x48).</summary>
+        public const float BasisUnit = 16384f;
 
         [SerializeField] RaceSession session;
 
         [Tooltip("Which player's view this camera is: 1 (the full screen in one player) or 2 (the lower half in the split screen).")]
         [SerializeField] int player = 1;
 
-        [Tooltip("Which row of the view table (0x42CAB) is active.  Cockpit is where a race settles.")]
+        [Tooltip("The view in effect before a machine is running.  With a machine the view is the machine's: [0x42DAE] / [0x42DB0].")]
         [SerializeField] RaceViewMode mode = RaceViewMode.Cockpit;
 
         [Tooltip("Mode 0's back-off, in world units; 0.875 in the original at race start.")]
@@ -59,17 +97,28 @@ namespace Slipstream.Game
         [Tooltip("Degrees added to the view's pitch; the original adds none (the eye turns with the craft).")]
         [SerializeField] float pitchOffset;
 
-        /// <summary>How many frames the mode's name is drawn (the 2 written at 0x446B5).</summary>
-        public int ViewNameFrames { get; private set; }
-
-        /// <summary>The timer the view name lives on afterwards (0x42E04/0x42E06, 0x1770).</summary>
-        public int ViewNameTimer { get; private set; }
-
-        /// <summary>The machine's view index word, or -1 when there is no machine.</summary>
+        /// <summary>The machine's view index (0x42DAE / 0x42DB0), or -1 when there is no machine.</summary>
         public int MachineViewIndex { get; private set; } = -1;
 
-        readonly byte[] _viewModeRaw = new byte[2];
-        bool _machineFinished;
+        /// <summary>
+        /// The view-name timer the machine keeps (0x42E04 / 0x42E06): set to 0x1770 by a view selection
+        /// (0x446B7, 0x44079) and counted down by the frame delta in FUN_00044654 (0x446DE); the name
+        /// is drawn while it is non-zero (docs/race-screen.md section 3).  The port draws its own HUD
+        /// text, so it reads the word instead of the guest's framebuffer.
+        /// </summary>
+        public int ViewNameTimer { get; private set; }
+
+        readonly byte[] _viewWord = new byte[2];        // view index word
+        readonly byte[] _viewTimer = new byte[2];       // view-name timer word
+        readonly byte[] _distanceWord = new byte[4];    // the external camera's distance
+        readonly byte[] _poseWord = new byte[18];
+        readonly byte[] _positionWord = new byte[12];
+
+        bool _machinePose;
+        RaceViewMode _poseMode;
+        Vector3 _offsetPrev, _offsetNow;    // camera offset from the craft (external)
+        Vector3 _absPrev, _absNow;          // absolute camera position (dropped)
+        Quaternion _rotPrev = Quaternion.identity, _rotNow = Quaternion.identity;
 
         public RaceSession Session
         {
@@ -119,16 +168,23 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The view in effect.  While the machine's word at [0x42DAE]/[0x42DB0] is 2 the
-        /// finished-position camera (FUN_000441E2's handover) wins over the port's own selection.
+        /// The view in effect: the machine's index while it is a table row (the whole table, so the
+        /// finished-position camera FUN_000441E2 sets to 2 and the keys' rows are all the machine's),
+        /// the serialized fallback before a machine runs.
         /// </summary>
-        public RaceViewMode Mode => _machineFinished ? RaceViewMode.FinishedPosition : mode;
+        public RaceViewMode Mode =>
+            MachineViewIndex >= 0 && MachineViewIndex < RaceViews.Count
+                ? (RaceViewMode)MachineViewIndex
+                : mode;
 
         /// <summary>The name the screen shows for the current mode (the table's own string).</summary>
         public string ViewName => RaceViews.Name(Mode);
 
-        /// <summary>True when the current mode's camera routine has been transcribed.</summary>
+        /// <summary>True when the current mode's camera routine has been transcribed into this port.</summary>
         public bool IsTranscribed => RaceViews.IsTranscribed(Mode);
+
+        /// <summary>True while the name should be on the screen: the machine's timer has not run out.</summary>
+        public bool ShowViewName => ViewNameTimer > 0 && ViewName.Length > 0;
 
         public float ChaseSpringDistance
         {
@@ -166,9 +222,10 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// One original frame: reads this player's view index word once, the way RaceComments reads
-        /// its state.  FUN_000441E2 writes 2 directly (not through FUN_00044054) and clears both
-        /// view-name timers; while the word is 2 the finished camera holds the view.
+        /// One original frame: reads this player's view index and view-name timer, and - for the modes
+        /// whose routine keeps its camera in its own words (chase, external, dropped) - the pose the
+        /// machine just rendered with.  Called from OriginalFrameAdvanced, so the values are the ones
+        /// the frame's view dispatch (FUN_00044654) wrote.
         /// </summary>
         void ReadMachineView()
         {
@@ -176,65 +233,149 @@ namespace Slipstream.Game
             if (machine == null)
             {
                 MachineViewIndex = -1;
-                _machineFinished = false;
+                ViewNameTimer = 0;
+                _machinePose = false;
                 return;
             }
-            uint address = (uint)(player >= 2 ? ViewModeAddressPlayer2 : ViewModeAddressPlayer1);
-            if (!machine.Read(address, _viewModeRaw, 2))
+
+            uint modeAddress = (uint)(player >= 2 ? ViewModeAddressPlayer2 : ViewModeAddressPlayer1);
+            uint timerAddress = (uint)(player >= 2 ? ViewNameTimerAddressPlayer2 : ViewNameTimerAddressPlayer1);
+            if (!machine.Read(modeAddress, _viewWord, 2) || !machine.Read(timerAddress, _viewTimer, 2))
             {
                 MachineViewIndex = -1;
-                _machineFinished = false;
+                ViewNameTimer = 0;
+                _machinePose = false;
                 return;
             }
-            int view = _viewModeRaw[0] | (_viewModeRaw[1] << 8);
-            MachineViewIndex = view;
-            if (view == FinishedViewIndex)
+            MachineViewIndex = _viewWord[0] | (_viewWord[1] << 8);
+            ViewNameTimer = _viewTimer[0] | (_viewTimer[1] << 8);
+
+            bool posed = false;
+            bool offset = false;
+            Vector3 value = Vector3.zero;
+            Quaternion rotation = Quaternion.identity;
+            switch ((RaceViewMode)MachineViewIndex)
             {
-                if (!_machineFinished)
-                {
-                    _machineFinished = true;
-                    ViewNameFrames = 0;
-                    ViewNameTimer = 0;
-                }
+                case RaceViewMode.Dropped:
+                    // 0x45356: the chase camera's last position [0x42DC0]/[0x42DCC] - it stays put
+                    posed = ReadMachineBasis(machine, (uint)DroppedBasisAddress,
+                        player >= 2 ? (uint)ChasePositionAddressPlayer2 : (uint)ChasePositionAddressPlayer1,
+                        out value, out rotation);
+                    break;
+
+                case RaceViewMode.External:
+                    posed = ReadExternalCamera(machine, out value, out rotation);
+                    offset = true;
+                    break;
+            }
+
+            if (!posed)
+            {
+                _machinePose = false;
+                return;
+            }
+            // a change of mode snaps; otherwise the pose is blended between this frame and the last,
+            // the way the craft pose is (RaceSession.PresentedFrames)
+            bool same = _machinePose && _poseMode == (RaceViewMode)MachineViewIndex;
+            if (offset)
+            {
+                _offsetPrev = same ? _offsetNow : value;
+                _offsetNow = value;
             }
             else
             {
-                _machineFinished = false;
+                _absPrev = same ? _absNow : value;
+                _absNow = value;
             }
+            _rotPrev = same ? _rotNow : rotation;
+            _rotNow = rotation;
+            _poseMode = (RaceViewMode)MachineViewIndex;
+            _machinePose = true;
         }
 
-        /// <summary>Selects a view exactly as FUN_00044054 / 0x43ED8 do: the mode, then the name for two frames.</summary>
-        public void Select(RaceViewMode next)
+        /// <summary>
+        /// A pose the machine wrote: a 16.16 position and a nine-word basis (rows: right, up, forward,
+        /// 0x4000 = 1.0).  The basis becomes a Unity rotation as the craft records' attitude does
+        /// (RaceSession.HeadingOf: forward row, up row).
+        /// </summary>
+        bool ReadMachineBasis(OriginalMachine machine, uint basisAddress, uint positionAddress,
+                              out Vector3 position, out Quaternion rotation)
         {
-            if (next == mode) return;
-            mode = next;
-            if (next == RaceViewMode.ChaseSpring && chaseSpringDistance <= MinimumChaseDistance)
-                chaseSpringDistance = StartChaseDistance;
-            ViewNameFrames = 2;
-            ViewNameTimer = ViewNameTimerLength;
+            position = Vector3.zero;
+            rotation = Quaternion.identity;
+            if (!machine.Read(positionAddress, _positionWord, 12) ||
+                !machine.Read(basisAddress, _poseWord, 18))
+                return false;
+            position = RawPosition(_positionWord);
+            rotation = RawBasis(_poseWord);
+            return true;
         }
 
+        /// <summary>
+        /// FUN_00044FB4's camera, as an offset from the craft: the basis at [0x4516B] applied to
+        /// (0, 0, -d), d = [0x4517D] - the multiply at 0x45024 is 0x221ED's row-wise dot
+        /// (row * vector) &gt;&gt; 14, so the offset is -d * the basis's forward row.  The craft
+        /// position the routine adds it to ([0x4515D]) is the living craft, so the port adds the
+        /// offset to the presented craft instead of to the machine's snapshot of it.
+        /// </summary>
+        bool ReadExternalCamera(OriginalMachine machine, out Vector3 position, out Quaternion rotation)
+        {
+            position = Vector3.zero;
+            rotation = Quaternion.identity;
+            if (!machine.Read((uint)ExternalBasisAddress, _poseWord, 18) ||
+                !machine.Read((uint)ExternalDistanceAddress, _distanceWord, 4))
+                return false;
+
+            rotation = RawBasis(_poseWord);
+            int distance = RawInt32(_distanceWord, 0);
+            Vector3 forward = new Vector3(RawWord(_poseWord, 6), RawWord(_poseWord, 7), RawWord(_poseWord, 8)) / BasisUnit;
+            position = -forward * (distance / 65536f);
+            return true;
+        }
+
+        static Vector3 RawPosition(byte[] b) =>
+            new Vector3(RawInt32(b, 0) / 65536f, RawInt32(b, 4) / 65536f, RawInt32(b, 8) / 65536f);
+
+        static Quaternion RawBasis(byte[] b)
+        {
+            var forward = new Vector3(RawWord(b, 6), RawWord(b, 7), RawWord(b, 8));
+            var up = new Vector3(RawWord(b, 3), RawWord(b, 4), RawWord(b, 5));
+            if (forward.sqrMagnitude < 1e-6f || up.sqrMagnitude < 1e-6f) return Quaternion.identity;
+            return Quaternion.LookRotation(forward, up);
+        }
+
+        static int RawInt32(byte[] b, int at) =>
+            b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24);
+
+        static short RawWord(byte[] b, int index) =>
+            (short)(b[index * 2] | (b[index * 2 + 1] << 8));
+
+        /// <summary>
+        /// The view keys: every table row's key of this player's column is an action of the input
+        /// asset (F1..F5 for player 1, F6..F10 for player 2), and a press is delivered to the machine
+        /// as that scan code's tap.  The machine's own poll (FUN_00043EA3) then selects the row,
+        /// which is why F2 toggles 4 and 8 and why player 2's column only exists in the split screen.
+        /// </summary>
         void Update()
         {
-            ViewNameTimer = Mathf.Max(0, ViewNameTimer - 1);
-            if (ViewNameFrames > 0) ViewNameFrames--;
-
-            // The table's player-1 keys, which 0x43EA3 feeds to FUN_00044054: ';' is Cockpit View and
-            // '<' (comma on a US layout) is the chase camera - the same key is on the Camera Dropped row,
-            // and because the loop skips the row that is already current the key cycles the two.  The
-            // port toggles the cockpit against the screen's own start camera, because mode 4's routine
-            // is not read yet.  Both keys are actions of the input asset (CockpitView / CycleView), so
-            // the whole control set lives in one place and stays rebindable.  Player 2 has its own key
-            // row in the original (the second view record at 0x42DB0) which is not read yet, so only
-            // player 1's camera listens.
-            // The finished-position camera wins over the keys while the machine's index is 2.
-            if (player != 1 || _machineFinished) return;
+            if (session == null) session = FindFirstObjectByType<RaceSession>();
+            OriginalMachine machine = session != null ? session.Machine : null;
             InputRouter input = GameBootstrap.Instance != null ? GameBootstrap.Instance.Input : null;
-            if (input == null) return;
+            if (machine == null || input == null) return;
 
-            if (input.Pressed(InputRouter.ActionCockpitView)) Select(RaceViewMode.Cockpit);
-            else if (input.Pressed(InputRouter.ActionCycleView))
-                Select(mode == RaceViewMode.Cockpit ? RaceViewMode.ChaseSpring : RaceViewMode.Cockpit);
+            int column = player >= 2 ? RaceViews.Player2FirstScan : RaceViews.Player1FirstScan;
+            Tap(machine, input, RaceViewMode.Cockpit, column);
+            Tap(machine, input, RaceViewMode.Chase, column);
+            Tap(machine, input, RaceViewMode.Rear, column);
+            Tap(machine, input, RaceViewMode.Television, column);
+            Tap(machine, input, RaceViewMode.External, column);
+        }
+
+        void Tap(OriginalMachine machine, InputRouter input, RaceViewMode row, int column)
+        {
+            string action = RaceViews.ActionFor(player, row);
+            if (action == null || !input.Pressed(action)) return;
+            machine.TapKey(column + ((int)row - (int)RaceViewMode.Cockpit));
         }
 
         void LateUpdate()
@@ -243,14 +384,16 @@ namespace Slipstream.Game
             if (session == null || session.State == null) return;
 
             RaceViewMode current = Mode;
-            // the cockpit is inside the hull, so the player's own craft is not drawn from it; the
-            // finished-position camera is a station looking at the craft, so there it is drawn
-            session.SetFinishedView(player, current == RaceViewMode.FinishedPosition);
+            // FUN_00026A75 sets the entity's +0x02 bit 1 for the views that look out from inside the
+            // hull - the cockpit (0x44AF6) and the rear view (0x44F64) are its only callers - so those
+            // two do not draw the player's own craft; every other view does
+            session.SetOwnCraftShown(player,
+                current != RaceViewMode.Cockpit && current != RaceViewMode.Rear);
 
-            // The pose is the *presented* one (RaceSession runs its LateUpdate first): the picture is
-            // blended across the two original frames that bracket the render moment, so the view
-            // glides instead of stepping at the machine's own 12 Hz frame rate.  Each camera of the
-            // split screen reads its own player's craft.
+            // The cockpit and the rear view ride the *presented* craft pose (RaceSession runs its
+            // LateUpdate first): the picture is blended across the two original frames that bracket
+            // the render moment, so the view glides instead of stepping at the machine's own 12 Hz
+            // frame rate.  Each camera of the split screen reads its own player's craft.
             Quaternion rotation = session.PlayerRotation(player);
             Vector3 position;
             switch (current)
@@ -259,18 +402,56 @@ namespace Slipstream.Game
                     position = CockpitEye();
                     break;
 
+                case RaceViewMode.Rear:
+                    // 0x44F64: the head node, the craft's matrix with its right and forward rows
+                    // negated (0x44F7E..0x44F91) = a 180-degree turn about the camera's up axis
+                    position = CockpitEye();
+                    rotation = rotation * Quaternion.Euler(0f, 180f, 0f);
+                    break;
+
                 case RaceViewMode.ChaseSpring:
                     Vector3 forward = session.PlayerForward(player);
                     if (forward.sqrMagnitude < 1e-6f) forward = Vector3.forward;
                     position = session.PlayerWorld(player) - forward.normalized * chaseSpringDistance;
                     break;
 
+                case RaceViewMode.Chase:
+                    // 0x44DFE: d = 0x5000 + speed>>4, the camera d/2 behind the craft along -forward
+                    // (0x44E84..0x44EC2: the multiply is >> 14 against the 14-bit basis row).  The
+                    // routine also caps d by the track clearance query 0x34CED; the port leaves that
+                    // out - it is what pulls the camera into the hull in tunnels - and rides the
+                    // presented craft so the distance never steps with the machine's frame rate.
+                    Vector3 chaseForward = session.PlayerForward(player);
+                    if (chaseForward.sqrMagnitude < 1e-6f) chaseForward = Vector3.forward;
+                    float chaseDistance = (0x5000 + (session.PlayerSpeedOf(player) >> 4)) / 65536f * 0.5f;
+                    position = session.PlayerWorld(player) - chaseForward.normalized * chaseDistance;
+                    rotation = session.PlayerRotation(player);
+                    break;
+
                 case RaceViewMode.FinishedPosition:
-                    if (!TryFinishedPose(out position, out rotation)) return;
+                    if (!TryStationPose(out position, out rotation)) return;
+                    break;
+
+                case RaceViewMode.Television:
+                    if (!TryStationPose(out position, out rotation)) return;
+                    break;
+
+                case RaceViewMode.External:
+                    if (!_machinePose) return;
+                    session.PresentedFrames(out _, out _, out float externalAlpha);
+                    position = session.PlayerWorld(player) + Vector3.Lerp(_offsetPrev, _offsetNow, externalAlpha);
+                    rotation = Quaternion.Slerp(_rotPrev, _rotNow, externalAlpha);
+                    break;
+
+                case RaceViewMode.Dropped:
+                    if (!_machinePose) return;
+                    session.PresentedFrames(out _, out _, out float droppedAlpha);
+                    position = Vector3.Lerp(_absPrev, _absNow, droppedAlpha);
+                    rotation = Quaternion.Slerp(_rotPrev, _rotNow, droppedAlpha);
                     break;
 
                 default:
-                    // not transcribed: hold the last transcribed pose rather than invent one
+                    // a mode with no camera of its own: hold the last pose rather than invent one
                     return;
             }
 
@@ -279,12 +460,13 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// FUN_00044CCC's camera: the track `.CAM` station nearest to the craft's 16.16 position
-        /// (the 60-record walk at 0x44CE0, ties to the lower index) and the basis FUN_0002260A
-        /// builds for the direction craft - station.  The craft is the presented pose, so the station
-        /// pick and the aim follow smoothly between the machine's frames.
+        /// The station cameras (mode 2, FUN_00044CCC, and mode 6, FUN_00045196): the track `.CAM`
+        /// station nearest to the craft's 16.16 position (the 60-record walk at 0x44CE0, ties to the
+        /// lower index) and the basis FUN_0002260A builds for the direction craft - station.  The
+        /// craft is the presented pose, so the station pick and the aim follow smoothly between the
+        /// machine's frames.
         /// </summary>
-        bool TryFinishedPose(out Vector3 position, out Quaternion rotation)
+        bool TryStationPose(out Vector3 position, out Quaternion rotation)
         {
             position = transform.position;
             rotation = transform.rotation;

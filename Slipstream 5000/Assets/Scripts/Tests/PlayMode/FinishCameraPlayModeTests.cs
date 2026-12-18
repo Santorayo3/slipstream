@@ -139,7 +139,7 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(RaceViewMode.FinishedPosition, camera.Mode,
                             "the finished-position camera wins while the machine's index is 2");
             Assert.IsTrue(camera.IsTranscribed, "mode 2 is transcribed");
-            Assert.IsTrue(session.FinishedViewActive, "the player's own craft is drawn for the station view");
+            Assert.IsTrue(session.OwnCraftShown, "the player's own craft is drawn for the station view");
 
             // the camera sits at the .CAM station nearest to the craft's 16.16 position and aims at it
             Vector3 craft = session.PlayerWorld(1);

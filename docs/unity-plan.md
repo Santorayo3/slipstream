@@ -604,7 +604,7 @@ The Unity side:
   | `Roll` | E/Q (+ right stick X) | **not the original's**: the craft banks with the turn, so this axis belongs to the port's own vehicle model and is free to be rebound |
   | `Pause` | Escape (+ start) | - |
   | `Point` / `Click` / `MouseDelta` | the mouse | the menus' cursor and buttons |
-  | `CockpitView` / `CycleView` | `;` and `,`/`.` (+ select) | the view keys `0x43EA3` feeds to `FUN_00044054` |
+  | `ViewCockpit`..`ViewExternal`, `P2ViewCockpit`..`P2ViewExternal` | F1..F5 and F6..F10 | the view table's own key columns (`0x42CAB`, scan codes `0x3B..0x3F` and `0x40..0x44`): `0x43EA3` polls them out of the guest's key table, so a press is a key tap (`slip_tap_key`) and the machine selects the view |
 
   The template's `UI` map stays in the same asset for menu widgets.
 * `InputRouter` loads the asset (`Resources.Load`, so it needs no scene wiring and ships in the
@@ -1276,7 +1276,7 @@ panels.  `TrackMeshTests.ChicagosSkyscrapersCarryTheirTrackTextures` and
 **Still unread, in the order the plan needs them:** the panel *plane* test of `FUN_00038524`
 (`FUN_00021DC8`), the vehicle update `FUN_00051B0A` with its
 transform helpers (which replaces the craft-scale prototype), the lap-time arithmetic of `FUN_0005A4EC`,
-and the rear/TV/external camera routines.
+and the TV camera's station hysteresis (`0x430EC`/`0x430F0`).
 
 **Naming a face (tool, 2026-12-09).**  A render is never the source of a rule, so a suspicious face has
 to be named in the original's own terms before it can be looked up.  `Slipstream > Track panel picker`
@@ -2050,13 +2050,47 @@ Player 2's Start Race now publishes `RaceConfig.SplitScreen(...)` and loads `20_
   READY line); `RaceSight` maps its camera-local projection through the camera's rect and reads
   the owner's record; `RaceAtmosphere` unions the two views' masks for the scenery objects and
   re-points the per-panel shader data per camera; `RaceMinimap`, `RaceMirror` and `RaceComments`
-  stand down in a split race (`0x58B32`).  Still owed: player 2's view keys (`0x42DB0`) and the
+  stand down in a split race (`0x58B32`).  Still owed: the
   split-screen divider (`0x4322F`).
 * `SplitScreenTests` (EditMode) pins the two viewports, the console rows, the `+0x02` records and
   the per-owner weapon lookup; `InputTests` pins the P2 keys; `TwoPlayerFlowPlayModeTests` asserts
   the published split config (`GameBootstrap.DeferSceneLoad` keeps the single-mode scene load out
   of the test runner's scene).
 
+**Progress (2026-12-19): the view keys and all nine cameras.**
+`docs/race-screen.md` Â§3 now carries the keys as the **scan codes** they are (`0x3B..0x3F` = F1..F5,
+`0x40..0x44` = F6..F10; the earlier reading of them as the characters `; < = > ?` / `@ A B C D` is
+corrected there), the view-name display and the state each view routine keeps its camera in.
+
+* **Keys -> machine.** The ten function keys are actions of the input asset (`ViewCockpit` ..
+  `ViewExternal`, `P2ViewCockpit` .. `P2ViewExternal`, `InputTests` pins the bindings and the scan
+  codes of `RaceViews`).  A press is delivered as a key tap - new `slip_tap_key` in `plugin32.c`
+  (make at the next frame boundary, break one frame later, queued up to 8 per frame) with
+  `OriginalMachine.TapKey` - because `FUN_00043EA3` polls the guest's own key table with
+  `FUN_000204F5`, which tests **and clears** the table word.  The machine's selector therefore does
+  the work: the 4 <-> 8 toggle of F2, the single-player check that ignores the player-2 column, the
+  activate routines (`0x44DD2` chase, `0x45181` TV) and the `0x1770` view-name timer.
+* **Re-emitted translation.** The two view routines the keys reach that the linear sweep had
+  decoded wrong are fixed: `0x44E10` (three instructions of Chase `0x44DFE` were decoded one byte
+  early over `MOV [0x44F40],EAX` .. `MOV ESI,0x42DD8`) and `0x45356` (the head of Camera Dropped was
+  undefined inside the padding behind `0x45344`) - `tools/ghidra/extra32.txt` plus the persisted
+  `RepairEntry` bodies, re-emitted (`tools/README.md` "The 32-bit code emitter").  `machinecheck
+  --mode single --frames 80` is identical.
+* **Camera.** `RaceCamera` reads, once per original frame, the machine's view index
+  (`0x42DAE`/`0x42DB0`) and name timer (`0x42E04`/`0x42E06`), and for the modes whose routine keeps
+  its camera in its own words the pose it rendered with - Chase `[0x42DC0]`/`[0x42DCC]` + basis
+  `[0x44F52]`, External craft `[0x4515D]` + basis `[0x4516B]` + distance `[0x4517D]`, Dropped the
+  chase position + aim basis `[0x453A6]` - because entity record 0 (which the routines write) is
+  overwritten by the mirror and console passes afterwards.  Cockpit (3) and Rear (5) ride the
+  presented craft pose (Rear = a 180-degree turn about the camera's up axis, the craft matrix with
+  rows 0 and 2 negated at `0x44F7E..0x44F91`); TV (6) is `CameraFile.Nearest` + `0x2260A`'s basis
+  (the machine's station hysteresis `0x430EC`/`0x430F0` is **not read yet**); the machine-written
+  poses blend between the last two original frames (`RaceSession.PresentedFrames`).  The player's
+  own craft is drawn in every view except the cockpit (`RaceSession.SetOwnCraftShown`).
+* **HUD.** `FUN_00044654` draws the row's name with TIME.FNT in ink `0xFF`, centred across columns
+  `0..0x13F`, on row `y0 + 0x0E` while the timer runs - `RaceHud` shows the `ViewName` TMP label
+  (row `ViewY0 + 0x0E`, palette index `0xFF`) for `RaceCamera.ShowViewName`; when the scene has no
+  such label the HUD makes a copy of the finished-position line instead.
 **Progress (2026-12-18): the finished-position camera (race view mode 2).**
 The run-out the original plays when a human record finishes is now presented
 (`docs/race-screen.md` §3 row 2, §8, `docs/formats/race-config.md` "Difficulty / number of laps").
@@ -2071,7 +2105,7 @@ The run-out the original plays when a human record finishes is now presented
   same 720 bytes to `0x42E1C`), camera at the station, orientation from `FUN_0002260A`'s basis
   (column 2 = direction craft − station, column 0 = horizontal `(z, 0, −x)`, column 1 = `dir ×
   right`, the `0x22690`/`0x226a4` constants straight up/down).  The craft is drawn while the
-  station camera is up (`RaceSession.SetFinishedView`); `RaceAtmosphere` follows the new position.
+  station camera is up (`RaceSession.SetOwnCraftShown`); `RaceAtmosphere` follows the new position.
 * **Line and HUD** - `FUN_00044CCC` does not call `FUN_000453B8`: the HUD text (clock, lap-time
   line, lap, speed, rank sprite, countdown) is hidden and the console compositor's art, bars and
   gauges stay.  A scene-authored `Finished Position` TMP label (TIME.FNT, ink `0xFE`, centred at
@@ -2117,6 +2151,71 @@ The tail of a Single Race is read and transcribed (`docs/formats/results.md`): t
   unlock advances is stored but the rows are not yet dimmed or refused), the Championship branch
   after the results, and the Practice branch's return to the front end is a plain scene load
   rather than the original's menu loop.
+
+**Progress (2026-12-18, second pass): the Replay.**  The results screen's Replay is the original's
+replay, not a fresh race (`docs/formats/results.md` §1.2): the Single Race front end installs the
+key recorder before the race (`0x5BC8C` -> `0x20DD8`, a 100 000-byte buffer at `0x20DA4`, record
+6 or 12 bytes), the race loop records the controls each frame (`0x5BCEB` -> `0x21100`) and the
+replay flag `[0x543D9] = 1` (`0x5A80C`) makes the loop restore the saved driver records
+(`0x5475A` -> `0x54A68`), restore the RNG state (`0x54752`/`0x54756` -> `0x24273`) and play the
+recorded controls back (`0x5BCFA` -> `0x20F0F`/`0x20F27`, paced by the guest clock).
+
+* **Native** - `slip_replay_start(track_id)` re-enters `FUN_000586F2` on the same machine with
+  `[0x543D9] = 1` and `AX = track id`; the recorder's callbacks are the one-byte `RET` at
+  `0x586F1`, now an entry in `tools/ghidra/extra32.txt` (the translation is re-emitted with
+  `fn_000586f1`); `slip_race_config_set`'s two-player rewrite sets the recorder's record size
+  `[0x20DAC] = 12`; `simstate_build` reads the driver records through `[0x592D0]` (the live
+  table; `0x54444` while that word is 0).
+* **Unity** - `OriginalMachine.ReplayRace` and `RaceSession.StartReplay` hide the results canvas,
+  reset the frame ring and timeline at the replay's guest clock, re-read the state, restart the
+  race music and re-enable the runner; the replayed race loop's return shows the results screen
+  again (`0x5A888`) and `LoadResultsDrivers` puts the array at `0x54444` (the original screen's
+  `[0x5ACF0]`) into the state the screen and Continue read.  A capture or the transcription has
+  no machine, so it still reloads the race scene with the same `RaceConfig`.
+* The replay ends the way the original's does: `0x20F27` reports carry when the record it consumed
+  was the last one and `0x58E6A` jumps to `0x591CE`, so the loop returns `[0x592D4] = 1` before
+  the frame after the recording.  The replayed working table at `0x54A68` stays a frame short of
+  the totals; the results screen's table is the first race's `0x54444` and identical because the
+  replay is deterministic.
+* Measured (`tools/replayrec`, `build32/race.slips32`, the program's AI driving the player's
+  craft, the lap limit `[0x5440E] = 1` written before the setup runs): the race runs 1217 frames
+  to its normal end (`[0x592D4] = 0`, ten records finished, the player's rank 9, total
+  94 214 ms).  The results screen's own Replay on that machine plays 1217 frames with the driver
+  records identical on every one; its entity records are new allocations, so the raw record is
+  never byte-identical.  A recording of the race played back on a fresh fixture is identical to
+  the recorded race in every contract field from `phase` on except two the replay moves by
+  construction: `entity_records[i] + 0x80` (the driver-record pointer, `+0x624` for the restored
+  copy at `0x54A68`) and the timer's `frame_delta`/`delta_scale`/`inverse_delta` (the playback
+  sets them from the record, the timer tick sets them again; 754 of the frames).  The replay
+  ends with `[0x592D4] = 1`, `[0x592D0] = 0x54A68`, the play cursor at the write cursor and
+  `0x54444` untouched.
+* Tests: `ReplayPlayModeTests`.
+
+**Progress (2026-12-18, third pass): the debug replay.**  To replay without having to drive a
+race first, a recording is kept in a file and played on a machine booted from the race fixture
+(`docs/formats/results.md` §1.3).  Developer tooling only - the key exists in the Editor and
+development builds.
+
+* **Native** - the recording (`debug-replay.slipreplay`: magic, the race words, the recorder's
+  layout, the driver-record snapshot, the RNG words, the race's final table, the recorder's
+  records) and three plugin calls: `slip_replay_save(path)` takes it from a machine whose race
+  loop has returned, `slip_replay_load(path)` installs it into a fixture machine before the
+  guest starts (recorder words and buffer, snapshot at `0x5475A`, RNG, table at `0x54444`, lap
+  limit, AI switch, `[0x543D9] = 1`) so the race loop's own replay branch does the rest, and
+  `slip_write` writes guest RAM (debug/test use).
+* **Tool** - `tools/replayrec` records the race with the program's own AI at the controls
+  (`[0x5440E] = 1`, `[0x50254] = 1` set before the setup runs), saves the recording and proves it
+  on a fresh fixture frame for frame; `--baseline` also runs the results screen's own Replay on
+  the machine that ran the race for comparison.
+* **Unity** - `Slipstream.Game.DebugReplay`: **F9** reads the recording's header, publishes its
+  race (track and mode) and opens `20_Race`; `RaceSession` takes the pending recording, boots
+  through `MachineHost.StartFromFixture(..., replayPath)` and treats the race as a replay, so it
+  ends on the recorded race's final table at the results screen - whose Replay button plays the
+  recording again on the same machine.  The recording is looked for at `SLIP_DEBUG_REPLAY`, the
+  player's data folder, then `build32/debug-replay.slipreplay`.  A recording of track 6, lap
+  limit 1 is in `build32/debug-replay.slipreplay`.
+* Tests: `DebugReplayPlayModeTests` (records its own race, starts the debug replay, checks the
+  replay's flags, its end, the recorded final table and the screen's Replay over it).
 
 ### Step 6 â€” Presentation pass
 

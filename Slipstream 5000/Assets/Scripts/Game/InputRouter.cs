@@ -47,8 +47,9 @@ namespace Slipstream.Game
     ///                                                 has no roll key, the craft banks with the turn
     /// Pause        Escape (+ start)
     /// Point, Click, MouseDelta                      - the mouse, for the menus
-    /// CockpitView, CycleView                        - ';' and ','/'.', the race screen's view keys
-    ///                                                 (0x43EA3)
+    /// CockpitView, CycleView                        - the race screen's view keys (0x43EA3): the
+    ///                                                 table's F1..F5 (player 1) and F6..F10 (player 2),
+    ///                                                 delivered to the machine as key taps
     /// P2Throttle, P2Fire, P2SelectWeapon, P2Yaw, P2Pitch
     ///                                              - player 2's keys: M, X, Z, P/O and Q/A, the
     ///                                                 second binding record at 0x492CA
@@ -77,8 +78,20 @@ namespace Slipstream.Game
         public const string ActionPoint = "Point";
         public const string ActionClick = "Click";
         public const string ActionMouseDelta = "MouseDelta";
-        public const string ActionCockpitView = "CockpitView";
-        public const string ActionCycleView = "CycleView";
+        // the race screen's view keys: the view table's own columns (0x42CAB, docs/race-screen.md
+        // section 3) - player 1's F1..F5 (scan codes 0x3B..0x3F) and player 2's F6..F10 (0x40..0x44).
+        // Each is delivered to the machine as a key tap, so the original's own selector
+        // (FUN_00043EA3) decides the mode, the 4 <-> 8 toggle and the name timer.
+        public const string ActionViewCockpit = "ViewCockpit";
+        public const string ActionViewChase = "ViewChase";
+        public const string ActionViewRear = "ViewRear";
+        public const string ActionViewTV = "ViewTV";
+        public const string ActionViewExternal = "ViewExternal";
+        public const string ActionP2ViewCockpit = "P2ViewCockpit";
+        public const string ActionP2ViewChase = "P2ViewChase";
+        public const string ActionP2ViewRear = "P2ViewRear";
+        public const string ActionP2ViewTV = "P2ViewTV";
+        public const string ActionP2ViewExternal = "P2ViewExternal";
 
         // player 2's keys - the second binding record 0x492CA (tools/README.md "The controls":
         // 0x18 O left, 0x19 P right, 0x10 Q up, 0x1E A down, 0x32 M, 0x2D X, 0x2C Z)
@@ -92,7 +105,9 @@ namespace Slipstream.Game
         public static readonly string[] ActionNames =
         {
             ActionThrottle, ActionFire, ActionSelectWeapon, ActionYaw, ActionPitch, ActionRoll,
-            ActionPause, ActionPoint, ActionClick, ActionMouseDelta, ActionCockpitView, ActionCycleView,
+            ActionPause, ActionPoint, ActionClick, ActionMouseDelta,
+            ActionViewCockpit, ActionViewChase, ActionViewRear, ActionViewTV, ActionViewExternal,
+            ActionP2ViewCockpit, ActionP2ViewChase, ActionP2ViewRear, ActionP2ViewTV, ActionP2ViewExternal,
             ActionP2Throttle, ActionP2Fire, ActionP2SelectWeapon, ActionP2Yaw, ActionP2Pitch,
         };
 

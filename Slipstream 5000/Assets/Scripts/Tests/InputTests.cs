@@ -85,11 +85,36 @@ namespace Slipstream.Tests
             Assert.AreEqual("<Mouse>/position", PathOf(race.FindAction(InputRouter.ActionPoint), "<Mouse>/position"));
             Assert.AreEqual("<Mouse>/leftButton", PathOf(race.FindAction(InputRouter.ActionClick), "<Mouse>/leftButton"));
             Assert.AreEqual("<Mouse>/delta", PathOf(race.FindAction(InputRouter.ActionMouseDelta), "<Mouse>/delta"));
-            // the race screen's view keys: ';' picks the cockpit, ','/'.' cycle it (0x43EA3)
-            Assert.AreEqual("<Keyboard>/semicolon",
-                            PathOf(race.FindAction(InputRouter.ActionCockpitView), "<Keyboard>/semicolon"));
-            Assert.AreEqual("<Keyboard>/comma", PathOf(race.FindAction(InputRouter.ActionCycleView), "<Keyboard>/comma"));
-            Assert.AreEqual("<Keyboard>/period", PathOf(race.FindAction(InputRouter.ActionCycleView), "<Keyboard>/period"));
+        }
+
+        [Test]
+        public void TheViewKeysAreTheFunctionKeysOfTheTable()
+        {
+            // 0x42CAB: player 1's column (+0x04) is the scan codes 0x3B..0x3F = F1..F5 and player 2's
+            // (+0x06) 0x40..0x44 = F6..F10, one key per row 3..7 - the machine's own selector
+            // (FUN_00043EA3) reads them out of its key table, so the presses are delivered as taps
+            InputActionMap race = Race(Load());
+            RaceViewMode[] rows =
+            {
+                RaceViewMode.Cockpit, RaceViewMode.Chase, RaceViewMode.Rear,
+                RaceViewMode.Television, RaceViewMode.External,
+            };
+            string[] keys = { "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10" };
+            for (int i = 0; i < rows.Length; i++)
+            {
+                Assert.AreEqual(0x3B + i, RaceViews.Player1Scan(rows[i]), "player 1's scan code for " + rows[i]);
+                Assert.AreEqual(0x40 + i, RaceViews.Player2Scan(rows[i]), "player 2's scan code for " + rows[i]);
+                Assert.AreEqual("<Keyboard>/" + keys[i],
+                                PathOf(race.FindAction(RaceViews.ActionFor(1, rows[i])), "<Keyboard>/" + keys[i]));
+                Assert.AreEqual("<Keyboard>/" + keys[i + 5],
+                                PathOf(race.FindAction(RaceViews.ActionFor(2, rows[i])), "<Keyboard>/" + keys[i + 5]));
+            }
+            // the F2 row (4 and 8) carries the same key, which is how the table toggles 4 <-> 8
+            Assert.AreEqual(RaceViews.Player1Scan(RaceViewMode.Chase), RaceViews.Player1Scan(RaceViewMode.Dropped));
+            Assert.AreEqual(RaceViews.Player2Scan(RaceViewMode.Chase), RaceViews.Player2Scan(RaceViewMode.Dropped));
+            Assert.AreEqual("Chase Camera", RaceViews.Name(RaceViewMode.Chase));
+            Assert.AreEqual("Camera Dropped", RaceViews.Name(RaceViewMode.Dropped));
+            Assert.AreEqual("", RaceViews.Name(RaceViewMode.FinishedPosition));
         }
 
         [Test]

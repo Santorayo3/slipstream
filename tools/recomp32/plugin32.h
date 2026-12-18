@@ -169,6 +169,66 @@ SLIP_API void slip_set_controls(unsigned controls);
  * second binding record's keys (0x492CA: O/P/Q/A the axes, M/X/Z the buttons). */
 SLIP_API void slip_set_controls2(unsigned controls);
 
+/* A key tap, for the keys the game reads out of its own key table rather than as a control
+ * bit - the view table's function keys (0x42CAB: F1..F5 = scans 0x3B..0x3F for player 1,
+ * F6..F10 = 0x40..0x44 for player 2).  FUN_00043EA3 tests the scan with FUN_000204F5, which
+ * tests and clears the table word's bit 0, so the tap is delivered as a make code at the
+ * next frame boundary and its break one frame later, through the machine's keyboard path.
+ * Up to 8 taps queue between two frames.  Returns 1 when queued. */
+SLIP_API int slip_tap_key(int scan);
+
+/* The original's Replay (FUN_0005A80C): re-enters the race loop FUN_000586F2 on the same
+ * machine with its replay flag [0x543D9] = 1 and AX = the track id.  The replay branch
+ * restores the driver-record snapshot saved at the setup entry (0x5475A -> 0x54A68) and
+ * the RNG state ([0x54752]/[0x54756] -> FUN_00024273), and the race loop plays back the
+ * controls the key recorder installed before the race (0x5BC8C -> 0x20DD8, records at
+ * 0x20DA4) recorded (0x5BCEB -> 0x21100) - so the race runs again deterministically with
+ * the same inputs.  The machine must have been opened from a race-setup fixture
+ * (0x586F2) whose race loop has returned.  Returns 1 with the guest parked at the
+ * replay's first frame, or 0 with the reason in `err`. */
+SLIP_API int slip_replay_start(unsigned track_id, char *err, int err_len);
+
+/* Writes guest RAM (debug and test use only; the machine must be parked between steps, or
+ * not yet started).  Returns len, or 0 when no machine is open or the range leaves RAM. */
+SLIP_API int slip_write(uint32_t addr, const void *src, int len);
+
+/* The debug replay recording (docs/formats/results.md, "A recorded replay"): the pieces the
+ * original's Replay consumes, kept in one file so a race can be replayed without having run
+ * it on the machine.
+ *
+ *   offset  size  field
+ *   0       8     magic "SLIPRPL1"
+ *   8       4     u32 track id          [0x543FC]
+ *   12      4     u32 mode              [0x543F0]
+ *   16      4     u32 lap limit         [0x5440E] the race's own laps
+ *   20      4     u32 AI switch         [0x50254] the program's own AI at the controls
+ *   24      4     u32 record size       [0x20DAC] 6 or 12 bytes
+ *   28      4     u32 buffer base       [0x20DA4]
+ *   32      4     u32 buffer end        [0x20DA0]
+ *   36      4     u32 buffer size       [0x20D98]
+ *   40      4     u32 record bytes      write cursor [0x20DA8] - base
+ *   44      4     u32 snapshot bytes    0x30E
+ *   48      4     u32 table bytes       0x30E
+ *   52      4     u32 RNG A             [0x54752] saved at 0x5872A
+ *   56      4     u32 RNG B             [0x54756]
+ *   60      4     u32 reserved          0
+ *   64      0x30E driver-record snapshot  0x5475A: what the replay branch restores to 0x54A68
+ *   64+30E  0x30E the race's final table  0x54444: the records the results screen reads
+ *   ...     N     the recorder's records: record size + 2 delta bytes each, from the base
+ *
+ * slip_replay_save() takes a recording from the open machine whose race loop has returned
+ * (the recorder is full, the snapshot and RNG are the ones the first run saved, the table
+ * is the one the race finished with).  slip_replay_load() installs a recording into a
+ * machine opened from the race-setup fixture before the guest starts: it writes the
+ * recorder's words and buffer, the snapshot, the RNG, the table, the lap limit and the AI
+ * switch back, sets [0x543D9] = 1 and leaves the race loop's entry to do the rest - the
+ * replay branch of FUN_000586F2 (0x5873C) restores the snapshot and the RNG and replays the
+ * records exactly as it does after a race.  The machine's track and mode must be the
+ * recording's (slip_race_config_set writes the track first).  Each returns 1, or 0 with
+ * the reason in `err`. */
+SLIP_API int slip_replay_save(const char *path, char *err, int err_len);
+SLIP_API int slip_replay_load(const char *path, char *err, int err_len);
+
 /* State at the parked boundary. */
 SLIP_API unsigned long long slip_polls(void);
 SLIP_API int  slip_record(void *dst, int len);          /* SIM_RECORD_SIZE bytes (0x1100) */

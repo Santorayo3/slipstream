@@ -46,11 +46,191 @@ machine never reaches in the fixture boot.
 * the race is over when `OriginalMachine.Step` returns false with `Ended` set;
 * the session re-reads the state (the totals `FUN_0005A461` wrote), freezes the runner and
   shows its scene-authored `RaceResults` canvas with the same table;
-* Replay reloads the race scene with the same `RaceConfig` (the original's `0x5A80C`);
+* Replay drives the **same machine** back into the race loop with `[0x543D9] = 1` (the original's
+  `0x5A80C`): the loop restores the saved record snapshot and RNG state and replays the controls
+  the key recorder captured while the race ran - see section 1.2.  A race presented from a capture
+  or the transcription has no machine to replay, so it reloads the race scene with the same
+  `RaceConfig` instead;
 * Continue runs the best-lap update, the unlock step, saves the book, queues a name entry for
   every entry it filled, and loads `11_Menus`, whose `MenuController` opens the Best Drivers
   screen in name-entry mode (the original's `FUN_00042389`, called from inside `0x422EC`);
 * a Practice race goes straight back to the menu.
+
+### 1.2 The replay - `FUN_0005A80C`, the key recorder and `[0x543D9]`
+
+The Replay button does **not** start a new race: the race is recorded while it runs and replayed
+with the same controls, track and RNG state.
+
+* **`0x5A80C`** is the whole entry point: `PUSH EBX; XOR EBX,EBX; MOV dword [0x543D9],1;
+  CALL 0x586F2; POP EBX; RET`.  The results screen calls it at `0x5ABE5` with `EAX = word
+  [0x543FC]` (the track id, loaded at `0x5ABDE`), waits for a key (`0x20104` at `0x5ABEA`) and
+  jumps back to the screen's body at `0x5A888` (`0x5ABEF`) - after the prologue and the unlock
+  step, so the screen re-loads its resources, re-announces and draws the table again.
+* **The key recorder** is installed by the Single Race branch just before the race loop
+  (`0x55B99`..`0x55BB9`, and `0x55D22..0x55D31` for the Championship): `EAX = 6`, `+6` when
+  `[0x543F4] == 1` (the record size: one player's 6 bytes or both players' 12), `EBX = 0x186A0`
+  (a 100 000-byte buffer), `EDX = EBP = 0x586F1` (a one-byte `RET` no-op; the analysis had left
+  it as data, so it is in `tools/ghidra/extra32.txt`), then `CALL 0x5BC8C` -> `0x20DD8`
+  (`KeyRecInstall`):
+
+  | word | value |
+  |---|---|
+  | `[0x5BC88]` / `[0x20D94]` | `-1`: installed |
+  | `[0x20D98]` | the buffer size (`0x186A0`) |
+  | `[0x20DAC]` | the record size (`6` single player, `12` split screen) |
+  | `[0x20DA4]` / `[0x20DA8]` / `[0x20DA0]` | buffer base, write cursor, end (base + size); the heap block comes from `FUN_00024591`/`FUN_000248A5` |
+  | `[0x20DD0]` / `[0x20DD4]` | the callback `0x586F1` (called on play reset and per played record; a no-op) |
+  | `[0x20DC4]` | recording armed (`-1`) by `0x20ED2` (`KeyRecInit`, called through `0x5BCDC` at `0x58713` on a race's *first* run), cleared (`0`) by `0x20FEC` (`KeyRecPlayReset`, called through `0x5BD27` at `0x5873C` on a replay) |
+
+  In the captured Single Race fixture (`build32/race.slips32`, at the first entry of
+  `FUN_000586F2`, i.e. after the install) the recorder is already live: `[0x5BC88] =
+  [0x20D94] = -1`, record size 6, buffer `0x03F8DD5C..0x03FA63FC`.
+* **Recording** - on the non-replay path the race loop copies the second player's controls into
+  `0x54426`/`0x5442A` (split screen only, `0x58E1D`) and hands `ESI = 0x54420` to `0x5BCEB` ->
+  `0x21100`: while more than `0x20` bytes remain, append the frame's delta word (`0x12F03`:
+  `[0x12D6C]`) and the record-size control bytes (`0x54420`: axis 1 word, axis 2 word, buttons
+  word, plus `0x54426..0x5442B` for player 2), and add the delta to `[0x20DC0]`.  When the buffer
+  is nearly full the recording simply stops appending.
+* **The replay branch of the setup** (`0x5870A`..`0x58768`): with `[0x543D9] != 0` the loop calls
+  `0x5BD27` -> `0x20FEC` (play cursor `[0x20DC8]` back to the buffer base, `[0x20DB8] = 0`,
+  `[0x20D9C] = -1`, recording off) and then copies the **snapshot of the driver records** the
+  first run saved at `0x5871E` (`ESI = 0x54444`, `0x30E` bytes) from `0x5475A` to `0x54A68`,
+  making that the current table (`[0x592D0] = 0x54A68`), and restores the RNG state saved at
+  `0x5872A` (`[0x54752]` = EAX, `[0x54756]` = EBX -> `FUN_00024273` writes `[0x24254]`/
+  `[0x24258]`).  `FUN_000586F2` still stores its `AX` to `[0x592D6]`; the results screen keeps
+  reading `0x54444` (through `[0x5ACF0]`), which still holds the first race's final records -
+  the same race gives the same table.
+* **Playback** - each frame the replay path (`0x58E0B` -> `0x58E60`) calls `0x5BCFA` with
+  `EDI = 0x54420` -> `0x20F0F`/`0x20F27`: the first call skips the wait (`[0x20D9C] == -1`);
+  every later call spins in `host_poll` until `(uint16)([0x12E54] - [0x20DB8])` has reached the
+  record's delta, then `0x21158` sets the frame delta from that word (`0x12F1C`) and copies the
+  record bytes to `0x54420`; split screen then spreads `0x54426`/`0x5442A` back to
+  `0x5442C`/`0x54430` (`0x58E79`).  `0x20F27` returns carry when there is no record left *and*
+  when the record it just consumed was the last one (`0x20F7A`: the cursor has reached the write
+  cursor `0x20DA8`); `0x58E6A` then jumps to `0x591CE`, so the loop ends at the input read of
+  the frame after the last recorded one with `[0x592D4] = 1` - it never runs that frame, never
+  reaches the countdown exit and skips `FUN_0005A461`.  That is the normal end of a replay: the
+  replayed frames run identically to the recorded race up to it, the replayed records at
+  `0x54A68` stay one frame short of the totals, and the results screen's table is the array at
+  `0x54444` the first race wrote (`0x5A888` re-entry keeps `[0x5ACF0] = 0x54444`; the same race,
+  so the same table).  A second Replay resets the play cursor again (`0x5BD27`) and copies the
+  snapshot afresh.  The setup's other `[0x543D9]` checks (`0x59F99`, `0x5A263`, `0x5A2D4`) skip
+  the two-player/network sync waits on a replay.
+
+The machine parts are transcribed in the plugin:
+
+* `slip_replay_start(track_id)` (`tools/recomp32/plugin32.c`) re-enters `FUN_000586F2` on the same
+  machine with `[0x543D9] = 1`, `EAX = track id`, `EBX = 0`, `ESI = 0x54444` and the fixture's
+  entry ESP, and waits for the replay's first frame boundary.  It refuses unless the machine was
+  opened from the race-setup fixture and its race loop has returned.
+* `RaceSession.StartReplay` hides the results canvas, resets the frame ring and timeline at the
+  replay's own guest clock, re-reads the state and re-enables the runner; when the replayed loop
+  returns `OnRaceLoopReturned` shows the results screen again (the original's `0x5ABEF`) and
+  `LoadResultsDrivers` puts the array at `0x54444` into the state the screen and Continue read
+  (the original screen's `[0x5ACF0]`).
+* the state contract (`simstate_build`) reads the driver records through `[0x592D0]` (the
+  fixture's `0x54444` only while that word is 0), so the HUD shows the live table during the
+  replay.
+* `slip_race_config_set`'s two-player rewrite also writes `[0x20DAC] = 12`: the single-race
+  fixture was captured with the one-player record size, the original installs the recorder after
+  the two-player word is known.
+
+Measured (`tools/replayrec` on the translation, `build32/race.slips32`, track 6, the program's
+AI driving the player's craft, the lap limit `[0x5440E] = 1` written before the setup runs): the
+race runs 1217 frames to its normal end (`[0x592D4] = 0`, the final table's ten records
+finished, the player's record rank 9, total 94 214 ms).  Both the results screen's own Replay on
+that machine (`slip_replay_start`) and a recording of the race played back on a fresh fixture
+play the same 1217 frames, ending with `[0x592D4] = 1`, the play cursor at the write cursor and
+`[0x592D0] = 0x54A68`.
+
+* **Replay on the machine that ran the race** reproduces the driver records on all 1217 frames
+  (rank, laps, finished, the lap and total times).  Its entity records are *new* allocations -
+  the replayed setup builds the field again - so their raw bytes (the list's links, the
+  picture handles) are new addresses and the whole contract record is never byte-identical.
+* **A recording on a fresh fixture** replays the recorded race frame for frame: every contract
+  field from `phase` on is identical on all 1217 frames except the two the replay moves by
+  construction:
+  * `entity_records[i] + 0x80`, the entity's pointer to its driver record: the replay's live
+    table is the restored copy at `0x54A68`, so the ten vehicles' pointers name that copy -
+    exactly `+0x624` on every frame;
+  * `frame_delta`, `delta_scale`, `inverse_delta` (`[0x12D6C]` and its two derived words): the
+    playback sets them from the record (`0x21158` -> `0x12F1C`) and the timer's own tick sets
+    them again (`0x12E7B` -> `0x12F2C`), whose emulated ticks land a few milliseconds apart
+    around the playback's wait - on 754 of the 1217 frames the parked word holds the tick's
+    value.  The frames themselves ran on the recorded delta: positions, attitudes, driver
+    records and the RNG are identical.  The guest clock (`0x12E54`) runs longer in a replay
+    (146 828 ms in the race, 151 442 ms in the replay) because the playback waits each record's
+    delta out in emulated time.
+
+### 1.3 A recorded replay - the debug key (F9) and `tools/replayrec`
+
+The Replay needs a race behind it on its own machine.  For working on the replay path - or
+showing it - without driving a race, a recording kept in a file replays the same way on a
+machine booted from the race fixture beforehand.  It is developer tooling, not part of the
+game: the key exists only in the Editor and development builds.
+
+**The file** (`debug-replay.slipreplay`, little-endian; the layout is also in
+`tools/recomp32/plugin32.h`):
+
+| offset | size | field |
+|---|---|---|
+| 0 | 8 | magic `SLIPRPL1` |
+| 8 | 4 | track id `[0x543FC]` |
+| 12 | 4 | mode `[0x543F0]` |
+| 16 | 4 | the lap limit `[0x5440E]` the race ran with |
+| 20 | 4 | the AI switch `[0x50254]` the race ran with |
+| 24 | 4 | the recorder's record size `[0x20DAC]` (6, or 12 in the split screen) |
+| 28 | 4 | the recorder's buffer base `[0x20DA4]` |
+| 32 | 4 | the buffer end `[0x20DA0]` |
+| 36 | 4 | the buffer size `[0x20D98]` |
+| 40 | 4 | the record bytes: the write cursor `[0x20DA8]` minus the base |
+| 44 | 4 | the snapshot bytes (0x30E) |
+| 48 | 4 | the table bytes (0x30E) |
+| 52 | 4 | RNG A `[0x54752]` (saved at `0x5872A`) |
+| 56 | 4 | RNG B `[0x54756]` |
+| 60 | 4 | reserved (0) |
+| 64 | 0x30E | the driver-record snapshot at `0x5475A`: what the replay branch copies to `0x54A68` |
+| 64+0x30E | 0x30E | the race's final driver table at `0x54444`: the records the results screen reads |
+| 64+0x61C | N | the recorder's records: a 2-byte delta and the record size each |
+
+**Recording.**  `slip_replay_save(path)` (`tools/recomp32/plugin32.c`) takes the file from a
+machine whose race loop has returned: the recorder's words and buffer, the snapshot, the RNG
+state, the final table at `0x54444`, and the race words.  `tools/replayrec` does the whole job
+for a race the program's own AI flies: it opens the fixture, writes the lap limit
+`[0x5440E] = 1` and the AI switch `[0x50254] = 1` before the guest starts (the setup reads
+them), runs the race to its end, saves the file, and then verifies it (see below).
+
+**Playback.**  `slip_replay_load(path)` installs a recording into a machine opened from the race
+fixture with the recorded track and mode configured, before the guest starts: it writes the
+recorder's words and buffer (base `[0x20DA4]`, cursor `[0x20DA8]`, size `[0x20DAC]`, callbacks
+`0x586F1`), the snapshot at `0x5475A`, the RNG words `[0x54752]`/`[0x54756]`, the race's final
+table at `0x54444`, the lap limit `[0x5440E]`, the AI switch `[0x50254]` and `[0x543D9] = 1`.
+The race loop's own replay branch (`0x5873C`) then restores the snapshot and the RNG and plays
+the records - the same path the Replay button takes, on a machine whose race was never run.
+
+**The debug key.**  `Slipstream.Game.DebugReplay` (with the `DebugReplayKey` component that
+`GameBootstrap` adds in the Editor and development builds) reads the recording's header on
+**F9**, publishes its race (track and mode) and opens `20_Race`; `RaceSession` takes the
+pending recording in `Awake`, boots the machine through
+`MachineHost.StartFromFixture(..., replayPath)` and marks the race as a replay so that its end
+is handled like the Replay button's (records from `0x54444`).  The recording is looked for at
+`SLIP_DEBUG_REPLAY`, then `debug-replay.slipreplay` in the player's data folder, then
+`build32/debug-replay.slipreplay` in the checkout (where `tools/replayrec` writes it).  The race
+plays in the normal presentation - track, craft, HUD, cameras, sounds - and when the recording
+runs out the results screen shows the recorded race's final table; its Replay button plays the
+recording again on the same machine, and Continue behaves as it does after a race.
+
+**Measured** (`tools/replayrec`, `build32/race.slips32`, track 6, the AI at the controls, lap
+limit 1): the race runs 1217 frames (ten records finished, the player's record rank 9, total
+94 214 ms); the recording holds 1217 six-byte records, 11 364 bytes in all.  Booted from a
+fresh fixture with the recording installed, the machine plays 1217 frames in which every
+contract field from `phase` on is identical to the recorded race's, except the two listed
+above - `entity_records[i] + 0x80` (`+0x624`, the restored copy at `0x54A68`) and the timer's
+`frame_delta`/`delta_scale`/`inverse_delta` (754 frames).  The replay ends with `[0x592D4] = 1`,
+`[0x592D0] = 0x54A68`, the play cursor at the write cursor, and the table at `0x54444`
+untouched.  `ReplayPlayModeTests` covers the Replay button's path on a played race;
+`DebugReplayPlayModeTests` records its own race, starts the debug replay and covers the
+recording's playback and the screen's Replay over it.
 
 ## 2. The results screen - `FUN_0005A820`
 

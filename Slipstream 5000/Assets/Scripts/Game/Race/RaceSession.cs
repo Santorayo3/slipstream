@@ -144,6 +144,18 @@ namespace Slipstream.Game
         /// <summary>True once the race loop has returned and the results screen (or the menu) is up.</summary>
         bool _raceOver;
 
+        /// <summary>True between Replay and the replayed race loop's return (the results table comes from 0x54444).</summary>
+        bool _replaying;
+
+        /// <summary>
+        /// The debug replay recording this race is booted from, or null
+        /// (<see cref="DebugReplay"/>, docs/formats/results.md "A recorded replay"): the machine
+        /// is opened from the fixture with the recording installed and [0x543D9] = 1, so the
+        /// race loop's replay branch plays the recorded race.  Taken from
+        /// <see cref="DebugReplay.TakePending"/> in Awake; set before <c>StartMachineBoot</c>.
+        /// </summary>
+        string _debugReplay;
+
         /// <summary>
         /// The craft root's scale: the ship model's own unit against the race's world unit - the same
         /// 1/1024 the track's mesh builder applies to its pool words (<see cref="TrackMeshBuilder.VertexScale"/>).
@@ -195,22 +207,22 @@ namespace Slipstream.Game
         /// </summary>
         public bool ShowOwnCraft { get; set; }
 
-        readonly bool[] _finishedView = new bool[3];
+        readonly bool[] _ownCraftShown = new bool[3];
 
         /// <summary>
-        /// Tells the session that player <paramref name="player"/>'s view is the finished-position
-        /// camera (FUN_00044CCC), which sits at a track station looking at the craft.  The original
-        /// draws every car entity through its assembly draw body; the port hides the player's hull
-        /// only for the first-person view, so the subject of the station camera is drawn.
+        /// Tells the session that player <paramref name="player"/>'s view draws the player's own
+        /// craft: the original renders every entity record through its assembly draw body, so the
+        /// hull is on screen in every view except the cockpit (mode 3), which is inside it.  The
+        /// port's first-person view hides it, so the camera tells the session which view is up.
         /// </summary>
-        public void SetFinishedView(int player, bool active)
+        public void SetOwnCraftShown(int player, bool shown)
         {
-            if (player >= 1 && player < _finishedView.Length) _finishedView[player] = active;
+            if (player >= 1 && player < _ownCraftShown.Length) _ownCraftShown[player] = shown;
         }
 
-        /// <summary>True while any player's finished-position camera is up.</summary>
-        public bool FinishedViewActive =>
-            _finishedView[1] || (_splitScreen && _finishedView[2]);
+        /// <summary>True while a player's view draws the player's own craft (any view but the cockpit).</summary>
+        public bool OwnCraftShown =>
+            _ownCraftShown[1] || (_splitScreen && _ownCraftShown[2]);
 
         /// <summary>True while the state is a captured trace rather than a live source.</summary>
         public bool IsTrace => _source == RaceSource.Trace;
@@ -300,6 +312,7 @@ namespace Slipstream.Game
                 _loadout = race.Value.Loadout;
             }
             _splitScreen = _raceConfig.HasValue && _raceConfig.Value.TwoPlayer;
+            _debugReplay = DebugReplay.TakePending();
             ApplySplitScreenObjects();
 
             _runner = GetComponent<SimulationRunner>();
@@ -641,6 +654,32 @@ namespace Slipstream.Game
             // setup builds the race - about two seconds, no click script.  The front-end walk
             // stays as the fallback for a machine that has no fixture yet.
             string fixture = MachineHost.FixturePath(bootMode);
+            if (_debugReplay != null)
+            {
+                // The debug replay (docs/formats/results.md, "A recorded replay"): the machine
+                // boots from the fixture with the recording installed and [0x543D9] = 1, so the
+                // race loop's own replay branch restores the recorded snapshot and RNG and plays
+                // the recorded controls - the original's Replay without a race having been run.
+                if (fixture.Length == 0 || !File.Exists(fixture))
+                {
+                    Status = "the debug replay needs the race fixture - " + fixture + " is missing";
+                    Debug.LogError("RaceSession: " + Status, this);
+                    return false;
+                }
+                var replayConfig = _raceConfig.HasValue ? _raceConfig.Value
+                                                        : RaceConfig.Track(bootMode, trackId, _loadout);
+                if (!MachineHost.StartFromFixture(exe, source, fixture, replayConfig, aiPlayer, _debugReplay))
+                {
+                    string why = MachineHost.Error;
+                    Status = "cannot boot the recorded replay from " + Path.GetFileName(_debugReplay) +
+                             (why.Length > 0 ? ": " + why : "");
+                    Debug.LogError("RaceSession: " + Status, this);
+                    return false;
+                }
+                _hostStarted = true;
+                Status = "booting the recorded replay from " + Path.GetFileName(_debugReplay);
+                return true;
+            }
             if (fixture.Length > 0 && File.Exists(fixture))
             {
                 var config = _raceConfig.HasValue ? _raceConfig.Value
@@ -714,12 +753,19 @@ namespace Slipstream.Game
             _current.Restore(state);
             State = _current;
             _source = RaceSource.Original;
+            // A debug replay is a race loop entered in its replay mode: like the results screen's
+            // Replay, its return leaves the replayed records in the restored copy at 0x54A68 and
+            // the screen's table is the recorded race's final one at 0x54444 (written with the
+            // recording), which LoadResultsDrivers reads when the loop returns.
+            if (_debugReplay != null) _replaying = true;
             _guestBaseMs = _machine.GuestMilliseconds;
             _simBaseMs = -1;
             _frameCount = 0;
             _frameHead = 0;
             RecordFrame(_machine.GuestMilliseconds);         // the presentation starts at the adopted frame
-            Status = "original machine: " + bootMode;
+            Status = _debugReplay != null
+                ? "original machine: recorded replay " + Path.GetFileName(_debugReplay)
+                : "original machine: " + bootMode;
             CreateCrafts();
             UnityEngine.Debug.Log("session: adopted " + State.Drivers.Count + " driver record(s) at poll " +
                                   _machine.Polls + " (" + bootMode + ")");
@@ -1073,6 +1119,8 @@ namespace Slipstream.Game
         {
             if (_raceOver) return;
             _raceOver = true;
+            bool replay = _replaying;
+            _replaying = false;
 
             // the state after the last frame the loop ran (FUN_0005A461 has written the totals)
             var final = _machine != null ? _machine.ReadState() : null;
@@ -1080,6 +1128,9 @@ namespace Slipstream.Game
             {
                 _current.Restore(final);
                 State = _current;
+                // a replayed loop ends on its exhausted recording (0x591CE, before FUN_0005A461);
+                // the results screen's records are the array at 0x54444 it was opened with
+                if (replay) LoadResultsDrivers();
             }
             if (_runner != null) _runner.enabled = false;
             if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
@@ -1126,11 +1177,27 @@ namespace Slipstream.Game
 
         /// <summary>
         /// Replay (the results screen's row 1): FUN_0005A80C sets [0x543D9] = 1 and calls the race
-        /// loop again, inside the same screen.  The port reloads the race scene from the same words
-        /// instead - the same race, built by the same setup.
+        /// loop again, inside the same screen and on the same machine (docs/formats/results.md).
+        /// The loop's replay branch restores the driver-record snapshot and the RNG state saved at
+        /// the race setup's entry and plays back the controls the key recorder captured while the
+        /// race ran, so the same race runs again with the same inputs - not a new race.  While
+        /// the source is the original machine it is driven into that replay in place; a capture
+        /// or the transcription has no machine or recorder, so it reloads the race scene with the
+        /// same RaceConfig (the same race's words) instead.
         /// </summary>
         public void ReplayRace()
         {
+            if (_source == RaceSource.Original && _machine != null && _raceOver)
+            {
+                if (_machine.ReplayRace(trackId))
+                {
+                    StartReplay();
+                    return;
+                }
+                Debug.LogWarning("RaceSession: the machine refused the replay (" + _machine.Status +
+                                 ") - reloading the race instead", this);
+            }
+
             var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
                                                            : FindFirstObjectByType<GameBootstrap>();
             if (bootstrap == null)
@@ -1151,6 +1218,62 @@ namespace Slipstream.Game
                 }
             }
             bootstrap.StartRace(MenuController.RaceSceneName, race);
+        }
+
+        /// <summary>The machine is parked at the replay's first frame (the setup re-entered the race loop
+        /// with [0x543D9] = 1): hide the results screen, restart the presentation's frame ring at
+        /// the replay's own guest clock and re-enable the runner.  The race's music is picked
+        /// again, as the setup repeats on re-entry.  When the replayed race loop returns,
+        /// OnRaceLoopReturned shows the results screen again - the original's 0x5ABEF loops back
+        /// into the screen's entry at 0x5A888.
+        /// </summary>
+        void StartReplay()
+        {
+            if (results != null) results.Close();
+            _raceOver = false;
+            _replaying = true;
+            _paused = false;
+            _clockStalled = false;
+
+            var state = _machine.ReadState();
+            if (state != null)
+            {
+                _current.Restore(state);
+                State = _current;
+            }
+
+            _frameCount = 0;
+            _frameHead = 0;
+            _presentOlder = -1;
+            _presentAlpha = 1f;
+            _presentDelayMs = 0;
+            _guestBaseMs = _machine.GuestMilliseconds;
+            _simBaseMs = -1;
+            _simNowMs = _guestBaseMs;
+            RecordFrame(_machine.GuestMilliseconds);
+            Status = "original machine: replay";
+
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap != null && bootstrap.Music != null)
+                bootstrap.Music.Play(MusicTracks.PickRace());
+            if (_runner != null) _runner.enabled = true;
+        }
+
+        /// <summary>
+        /// The table the results screen shows: 0x5A820 was handed the record array at 0x54444
+        /// (0x55BDA, kept in [0x5ACF0]) and re-enters itself with that pointer after a replay
+        /// (0x5ABEF -> 0x5A888).  A replay works on the restored copy at 0x54A68 through
+        /// [0x592D0] and ends when its recording runs out (0x591CE, [0x592D4] = 1, before
+        /// FUN_0005A461), so after a replay the screen shows the first race's final records -
+        /// the same table, the replay being the same race.
+        /// </summary>
+        void LoadResultsDrivers()
+        {
+            var raw = new byte[2 + Slipstream.Sim.DriverRecordTable.Bytes];
+            if (!_machine.Read(0x54444u, raw, raw.Length)) return;
+            ushort count = (ushort)(raw[0] | (raw[1] << 8));
+            State.Drivers.Load(raw, 2, count);
         }
 
         /// <summary>
@@ -1459,7 +1582,7 @@ namespace Slipstream.Game
                 craft.position = PresentedPositionOf(entity);
                 craft.rotation = PresentedRotationOf(entity, entity == playerTwo ? 2 : 1);
 
-                bool ownCraft = ShowOwnCraft || FinishedViewActive;
+                bool ownCraft = ShowOwnCraft || OwnCraftShown;
                 bool player = entity == playerOne || entity == playerTwo;
                 if (player && _craftRenderers[entity] != null)
                     foreach (var renderer in _craftRenderers[entity])

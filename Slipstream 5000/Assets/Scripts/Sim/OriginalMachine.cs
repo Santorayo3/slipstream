@@ -93,6 +93,20 @@ namespace Slipstream.Sim
         [DllImport(Dll, EntryPoint = "slip_run_to_start", CallingConvention = CallingConvention.Cdecl)]
         static extern long RunToStartNative(long maxFrames);
 
+        [DllImport(Dll, EntryPoint = "slip_replay_start", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ReplayStartNative(uint trackId, byte[] error, int errorLen);
+
+        [DllImport(Dll, EntryPoint = "slip_replay_save", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ReplaySaveNative([MarshalAs(UnmanagedType.LPStr)] string path,
+                                           byte[] error, int errorLen);
+
+        [DllImport(Dll, EntryPoint = "slip_replay_load", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ReplayLoadNative([MarshalAs(UnmanagedType.LPStr)] string path,
+                                           byte[] error, int errorLen);
+
+        [DllImport(Dll, EntryPoint = "slip_write", CallingConvention = CallingConvention.Cdecl)]
+        static extern int WriteNative(uint addr, byte[] src, int len);
+
         [DllImport(Dll, EntryPoint = "slip_step", CallingConvention = CallingConvention.Cdecl)]
         static extern int StepOnce();
 
@@ -113,6 +127,9 @@ namespace Slipstream.Sim
 
         [DllImport(Dll, EntryPoint = "slip_set_controls2", CallingConvention = CallingConvention.Cdecl)]
         static extern void SetControls2Native(uint controls);
+
+        [DllImport(Dll, EntryPoint = "slip_tap_key", CallingConvention = CallingConvention.Cdecl)]
+        static extern int TapKeyNative(int scan);
 
         [DllImport(Dll, EntryPoint = "slip_polls", CallingConvention = CallingConvention.Cdecl)]
         static extern ulong PollsNative();
@@ -442,11 +459,111 @@ namespace Slipstream.Sim
         /// <summary>One original frame.  False when the program ended.</summary>
         public bool Step() => StepOnce() != 0;
 
+        /// <summary>
+        /// Replays the race that just ended, the original's Replay (FUN_0005A80C): the race
+        /// loop is re-entered on the same machine in its replay mode ([0x543D9] = 1, AX = the
+        /// track id), which restores the driver-record snapshot saved at the setup entry and
+        /// the RNG state and plays back the controls recorded while the race ran
+        /// (docs/formats/results.md).  The machine must have been opened from a race-setup
+        /// fixture and its race loop must have returned; on success the guest is parked at
+        /// the replay's first frame and <see cref="Step"/> continues the replayed race.
+        /// </summary>
+        public bool ReplayRace(int trackId)
+        {
+            if (!_open)
+            {
+                Status = "no machine is open";
+                return false;
+            }
+            Array.Clear(_error, 0, _error.Length);
+            if (ReplayStartNative((uint)trackId, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            Status = "";
+            return true;
+        }
+
+        /// <summary>
+        /// Saves the race the machine just ran as a debug replay recording
+        /// (<c>slip_replay_save</c>, docs/formats/results.md "A recorded replay"): the
+        /// recorder's records, the driver-record snapshot and RNG the replay branch restores,
+        /// the race's final table, its track, mode, lap limit and AI switch.  The race loop
+        /// must have returned.  The file is one the debug replay key can load again.
+        /// </summary>
+        public bool SaveReplay(string path)
+        {
+            if (!_open)
+            {
+                Status = "no machine is open";
+                return false;
+            }
+            Array.Clear(_error, 0, _error.Length);
+            if (ReplaySaveNative(path, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            Status = "";
+            return true;
+        }
+
+        /// <summary>
+        /// Installs a debug replay recording into a machine opened from the race-setup fixture
+        /// (<c>slip_replay_load</c>): the recorder's buffer and words, the snapshot and RNG the
+        /// replay restores, the race's final table and its lap limit and AI switch, and
+        /// <c>[0x543D9] = 1</c> so the race loop enters its replay branch.  Must be called before
+        /// the guest starts; the first <see cref="Step"/> (or run call) starts the replayed race.
+        /// </summary>
+        public bool LoadReplay(string path)
+        {
+            if (!_open)
+            {
+                Status = "no machine is open";
+                return false;
+            }
+            Array.Clear(_error, 0, _error.Length);
+            if (ReplayLoadNative(path, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            Status = "";
+            return true;
+        }
+
+        /// <summary>
+        /// Writes guest RAM (<c>slip_write</c>): debug and test use, for the words a race or a
+        /// recording is installed with while the machine is parked or not yet started.
+        /// </summary>
+        public bool Write(uint addr, byte[] data, int length)
+        {
+            if (!_open || data == null || length <= 0 || length > data.Length) return false;
+            return WriteNative(addr, data, length) == length;
+        }
+
+        /// <summary>
+        /// Writes one little-endian 16-bit word of guest RAM (<see cref="Write"/>), the form
+        /// the race's setup words are kept in.
+        /// </summary>
+        public bool WriteWord(uint addr, ushort value) =>
+            Write(addr, new[] { (byte)(value & 0xff), (byte)(value >> 8) }, 2);
+
         /// <summary>The controls the next frame will see.</summary>
         public void SetControls(MachineControls controls) => SetControlsNative((uint)controls);
 
         /// <summary>Player 2's controls (the split-screen race), read from the second binding record.</summary>
         public void SetControls2(MachineControls controls) => SetControls2Native((uint)controls);
+
+        /// <summary>
+        /// Taps one key of the original's own key table (<c>slip_tap_key</c>): the make code goes in
+        /// at the next frame boundary and the break one frame later.  The race screen's view keys
+        /// are read that way - FUN_00043EA3 tests the scan code with FUN_000204F5, which tests and
+        /// clears the table word - so a key the game polls (F1..F5 views, F6..F10 player 2's) has
+        /// to go through the machine's keyboard path.  False when the queue is full.
+        /// </summary>
+        public bool TapKey(int scan) => _open && TapKeyNative(scan) != 0;
 
         /// <summary>The simulation state at the parked frame boundary.</summary>
         public SimulationState ReadState()

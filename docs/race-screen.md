@@ -43,8 +43,10 @@ forward vector.
 `FUN_000586F2` (race loop) calls, every frame:
 
 1. `FUN_00044654(player)` â€” the **view dispatcher** (Â§3) â€” which itself calls
-   `FUN_00044812` (viewport, Â§4), then the mode's routine from the table in Â§3, then draws the
-   view-mode name for two frames, then counts the view-name timers down.
+   `FUN_00044812` (viewport, Â§4), then the mode's routine from the table in Â§3, then - while the
+   view-name timer is non-zero, subtracting this frame's delta from it - draws the mode's name
+   string (see "The view name" under Â§3), then updates the console's frame index, redraw timer and
+   row (`0x43217`..`0x4322B`).
 2. `FUN_0004429D(ESI)` â€” the **console compositor** (Â§5).
 3. `FUN_000453B8(player)` â€” the **HUD text and bars** (Â§6); called from the end of each view routine.
 
@@ -54,21 +56,52 @@ forward vector.
 `+0x00` name string, `+0x04` player-1 key, `+0x06` player-2 key, `+0x08` update routine,
 `+0x10` activate routine (mostly 0).
 
-| # | name | key P1 / P2 | routine | what it is |
+| # | name | key P1 / P2 (scan codes) | routine | what it is |
 |---|---|---|---|---|
-| 0 | *(empty)* | â€“ | `0x44B85` | chase camera, distance `0x42DB4/8` shrinking with speed from `0xE000` to `0x1CCC`; when it clamps the view **auto-switches** to cockpit (`;`) or TV (`>`) |
+| 0 | *(empty)* | â€“ | `0x44B85` | chase camera, distance `0x42DB4/8` shrinking with speed from `0xE000` to `0x1CCC`; when it clamps the view **auto-switches** to cockpit (F1) or TV (F4) |
 | 1 | *(empty)* | â€“ | `0x44DCC` â†’ `0x44FB4` | external camera |
 | 2 | *(empty)* | â€“ | `0x44CCC` | **the finished-position camera** (`FUN_000441E2` sets it when the record's finished byte is written, `0x5A69A`): the camera sits at the track `.CAM` station nearest to the craft (`0x42E1C`, 60 records, `-1` empty) and aims at it — the basis is `FUN_0002260A`'s: column 2 = the direction craft − station, column 0 = the horizontal right `(z, 0, −x)` normalized (`FUN_00022826` on AX = z, BX = −x), column 1 = `dir × right` (`FUN_00022407` with BP = 0, then `FUN_00022314` / `FUN_00022734`); the constants at `0x22690` / `0x226a4` are the bases for a direction straight up / straight down. The view draws the yellow `"Finished Position %d"` line (string `0x44D9E`, argument `[0x44DCA]` = `FUN_00051F85` & 0x7FFF, TIME.FNT, ink `0xFE`) centred on columns `0..0x13F` at `y0 + 5`, and **does not call `FUN_000453B8`** — the HUD text is not drawn, only the console compositor (`FUN_0004429D`) and this line |
-| 3 | `Cockpit View` | `;` / `@` | `0x44AF6` | first person, camera on the model node `head` of model `main`, then the cockpit overlay sprite |
-| 4 | `Chase Camera` | `<` / `A` | `0x44DFE` (activate `0x44DD2`) | chase: `d = 0x5000 + speed/16`, offset `d/2 >> 14` along âˆ’forward, plus a random shake |
-| 5 | `Rear View` | `=` / `B` | `0x44F64` | the whole screen from the `head` node looking back: `FUN_0002723A`'s matrix with its right and forward rows negated (0x44A6A's rule), then `FUN_00044906`; the boxed `Rear` mirror is a separate, always-available element (§14) |
-| 6 | `TV Camera` | `>` / `C` | `0x45196` (activate `0x45181`) | track camera stations (`0x42E1C`, 0x2D0 bytes loaded from `<track>.CAM`) |
-| 7 | `External Camera` | `?` / `D` | `0x44FB4` | outside the craft |
-| 8 | `Camera Dropped` | `<` / `A` | `0x45356` | `<` toggles 4 â‡„ 8 |
+| 3 | `Cockpit View` | F1 / F6 | `0x44AF6` | first person, camera on the model node `head` of model `main`, then the cockpit overlay sprite |
+| 4 | `Chase Camera` | F2 / F7 | `0x44DFE` (activate `0x44DD2`) | chase: `d = 0x5000 + speed/16`, offset `d/2 >> 14` along âˆ’forward, plus a random shake |
+| 5 | `Rear View` | F3 / F8 | `0x44F64` | the whole screen from the `head` node looking back: `FUN_0002723A`'s matrix with its right and forward rows negated (0x44A6A's rule), then `FUN_00044906`; the boxed `Rear` mirror is a separate, always-available element (§14) |
+| 6 | `TV Camera` | F4 / F9 | `0x45196` (activate `0x45181`) | track camera stations (`0x42E1C`, 0x2D0 bytes loaded from `<track>.CAM`) |
+| 7 | `External Camera` | F5 / F10 | `0x44FB4` | outside the craft |
+| 8 | `Camera Dropped` | F2 / F7 | `0x45356` | F2 toggles 4 â‡„ 8 |
+
+The keys are **scan codes**, not characters: `0x3B..0x3F` are F1..F5 (player 1's column, `+0x04`) and
+`0x40..0x44` are F6..F10 (player 2's, `+0x06`).  `FUN_00043EA3` tests a row's code with
+`FUN_000204F5`, which **tests and clears** the guest's key table word `[[0x1FC0C] + scan]`
+(`BTR word [EAX+EBX],0`), so the key has to arrive through the machine's keyboard path: the port
+delivers a tap (`slip_tap_key`, the make at the next frame boundary and the break one frame later)
+and the machine's own selector picks the row.  In a single-player race (`[0x543F4] != 1`) the player-2
+column is never looked at.
 
 Key handling: `FUN_00043EA3` (poll) and `FUN_00044054(mode)` (select).  Selecting a mode writes
 `[0x42DAE]`/`[0x42DB0]` = the table index, resets the `0x1770` message timer, and calls the entry's
-activate routine.  `<` cycles because the loop skips the entry whose index is already current.
+activate routine.  F2 cycles because the loop skips the entry whose index is already current.
+
+**The view name.** While the timer `0x42E04` (player 1) / `0x42E06` (player 2) is non-zero,
+`FUN_00044654` (0x446D0..0x44722) draws the current row's name string: `FUN_00012F03` reads the frame
+delta, the timer is reduced by it (clamped at 0), the font is `[0x4319D]` = TIME.FNT (`0x2A5FD`), the
+text state `0x2A631` is called with mode 2 = **centred on columns 0..0x13F** (the whole screen) and
+`BX = 0xFFFF` (row height from the font), the ink is `0x2A62A` with `AX = 0xFF` (**white**), the pen
+is restored from the viewport (`0x18BAD`) and the string (`row + 0x00`) is printed on the row
+`y0 + 0x0E` - row 22 for the race screen's `y0 = 8`.  The handover to the finished-position camera
+(`0x441A2`, `0x44211`) zeroes the timer, so no name is drawn for mode 2.
+
+**Where each view's camera is.**  A view routine writes its camera into entity record 0 (`0x270ED`
+position, `0x27152` matrix), but that record is **not** the view camera at the frame boundary: the
+rear-view mirror (`0x44A25`) and the console pass write it after the render.  The pose the port
+reads is the state each routine keeps for itself:
+
+| mode | position | basis | written at |
+|---|---|---|---|
+| 3 Cockpit | the `head` node (`0x11D36`) | the craft's matrix | `0x2723A` -> `0x27254` |
+| 4 Chase | `[0x42DC0]` / `[0x42DCC]` (craft + d/2 along -forward, d = min(`0x34CED`, `0x5000` + speed>>4)) | `[0x44F52]` (the damped state `0x42DD8`/`0x42DEA` copied and turned by `0x22B40`, `0x23003`) | `0x44EC7`..`0x44EE1` |
+| 5 Rear | the `head` node | the craft's matrix with rows 0 and 2 negated | `0x44F7E`..`0x44F91` (the craft is not drawn: `0x26A75` sets its `+0x02` bit 1, and `0x44AF6`/`0x44F64` are that routine's only callers) |
+| 6 TV | the chosen `.CAM` station | `0x2260A`'s basis from craft - station | `0x430F0`/`0x430EC` (station hysteresis, not read by the port yet) |
+| 7 External | craft `[0x4515D]` + basis `[0x4516B]` * (0, 0, -d), d = `[0x4517D]` | `[0x4516B]` | `0x45024`..`0x45043` |
+| 8 Dropped | the chase camera's last `[0x42DC0]` / `[0x42DCC]` | `[0x453A6]` (`0x21F5C` from craft - camera) | `0x4538C`..`0x4539E` |
 
 **Cockpit (mode 3), from `0x44AF6`:**
 
@@ -634,11 +667,11 @@ assemblies' local `+Z` is the nose (the axis the entity matrix's third column ma
 The earlier `ModelYawOffset` stand-in (direction to the `head` mount) is gone; with it the cockpit
 camera pointed 180 degrees away from the direction the craft was flying in, which is how that
 correction was caught.
-| chase camera, `d = 0x5000 + speed>>4`, `offset = d/2 >> 14` | implemented (mode 4) |
+| chase camera (mode 4) | implemented 2026-12-19 - `RaceCamera` places it from the rule, on the presented craft pose: `d = 0x5000 + speed>>4`, camera `d/2` behind the craft along `-forward` (`0x44E84`..`0x44EC2`), turning with the craft.  The routine's extra caps are **not** applied: `0x34CED` is a ray against the track geometry behind the craft and clamped the distance down to inside the hull in tunnels, and the damped basis `0x42DD8`/`0x42DEA` (a random-weighted spring, `0x44EEF`..`0x44F37`) only lags the craft's own rotation |
 | finished-position camera (mode 2, `0x44CCC`) and its line | implemented 2026-12-18 — `RaceCamera` reads the machine's view index (`[0x42DAE]` player 1, `[0x42DB0]` player 2) once per original frame; while it is 2 the finished camera wins over the port's own keys: the station is `CameraFile.Nearest` of the presented craft's 16.16 position (from the track's own `.CAM` entry loaded beside `.TRD`/`.TRC` as `RaceSession.Cameras` — the original copies the same 720 bytes to `0x42E1C`, `docs/formats/cam.md`), the basis is `FUN_0002260A`'s (`dir`, horizontal right `(z, 0, −x)`, `dir × right`, and the `0x22690`/`0x226a4` constants straight up/down), and the player's craft is drawn (the station looks at it; the original draws every car through its assembly body). `RaceHud` hides the HUD text (`clock`, `bestLap`, `lap`, `speed`, rank sprite, `countdown`), keeps the console compositor's art, bars and gauges, and shows the scene-authored `Finished Position` TMP label on each canvas (`HUD`, `HUD 2`) at `y0 + 5` in TIME.FNT ink `0xFE`: `"Finished Position " + (rank & 0x7FFF)`. Per player in the split screen. Tests: `RaceFinishCameraTests` (EditMode), `RaceSceneFinishCameraPlayModeTests` (PlayMode: the original's finish block writes 2, the camera/line/HUD follow and the results screen appears after the 5 s run-out) |
-| view keys `;` `<` and the chase â‡„ dropped cycle | implemented |
-| rear / TV / external cameras | **not implemented** â€” mode 5's rule is read (`0x44F64`: the `head` node, the matrix's right and forward rows negated, the whole screen); TV (6, `0x45196`), External (7, `0x44FB4`) and Dropped (8, `0x45356`) are not |
-| viewport rectangle, HUD anchors | implemented (Â§4) â€” the elements are **scene content**: they live on the `HUD` canvas in `20_Race.unity`, anchored to the screen's top-left (speed), top-right (rank, clock, lap, best lap) and bottom centre (console + bars), each text's `localScale.x` set to the original column aspect (5/6) so the glyphs keep the shape they had on the 4:3 screen; `RaceHud` only feeds them values and never builds one |
+| view keys F1..F5 (player 1) / F6..F10 (player 2) | implemented 2026-12-19 - the ten keys are actions of the input asset (`ViewCockpit`..`ViewExternal`, `P2ViewCockpit`..`P2ViewExternal`), delivered to the machine as taps (`slip_tap_key`, make at the next frame boundary and break one frame later) so the original selector `FUN_00043EA3`/`FUN_00044054` picks the row: the 4 <-> 8 toggle of F2, the activate routines and the `0x1770` name timer are the machine's.  `RaceCamera` reads `[0x42DAE]`/`[0x42DB0]` and `[0x42E04]`/`[0x42E06]` once per original frame |
+| rear / TV / external / dropped cameras | implemented 2026-12-19 - Rear (5, `0x44F64`) = the cockpit eye turned 180 degrees about its up axis (the craft matrix with rows 0 and 2 negated), with the player's own craft not drawn (`0x26A75`, whose only callers are `0x44AF6` and `0x44F64`); TV (6, `0x45196`) = the `.CAM` station `CameraFile.Nearest` picks, aimed at the craft with `0x2260A`'s basis (the machine's station hysteresis `0x430EC`/`0x430F0` is not read yet); External (7, `0x44FB4`) = the craft position `[0x4515D]` plus the basis `[0x4516B]` applied to `(0, 0, -[0x4517D])`; Dropped (8, `0x45356`) = the chase camera's last position with the aim basis `[0x453A6]`.  Chase, External and Dropped blend between the last two original frames (`RaceSession.PresentedFrames`) |
+| viewport rectangle, HUD anchors | implemented (Â§4) â€” the elements are **scene content**: they live on the `HUD` canvas in `20_Race.unity`, anchored to the screen's top-left (speed), top-right (rank, clock, lap, best lap) and bottom centre (console + bars), each text's `localScale.x` set to the original column aspect (5/6) so the glyphs keep the shape they had on the 4:3 screen; `RaceHud` only feeds them values (the view-name label, when the scene has none, is a runtime copy of the finished-position line) |
 | clock, speed, lap number, rank, countdown, damage bars | implemented (Â§6) â€” the ink comes from the palette's system tail and is scaled six-bit â†’ eight-bit |
 | turbo lamp, weapon name, READY/LOADING, weapon charge bar | implemented (Â§7) â€” the lamp's flags come from the entity's vehicle block, the names/READY/LOADING strings are read from the user's image (`0x5D612`, `0x5BF29`, `0x5C221`/`0x5C229`), and the bar is `FUN_0005733B`'s two three-row pieces |
 | console sprites `CON<n>_TN1` / `CON<n>_BN1` / `CONS_EXT` | implemented (Â§5) |
@@ -650,7 +683,7 @@ correction was caught.
 | rear-view mirror and weapons monitor box | implemented (§14) — `RaceMirror` renders the shared box's scene into a `RenderTexture`: the main view's eye turned 180° about its up axis for Rear Monitor, or the active player-fired monitored shot's own pose and `TIME.FNT` weapon name for Weapons Monitor.  The scene carries the box, its one-pixel frame and the centred label at (210,99)-(301,147) anchored bottom-right; both General options gate it live |
 | view mask, underwater far clip and fog | implemented (§17) — `RaceAtmosphere` follows the current box layer mask, fills the underwater background with the `UnderSea` palette colour, applies the 14.89-unit far clip and the decoded fog curve per panel/face in `PaletteLit`/`PaletteTexturedLit`, and toggles scenery by its mask bit |
 | virtual render resolution (`RaceResolutionRenderer`) | implemented — the Configuration screen's Detail/Resolution setting leaves the 3D cameras on the display at High, or renders them into a full-screen `RenderTexture` 480 px (Medium) / 240 px (Low) high with the display's aspect ratio and shows it on a presenter canvas behind the HUD.  The display resolution, the HUD and `RaceMirror`'s own texture are unchanged; the split-screen camera rectangles split the same virtual frame |
-| split-screen two players (`[0x543F4] = 1`) | implemented 2026-12-18 — §8.1 below; owed: player 2's view keys (the second view record at `0x42DB0` is not read) and the split-screen divider (`0x4322F`) |
+| split-screen two players (`[0x543F4] = 1`) | implemented 2026-12-18 — §8.1 below; player 2's view keys (F6..F10) and index `0x42DB0` are read; owed: the split-screen divider (`0x4322F`) |
 
 ### 8.1 The split screen (two players)
 

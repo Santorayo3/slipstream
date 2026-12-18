@@ -259,3 +259,25 @@
 40ab8
 3fa5c
 41756
+
+# 0x586F1: the key recorder's two no-op callbacks.  The Single Race front end installs the
+# recorder (0x5BC8C) with EDX = EBP = 0x586F1 (0x55BAA..0x55BB9), and the recorder calls that
+# pointer at 0x20F74/0x2101F; 0x586F1 is a one-byte RET (void no-op) behind the AI tables and
+# before FUN_000586F2, which the analysis decoded as data.  Only the replay reaches it (0x5873C
+# calls 0x5BD27 -> 0x20FEC -> CALL [0x20DD0]; 0x20F0F does too during playback), so the
+# fixture's one race never named it.
+586f1
+
+
+# 0x44E10 / 0x45356: the two view routines the F1..F5 view keys reach that the linear sweep
+# had decoded wrong.  The view table at 0x42CAB names `0x44DFE` (mode 4, Chase Camera) and
+# `0x45356` (mode 8, Camera Dropped); pressing F2 (scan 0x3C) selects 4 and the run stopped
+# with `guest: body fell off the end at 0x00044e10`.  0x44DFE's first 0x12 bytes were right;
+# the sweep then had three instructions one byte early (`ADD [ECX+0x44f441d],CL` at 0x44E14,
+# 0x44E1A, 0x44E20) over the real `MOV [0x44F40],EAX` / `MOV [0x44F44],EBX` / `MOV [0x44F48],ECX`
+# / `MOV ESI,0x42DD8` at 0x44E10..0x44E25, and 0x45356..0x45375 (the PUSH ESI / `MOV EDI,0x42DC0`
+# head of the Dropped routine) was undefined inside the zero padding behind 0x45344.  Both
+# decode cleanly to their RETs (0x44F3E, 0x453A5) and from there the existing instructions are
+# already aligned (RepairEntry.java 0x44dfe 0x44dfe 0x44f3e / 0x45356 0x45356 0x453a5).
+44e10
+45356

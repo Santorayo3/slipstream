@@ -33,6 +33,7 @@ namespace Slipstream.Game
         static RaceLoadout _loadout;
         static RaceBootMode _mode;
         static bool _aiPlayer;
+        static string _replay = "";
 
         /// <summary>The poll build32/capture-practice-drive.ps1 sets [0x50254] at (SLIP_POKE's hex).</summary>
         public const ulong AiPlayerPokeAt = 0x3200000;
@@ -105,8 +106,28 @@ namespace Slipstream.Game
             return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer, config.Loadout);
         }
 
+        /// <summary>
+        /// The same, with a debug replay recording installed before the guest starts
+        /// (<see cref="OriginalMachine.LoadReplay"/>): the machine boots from the race-setup
+        /// fixture with the recorded recorder buffer, snapshot, RNG state, final table and race
+        /// words and <c>[0x543D9] = 1</c>, so the race loop's replay branch plays the recorded
+        /// race (docs/formats/results.md, "A recorded replay").  The config's track and mode
+        /// must be the recording's.
+        /// </summary>
+        public static bool StartFromFixture(string exePath, string resRoot, string fixture,
+                                            RaceConfig config, bool aiPlayer, string replayPath)
+        {
+            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)) return false;
+            if (!string.IsNullOrEmpty(replayPath) && !File.Exists(replayPath))
+            {
+                lock (Gate) _error = "machine: no replay recording at " + replayPath;
+                return false;
+            }
+            return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer, config.Loadout, replayPath);
+        }
+
         static bool Start(string exePath, string resRoot, string fixture, RaceConfig config,
-                          RaceBootMode mode, bool aiPlayer, RaceLoadout loadout)
+                          RaceBootMode mode, bool aiPlayer, RaceLoadout loadout, string replayPath = "")
         {
             Stop();
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
@@ -123,6 +144,7 @@ namespace Slipstream.Game
                 _loadout = loadout;
                 _mode = mode;
                 _aiPlayer = aiPlayer;
+                _replay = replayPath ?? "";
                 _log = LogPath();
                 _plugin = PluginPath();
                 var thread = new Thread(Boot) { IsBackground = true, Name = "slipstream machine" };
@@ -214,6 +236,12 @@ namespace Slipstream.Game
                     {
                         string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
                         lock (Gate) _error = "machine: race config: " + why;
+                        return;
+                    }
+                    if (_replay.Length > 0 && !machine.LoadReplay(_replay))
+                    {
+                        string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                        lock (Gate) _error = "machine: replay: " + why;
                         return;
                     }
                 }

@@ -62,6 +62,14 @@ namespace Slipstream.Game
         const float LapDy = 0xF;
         const float SpeedDx = 0xA, SpeedDy = 6f;
         const float CountdownDy = 5f;
+
+        /// <summary>
+        /// The view-name row: FUN_00044654 draws the table entry's string with TIME.FNT in ink 0xFF,
+        /// centred by FUN_0002A631's mode 2 (columns 0..0x13F = the whole screen), at the viewport's
+        /// y0 + 0x0E (the `LEA EDX,[EBX+0x0E]` after FUN_00018BAD) while the machine's timer
+        /// [0x42E04]/[0x42E06] is non-zero (docs/race-screen.md section 3).
+        /// </summary>
+        const float ViewNameDy = 0x0E;
         const float BarLeftX0 = 0x18, BarLeftX1 = 0x43, BarRightX0 = 0xFC, BarRightX1 = 0x127;
 
         /// <summary>The bar rows 0xB8..0xBA sit six rows above the console art's bottom row (0xC0).</summary>
@@ -130,6 +138,9 @@ namespace Slipstream.Game
         public const int SpeedColour = 0xFC;
         public const int BarColour = 0x39;
 
+        /// <summary>The view name's ink: FUN_0002A62A called with AX = 0xFF (docs/race-screen.md section 3).</summary>
+        public const int ViewNameColour = 0xFF;
+
         /// <summary>
         /// The opponent comment (docs/race-screen.md section 16): the race loop blits
         /// GAMEF&lt;speaker-1&gt;.SPR at (0x104, 0x28) and then prints the speaker's rank - or
@@ -185,6 +196,7 @@ namespace Slipstream.Game
         [SerializeField] TMP_Text speed;
         [SerializeField] TMP_Text countdown;
         [SerializeField] TMP_Text finishedPosition;
+        [SerializeField] TMP_Text viewName;
         [SerializeField] TMP_Text status;
         [SerializeField] Image rank;
         [SerializeField] Image consoleTop;
@@ -204,6 +216,7 @@ namespace Slipstream.Game
         [SerializeField] TMP_Text commentCaption;
 
         readonly Color32 _clockFallback = new Color32(255, 255, 0, 255);
+        readonly Color32 _viewNameFallback = new Color32(255, 255, 255, 255);
         readonly Color32 _speedFallback = new Color32(0, 255, 0, 255);
         readonly Color32 _barFallback = new Color32(146, 28, 28, 255);
         readonly Color32 _weaponChargedOutline = new Color32(113, 65, 24, 255);
@@ -325,6 +338,16 @@ namespace Slipstream.Game
             set => finishedPosition = value;
         }
 
+        /// <summary>
+        /// The view-name line (FUN_00044654): the table entry's own string in TIME.FNT, ink 0xFF,
+        /// centred across the screen at row y0 + 0x0E while the machine's timer is non-zero.
+        /// </summary>
+        public TMP_Text ViewName
+        {
+            get => viewName;
+            set => viewName = value;
+        }
+
         public TMP_Text Status
         {
             get => status;
@@ -408,12 +431,29 @@ namespace Slipstream.Game
         {
             if (session == null) session = FindFirstObjectByType<RaceSession>();
             if (status != null) status.gameObject.SetActive(showStatus);
+            if (viewName == null) viewName = CreateViewNameLabel();
             ApplyColours();
             ApplyConfiguration();
             ConfigurationSettings.Changed += ApplyConfiguration;
 
             IsSplit = session != null && session.IsSplitScreen;
             if (IsSplit) ApplySplitLayout();
+            else Place(viewName, 0f, -(ViewY0 + ViewNameDy));
+        }
+
+        /// <summary>
+        /// The view-name label when the scene does not carry one: a copy of the finished-position
+        /// line (same TIME.FNT font, same centred alignment), which is the closest authored label.
+        /// The scene's 20_Race.unity carries the element itself.
+        /// </summary>
+        TMP_Text CreateViewNameLabel()
+        {
+            if (finishedPosition == null) return null;
+            TMP_Text copy = Instantiate(finishedPosition, finishedPosition.transform.parent);
+            copy.name = "ViewName";
+            copy.text = "";
+            copy.gameObject.SetActive(false);
+            return copy;
         }
 
         void OnDestroy()
@@ -442,6 +482,7 @@ namespace Slipstream.Game
             Place(lap, -LapRight * PixelAspect, -(y0 + LapDy));
             Place(countdown, 0f, -(y0 + CountdownDy));
             Place(finishedPosition, 0f, -(y0 + CountdownDy));
+            Place(viewName, 0f, -(y0 + ViewNameDy));
 
             if (consoleRoot != null)
             {
@@ -575,6 +616,13 @@ namespace Slipstream.Game
             SetBar(barEngine, drivers.EngineDamage(record));
             SetBar(barControl, drivers.ControlDamage(record));
 
+            // the view name: FUN_00044654 draws the table entry's string while the machine's timer
+            // [0x42E04]/[0x42E06] is non-zero (it is 0 for the finished-position view, whose handover
+            // clears it) - it is not part of FUN_000453B8, so it shows in every view
+            bool viewNameShown = view != null && view.ShowViewName;
+            SetVisible(viewName, viewNameShown);
+            if (viewNameShown) SetText(viewName, view.ViewName);
+
             SetConsoles(session.PlayerConsoleIndexOf(player));
             SetWeapon(state);
             SetComment();
@@ -623,6 +671,7 @@ namespace Slipstream.Game
             if (lap != null) lap.color = clockColour;
             if (countdown != null) countdown.color = clockColour;
             if (finishedPosition != null) finishedPosition.color = clockColour;
+            if (viewName != null) viewName.color = HudContent.Colour(palette, ViewNameColour, _viewNameFallback);
             if (speed != null) speed.color = HudContent.Colour(palette, SpeedColour, _speedFallback);
 
             Color32 barColour = HudContent.Colour(palette, BarColour, _barFallback);
