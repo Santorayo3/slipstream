@@ -59,13 +59,29 @@ namespace Slipstream.Game
             byte[] bytes;
             ContentProblem problem;
             if (!ContentRuntime.Store.TryRead(contentId, out bytes, out problem)) return null;
-            // a .PAL from the track family is the 248-entry data palette (PaletteFile.ParseTrackPalette);
-            // the menu palettes are the plain form.  Try the plain form first, then the track form.
-            var parsed = PaletteFile.Parse(bytes, contentId.FileName);
-            if (!parsed.Ok) parsed = PaletteFile.ParseTrackPalette(bytes, contentId.FileName);
-            if (!parsed.Ok) return null;
-            Palettes[id] = parsed.Value;
-            return parsed.Value;
+
+            PaletteFile parsed;
+            if (string.Equals(contentId.Extension, ".SPR", StringComparison.OrdinalIgnoreCase))
+            {
+                // the front-end groups name a screen picture, not a .PAL (SpritePaletteTable:
+                // BESTF* -> BESTBACK, DRIVER0A -> DRIVER0): its palette is the sprite's trailing
+                // block (docs/formats/spr.md).  Parsing the sprite's header as a .PAL header used
+                // to fail and drop the caller onto the default track palette.
+                var sprite = SpriteFile.Parse(bytes, contentId.FileName);
+                parsed = sprite.Ok ? sprite.Value.Palette : null;
+                if (parsed == null) return null;
+            }
+            else
+            {
+                // a .PAL from the track family is the 248-entry data palette (PaletteFile.ParseTrackPalette);
+                // the menu palettes are the plain form.  Try the plain form first, then the track form.
+                var palette = PaletteFile.Parse(bytes, contentId.FileName);
+                if (!palette.Ok) palette = PaletteFile.ParseTrackPalette(bytes, contentId.FileName);
+                if (!palette.Ok) return null;
+                parsed = palette.Value;
+            }
+            Palettes[id] = parsed;
+            return parsed;
         }
 
         /// <summary>

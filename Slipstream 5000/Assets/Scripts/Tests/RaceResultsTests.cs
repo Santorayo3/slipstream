@@ -2,6 +2,7 @@
 using NUnit.Framework;
 using Slipstream.Game;
 using Slipstream.Sim;
+using UnityEngine;
 
 namespace Slipstream.Tests
 {
@@ -70,6 +71,165 @@ namespace Slipstream.Tests
             Assert.AreEqual("00'54\"00", rows[2].Time);
             Assert.IsFalse(rows[2].Ai, "a human player's row is drawn in RESULTSA");
             Assert.AreEqual(1, rows[2].Record);
+        }
+
+        [Test]
+        public void TheRowsDissolveStaggeredWithTheOriginalsStep()
+        {
+            // 0x4256A / 0x4212C / 0x4216A: the three starting levels
+            CollectionAssert.AreEqual(new[] { 0, -0x8000, -0x10000 }, BestDriversScreen.DissolveStart);
+
+            // 0x4292A: step = (delta_scale * 0xC000) >> 14, the clock's [0x12D70] scale being
+            // ((delta_ms >> 2) << 16) / 1000.  14 ms: 3 << 16 / 1000 = 196, (196 * 0xC000) >> 14 = 588
+            Assert.AreEqual(588, BestDriversScreen.DissolveStep(14));
+            Assert.AreEqual(0, BestDriversScreen.DissolveStep(3), "(delta >> 2) is zero below 4 ms");
+            Assert.AreEqual(588, BestDriversScreen.AdvanceLevel(0, 14));
+            Assert.AreEqual(-0x8000 + 588, BestDriversScreen.AdvanceLevel(-0x8000, 14));
+            Assert.AreEqual(BestDriversScreen.DissolveOpaque, BestDriversScreen.AdvanceLevel(0xFF00, 14),
+                            "clamped at 0xFFFF");
+            Assert.AreEqual(BestDriversScreen.DissolveOpaque,
+                            BestDriversScreen.AdvanceLevel(BestDriversScreen.DissolveOpaque, 1000));
+            Assert.AreEqual(49152, BestDriversScreen.DissolveStep(1000), "a 1000 ms frame is 3 * 16384");
+
+            // 0x4292A runs a row 0 -> 0xFFFF in ~1.33 s
+            int level = 0, frames = 0;
+            while (level < BestDriversScreen.DissolveOpaque && frames < 1000)
+            {
+                level = BestDriversScreen.AdvanceLevel(level, 14);
+                frames++;
+            }
+            Assert.AreEqual(BestDriversScreen.DissolveOpaque, level);
+            Assert.That(frames, Is.InRange(110, 114), "112 frames of 14 ms");
+        }
+
+        [Test]
+        public void TheCraftWindowIsTheOriginalsAndItsMeshNamesTheCraft()
+        {
+            // FUN_000427BE's 0x428D7..0x42921: the window (207, 1)-(254, 44) is 48 x 44 and the craft
+            // sits 0xF7D0 distance units down the view axis
+            Assert.AreEqual(207, BestDriversModelView.WindowLeft);
+            Assert.AreEqual(1, BestDriversModelView.WindowTop);
+            Assert.AreEqual(254, BestDriversModelView.WindowRight);
+            Assert.AreEqual(44, BestDriversModelView.WindowBottom);
+            Assert.AreEqual(48, BestDriversModelView.WindowWidth);
+            Assert.AreEqual(44, BestDriversModelView.WindowHeight);
+            Assert.AreEqual(230, BestDriversModelView.CentreX);
+            Assert.AreEqual(22, BestDriversModelView.CentreY);
+            Assert.AreEqual(0x100, BestDriversModelView.FocalPixels);
+            Assert.AreEqual(0xF7D0, BestDriversModelView.DepthUnits);
+
+            // RACER0..9.SHP is the table at 0x4200C, and CARS.MAT is the material library
+            Assert.AreEqual("racer0.shp", BestDriversModelView.MeshId(0));
+            Assert.AreEqual("racer9.shp", BestDriversModelView.MeshId(9));
+            Assert.AreEqual("cars.mat", BestDriversModelView.MaterialId);
+
+            // each window has its own layer: all three crafts sit at the same place down their own
+            // view axis, so one shared layer made every camera draw all three stacked (three windows,
+            // one picture) - measured in Play Mode
+            var host = new GameObject("craft slot probe");
+            host.SetActive(false);
+            try
+            {
+                var view = host.AddComponent<BestDriversModelView>();
+                view.Slot = 0;
+                Assert.AreEqual(28, view.ModelLayer);
+                view.Slot = 1;
+                Assert.AreEqual(29, view.ModelLayer);
+                view.Slot = 2;
+                Assert.AreEqual(30, view.ModelLayer);
+                view.Slot = 7;
+                Assert.AreEqual(30, view.ModelLayer, "three windows only");
+                Assert.That(BestDriversModelView.FirstModelLayer, Is.GreaterThanOrEqualTo(8),
+                            "user layers 8..31 are unused");
+                Assert.That(BestDriversModelView.FirstModelLayer + 2, Is.LessThanOrEqualTo(30),
+                            "keeps the mask positive");
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void TheCraftBasisTurnsByTheOriginalAnglesAndStaysOrthonormal()
+        {
+            // 0x4292A: A = ((delta_scale & 0xFFFF) * 0x3000) >> 14 from the clock's own
+            // ((delta_ms >> 2) << 16) / 1000 - 0x3000 units a second, 67.5 degrees
+            Assert.AreEqual(147, BestDriversScreen.TurnAngle(14), "(196 * 0x3000) >> 14");
+            Assert.AreEqual(0x3000, BestDriversScreen.TurnAngle(1000), "67.5 degrees a second");
+            Assert.AreEqual(0, BestDriversScreen.TurnAngle(3), "(delta >> 2) is zero below 4 ms");
+
+            var right = Vector3.right;
+            var up = Vector3.up;
+            var forward = Vector3.forward;
+            BestDriversScreen.TurnBasis(0x3000, ref right, ref up, ref forward);
+
+            // 0x22B40 pitches forward towards up by A, 0x22D61 rolls right and up by 2A, and 0x23003
+            // leaves up = forward x right: A = 0x3000 is 67.5 degrees and the roll 135
+            float pitch = 0x3000 * 2f * Mathf.PI / 65536f;
+            float roll = 2f * pitch;
+            var expectedForward = new Vector3(0f, Mathf.Sin(pitch), Mathf.Cos(pitch));
+            var expectRight = new Vector3(Mathf.Cos(roll), 0f, 0f)
+                              - new Vector3(0f, Mathf.Cos(pitch), -Mathf.Sin(pitch)) * Mathf.Sin(roll);
+            var expectedUp = new Vector3(1f, 0f, 0f) * Mathf.Sin(roll)
+                             + new Vector3(0f, Mathf.Cos(pitch), -Mathf.Sin(pitch)) * Mathf.Cos(roll);
+
+            Assert.AreEqual(expectedForward.x, forward.x, 1e-4f);
+            Assert.AreEqual(expectedForward.y, forward.y, 1e-4f);
+            Assert.AreEqual(expectedForward.z, forward.z, 1e-4f);
+            Assert.AreEqual(expectRight.x, right.x, 1e-4f);
+            Assert.AreEqual(expectRight.y, right.y, 1e-4f);
+            Assert.AreEqual(expectRight.z, right.z, 1e-4f);
+            Assert.AreEqual(expectedUp.x, up.x, 1e-4f);
+            Assert.AreEqual(expectedUp.y, up.y, 1e-4f);
+            Assert.AreEqual(expectedUp.z, up.z, 1e-4f);
+
+            // the basis is a rotation: unit axes, mutually square, up = forward x right
+            Assert.AreEqual(1f, right.magnitude, 1e-4f);
+            Assert.AreEqual(1f, up.magnitude, 1e-4f);
+            Assert.AreEqual(1f, forward.magnitude, 1e-4f);
+            Assert.AreEqual(0f, Vector3.Dot(right, up), 1e-4f);
+            Assert.AreEqual(0f, Vector3.Dot(up, forward), 1e-4f);
+            Assert.AreEqual(0f, Vector3.Dot(forward, right), 1e-4f);
+            Assert.AreEqual(0f, (Vector3.Cross(forward, right) - up).magnitude, 1e-4f);
+
+            // and it is a rotation, not a mirror: right x up = forward
+            Assert.AreEqual(0f, (Vector3.Cross(right, up) - forward).magnitude, 1e-4f);
+        }
+
+        [Test]
+        public void TheCraftBasisIsTurnedEveryFrameAndKeptByTheScreen()
+        {
+            var host = new GameObject("best drivers probe");
+            host.SetActive(false);                        // no Awake: the screen is not set up here
+            try
+            {
+                var screen = host.AddComponent<BestDriversScreen>();
+                Assert.AreEqual(Quaternion.identity, screen.BasisRotation, "0x42020 starts as the identity");
+
+                screen.ResetDissolve();
+                Assert.AreEqual(Quaternion.identity, screen.BasisRotation,
+                                "a track flip resets the levels only - 0x4212C / 0x4216A leave 0x42020");
+
+                screen.AdvanceDissolve(0.014f);
+                var turned = screen.BasisRotation;
+                Assert.Greater(Quaternion.Angle(Quaternion.identity, turned), 1f, "the craft turned");
+                Assert.Less(Quaternion.Angle(Quaternion.identity, turned), 3f,
+                            "14 ms is 147 units: 0.81 degrees of pitch and 1.61 of roll");
+
+                screen.AdvanceDissolve(0.014f);
+                Assert.Greater(Quaternion.Angle(turned, screen.BasisRotation), 1f,
+                               "the basis keeps turning frame on frame, after the levels are clamped too");
+
+                var second = screen.BasisRotation;
+                screen.ResetDissolve();
+                Assert.AreEqual(second, screen.BasisRotation,
+                                "Resetting the dissolve leaves the attitude where it is");
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
         }
 
         [Test]

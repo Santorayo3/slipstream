@@ -11,6 +11,7 @@
 //
 // The rows themselves are data: the .ST0 tag names the label, MAINBT_<n>.SPR names the rectangle.
 using System;
+using System.Collections.Generic;
 using Slipstream.Content;
 using UnityEngine;
 
@@ -40,8 +41,7 @@ namespace Slipstream.Game
         /// <summary>The English table; the current language's table is <see cref="Localisation.TableId"/>.</summary>
         public const string StringTableId = TableStem + ".st0";
 
-        static Texture2D _pattern;
-        static int _patternWidth, _patternHeight;
+        static readonly Dictionary<long, Texture2D> Patterns = new Dictionary<long, Texture2D>();
 
         /// <summary>
         /// FUN_0005b9a4's placement, measured at the main menu: the text box is the bitmap's own width,
@@ -110,12 +110,16 @@ namespace Slipstream.Game
         /// <summary>
         /// The 16-bit dissolve sequence of FUN_0003259e as a texture: texel (x, y) holds the value the
         /// per-pixel LFSR has when it draws that pixel of a <paramref name="width"/> x
-        /// <paramref name="height"/> bitmap.  The seed is reset for every blit, so one texture serves
-        /// every button.
+        /// <paramref name="height"/> bitmap.  The seed is reset for every blit, so one texture per
+        /// size serves every bitmap of that size - and the sizes are cached side by side because
+        /// the screens using it are built independently (a menu row's 120x15 while the track list's
+        /// 132x15 and the Best Drivers rows' 256x46 are still in their materials).
         /// </summary>
         public static Texture2D Pattern(int width, int height)
         {
-            if (_pattern != null && _patternWidth == width && _patternHeight == height) return _pattern;
+            long key = ((long)width << 32) | (uint)height;
+            Texture2D cached;
+            if (Patterns.TryGetValue(key, out cached) && cached != null) return cached;
 
             var values = new float[width * height];
             ushort v = 0x5A4A;
@@ -133,18 +137,16 @@ namespace Slipstream.Game
                 }
             }
 
-            if (_pattern != null) UnityEngine.Object.Destroy(_pattern);
-            _pattern = new Texture2D(width, height, TextureFormat.RFloat, false)
+            var pattern = new Texture2D(width, height, TextureFormat.RFloat, false)
             {
-                name = "menu dissolve pattern",
+                name = "menu dissolve pattern " + width + "x" + height,
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp,
             };
-            _pattern.SetPixelData(values, 0);
-            _pattern.Apply(false, false);
-            _patternWidth = width;
-            _patternHeight = height;
-            return _pattern;
+            pattern.SetPixelData(values, 0);
+            pattern.Apply(false, false);
+            Patterns[key] = pattern;
+            return pattern;
         }
 
         /// <summary>Texture space runs bottom-up and the file top-down, so the rows are flipped.</summary>

@@ -62,6 +62,26 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// The pattern is cached per size: the menu rows (120x15), the track list (132x15) and the
+        /// Best Drivers rows (256x46) live in materials at the same time, so requesting one size
+        /// must not destroy another.
+        /// </summary>
+        [Test]
+        public void EachPatternSizeKeepsItsOwnTexture()
+        {
+            var button = MenuArt.Pattern(120, 15);
+            var row = MenuArt.Pattern(256, 46);
+            Assert.IsNotNull(button, "the 120x15 pattern is still alive");
+            Assert.IsNotNull(row, "the 256x46 pattern is alive");
+            Assert.AreNotSame(button, row);
+            Assert.AreEqual(120, button.width);
+            Assert.AreEqual(15, button.height);
+            Assert.AreEqual(256, row.width);
+            Assert.AreEqual(46, row.height);
+            Assert.AreSame(button, MenuArt.Pattern(120, 15), "the same size answers the cached texture");
+        }
+
         /// <summary>The blitter stores a pixel only when the sequence value is below the level.</summary>
         [Test]
         public void DissolvePatternDrawsMoreAsTheLevelRises()

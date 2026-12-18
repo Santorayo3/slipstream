@@ -417,9 +417,22 @@ boxes' interiors show; `BESTF0.SPR` .. `BESTF9.SPR` (`[0x41FDC]`) the ten 48x44 
     0xF7D0)` sets the depth, and `FUN_00025D80(RACER<n>.SHP, matrix 0x42020)` draws the craft
     that holds the entry's time, turned by the screen's rotation matrix.
 * **the animation** (`FUN_0004292A`): three dissolve levels `[0x42000]`, `[0x42004]`,
-  `[0x42008]` start at 0, -0x8000, -0x10000 (a staggered fade-in) and advance by
-  `(delta_ms * 0xC000) >> 14` to 0xFFFF; the same function turns the rotation matrix at
-  `0x42020` by the track index (`trackIndex * 0x3000 >> 14`) and by the frame's delta.
+  `[0x42008]` start at 0, -0x8000, -0x10000 (a staggered fade-in; a negative level is clamped to
+  0 at the blit, i.e. not drawn at all, `0x42278`) and advance each frame by
+  `(delta_scale * 0xC000) >> 14`, clamped at 0xFFFF, where `delta_scale` is the clock's own
+  `[0x12D70]` that `FUN_00012F03` returns in EBX: `((delta_ms >> 2) << 16) / 1000`, the frame
+  delta floored to four milliseconds in 16.16 fixed point - about 49 level units a millisecond,
+  so a row crystallises in ~1.33 s and the three are staggered by ~0.7 s each.  The same
+  function turns the shared basis at `0x42020` (see below) by
+  `((delta_scale & 0xFFFF) * 0x3000) >> 14` - 0x3000 units of a 65536-unit turn per second,
+  67.5 degrees, with no track-index term: `0x42960` reads only the clock (`FUN_00012F15`) and
+  `0x22B40(A)` pitches the forward and up axes about the right one, `0x22D61(2A)` rolls the
+  right and up axes about the forward one by twice the angle, and `0x23003` re-orthonormalises
+  (forward normalised, right squared against it, up = forward x right).  So the three crafts
+  turn together, 67.5 degrees a second in pitch and 135 in roll, for as long as the screen is
+  up - the basis is never reset by `FUN_0004256A`, `0x4212C` or `0x4216A`.  The three
+  rows are blitted through `FUN_0003259E` at their levels (`0x42263..0x422B2`, the 256x46
+  buffer as one picture); the backdrop and the four boxes are never dissolved.
 * **the pointer** (`0x420E8`): `FUN_0005B84E` over `0x4203E`; a hit on the title box counts as
   no hit (`0x420F2`).  Enter (`0x1C`) or the left button (`0x80`) confirms the hovered box:
   `Ok` exits, `>` steps to the next track (wrapping 9 -> 0), `<` to the previous one (0 -> 9),
@@ -437,6 +450,47 @@ Continue left an entry behind, in name entry mode (`ShowNameEntry(trackId - 1, e
 is `FUN_00042389`.  `<` and `>` step through the book; `Ok` or Escape closes it and returns to
 the main menu (the original's `JMP 0x557D1`).
 
-**Owed:** the 3D craft models in the row windows (`RACER<n>.SHP` at 0x42020's rotation) and the
-dissolve fade are not drawn: the row shows the `BEST3DBK.SPR` backdrop with no craft in it.
-The port also does not reproduce the idle timeout (`[0x422E4] & 1`).
+The **dissolve** is implemented (`Show`, `Step`, `ResetDissolve`, `AdvanceDissolve`): the three
+rows start at 0, -0x8000 and -0x10000 on every open and every `<` / `>` step, each frame
+advances them by `AdvanceLevel`'s `((delta_ms >> 2) << 16) / 1000 * 0xC000 >> 14` to 0xFFFF,
+and the level is handed to each graphic of the row as `_Level`: the row root's Image (the
+`BESTDARK` crop `FUN_000427BE` fills the buffer with, at the row's own rect), the icon, the
+`BEST3DBK` backdrop, the craft window and the caret go through `Slipstream/Menu Dissolve`, and
+the name and time labels through `Slipstream/TMP Bitmap Palette` - an instance per graphic, all
+reading the one `FUN_0003259E` sequence (`MenuArt.Pattern(256, 46)`) at the row pixel the
+buffer would be testing.  The row-space mapping is in the **canvas root's local space**, which
+is what a UI vertex is in: the shader takes `v.vertex.xy` and maps it against `_RowRect` =
+the row's rect measured through the canvas (`InverseTransformPoint` of the row's corners; width
+and height of the rect itself, so the authored screen's 1.2x vertical stretch and the
+CanvasScaler scale are both handled).  Measured in Play Mode before the fix: the rows'
+vertices are canvas-local (the icon's corners at x -127..-79 on the 368.24-wide canvas), a
+CanvasRenderer's `unity_ObjectToWorld` is not the RectTransform's world matrix (mapping by
+world position clipped every pixel of a 256x46 row at level 24576), `SV_POSITION` runs y down
+on D3D, and the mesh-local vertex of a graphic is relative to its own rect - so none of the
+three is the space to measure the row in.  Screenshots of the working dissolve (levels
+24576/-8192/-40960 then 65535/40960/8192) show the random pixel holes across the icon, the
+BESTDARK row band, the name, the time and the craft window.
+`HudContent.Palette` now reads a `.SPR` source's trailing palette block, which is what resolves
+`BESTF*` and `BEST3DBK` through `BESTBACK.SPR` instead of the default track palette.
+
+The **craft window** is `BestDriversModelView`: a 48x44 window (`RenderScale` x into a
+RenderTexture) with the original's off-centre projection (focal 0x100, centre (230, 22) - the
+window's own middle is (230.5, 22.5)) and the mesh `RACER<vehicle>.SHP` loaded through
+`ShipMeshHydrator` (CARS.MAT materials, `BESTBACK.SPR`'s palette) 0xF7D0 distance units down
+the view axis.  Each of the three windows has **its own layer** (28, 29, 30): the three crafts
+sit at the same depth down their own view axis, so one shared layer had every camera draw all
+three stacked and all three windows showed the same picture (measured: identical pixel hashes
+for the three render textures).  The rig sits far below the scene's cameras (11_Menus'
+orthographic Main Camera has a 1000-unit far plane and culls every layer).  Rendered by hand in
+the Editor: `RACER0.SHP` at the identity basis draws 1178 pixels of the 192x176 texture,
+centroid (22.7, 21.6) of the 48x44 window - at the projection centre; and in Play Mode the
+three windows of the book's Chicago table show racer0 (red), racer1 (black) and racer2 (green).
+The attitude is the screen's shared basis `0x42020` (`BestDriversScreen.TurnAngle` /
+`TurnBasis`, `BasisRotation`): pitching about the right axis by A and rolling about the forward
+axis by 2A each frame and orthonormalising, `Quaternion.LookRotation(forward, up)` - so the
+three rows' crafts are the same attitude and keep turning after the dissolve has saturated, as
+`FUN_0004292A` does.  The craft window is one of the row's graphics, so it dissolves with the
+rest of the row.
+
+**Still owed:** the idle timeout (`[0x422E4] & 1`, a 4 000 ms idle wait) is not reproduced -
+the port is called with 0.

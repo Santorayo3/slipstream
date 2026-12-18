@@ -2177,15 +2177,32 @@ The tail of a Single Race is read and transcribed (`docs/formats/results.md`): t
   scene-authored Canvas in `11_Menus.unity` (`Best Drivers`: BESTBACK.SPR, the title, `<`, `>`,
   `Ok`, three entry rows of icon, twin backdrop, name, time and caret); `MenuController` opens it
   on `OPT5` (`Show(0)`) and, for an entry the results left behind (`GameBootstrap.QueueNameEntry`),
-  in name-entry mode (`ShowNameEntry`), which is `FUN_00042389`.
-* Tests: `FastLapBookTests` and `RaceResultsTests` (EditMode).
-* **Still owed** (in `docs/formats/results.md`): the `RACER<n>.SHP` craft in the Best Drivers row
-  windows with the rotation/dissolve animation, the `[0x422E4] & 1` idle timeout of that screen,
-  the Choose Track list's own gate on `[0x493E6]` (`FUN_0005B339`: the allowed-track count the
-  unlock advances is stored but the rows are not yet dimmed or refused), and the Championship
-  branch after the results.  (The Practice branch's return to the front end is a scene load to
-  `11_Menus`; the original's `0x55AD5` jumps to its own menu loop `0x557D1` - the port's front end
-  is the scene, so that is its equivalent.)
+  in name-entry mode (`ShowNameEntry`), which is `FUN_00042389`.  Its staggered row dissolve
+  (`FUN_0004292A`: levels 0 / -0x8000 / -0x10000, step `((delta_ms >> 2) << 16) / 1000 * 0xC000
+  >> 14`, reset on every `<` / `>` step) draws each 256x46 row through `MenuArt.Pattern(256, 46)`
+  - the row root's BESTDARK backdrop, icon, BEST3DBK, craft window and caret on
+  `Slipstream/Menu Dissolve` in its row-space mode, the name and time on the font's
+  `Slipstream/TMP Bitmap Palette` material - and `HudContent.Palette` reads a `.SPR` palette
+  source's trailing block (BESTF* through BESTBACK.SPR).  `MenuArt.Pattern` caches one texture
+  per size.  The row-space mapping is in the canvas root's local space (what a UI vertex is in):
+  the fragment's `v.vertex.xy` against the row's rect measured through the canvas, so the authored
+  screen's 1.2x vertical stretch and the CanvasScaler are both handled (world position, mesh-local
+  vertex and `SV_POSITION` were each measured wrong in Play Mode).  The craft window is
+  `BestDriversModelView`: a 48x44 RenderTexture with the original's off-centre projection (focal
+  0x100, centre (230, 22)) and `RACER<n>.SHP` at 0xF7D0, turned by the screen's shared basis
+  0x42020 (`TurnAngle`/`TurnBasis`: pitch A about right, roll 2A about forward,
+  re-orthonormalised; it keeps turning every frame and is not reset by a step or an open).  Each
+  window has its own layer (28/29/30): the three crafts sit at the same place down their own
+  view axis, so one shared layer drew all three stacked in every window.  Verified in Play Mode
+  with screenshots of the dissolve at 500 ms, 1.5 s and 3 s (pixel holes over picture, text and
+  craft; then racer0/racer1/racer2 distinct).
+* Tests: `FastLapBookTests` and `RaceResultsTests` (EditMode), `ResultsPlayModeTests` (PlayMode).
+* **Still owed** (in `docs/formats/results.md`): the `[0x422E4] & 1` idle
+  timeout of that screen, the Choose Track list's own gate on `[0x493E6]` (`FUN_0005B339`: the
+  allowed-track count the unlock advances is stored but the rows are not yet dimmed or refused),
+  and the Championship branch after the results.  (The Practice branch's return to the front end
+  is a scene load to `11_Menus`; the original's `0x55AD5` jumps to its own menu loop `0x557D1` -
+  the port's front end is the scene, so that is its equivalent.)
 
 **Progress (2026-12-18, second pass): the Replay.**  The results screen's Replay is the original's
 replay, not a fresh race (`docs/formats/results.md` §1.2): the Single Race front end installs the

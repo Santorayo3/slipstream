@@ -982,10 +982,10 @@ MonoBehaviour:
       m_Data: 34472
     m_ExpandedIDs:
     - m_Data: 0
-    - m_Data: 34982
-    - m_Data: 34984
-    - m_Data: 34986
-    - m_Data: 34988
+    - m_Data: 36630
+    - m_Data: 36632
+    - m_Data: 36634
+    - m_Data: 36636
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -1018,10 +1018,10 @@ MonoBehaviour:
       m_Data: 0
     m_ExpandedIDs:
     - m_Data: 0
-    - m_Data: 34982
-    - m_Data: 34984
-    - m_Data: 34986
-    - m_Data: 34988
+    - m_Data: 36630
+    - m_Data: 36632
+    - m_Data: 36634
+    - m_Data: 36636
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -2059,13 +2059,13 @@ MonoBehaviour:
   m_OverrideSceneCullingMask: 6917529027641081856
   m_SceneIsLit: 1
   m_SceneLighting: 1
-  m_2DMode: 0
+  m_2DMode: 1
   m_isRotationLocked: 0
   m_PlayAudio: 0
   m_AudioPlay: 0
   m_DebugDrawModesUseInteractiveLightBakingData: 0
   m_Position:
-    m_Target: {x: 44.455715, y: 24.297493, z: 145.99649}
+    m_Target: {x: 650.8083, y: 541.1747, z: -4.7557187}
     speed: 2
     m_Value: {x: 44.455715, y: 24.297493, z: 145.99649}
   m_RenderMode: 0
@@ -2113,15 +2113,15 @@ MonoBehaviour:
     m_GridAxis: 1
     m_gridOpacity: 0.5
   m_Rotation:
-    m_Target: {x: 0.22469608, y: -0.7666874, z: 0.3540325, w: 0.48654556}
+    m_Target: {x: 0, y: 0, z: 0, w: 1}
     speed: 2
     m_Value: {x: -0.22465526, y: 0.76654804, z: -0.35396814, w: -0.48645714}
   m_Size:
-    m_Target: 1.2847689
+    m_Target: 697.73096
     speed: 2
     m_Value: 1.2847689
   m_Ortho:
-    m_Target: 0
+    m_Target: 1
     speed: 2
     m_Value: 0
   m_CameraSettings:
@@ -2137,7 +2137,7 @@ MonoBehaviour:
     m_FarClip: 10000
     m_DynamicClip: 1
     m_OcclusionCulling: 0
-  m_LastSceneViewRotation: {x: -0.08717229, y: 0.89959055, z: -0.21045254, w: -0.3726226}
+  m_LastSceneViewRotation: {x: 0.22469608, y: -0.7666874, z: 0.3540325, w: 0.48654556}
   m_LastSceneViewOrtho: 0
   m_Viewpoint:
     m_SceneView: {fileID: 19}

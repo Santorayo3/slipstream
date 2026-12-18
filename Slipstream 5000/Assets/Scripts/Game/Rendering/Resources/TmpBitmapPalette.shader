@@ -22,7 +22,7 @@ Shader "Slipstream/TMP Bitmap Palette"
         _Pattern            ("Dissolve Pattern", 2D) = "black" {}
         _PatternSize        ("Pattern Size", Vector) = (1, 1, 0, 0)
         _Level              ("Level (0..65535, solid at 65535)", Float) = 65535
-        _RowRect            ("Row rect (x, y, scale, height)", Vector) = (0, 0, 1, 1)
+        _RowRect            ("Row rect in the canvas (x, y, width, height)", Vector) = (0, 0, 1, 1)
 
         _VertexOffsetX      ("Vertex OffsetX", float) = 0
         _VertexOffsetY      ("Vertex OffsetY", float) = 0
@@ -88,6 +88,7 @@ Shader "Slipstream/TMP Bitmap Palette"
                 fixed4 color     : COLOR;
                 float2 texcoord0 : TEXCOORD0;
                 float4 mask      : TEXCOORD2;
+                float2 canvas    : TEXCOORD3;
             };
 
             sampler2D _MainTex;
@@ -126,6 +127,7 @@ Shader "Slipstream/TMP Bitmap Palette"
                 OUT.color *= _Color;
                 OUT.color.rgb *= _DiffusePower;
                 OUT.texcoord0 = v.texcoord0;
+                OUT.canvas = v.vertex.xy;      // a UI vertex is in the canvas root's local space
 
                 float2 pixelSize = OUT.vertex.w;
                 const float4 clampedRect = clamp(_ClipRect, -2e10, 2e10);
@@ -151,15 +153,17 @@ Shader "Slipstream/TMP Bitmap Palette"
 
                 // the front end dissolves a row's whole bitmap with one 16-bit sequence started at its
                 // top-left pixel (FUN_0003259e): the label is drawn over that bitmap, so it reads the
-                // same pattern at the pixel the row's own blit would be testing
+                // same pattern at the pixel the row's own blit would be testing.  Like the picture
+                // shader (MenuDissolve) the fragment's canvas vertex (a UI vertex is in the canvas
+                // root's local space, not in world space and not SV_POSITION whose y runs down on
+                // D3D) is mapped against _RowRect, the row's rect in that same space.  The row's uv
+                // runs 0..1 over the whole pattern texture.
                 if (_Level < 65534.5)
                 {
-                    float scale = max(_RowRect.z, 1e-5);
-                    float2 local = float2((IN.vertex.x - _RowRect.x) / scale,
-                                          _RowRect.w - (IN.vertex.y - _RowRect.y) / scale);
-                    float2 patternUv = float2((local.x + 0.5) / max(_PatternSize.x, 1.0),
-                                              1.0 - (local.y + 0.5) / max(_PatternSize.y, 1.0));
-                    float threshold = tex2D(_Pattern, saturate(patternUv)).r;
+                    float2 rowUv = float2((IN.canvas.x - _RowRect.x) / max(_RowRect.z, 1e-5),
+                                          (_RowRect.y + _RowRect.w - IN.canvas.y) /
+                                          max(_RowRect.w, 1e-5));
+                    float threshold = tex2D(_Pattern, saturate(float2(rowUv.x, 1.0 - rowUv.y))).r;
                     clip(_Level - threshold - 0.0001);
                 }
 

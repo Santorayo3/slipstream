@@ -157,8 +157,9 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The label dissolves with its row, so it samples the row's own 16-bit sequence: the material is
-        /// an instance of the label's font material (which owns the atlas), and <c>_RowRect</c> maps a
-        /// fragment back to the row's pixel the pattern would have been tested at.
+        /// an instance of the label's font material (which owns the atlas), and <c>_RowRect</c> is the
+        /// row's rect in the canvas - a UI vertex is in the canvas root's local space, so mapping the
+        /// label's vertices against that rect gives the row pixel the pattern would have been tested at.
         /// </summary>
         void LateUpdate()
         {
@@ -188,9 +189,15 @@ namespace Slipstream.Game
             }
             _labelMaterial.SetFloat("_Level", _level);
 
-            _rect.GetWorldCorners(_corners);
-            float scale = (Width > 0 ? (_corners[3].x - _corners[0].x) / Width : 1f);
-            _labelMaterial.SetVector("_RowRect", new Vector4(_corners[0].x, _corners[0].y, scale, Height));
+            var canvas = _image != null ? _image.canvas : null;
+            if (canvas != null)
+            {
+                _rect.GetWorldCorners(_corners);
+                Vector3 low = canvas.transform.InverseTransformPoint(_corners[0]);
+                Vector3 high = canvas.transform.InverseTransformPoint(_corners[2]);
+                _labelMaterial.SetVector("_RowRect",
+                    new Vector4(low.x, low.y, high.x - low.x, high.y - low.y));
+            }
         }
 
         /// <summary>True when the point (x, y), measured from the screen's top-left, is inside the row.</summary>

@@ -259,12 +259,120 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsNotNull(entries[0].backdrop.sprite, "BEST3DBK.SPR");
             Assert.IsFalse(entries[0].caret.gameObject.activeSelf, "no caret when browsing");
 
+            // the portrait resolves through BESTBACK.SPR's own trailing palette (HudContent.Palette
+            // reads a .SPR's block): a missing palette left it on the default track palette
+            var backdropRead = ContentRuntime.Store.Read(ContentId.Parse(BestDriversScreen.BackdropId));
+            var backdropPicture = SpriteFile.Parse(backdropRead.Value, "BESTBACK.SPR").Value;
+            var iconRead = ContentRuntime.Store.Read(ContentId.Parse("bestf0.spr"));
+            var iconPicture = SpriteFile.Parse(iconRead.Value, "BESTF0.SPR").Value;
+            Assert.IsNotNull(backdropPicture.Palette, "BESTBACK.SPR carries the screen palette");
+            var expectedIcon = SpriteTexture.Build(iconPicture, backdropPicture.Palette, "expected bestf0");
+            var actualIcon = entries[0].icon.sprite.texture;
+            var expectedPixels = expectedIcon.GetPixels32();
+            var actualPixels = actualIcon.GetPixels32();
+            Assert.AreEqual(expectedPixels.Length, actualPixels.Length);
+            int paletteDiffering = 0;
+            for (int i = 0; i < expectedPixels.Length; i++)
+                if (expectedPixels[i].r != actualPixels[i].r || expectedPixels[i].g != actualPixels[i].g ||
+                    expectedPixels[i].b != actualPixels[i].b || expectedPixels[i].a != actualPixels[i].a)
+                    paletteDiffering++;
+            Assert.AreEqual(0, paletteDiffering, "BESTF0.SPR must resolve through BESTBACK.SPR's palette");
+            Object.Destroy(expectedIcon);
+
+            // FUN_000427BE fills each row buffer with BESTDARK at the row's position first
+            var rowBackdrop = entries[0].root.GetComponent<Image>();
+            Assert.IsNotNull(rowBackdrop, "the row root carries the dark backdrop");
+            Assert.IsNotNull(rowBackdrop.sprite, "the row's BESTDARK backdrop");
+
+            // ... and stamps the craft's 3D window over BEST3DBK: (207, 1), 48 x 44, RACER0.SHP
+            var craft = entries[0].root.transform.Find("Craft");
+            Assert.IsNotNull(craft, "the row carries the craft window");
+            var craftRect = (RectTransform)craft;
+            Assert.AreEqual(207f, craftRect.anchoredPosition.x, 0.01f);
+            Assert.AreEqual(-1f, craftRect.anchoredPosition.y, 0.01f);
+            Assert.AreEqual(48f, craftRect.sizeDelta.x, 0.01f);
+            Assert.AreEqual(44f, craftRect.sizeDelta.y, 0.01f);
+            var craftImage = craft.GetComponent<RawImage>();
+            Assert.IsNotNull(craftImage, "the window shows a render texture");
+            Assert.IsNotNull(craftImage.texture, "the craft window's texture");
+            Assert.AreEqual("Slipstream/Menu Dissolve", craftImage.material.shader.name,
+                            "the window dissolves with the rest of the row");
+            Assert.AreEqual(256f, craftImage.material.GetVector("_PatternSize").x,
+                            "the window's threshold is the row's 256x46 sequence");
+            Assert.AreEqual(entries[0].icon.material.GetFloat("_Level"), craftImage.material.GetFloat("_Level"),
+                            "the window and the icon carry the same row level");
+            Assert.AreNotSame(entries[0].icon.material, craftImage.material,
+                              "each graphic has its own instance (the row rect is per row, the level per row)");
+
+            BestDriversModelView craftView = null;
+            foreach (var view in Object.FindObjectsByType<BestDriversModelView>(FindObjectsSortMode.None))
+                if (view.Vehicle == 0 && view.Texture == craftImage.texture) craftView = view;
+            Assert.IsNotNull(craftView, "RACER0.SHP is the first entry's vehicle");
+            Assert.IsTrue(craftView.Visible, "the craft is being drawn");
+            Assert.AreEqual(Quaternion.identity, craftView.Camera.transform.rotation,
+                            "the window's camera looks straight down the view axis");
+
+            // the craft is in the texture: the camera is rendered by hand and the pixels read back
+            var previousTarget = RenderTexture.active;
+            craftView.Camera.Render();
+            RenderTexture.active = craftView.Texture;
+            var craftPixels = new Texture2D(craftView.Texture.width, craftView.Texture.height,
+                                            TextureFormat.RGBA32, false);
+            craftPixels.ReadPixels(new Rect(0, 0, craftView.Texture.width, craftView.Texture.height), 0, 0);
+            craftPixels.Apply();
+            RenderTexture.active = previousTarget;
+
+            int craftDrawn = 0, sumX = 0, sumY = 0;
+            var pixels32 = craftPixels.GetPixels32();
+            for (int y = 0; y < craftPixels.height; y++)
+                for (int x = 0; x < craftPixels.width; x++)
+                    if (pixels32[y * craftPixels.width + x].a > 0)
+                    {
+                        craftDrawn++;
+                        sumX += x;
+                        sumY += y;
+                    }
+            Object.Destroy(craftPixels);
+
+            Assert.Greater(craftDrawn, 500, "the craft reached the window's render texture");
+            Assert.Less(craftDrawn, pixels32.Length / 2, "the craft does not fill the window solid");
+            float centreColumn = sumX / (float)craftDrawn / BestDriversModelView.RenderScale;
+            float centreRow = BestDriversModelView.WindowHeight -
+                              sumY / (float)craftDrawn / BestDriversModelView.RenderScale;
+            Assert.That(centreColumn, Is.InRange(13f, 35f), "the craft sits around the window's centre column");
+            Assert.That(centreRow, Is.InRange(12f, 32f), "the craft sits around the window's centre row");
+
+            // the staggered dissolve: 0, -0x8000, -0x10000 at the start (0x4256A)
+            Assert.AreEqual(0, screenComponent.RowLevel(1));
+            Assert.AreEqual(-0x8000, screenComponent.RowLevel(2));
+            Assert.AreEqual(-0x10000, screenComponent.RowLevel(3));
+
+            // 0x4292A: 14 ms adds 588 to every level; a negative level draws nothing
+            screenComponent.AdvanceDissolve(0.014f);
+            Assert.AreEqual(588, screenComponent.RowLevel(1));
+            Assert.AreEqual(-0x8000 + 588, screenComponent.RowLevel(2));
+            Assert.AreEqual(-0x10000 + 588, screenComponent.RowLevel(3));
+            Assert.AreEqual(588f, entries[0].icon.material.GetFloat("_Level"), "the row picture's level");
+            Assert.AreEqual(588f, entries[0].name.fontSharedMaterial.GetFloat("_Level"), "the row text's level");
+            Assert.AreEqual(0f, entries[1].icon.material.GetFloat("_Level"), "row 2 is still below zero");
+            Assert.AreEqual(0f, entries[2].icon.material.GetFloat("_Level"), "row 3 is still below zero");
+
+            for (int i = 0; i < 300; i++) screenComponent.AdvanceDissolve(0.014f);
+            Assert.AreEqual(BestDriversScreen.DissolveOpaque, screenComponent.RowLevel(1));
+            Assert.AreEqual(BestDriversScreen.DissolveOpaque, screenComponent.RowLevel(2));
+            Assert.AreEqual(BestDriversScreen.DissolveOpaque, screenComponent.RowLevel(3));
+            Assert.AreEqual((float)BestDriversScreen.DissolveOpaque,
+                            entries[0].icon.material.GetFloat("_Level"), "a clamped row is drawn whole");
+
             screenComponent.Point(100f, 185f);        // "<"
             Assert.AreEqual(2, screenComponent.Hovered);
             screenComponent.ConfirmHovered();
             Assert.AreEqual(9, screenComponent.TrackIndex, "the previous track wraps round to the last");
             Assert.AreEqual("Fastest Laps - New York", title.label.text);
             Assert.AreEqual("00'40\"00", entries[0].time.text);
+            Assert.AreEqual(0, screenComponent.RowLevel(1), "a step restarts the staggered dissolve (0x4212C)");
+            Assert.AreEqual(-0x8000, screenComponent.RowLevel(2));
+            Assert.AreEqual(-0x10000, screenComponent.RowLevel(3));
 
             screenComponent.Point(215f, 185f);        // ">"
             screenComponent.ConfirmHovered();

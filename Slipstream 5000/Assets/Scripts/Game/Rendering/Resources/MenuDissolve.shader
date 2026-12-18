@@ -9,6 +9,16 @@
 // button size - and is sampled with the Image's own uv.  _Level keeps the original's 0..65535 units so
 // the comparison is the same one: discard when pattern >= level.  The buttons are the only thing that
 // dissolves; the screen behind them is drawn solid every frame (FUN_0004d2c5 draws MAINMENU.SPR first).
+//
+// A screen that dissolves a whole composite row (Best Drivers: FUN_000427be builds one 256x46 bitmap
+// out of the backdrop, the icon, the text and the caret, and FUN_0003259E blits *that*) sets
+// _PatternSize to the row (the switch, and its pixel size) and _RowRect to the row's rect in the
+// canvas it is drawn on: a UI shader's v.vertex is in the canvas root's local space (measured in
+// Play Mode - the Best Drivers rows' vertices are canvas-local, the icon at x -127..-79, and a
+// CanvasRenderer's unity_ObjectToWorld is not the RectTransform's world matrix), so a fragment's
+// v.vertex mapped against that rect is the row pixel the buffer would be testing.  The same
+// mapping is in the TMP label shader (TmpBitmapPalette), so a row's text and pictures share one
+// threshold.
 Shader "Slipstream/Menu Dissolve"
 {
     Properties
@@ -16,6 +26,8 @@ Shader "Slipstream/Menu Dissolve"
         [PerRendererData] _MainTex ("Sprite Texture", 2D) = "white" {}
         _Color ("Tint", Color) = (1,1,1,1)
         _Pattern ("Dissolve Pattern", 2D) = "black" {}
+        _PatternSize ("Pattern Size (0 = own uv)", Vector) = (0, 1, 0, 0)
+        _RowRect ("Row rect in the canvas (x, y, width, height)", Vector) = (0, 0, 1, 1)
         _Level ("Level (0..65535)", Float) = 65535
 
         _StencilComp ("Stencil Comparison", Float) = 8
@@ -72,18 +84,22 @@ Shader "Slipstream/Menu Dissolve"
                 float4 vertex : SV_POSITION;
                 fixed4 color  : COLOR;
                 float2 uv     : TEXCOORD0;
+                float2 canvas : TEXCOORD1;
             };
 
             sampler2D _MainTex;
             sampler2D _Pattern;
             float4 _MainTex_ST;
             float4 _Color;
+            float4 _PatternSize;
+            float4 _RowRect;
             float _Level;
 
             v2f vert(appdata v)
             {
                 v2f o;
                 o.vertex = UnityObjectToClipPos(v.vertex);
+                o.canvas = v.vertex.xy;       // a UI vertex is in the canvas root's local space
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.color = v.color * _Color;
                 return o;
@@ -95,7 +111,21 @@ Shader "Slipstream/Menu Dissolve"
                 // blitter), so the one pixel whose sequence value is exactly 0xFFFF is drawn too
                 if (_Level < 65534.5)
                 {
-                    float threshold = tex2D(_Pattern, i.uv).r;
+                    float threshold;
+                    if (_PatternSize.x > 0.5)
+                    {
+                        // the row-space mapping: _RowRect is the row's rect in the canvas
+                        // (x, y, width, height - x right, y up) and i.canvas the fragment's own
+                        // canvas vertex; the row's uv runs 0..1 over the whole pattern texture
+                        float2 rowUv = float2((i.canvas.x - _RowRect.x) / max(_RowRect.z, 1e-5),
+                                              (_RowRect.y + _RowRect.w - i.canvas.y) /
+                                              max(_RowRect.w, 1e-5));
+                        threshold = tex2D(_Pattern, saturate(float2(rowUv.x, 1.0 - rowUv.y))).r;
+                    }
+                    else
+                    {
+                        threshold = tex2D(_Pattern, i.uv).r;
+                    }
                     clip(_Level - threshold - 0.0001);
                 }
                 return tex2D(_MainTex, i.uv) * i.color;
