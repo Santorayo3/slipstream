@@ -60,6 +60,13 @@ namespace Slipstream.Game
         /// <summary>The title bar, 176x15 at (72,3) (0x5ae5c loads it, 0x5b2e2 blits it at its header).</summary>
         public const string TitleId = "ch_track.spr";
 
+        /// <summary>
+        /// The lock overlay: 132x15 (0x5ae45 loads it); its transparent index is 0 and its
+        /// checkerboard is index 0x78.  The setup at 0x5af4c stamps it over both sprites of every row
+        /// above the gate.
+        /// </summary>
+        public const string LockOverlayId = "chtrackb.spr";
+
         /// <summary>The stem of the screen's own string table; TITL is its only tag (CHTRACK.ST&lt;n&gt;).</summary>
         public const string TableStem = "chtrack";
 
@@ -165,6 +172,19 @@ namespace Slipstream.Game
             row >= 1 && row <= RowCount
                 ? new RectInt(RowX, RowY + RowPitch * (row - 1), RowWidth, RowHeight)
                 : new RectInt();
+
+        /// <summary>
+        /// The confirm gate at 0x5b1b6: <c>CMP AX,BX; JG</c> refuses the hovered row when it is
+        /// greater than the allowed count, so rows 1..<paramref name="allowedRow"/> are accepted.
+        /// <paramref name="allowedRow"/> 0 is the port's no-gate convention (used outside the menus
+        /// and by probes); the original always answers a count in 1..10 (FUN_0005b339).
+        /// </summary>
+        public static bool IsRowAllowed(int row, int allowedRow) =>
+            row >= 1 && row <= RowCount && (allowedRow <= 0 || row <= allowedRow);
+
+        /// <summary>True when the setup pass at 0x5af4c stamps CHTRACKB.SPR over the row.</summary>
+        public static bool IsRowLocked(int row, int allowedRow) =>
+            row >= 1 && row <= RowCount && allowedRow > 0 && row > allowedRow;
 
         /// <summary>
         /// FUN_0005b84e: the first rectangle that contains the point, 1-based, or 0.  The rectangles are

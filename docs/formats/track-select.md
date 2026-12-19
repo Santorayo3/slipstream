@@ -30,6 +30,7 @@ The screen answers with the chosen row's track id, `byte[0x54E10 + row]`.
 | flag mesh | `FLAG.SHP`, 60 vertices, slots FLAG / FLAGPOLE | `0x5b04e` |
 | starfield | `STARS.SPR`, 320Ã—200 opaque at (0,0), **248-entry palette at +0xfa10** | `0x5b00b` |
 | title bar | `CH_TRACK.SPR`, 176Ã—15 at (72,3) | `0x5ae5c` |
+| lock overlay | `CHTRACKB.SPR`, 132Ã—15, transparent index 0, checkerboard index `0x78` | `0x5ae45` |
 | string table | `CHTRACK.ST0`, tag `TITL` = "Choose Track" | `0x5ae2f`, `0x5ae89` |
 | rows | `TRKBT_0..9.SPR` / `TRKBTH0..9.SPR`, 132Ã—15 at (182, 25+17n) | `0x5aec7`..`0x5af4a` |
 | font | `STARFONT.FNT`, 18Ã—12 cells, codes 0x20..0x99 | `0x5ae14` |
@@ -37,7 +38,8 @@ The screen answers with the chosen row's track id, `byte[0x54E10 + row]`.
 The row names are **not** in the archive as pictures: the loader builds the name `TRKBT??.SPR` in a
 template at `0x5b467`, patches `_`+digit at `0x5b46c`/`0x5b46d`, and when the digit wraps from `:` it
 writes `H` instead of `_` and rewinds the digit and the rectangle pointer (`0x5af29`).  So the second
-ten are `TRKBTH0..9`, the hovered row's lit set.
+ten are `TRKBTH0..9`, the hovered row's lit set.  `CHTRACKB.SPR`, loaded at `0x5ae45`, is the 132x15
+transparent-index-0 checkerboard (index `0x78`) that the gate setup stamps into locked row bitmaps.
 
 **The screen's palette is STARS.SPR's own block** (248 entries from index 0) over the 64-step ramp plus
 the system tail: `0x32c9f` uploads it before the globe is drawn, the ten `TRKBT` sprites carry no palette
@@ -79,6 +81,13 @@ the hovered row (`[0x5b35e]`) resets the globe's level (`0x5b128`).
 Drawing (`0x5b29d`): starfield solid, the globe, `CH_TRACK.SPR` at its own header, then each row through
 `FUN_0003259e` at level `[0x5b35a]` - except the chosen row (`[0x5b358]`), which is blitted solid.  The
 hovered row is the `TRKBTH` picture even while it dissolves.
+
+The setup pass at `0x5af4c`..`0x5afd0` also writes into the row bitmaps: when `FUN_0005b339`'s count is
+less than ten, it walks rows `count..9` in the normal handles at `0x5b473` and in the highlight handles at
+`0x5b487`, sets each sprite as the target (`0x2c7b7`, handle at `0x5b473`/`0x5b487`, size 132x15) and
+blits `CHTRACKB.SPR` over it at (0,0) (`0x32748`, transparent index 0 skipping destination pixels), then
+restores the target (`0x2c9d8`).  The checkerboard stays in the row bitmaps for the screen's lifetime, so
+locked rows show the overlay in both their normal and hover pictures.
 
 ## 5. The dissolve, and the level
 
@@ -287,15 +296,29 @@ the fits' scatter, not a rule: the rule that produces the direction is still owe
    lifted along that frame's row 1 by `level * 0x280 >> 14`, and culled by the hemisphere test.  The port
    stands it with its pole radial (`TrackGlobeView.SiteStand`).  Still unread: the `0x18cf4` call between
    the composed matrix and the lift (`0x5b621`).
-4. **The `CHTRACKB.SPR` setup pass.**  `0x5af4c`..`0x5afa0` blits the 132x15 `CHTRACKB.SPR` at (0,0)
-   nine times while the gate answers 1; it never survives a frame, so it is not drawn here and what it is
-   for is not read.
-5. **The confirm gate.**  `0x5b1ad` asks `FUN_0005b339` (`[0x543f4] ? 10 : FUN_00049a23()`) and only
-   confirms the *hovered* row; `FUN_00049a23` answers `[0x54008]`, which the front end leaves at 1, so
-   from the menus only row 1 can be confirmed.  The port takes any row (`AllowedRow` = 0) until the race
-   set-up that writes `[0x543f4]` is translated.
-6. **The screen after.**  The race set-up behind the answer is not built, so a confirmed pick logs the
-   track id and returns to the picker.
+4. ~~**The `CHTRACKB.SPR` setup pass.**~~ - **done (2026-12-19).**  `0x5af4c`..`0x5afd0` blits the
+   132x15 `CHTRACKB.SPR` at (0,0) over both the normal (`0x5b473`) and highlight (`0x5b487`) bitmap of
+   every row above `FUN_0005b339`'s count; it survives in the row bitmaps, showing the checkerboard
+   (index `0x78`, transparent 0) on locked rows.  `TrackSelectArt` reads the overlay and builds
+   `LockedNormal`/`LockedHighlight` by stamping its non-transparent indices into each row's pixel block
+   through the screen palette; `TrackSelectScreen.SetHoverPictures` selects them for rows where
+   `TrackSelect.IsRowLocked` is true.  Tests: `TrackSelectTests.TheRowsAboveTheGateCarryTheChtrackbOverlay`
+   and the flow tests.
+5. ~~**The confirm gate.**~~ - **done (2026-12-19).**  `0x5b1ad` asks `FUN_0005b339`:
+   `[0x543f4] != 0 ? 10 : FUN_00049a23()`; `FUN_00049a23` returns `[0x493e6]`, overridden by
+   `[0x54008]` when that word is non-zero (the boot path stores the `AllowedTrack` config entry at
+   `0x54008`).  The confirm is `0x5b1b6 CMP AX,BX; JG not-confirmed` - the hovered row must be **<=**
+   the count, not equal to it - and `0x5b1a4` skips the gate when `[0x53fc8] != 0` (the REFINE cheat
+   toggled at `0x4d207`).  `MenuController.OpenTrack` now sets `TrackSelectScreen.AllowedRow` from
+   `FastLapBook.allowedTrack` for a single-player game and to 10 for split screen; `TrackSelect.IsRowAllowed`
+   / `IsRowLocked` are pinned by `TrackSelectTests`.  `AllowedRow = 0` remains the port's no-gate probe
+   convention.  The REFINE cheat's other checks (`0x4c041`, `0x4c0a0`, ...) and its activation are not
+   implemented, so the gate is always applied from the menu path.
+6. ~~**The screen after.**~~ - **done.**  A confirmed pick returns its track id; `MenuController.TickTrack`
+   starts Practice directly (`0x55ad0`, mode `0x11`) or opens the garage (`0x4baee`) for the other modes.
+   The race setup is implemented in the existing branches (see `docs/formats/race-config.md` and
+   `docs/formats/garage.md`); the port's equivalent of the original's `0x557d1` jump is its scene load back
+   to `11_Menus`.
 7. ~~**The margins outside the 4:3 frame.**~~ - **done (2026-12-13).**  Not one of the screen's images:
    the globe's 3D pass lives at the scene root (the overlay canvas carries the CanvasScaler's 3.3 and the
    globe is 101.5 units from the eye, so it cannot hang off the canvas), which leaves the **main camera**

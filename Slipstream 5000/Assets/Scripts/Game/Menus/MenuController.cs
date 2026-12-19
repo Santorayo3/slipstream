@@ -592,6 +592,11 @@ namespace Slipstream.Game
 
             vehicleScreen?.SetVisible(false);
             _stage = Stage.Track;
+            // 0x5b339: FUN_0005b339 answers 10 when [0x543f4] (the link word) is non-zero, else
+            // FUN_00049a23's allowed-track count [0x493e6] (FastLapBook.allowedTrack).
+            trackScreen.AllowedRow = SelectedLink == 0
+                ? FastLapBook.EnsureLoaded().allowedTrack
+                : TrackSelect.RowCount;
             trackScreen.Reset();
             trackScreen.SetVisible(true);
         }

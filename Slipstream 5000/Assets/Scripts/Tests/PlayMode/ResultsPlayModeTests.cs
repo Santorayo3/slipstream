@@ -258,6 +258,32 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsNotNull(entries[0].icon.sprite, "BESTF0.SPR from the entry's vehicle index");
             Assert.IsNotNull(entries[0].backdrop.sprite, "BEST3DBK.SPR");
             Assert.IsFalse(entries[0].caret.gameObject.activeSelf, "no caret when browsing");
+            Assert.IsFalse(screenComponent.IdleTimeoutEnabled,
+                           "the main menu's Show(0) passes EAX = 0 (0x55943)");
+
+            // [0x422E4] & 1: only bit 0 arms the 4 000 ms wait
+            closed = null;
+            screenComponent.Show(0, 2);
+            Assert.IsFalse(screenComponent.IdleTimeoutEnabled, "bit 0 is clear in 2");
+            Assert.AreEqual(BestDriversScreen.IdleTimeoutMs, screenComponent.IdleTimerMs);
+            Assert.IsFalse(screenComponent.AdvanceIdleTimeout(5f));
+            Assert.AreEqual(BestDriversScreen.IdleTimeoutMs, screenComponent.IdleTimerMs,
+                            "a disabled timer does not count down");
+
+            screenComponent.Show(0, 1);
+            Assert.IsTrue(screenComponent.IdleTimeoutEnabled);
+            Assert.IsFalse(screenComponent.AdvanceIdleTimeout(2f), "the clock's frame delta is capped at 1000 ms");
+            Assert.AreEqual(3000, screenComponent.IdleTimerMs);
+            Assert.IsFalse(screenComponent.AdvanceIdleTimeout(1f));
+            Assert.IsFalse(screenComponent.AdvanceIdleTimeout(1f));
+            Assert.AreEqual(1000, screenComponent.IdleTimerMs);
+            Assert.IsFalse(screenComponent.AdvanceIdleTimeout(1f), "zero is not negative (JS at 0x420D8)");
+            Assert.AreEqual(0, screenComponent.IdleTimerMs);
+            Assert.IsTrue(screenComponent.AdvanceIdleTimeout(0.001f), "the next millisecond expires the wait");
+            Assert.AreEqual(-1, screenComponent.IdleTimerMs);
+            Assert.AreEqual("closed", closed, "expiry takes the same exit as Ok/Escape (0x422D4)");
+            closed = null;
+            screenComponent.Show(0);                    // the rest of the test drives the normal browse screen
 
             // the portrait resolves through BESTBACK.SPR's own trailing palette (HudContent.Palette
             // reads a .SPR's block): a missing palette left it on the default track palette
@@ -389,6 +415,7 @@ namespace Slipstream.PlayMode.Tests
             var entry = book.Track(6).entries[0];
             screenComponent.ShowNameEntry(5, entry);
             Assert.IsTrue(screenComponent.Naming);
+            Assert.IsFalse(screenComponent.IdleTimeoutEnabled, "FUN_00042389 has no [0x422E4] timer");
             Assert.IsTrue(screenComponent.CaretOn);
             Assert.IsFalse(buttons[2].button.gameObject.activeSelf, "the name entry draws the title only");
             Assert.IsTrue(entries[0].caret.gameObject.activeSelf, "the caret blinks in the new entry");

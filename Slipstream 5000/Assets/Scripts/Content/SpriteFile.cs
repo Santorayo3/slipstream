@@ -74,6 +74,15 @@ namespace Slipstream.Content
             return Indices[y * Width + x];
         }
 
+        /// <summary>The same header and palette over a new index block (same width and height).</summary>
+        public SpriteFile WithIndices(byte[] indices)
+        {
+            if (indices == null) throw new ArgumentNullException(nameof(indices));
+            if (indices.Length != Indices.Length)
+                throw new ArgumentException("the index block is not " + Indices.Length + " bytes", nameof(indices));
+            return new SpriteFile(Width, Height, indices, Palette, HeaderWords);
+        }
+
         /// <summary>
         /// The pixels as 8-bit RGB, through the sprite's own palette when it has one and
         /// <paramref name="fallback"/> otherwise.  An index the palette does not cover takes the base

@@ -22,12 +22,15 @@ namespace Slipstream.Game
     {
         public Sprite Normal;
         public Sprite Highlight;
+        public Sprite LockedNormal;
+        public Sprite LockedHighlight;
         public int X;
         public int Y;
         public int Width;
         public int Height;
 
-        public bool IsValid => Normal != null && Highlight != null && Width > 0 && Height > 0;
+        public bool IsValid => Normal != null && Highlight != null &&
+                               LockedNormal != null && LockedHighlight != null && Width > 0 && Height > 0;
     }
 
     /// <summary>Everything the screen draws over the globe.</summary>
@@ -98,6 +101,22 @@ namespace Slipstream.Game
             Title = Own(SpriteTexture.ToSprite(ToTexture(title.Value, Palette),
                                                TrackSelect.TitleId));
 
+            if (!TryRead(TrackSelect.LockOverlayId, out byte[] overlayBytes, out problem)) return false;
+            var overlay = SpriteFile.Parse(overlayBytes, TrackSelect.LockOverlayId);
+            if (!overlay.Ok)
+            {
+                problem = overlay.Problem;
+                return false;
+            }
+            if (overlay.Value.Width != TrackSelect.RowWidth || overlay.Value.Height != TrackSelect.RowHeight)
+            {
+                problem = new ContentProblem(ContentError.BadHeader,
+                    TrackSelect.LockOverlayId + " is " + overlay.Value.Width + "x" + overlay.Value.Height +
+                    ", not " + TrackSelect.RowWidth + "x" + TrackSelect.RowHeight,
+                    TrackSelect.LockOverlayId);
+                return false;
+            }
+
             Rows = new TrackRowArt[TrackSelect.RowCount];
             RowLabels = new string[TrackSelect.RowCount];
             for (int row = 1; row <= TrackSelect.RowCount; row++)
@@ -125,7 +144,12 @@ namespace Slipstream.Game
                 var normalSprite = Own(SpriteTexture.ToSprite(ToTexture(normal.Value, Palette), normalId));
                 var highlightSprite = Own(SpriteTexture.ToSprite(
                     ToTexture(highlight.Value, Palette), highlightId));
-                if (normalSprite == null || highlightSprite == null)
+                var lockedNormalSprite = Own(SpriteTexture.ToSprite(
+                    ToTexture(Stamp(normal.Value, overlay.Value), Palette), normalId + " locked"));
+                var lockedHighlightSprite = Own(SpriteTexture.ToSprite(
+                    ToTexture(Stamp(highlight.Value, overlay.Value), Palette), highlightId + " locked"));
+                if (normalSprite == null || highlightSprite == null ||
+                    lockedNormalSprite == null || lockedHighlightSprite == null)
                 {
                     problem = new ContentProblem(ContentError.BadHeader, "row " + row + " has no size", normalId);
                     return false;
@@ -135,6 +159,8 @@ namespace Slipstream.Game
                 {
                     Normal = normalSprite,
                     Highlight = highlightSprite,
+                    LockedNormal = lockedNormalSprite,
+                    LockedHighlight = lockedHighlightSprite,
                     X = normal.Value.DefaultX,
                     Y = normal.Value.DefaultY,
                     Width = normal.Value.Width,
@@ -195,6 +221,31 @@ namespace Slipstream.Game
             Rows = null;
             Palette = null;
             Built = false;
+        }
+
+        /// <summary>
+        /// The setup pass at 0x5af4c..0x5afd0: CHTRACKB.SPR is blitted at (0,0) over both the normal
+        /// and the highlight bitmap of every row above the gate, its transparent index 0 skipping the
+        /// destination pixels.  The overlay stays in the row bitmaps for the screen's lifetime.
+        /// </summary>
+        static SpriteFile Stamp(SpriteFile destination, SpriteFile overlay)
+        {
+            var indices = (byte[])destination.Indices.Clone();
+            int width = Mathf.Min(destination.Width, overlay.Width);
+            int height = Mathf.Min(destination.Height, overlay.Height);
+            int transparent = overlay.TransparentIndex;
+            for (int y = 0; y < height; y++)
+            {
+                int destRow = y * destination.Width;
+                int overRow = y * overlay.Width;
+                for (int x = 0; x < width; x++)
+                {
+                    byte index = overlay.Indices[overRow + x];
+                    if (transparent >= 0 && index == transparent) continue;
+                    indices[destRow + x] = index;
+                }
+            }
+            return destination.WithIndices(indices);
         }
 
         /// <summary>The picture as a texture: the sprite's indices through <paramref name="palette"/>.</summary>

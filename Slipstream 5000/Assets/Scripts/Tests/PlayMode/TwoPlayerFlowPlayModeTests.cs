@@ -163,8 +163,12 @@ namespace Slipstream.PlayMode.Tests
             // the track list is opened once after both vehicles; row 2 (230,49) is track 1 (0x54E10)
             var track = controller.CurrentTrack;
             yield return WaitUntil(() => track.Phase == TrackSelectScreen.Stage.Choosing, "the track list to choose");
+            Assert.AreEqual(TrackSelect.RowCount, track.AllowedRow,
+                            "[0x543F4] != 0 makes FUN_0005b339 answer 10");
+            Assert.AreSame(track.Art.Rows[1].Normal, track.RowPicture(2), "row 2 is not stamped in split screen");
             track.Point(230f, 49f);
             Assert.AreEqual(2, track.HoveredRow);
+            Assert.AreSame(track.Art.Rows[1].Highlight, track.RowPicture(2));
             track.Tick(0f, true, false);
 
             yield return WaitUntil(() => controller.CurrentStage == MenuController.Stage.Loadout &&

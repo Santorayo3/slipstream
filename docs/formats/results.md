@@ -385,9 +385,16 @@ saved (`FUN_000499E4`).
 `0x54E1A` (the byte table the image holds: `02 08 09 05 07 01 03 04 06 0a`) is the **unlock
 ladder** indexed by track id: rung 1 is Arizona (6), then Chicago (1), London (7), Egypt (8),
 France (4), New York (9), Canyon (5), Hawaii (2), Tokyo (3) and Amazon (10).  The word is
-also what the track list uses: `FUN_0005B339` returns it (or ten in a two-player game), rows
-beyond it are drawn through the dissolve and refused at `0x5B1B6`.  `[0x493E6]` is 1 in the
-shipped image.
+also what the track list uses: `FUN_0005B339` returns it (or ten when `[0x543F4] != 0`) through
+`FUN_00049A23` (`[0x493E6]`, or the boot config word `[0x54008]` when that is non-zero).  The
+screen setup at `0x5AF4C`..`0x5AFD0` stamps `CHTRACKB.SPR` (132x15, transparent index 0,
+checkerboard index `0x78`) over both the normal and highlight bitmaps of every row above the
+count, and `0x5B1B6` compares the hovered row with `CMP AX,BX; JG` so rows `<= count` are
+accepted.  (With `[0x53FC8] != 0`, the REFINE cheat toggled at `0x4D207`, `0x5B1A4` skips the
+gate altogether.)  The port wires `FastLapBook.allowedTrack` into
+`TrackSelectScreen.AllowedRow` from `MenuController.OpenTrack` (10 for split screen) and draws
+the `CHTRACKB` overlay on locked rows; the REFINE cheat itself is not implemented.  `[0x493E6]`
+is 1 in the shipped image.
 
 ## 3. The fastest-lap book and `FUN_000422EC`
 
@@ -518,9 +525,12 @@ boxes' interiors show; `BESTF0.SPR` .. `BESTF9.SPR` (`[0x41FDC]`) the ten 48x44 
   no hit (`0x420F2`).  Enter (`0x1C`) or the left button (`0x80`) confirms the hovered box:
   `Ok` exits, `>` steps to the next track (wrapping 9 -> 0), `<` to the previous one (0 -> 9),
   each resetting the three dissolve levels.  Escape exits.
-* with `[0x422E4] & 1` (the argument the caller passed) the loop also runs a 4 000 ms idle
-  timer (`[0x422E8] = 0xFA0`); the port is called with 0 and would need the caller's flag to
-  reproduce it.
+* with `[0x422E4] & 1` (the argument the caller passed) the loop also runs a 4 000 ms wait
+  (`[0x422E8] = 0xFA0` at `0x420AD`): `0x420C1 TEST dword [0x422E4],1; JZ 0x420DE`; when set,
+  `0x420CD CALL FUN_00012F03` (the clock's 0..1000 ms frame delta from `FUN_00012E7B`),
+  `SUB [0x422E8],EAX; JS 0x422D4`.  The wait is not reset by hovering or stepping and expiry takes
+  the same exit as Ok/Escape (`0x422D4`).  The name-entry loop `FUN_00042389` has no such check.
+  The shipped main-menu caller `0x55943` passes `EAX = 0`, so its browse loop never times it out.
 
 ### 4.3 What the port does with it
 
@@ -573,5 +583,10 @@ three rows' crafts are the same attitude and keep turning after the dissolve has
 `FUN_0004292A` does.  The craft window is one of the row's graphics, so it dissolves with the
 rest of the row.
 
-**Still owed:** the idle timeout (`[0x422E4] & 1`, a 4 000 ms idle wait) is not reproduced -
-the port is called with 0.
+The **idle timeout** is implemented too: `Show(trackIndex, callerFlag)` stores the original's
+`[0x422E4]` flag and arms the 4 000 ms timer only when bit 0 is set (`IdleTimeoutEnabled`), while
+`ShowNameEntry` / `FUN_00042389` leaves it off (that loop has no timer); `AdvanceIdleTimeout(deltaTime)`
+subtracts the capped 0..1000 ms frame delta and calls the same `Exit()` as Ok/Escape once the signed
+timer goes below zero.  The main menu's `Show(0)` passes 0 and therefore keeps the browse loop untimed,
+matching `0x55943`; `ResultsPlayModeTests` exercises the flag's bit 0, the 1000 ms frame cap and the
+negative-result exit.

@@ -345,29 +345,42 @@ the 1-based row under the pointer, `0` for none, and the caller keeps it in `[0x
 The confirm (`0x5B1AD`) is gated on a word that has nothing to do with the row geometry:
 
 ```
-0x5B1AD  call FUN_0005B339                 ; [0x543F4] ? 10 : FUN_00049A23()
-0x5B1B6  cmp  ax, [0x5B35E]                ; == the hovered row?
-0x5B1B9  jne  not-confirmed
-0x5B1BB  mov  [0x5B358], ax                ; the chosen row
+0x5B199  mov  ax, [0x5B35E]          ; the hovered row
+0x5B19F  or   ax, ax
+0x5B1A2  jz   not-confirmed
+0x5B1A4  cmp  dword ptr [0x53FC8], 0 ; non-zero skips the gate (REFINE cheat, toggled at 0x4D207)
+0x5B1AB  jnz  0x5B1BB
+0x5B1AD  call FUN_0005B339           ; [0x543F4] ? 10 : FUN_00049A23()
+0x5B1B3  mov  ebx, eax
+0x5B1B5  pop  eax                    ; ax = hovered row again
+0x5B1B6  cmp  ax, bx
+0x5B1B9  jg   not-confirmed          ; signed: refuse only when hovered > allowed count
+0x5B1BB  mov  [0x5B358], ax          ; the chosen row
 ```
 
-`FUN_00049A23` returns `[0x54008]`, or `[0x493E6]` (its saved-AX scratch) when that word is zero; it
-is only consulted while `[0x543F4]` is zero, which the race setup writes, so the gate applies to the
-single-player front end.  While the list is on screen `[0x54008]` holds **1**, so only row 1 can be
-confirmed.  `[0x54008]` is also the address the boot path (`0x104FC`) uses for the `%i` config entry
-it validates against `1…10` and writes back under the key `allowedtrack` (`0x70228`) — "the allowed
-track" — but it is a shared scratch word: it reads 0 at other points of the same run (measured at
-35.6 M polls) and putting `AllowedTrack=5` in `CONFIG.INI`, in either spelling, does not change what
-the list sees, so the front end overwrites it.  The exit value is the chosen row mapped through the
-byte table at `0x54E0F` (`byte[0x54E0F + row]`, rows 1…10; row 0 yields 0):
+`FUN_00049A23` reads `[0x493E6]` into `EAX` and, when `dword[0x54008]` is non-zero, returns
+`[0x54008]` instead; `FUN_00049A39` writes `AX` back to `[0x493E6]`.  `FUN_0005B339` returns 10
+when `[0x543F4]` (the link word) is non-zero, so split screen bypasses the gate; otherwise it
+returns `FUN_00049A23()`.  The comparison at `0x5B1B6` is `CMP AX,BX; JG`, not equality: every
+row with hovered row <= the count is accepted.  `[0x54008]` is the boot path's (`0x104FC`)
+`AllowedTrack` config word (validated `1..10` at `0x1051E`/`0x10527`) and overrides `[0x493E6]`
+whenever it is non-zero.  The setup at `0x5AF4C`..`0x5AFD0` stamps `CHTRACKB.SPR` (132x15,
+transparent index 0, checkerboard index `0x78`) over both the normal and highlight bitmap of each
+row above the count, which is what dims the locked rows.  The exit value is the chosen row mapped
+through the byte table at `0x54E0F` (`byte[0x54E0F + row]`, rows 1…10; row 0 yields 0):
 
 | row | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | track id | 6 | 1 | 7 | 8 | 4 | 9 | 5 | 2 | 3 | 10 |
 
-The map is a permutation of `1…10`, so one row per track reaches all ten.  For the reference runs
-the harness opens the gate with `SLIP_POKE=<poll>:0x54008:4:<row>` (applied to both builds); the
-port itself has no such gate once the track is chosen outside the menu.
+The map is a permutation of `1…10`, so one row per track reaches all ten.  The port implements
+the gate (`TrackSelect.IsRowAllowed`/`IsRowLocked` and `TrackSelectScreen.AllowedRow`):
+`MenuController.OpenTrack` sets `AllowedRow` to `FastLapBook.allowedTrack` (`[0x493E6]`) in a
+single-player game and to 10 in split screen; rows above it are drawn with `CHTRACKB.SPR` stamped
+in and refuse confirmation.  `AllowedRow = 0` is the port's no-gate probe convention.  The REFINE
+cheat (`[0x53FC8]`, toggled at `0x4D207`) and its other checks are not implemented.  For the
+reference runs the harness opens the gate with `SLIP_POKE=<poll>:0x54008:4:<row>`; the native
+machine state still carries `[0x493E6]`/`[0x54008]` directly.
 
 ---
 

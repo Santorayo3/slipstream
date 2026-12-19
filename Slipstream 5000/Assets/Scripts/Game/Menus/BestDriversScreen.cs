@@ -103,6 +103,9 @@ namespace Slipstream.Game
         /// <summary>The caret blinks every 0x258 ms (0x4208A).</summary>
         public const int CaretBlinkMs = 600;
 
+        /// <summary>The browse loop's idle wait: [0x422E8] = 0xFA0 (4000 ms) at 0x420AD.</summary>
+        public const int IdleTimeoutMs = 0xFA0;
+
         /// <summary>The level that draws a row whole (0x4292A's clamp at [0x42000]..).</summary>
         public const int DissolveOpaque = 0xFFFF;
 
@@ -187,6 +190,12 @@ namespace Slipstream.Game
         /// <summary>True while the screen is reading a name for a new entry (FUN_00042389).</summary>
         public bool Naming { get; private set; }
 
+        /// <summary>True when the caller's flag had bit 0 set ([0x422E4] &amp; 1).</summary>
+        public bool IdleTimeoutEnabled { get; private set; }
+
+        /// <summary>The remaining idle time [0x422E8]; starts at <see cref="IdleTimeoutMs"/>.</summary>
+        public int IdleTimerMs { get; private set; }
+
         /// <summary>The entry the name is typed into, or null.</summary>
         public FastLapEntry NamingEntry { get; private set; }
 
@@ -215,6 +224,7 @@ namespace Slipstream.Game
         Vector2 _lastMouse;
         bool _hasMouse;
         float _blinkClock;
+        float _idleClock;
 
         // the three rows' dissolve: their levels ([0x42000], [0x42004], [0x42008]), the 256x46
         // pattern FUN_0003259E walks, and the per-graphic materials that read it in row space
@@ -546,12 +556,19 @@ namespace Slipstream.Game
 
         // ---------------------------------------------------------------- showing
 
-        /// <summary>Opens the screen on <paramref name="trackIndex"/> (0..9): the main menu's row 5.</summary>
-        public void Show(int trackIndex = 0)
+        /// <summary>
+        /// Opens the screen on <paramref name="trackIndex"/> (0..9): the main menu's row 5
+        /// (0x55943 passes EAX = 0, so its browse loop has no idle timeout).  <paramref name="callerFlag"/>
+        /// is the original's [0x422E4] argument; bit 0 enables the 4 000 ms wait at 0x420C1..0x420D8.
+        /// </summary>
+        public void Show(int trackIndex = 0, int callerFlag = 0)
         {
             if (!Ready && !SetUp()) return;
             Naming = false;
             NamingEntry = null;
+            IdleTimeoutEnabled = (callerFlag & 1) != 0;
+            IdleTimerMs = IdleTimeoutMs;
+            _idleClock = 0f;
             TrackIndex = Mathf.Clamp(trackIndex, 0, TrackCount - 1);
             Open();
         }
@@ -565,6 +582,9 @@ namespace Slipstream.Game
             if (!Ready && !SetUp()) return;
             Naming = true;
             NamingEntry = entry;
+            IdleTimeoutEnabled = false;                  // FUN_00042389's own loop has no [0x422E4] check
+            IdleTimerMs = IdleTimeoutMs;
+            _idleClock = 0f;
             TrackIndex = Mathf.Clamp(trackIndex, 0, TrackCount - 1);
             Cursor = Mathf.Clamp(Cursor, 0, entry != null ? entry.name.Length : 0);
             Cursor = 0;                                  // 0x4208C
@@ -603,6 +623,7 @@ namespace Slipstream.Game
             IsOpen = false;
             Naming = false;
             NamingEntry = null;
+            IdleTimeoutEnabled = false;
             Hovered = 0;
             UnhookText();
             RefreshHover();
@@ -958,6 +979,35 @@ namespace Slipstream.Game
         }
 
         /// <summary>
+        /// 0x420CD..0x420D8: subtract FUN_00012F03's frame delta (the clock's 0..1000 ms word from
+        /// FUN_00012E7B) from [0x422E8] and exit at 0x422D4 when the signed result goes below zero
+        /// (<c>JS</c>).  The timer is not reset by hovering or stepping.  Returns true if it expired.
+        /// </summary>
+        public bool AdvanceIdleTimeout(float deltaTime)
+        {
+            if (!IdleTimeoutEnabled || Naming) return false;
+            if (deltaTime <= 0f) return false;
+
+            _idleClock += deltaTime * 1000f;
+            int deltaMs = (int)_idleClock;
+            if (deltaMs <= 0) return false;
+            if (deltaMs > 1000)
+            {
+                deltaMs = 1000;
+                _idleClock = 0f;
+            }
+            else
+            {
+                _idleClock -= deltaMs;
+            }
+
+            IdleTimerMs -= deltaMs;
+            if (IdleTimerMs >= 0) return false;
+            Exit();
+            return true;
+        }
+
+        /// <summary>
         /// One frame of FUN_0004292A: the clock's delta - whole milliseconds, the frame rule's
         /// 1000 ms cap (0x12E9F) - advances all three levels, turns the shared basis, and the rows are
         /// redrawn at them.  (The original draws the craft with the basis every frame, whether or not
@@ -1005,8 +1055,10 @@ namespace Slipstream.Game
             if (!pollInput || !IsOpen || !Ready) return;
             if (Time.frameCount <= _openedFrame) return;
 
-            // 0x420BC..0x420DE: the clock is read and FUN_0004292A advances the levels and turns the
-            // shared basis before the pointer and the keys are polled
+            // 0x420BC..0x420DE: the clock is read; the caller's [0x422E4] & 1 idle wait is subtracted
+            // first (0x420C1..0x420D8), then FUN_0004292A advances the levels and turns the shared
+            // basis before the pointer and the keys are polled
+            if (!Naming && AdvanceIdleTimeout(Time.unscaledDeltaTime)) return;
             AdvanceDissolve(Time.unscaledDeltaTime);
 
             if (Naming)

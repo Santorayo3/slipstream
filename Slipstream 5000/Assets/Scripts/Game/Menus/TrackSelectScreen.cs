@@ -95,14 +95,28 @@ namespace Slipstream.Game
         /// </summary>
         public int TrackId => TrackSelect.TrackOf(ChosenRow);
 
+        int _allowedRow;
+
         /// <summary>
-        /// The row the confirm gate would allow.  The original asks FUN_0005b339, which answers
-        /// [0x54008] while [0x543f4] is zero - a value the front end overwrites with 1, so only the
-        /// first row can be confirmed from the menus (docs/formats/constants.md §10).  0 here means
-        /// "no gate", which is the state the port runs in until the race set-up that writes the word
-        /// is translated.
+        /// The largest 1-based row the confirm gate accepts: 0 means "no gate" (probes or tests),
+        /// positive values are the allowed-track count <c>FUN_0005b339</c> answers.  The original
+        /// setup at 0x5af4c stamps CHTRACKB.SPR over every row above this count.
         /// </summary>
-        public int AllowedRow { get; set; }
+        public int AllowedRow
+        {
+            get => _allowedRow;
+            set
+            {
+                _allowedRow = value;
+                if (Ready && _art != null) SetHoverPictures();
+            }
+        }
+
+        /// <summary>True when the gate at 0x5b1b6 would accept <paramref name="row"/>.</summary>
+        public bool IsRowAllowed(int row) => TrackSelect.IsRowAllowed(row, AllowedRow);
+
+        /// <summary>True when the row carries the CHTRACKB.SPR lock overlay.</summary>
+        public bool IsRowLocked(int row) => TrackSelect.IsRowLocked(row, AllowedRow);
 
         public bool Ready { get; private set; }
         public bool Visible { get; private set; }
@@ -117,6 +131,11 @@ namespace Slipstream.Game
         public string RowText(int index) =>
             rowTexts != null && index >= 0 && index < rowTexts.Length && rowTexts[index] != null
                 ? rowTexts[index].text : null;
+
+        /// <summary>One row's current picture (normal/highlight, stamped when locked), for probes.</summary>
+        public Sprite RowPicture(int row) =>
+            _rows != null && row >= 1 && row <= _rows.Length && _rows[row - 1] != null
+                ? _rows[row - 1].sprite : null;
 
         /// <summary>For the scene builder and the tests.</summary>
         public void Configure(RectTransform screenRect) => screen = screenRect;
@@ -245,6 +264,7 @@ namespace Slipstream.Game
                 _rowMaterials[i] = material;
             }
 
+            SetHoverPictures();
             PlaceLabels();
 
             Ready = true;
@@ -295,6 +315,7 @@ namespace Slipstream.Game
             _dissolveClock = 0f;
             _dissolveStep = 0;
 
+            SetHoverPictures();
             ApplyDissolve();
             if (_globe != null)
             {
@@ -355,7 +376,7 @@ namespace Slipstream.Game
                         return;
                     }
 
-                    if (confirm && HoveredRow > 0 && (AllowedRow == 0 || AllowedRow == HoveredRow))
+                    if (confirm && HoveredRow > 0 && IsRowAllowed(HoveredRow))
                     {
                         ChosenRow = HoveredRow;                 // 0x5b1bb
                         Outcome = Result.Confirmed;
@@ -459,11 +480,15 @@ namespace Slipstream.Game
 
         void SetHoverPictures()
         {
-            if (_art == null || _art.Rows == null) return;
-            for (int i = 0; i < _rows.Length; i++)
+            if (_art == null || _art.Rows == null || _rows == null) return;
+            for (int i = 0; i < _rows.Length && i < _art.Rows.Length; i++)
             {
+                if (_rows[i] == null) continue;
                 var row = _art.Rows[i];
-                _rows[i].sprite = i + 1 == HoveredRow ? row.Highlight : row.Normal;
+                bool locked = IsRowLocked(i + 1);
+                _rows[i].sprite = i + 1 == HoveredRow
+                    ? (locked ? row.LockedHighlight : row.Highlight)
+                    : (locked ? row.LockedNormal : row.Normal);
             }
         }
 

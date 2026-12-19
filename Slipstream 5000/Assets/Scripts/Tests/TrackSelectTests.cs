@@ -95,6 +95,71 @@ namespace Slipstream.Tests
             for (int row = 1; row <= 10; row++) Assert.AreEqual(expected[row - 1], TrackSelect.LabelOf(row));
         }
 
+        [Test]
+        public void TheGateAcceptsRowsUpToTheAllowedCount()
+        {
+            // 0x5b1b6 CMP AX,BX; JG: the hovered row is refused only when it is greater than the
+            // count FUN_0005b339 answers, so equality is accepted.
+            Assert.IsTrue(TrackSelect.IsRowAllowed(1, 1));
+            Assert.IsFalse(TrackSelect.IsRowAllowed(2, 1));
+            Assert.IsTrue(TrackSelect.IsRowAllowed(4, 4));
+            Assert.IsFalse(TrackSelect.IsRowAllowed(5, 4));
+            Assert.IsTrue(TrackSelect.IsRowAllowed(10, 0), "0 is the port's no-gate convention");
+            Assert.IsFalse(TrackSelect.IsRowAllowed(0, 0));
+            Assert.IsFalse(TrackSelect.IsRowAllowed(11, 10));
+
+            Assert.IsTrue(TrackSelect.IsRowLocked(2, 1));
+            Assert.IsFalse(TrackSelect.IsRowLocked(1, 1));
+            Assert.IsFalse(TrackSelect.IsRowLocked(10, 0));
+            Assert.IsFalse(TrackSelect.IsRowLocked(10, 10));
+        }
+
+        [Test]
+        public void TheRowsAboveTheGateCarryTheChtrackbOverlay()
+        {
+            var art = BuildArt();
+            try
+            {
+                var row = art.Rows[0];
+                Assert.AreNotSame(row.Normal, row.LockedNormal, "the locked row is a separate bitmap");
+                Assert.AreNotSame(row.Highlight, row.LockedHighlight);
+
+                // 0x5af4c..0x5afd0 stamps CHTRACKB.SPR (132x15, transparent 0, checkerboard 0x78)
+                // over both the normal and the highlight bitmaps of every row above the gate.
+                var overlay = ReadSprite(TrackSelect.LockOverlayId);
+                Assert.AreEqual(TrackSelect.RowWidth, overlay.Width);
+                Assert.AreEqual(TrackSelect.RowHeight, overlay.Height);
+                Assert.AreEqual(0, overlay.TransparentIndex);
+                Assert.AreEqual(120, overlay.IndexAt(1, 1), "CHTRACKB's checkerboard index 0x78");
+                Assert.AreEqual(0, overlay.IndexAt(0, 0), "its border is transparent");
+
+                int width = row.Width;
+                int height = row.Height;
+                int overPixel = (height - 1 - 1) * width + 1;   // file (1,1), texture runs bottom-up
+                int clearPixel = (height - 1 - 0) * width + 0;  // file (0,0)
+
+                Assert.IsTrue(art.Palette.TryComponent(120, out byte r, out byte g, out byte b));
+                var expected = new Color32((byte)(r * 255 / 63), (byte)(g * 255 / 63),
+                                           (byte)(b * 255 / 63), 255);
+
+                var normal = row.Normal.texture.GetPixels32();
+                var locked = row.LockedNormal.texture.GetPixels32();
+                Assert.IsFalse(normal[overPixel].Equals(locked[overPixel]), "the overlay replaces the pixel");
+                Assert.AreEqual(expected, locked[overPixel]);
+                Assert.AreEqual(normal[clearPixel], locked[clearPixel], "transparent overlay pixels leave the row");
+
+                var highlight = row.Highlight.texture.GetPixels32();
+                var lockedHighlight = row.LockedHighlight.texture.GetPixels32();
+                Assert.IsFalse(highlight[overPixel].Equals(lockedHighlight[overPixel]));
+                Assert.AreEqual(expected, lockedHighlight[overPixel]);
+                Assert.AreEqual(highlight[clearPixel], lockedHighlight[clearPixel]);
+            }
+            finally
+            {
+                art.Release();
+            }
+        }
+
         // ---------------------------------------------------------------- the globe
 
         [Test]

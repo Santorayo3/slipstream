@@ -2252,12 +2252,18 @@ The tail of a Single Race is read and transcribed (`docs/formats/results.md`): t
   with screenshots of the dissolve at 500 ms, 1.5 s and 3 s (pixel holes over picture, text and
   craft; then racer0/racer1/racer2 distinct).
 * Tests: `FastLapBookTests` and `RaceResultsTests` (EditMode), `ResultsPlayModeTests` (PlayMode).
-* **Still owed** (in `docs/formats/results.md`): the `[0x422E4] & 1` idle
-  timeout of that screen, the Choose Track list's own gate on `[0x493E6]` (`FUN_0005B339`: the
-  allowed-track count the unlock advances is stored but the rows are not yet dimmed or refused),
-  and the Championship branch after the results.  (The Practice branch's return to the front end
-  is a scene load to `11_Menus`; the original's `0x55AD5` jumps to its own menu loop `0x557D1` -
-  the port's front end is the scene, so that is its equivalent.)
+* **Previously owed, all implemented**: the `[0x422E4] & 1` Best Drivers idle timeout
+  (`BestDriversScreen.Show(trackIndex, callerFlag)` / `AdvanceIdleTimeout`, pinned by
+  `ResultsPlayModeTests`), the Choose Track gate on `[0x493E6]` (`FUN_0005B339`,
+  `CHTRACKB.SPR` overlays and the `0x5B1B6` `JG` refusal, wired from `MenuController.OpenTrack`
+  and pinned by `TrackSelectTests`, `PracticeFlowPlayModeTests` and `TwoPlayerFlowPlayModeTests`),
+  and the Championship branch after the results (`ChampionshipSeries`, `0x561CF`/`0x5623E`/
+  `0x56FF0`/`0x55DAD`, covered by `ChampionshipSeriesTests` and the Championship PlayMode tests).
+  The REFINE cheat's `[0x53FC8]` bypass of the Choose Track gate is read and documented in
+  `docs/formats/constants.md` §10, but its activation and other checks are not implemented.
+  (The Practice branch's return to the front end is a scene load to `11_Menus`; the original's
+  `0x55AD5` jumps to its own menu loop `0x557D1` - the port's front end is the scene, so that is
+  its equivalent.)
 
 **Progress (2026-12-18, second pass): the Replay.**  The results screen's Replay is the original's
 replay, not a fresh race (`docs/formats/results.md` §1.2): the Single Race front end installs the

@@ -76,6 +76,10 @@ namespace Slipstream.PlayMode.Tests
             if (Archive() == null) Assert.Ignore("no res/game copy here");
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
             OpenContent();
+            string recordsPath = Path.Combine(Path.GetTempPath(), "slipstream-practice-records-" +
+                                              System.Guid.NewGuid().ToString("N").Substring(0, 8) + ".json");
+            FastLapBook.PathOverride = recordsPath;
+            FastLapBook.Use(new FastLapBook());
 
             var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
             Assert.IsNotNull(loading, "11_Menus is in the build settings");
@@ -117,10 +121,22 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(1, controller.SelectedVehicle);
             var track = controller.CurrentTrack;
             yield return WaitUntil(() => track.Phase == TrackSelectScreen.Stage.Choosing, "the track list to choose");
+            Assert.AreEqual(1, track.AllowedRow, "the single-player gate is [0x493E6] via FUN_0005b339");
+            Assert.AreSame(track.Art.Rows[0].Normal, track.RowPicture(1), "row 1 is not stamped");
+
+            // FUN_0005b339 answers 1, so the setup pass stamps CHTRACKB.SPR over rows 2..10 and the
+            // confirm at 0x5b1b6 refuses row 2.
+            track.Point(230f, 49f);
+            Assert.AreEqual(2, track.HoveredRow);
+            Assert.AreSame(track.Art.Rows[1].LockedHighlight, track.RowPicture(2));
+            track.Tick(0f, true, false);
+            Assert.AreEqual(TrackSelectScreen.Stage.Choosing, track.Phase, "row 2 is beyond the gate");
+            Assert.AreEqual(0, track.ChosenRow);
 
             // Choose Track row 1 (233,33) is Arizona, track 6; the confirm has no garage follow
             track.Point(233f, 33f);
             Assert.AreEqual(1, track.HoveredRow);
+            Assert.AreSame(track.Art.Rows[0].Highlight, track.RowPicture(1), "row 1 has no overlay");
             GameBootstrap.DeferSceneLoad = true;
             try
             {
@@ -156,6 +172,9 @@ namespace Slipstream.PlayMode.Tests
             if (unload != null) while (!unload.isDone) yield return null;
             ContentRuntime.Shutdown();
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            FastLapBook.PathOverride = null;
+            FastLapBook.Use(null);
+            try { if (File.Exists(recordsPath)) File.Delete(recordsPath); } catch (IOException) { }
             yield return null;
         }
 
