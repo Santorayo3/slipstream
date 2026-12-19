@@ -253,6 +253,12 @@ Bit 0 is the **only** throttle input: the four direction keys feed the axes, nev
 sets the same bit unconditionally (`0x513A2`), which is why an autopiloted craft accelerates
 through the same gate.
 
+The port's `ControlBinding` stores the same eight-word records for both players (scheme, two axis
+pairs and three button codes); the tables at `0x201BF` name the codes and `ConfigurationScreen`'s
+Controls dialogs rebind them.  On startup `FUN_0004989C` converts an unavailable device's record
+to the keyboard, and the port's `InputRouter` samples keyboard codes, up to two joystick/gamepad
+ports, and the mouse scheme with Reverse Accelerator XORing bit 0.
+
 ---
 
 ## 5. Start countdown
@@ -348,7 +354,7 @@ The confirm (`0x5B1AD`) is gated on a word that has nothing to do with the row g
 0x5B199  mov  ax, [0x5B35E]          ; the hovered row
 0x5B19F  or   ax, ax
 0x5B1A2  jz   not-confirmed
-0x5B1A4  cmp  dword ptr [0x53FC8], 0 ; non-zero skips the gate (REFINE cheat, toggled at 0x4D207)
+0x5B1A4  cmp  dword ptr [0x53FC8], 0 ; non-zero skips the gate (REFINERY cheat, toggled at 0x4D207)
 0x5B1AB  jnz  0x5B1BB
 0x5B1AD  call FUN_0005B339           ; [0x543F4] ? 10 : FUN_00049A23()
 0x5B1B3  mov  ebx, eax
@@ -377,8 +383,10 @@ The map is a permutation of `1…10`, so one row per track reaches all ten.  The
 the gate (`TrackSelect.IsRowAllowed`/`IsRowLocked` and `TrackSelectScreen.AllowedRow`):
 `MenuController.OpenTrack` sets `AllowedRow` to `FastLapBook.allowedTrack` (`[0x493E6]`) in a
 single-player game and to 10 in split screen; rows above it are drawn with `CHTRACKB.SPR` stamped
-in and refuse confirmation.  `AllowedRow = 0` is the port's no-gate probe convention.  The REFINE
-cheat (`[0x53FC8]`, toggled at `0x4D207`) and its other checks are not implemented.  For the
+in and refuse confirmation.  `AllowedRow = 0` is the port's no-gate probe convention.  The REFINERY
+cheat (`[0x53FC8]`, toggled at `0x4D207` by typing the word at any menu list) is implemented too:
+`TrackSelectScreen.IsRowAllowed` bypasses the gate while it is on, though the locked rows keep
+their `CHTRACKB` overlay.  For the
 reference runs the harness opens the gate with `SLIP_POKE=<poll>:0x54008:4:<row>`; the native
 machine state still carries `[0x493E6]`/`[0x54008]` directly.
 

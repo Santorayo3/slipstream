@@ -40,6 +40,52 @@ namespace Slipstream.Tests
         public void UseDefaultLanguage()
         {
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            CheatState.Reset();
+        }
+
+        [TearDown]
+        public void ResetCheat()
+        {
+            CheatState.Reset();
+        }
+
+        /// <summary>
+        /// The hidden word "REFINERY": the dword scan-code sequence at 0x4CD43 (R E F I N E R Y),
+        /// the toggle at 0x4D207 and the message at 0x4D463 with its SMALL.FNT placement.
+        /// </summary>
+        [Test]
+        public void TheRefineryScanCodesToggleTheCheatFlag()
+        {
+            Assert.AreEqual(0x53FC8, CheatState.FlagAddress);
+            CollectionAssert.AreEqual(new[] { 0x13, 0x12, 0x21, 0x17, 0x31, 0x12, 0x13, 0x15 },
+                                      CheatState.Sequence, "R E F I N E R Y at 0x4CD43");
+            Assert.AreEqual("Cheating will get you everywhere.", CheatState.Message);
+            Assert.AreEqual("small.fnt", CheatState.MessageFontId);
+            Assert.AreEqual(0xBE, CheatState.MessageRow);
+            Assert.AreEqual(0, CheatState.MessageLeft);
+            Assert.AreEqual(0x13F, CheatState.MessageRight);
+
+            CheatState.Reset();
+            for (int i = 0; i < CheatState.Sequence.Length; i++)
+            {
+                bool toggled = CheatState.Feed(CheatState.Sequence[i]);
+                Assert.AreEqual(i == CheatState.Sequence.Length - 1, toggled, "key " + i);
+                Assert.AreEqual(i == CheatState.Sequence.Length - 1 ? 0 : i + 1, CheatState.Progress);
+            }
+            Assert.IsTrue(CheatState.Enabled, "the terminating Y toggles [0x53FC8]");
+
+            // completing the word again toggles the switch back off
+            for (int i = 0; i < CheatState.Sequence.Length; i++) CheatState.Feed(CheatState.Sequence[i]);
+            Assert.IsFalse(CheatState.Enabled);
+
+            // 0x4D20E: a mismatch resets the pointer to 0x4CD43, and the same key is not retried as
+            // the start of a new match
+            CheatState.Feed(0x13);
+            Assert.AreEqual(1, CheatState.Progress);
+            CheatState.Feed(0x13);
+            Assert.AreEqual(0, CheatState.Progress, "a second R is not the start of a new word");
+            CheatState.Feed(0x12);
+            Assert.AreEqual(0, CheatState.Progress, "E cannot start the word either");
         }
 
         /// <summary>

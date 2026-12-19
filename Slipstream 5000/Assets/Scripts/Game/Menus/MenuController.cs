@@ -113,6 +113,9 @@ namespace Slipstream.Game
         int _pendingPlayer;
         int _pinnedRow = -1;
 
+        /// <summary>The list screen whose REFINERY sequence pointer is active (reset on a screen change).</summary>
+        MenuScreen _cheatScreen;
+
         int _from;
         int _to;
         int _step;
@@ -439,6 +442,10 @@ namespace Slipstream.Game
 
             if (_current == null) return;
 
+            // 0x4D1F1..0x4D218: the REFINERY word is matched against the key scancodes on every
+            // list screen (FUN_0004CF09's loop); progress belongs to the screen and resets with it.
+            ProcessCheatInput();
+
             if (_phase != Phase.Idle)
             {
                 Advance(Time.unscaledDeltaTime);
@@ -508,7 +515,8 @@ namespace Slipstream.Game
                 {
                     // 0x55C09: the showroom's craft starts the series; [0x543FE] = 1 and the
                     // driver records FUN_00058448 builds are carried across the rounds.
-                    var series = ChampionshipSeries.NewGame(SelectedVehicle);
+                    var series = ChampionshipSeries.NewGame(SelectedVehicle,
+                                                             ConfigurationSettings.EnsureLoaded().difficulty);
                     var bootstrap = Bootstrap();
                     if (bootstrap != null) bootstrap.SetChampionship(series);
                     ChampionshipRound = 1;
@@ -992,7 +1000,7 @@ namespace Slipstream.Game
         {
             _savedGameOpen = false;
             _savedGameFromChampionship = false;
-            var series = SaveGameBridge.FromPayload(payload);
+            var series = SaveGameBridge.FromPayload(payload, ConfigurationSettings.EnsureLoaded().difficulty);
             var bootstrap = Bootstrap();
             if (series.DriverCount <= 0 || series.PlayerRecord < 0)
             {
@@ -1233,7 +1241,8 @@ namespace Slipstream.Game
                 var series = bootstrap.Championship;
                 if (series == null)
                 {
-                    series = ChampionshipSeries.NewGame(SelectedVehicle);
+                    series = ChampionshipSeries.NewGame(SelectedVehicle,
+                                                        ConfigurationSettings.EnsureLoaded().difficulty);
                     bootstrap.SetChampionship(series);
                 }
                 if (SelectedVehicle > 0) series.PlayerVehicle = SelectedVehicle;
@@ -1331,6 +1340,7 @@ namespace Slipstream.Game
         {
             if (_configurationOpen) return;
             _configurationOpen = true;
+            CheatState.ResetInput();
             _current.SetHover(-1);
             StartCoroutine(OpenConfigurationRoutine());
         }
@@ -1453,6 +1463,47 @@ namespace Slipstream.Game
         {
             var keyboard = Keyboard.current;
             return keyboard != null && keyboard.escapeKey.wasPressedThisFrame;
+        }
+
+        /// <summary>
+        /// FUN_0004CF09's 0x4D1F1..0x4D218 sequence matcher.  The original reads one scancode per
+        /// frame; here the physical letter keys are fed in scancode order (R=0x13, E=0x12, F=0x21,
+        /// I=0x17, N=0x31, Y=0x15).  Modifiers are ignored so the word can be typed in either case;
+        /// any other key or the mouse button is a mismatch and resets the pointer at 0x4D20E.
+        /// </summary>
+        void ProcessCheatInput()
+        {
+            if (_cheatScreen != _current)
+            {
+                _cheatScreen = _current;
+                CheatState.ResetInput();
+            }
+
+            var keyboard = Keyboard.current;
+            if (keyboard == null) return;
+            if (keyboard.escapeKey.wasPressedThisFrame) return;      // 0x4D1A8 exits before the check
+
+            bool click = Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
+            if (!keyboard.anyKey.wasPressedThisFrame && !click) return;
+
+            bool fed = false;
+            if (keyboard.eKey.wasPressedThisFrame) { fed = true; FeedCheat(0x12); }
+            if (keyboard.rKey.wasPressedThisFrame) { fed = true; FeedCheat(0x13); }
+            if (keyboard.yKey.wasPressedThisFrame) { fed = true; FeedCheat(0x15); }
+            if (keyboard.iKey.wasPressedThisFrame) { fed = true; FeedCheat(0x17); }
+            if (keyboard.fKey.wasPressedThisFrame) { fed = true; FeedCheat(0x21); }
+            if (keyboard.nKey.wasPressedThisFrame) { fed = true; FeedCheat(0x31); }
+            if (!fed) CheatState.Feed(-1);
+        }
+
+        void FeedCheat(int scanCode)
+        {
+            if (!CheatState.Feed(scanCode)) return;
+            Debug.Log("MenuController: REFINERY cheat " + (CheatState.Enabled ? "enabled" : "disabled"));
+            startMenu?.RefreshCheatMessage();
+            raceTypeMenu?.RefreshCheatMessage();
+            twoPlayerMenu?.RefreshCheatMessage();
+            twoPlayerModeMenu?.RefreshCheatMessage();
         }
 
         /// <summary>
@@ -1608,6 +1659,8 @@ namespace Slipstream.Game
             _clock = 0f;
             _pinnedRow = -1;
             _phase = Phase.In;
+            CheatState.ResetInput();              // FUN_0004CF09 resets [0x4CD67] at 0x4CF25
+            _cheatScreen = _current;
             _current.SetLevel(0);
         }
 

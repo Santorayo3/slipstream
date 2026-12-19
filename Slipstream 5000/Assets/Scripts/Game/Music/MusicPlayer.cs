@@ -39,6 +39,17 @@ namespace Slipstream.Game
         /// <summary>MeltySynth's render block (samples per voice update).</summary>
         const int BlockSize = 64;
 
+        /// <summary>The music volume words `0x49e24` writes: 0 Off, 0x3f Quiet, 0x7f Normal.</summary>
+        public const int QuietVolumeWord = 0x3F;
+
+        public const int NormalVolumeWord = 0x7F;
+
+        /// <summary>The normalized Music volume for level 0 Off, 1 Quiet, 2 Normal.</summary>
+        public static float VolumeFor(int musicLevel) =>
+            musicLevel <= 0 ? 0f
+            : musicLevel == 1 ? QuietVolumeWord / (float)NormalVolumeWord
+            : 1f;
+
         /// <summary>The streaming clip's nominal length in seconds; the callback ignores it.</summary>
         const int ClipSeconds = 2;
 
@@ -80,15 +91,66 @@ namespace Slipstream.Game
             public Synthesizer Synthesizer;
         }
 
+        void OnEnable()
+        {
+            ConfigurationSettings.Changed += OnConfigurationChanged;
+        }
+
+        void OnDisable()
+        {
+            ConfigurationSettings.Changed -= OnConfigurationChanged;
+        }
+
+        void OnConfigurationChanged()
+        {
+            int level = ConfigurationSettings.EnsureLoaded().music;
+            if (level <= 0)
+            {
+                SilenceOutput();
+                Status = "music: off";
+                return;
+            }
+
+            ApplyVolume(level);
+            if (_sequencer == null)
+            {
+                if (!string.IsNullOrEmpty(_wanted)) EnsureLoaded();
+                return;
+            }
+            if (!string.IsNullOrEmpty(_wanted) && (!_playing || _source == null || !_source.isPlaying))
+                ApplyWanted();
+        }
+
+        void ApplyVolume(int musicLevel)
+        {
+            if (_source != null) _source.volume = VolumeFor(musicLevel);
+        }
+
+        void SilenceOutput()
+        {
+            lock (_gate)
+            {
+                _playing = false;
+                _sequencer?.Stop();
+            }
+            if (_source != null && _source.isPlaying) _source.Stop();
+        }
+
         /// <summary>
         /// Plays the sequence named by a content id ("intro.hmp", "ingame2.hmp", ...).  The
-        /// SoundFont is loaded on first use, so a scene with no music pays nothing.
+        /// SoundFont is loaded on first use, so a scene with no music pays nothing.  Music Off
+        /// (`FUN_00010f44` returns before starting) keeps the request but starts nothing.
         /// </summary>
         public void Play(string hmpId)
         {
             _wanted = hmpId;
             _pendingTheme = -1;
 
+            if (ConfigurationSettings.EnsureLoaded().music <= 0)
+            {
+                SilenceOutput();
+                return;
+            }
             if (_sequencer != null) { ApplyWanted(); return; }
             EnsureLoaded();
         }
@@ -110,12 +172,7 @@ namespace Slipstream.Game
         {
             _wanted = null;
             _pendingTheme = -1;
-            lock (_gate)
-            {
-                _playing = false;
-                _sequencer?.Stop();
-            }
-            if (_source != null && _source.isPlaying) _source.Stop();
+            SilenceOutput();
         }
 
         void EnsureLoaded()
@@ -203,7 +260,7 @@ namespace Slipstream.Game
             _source.playOnAwake = false;
             _source.loop = true;
             _source.spatialBlend = 0f;
-            _source.volume = 1f;
+            _source.volume = VolumeFor(ConfigurationSettings.EnsureLoaded().music);
             _source.clip = _clip;
             _source.outputAudioMixerGroup = musicGroup;
         }
@@ -212,6 +269,14 @@ namespace Slipstream.Game
         {
             string id = _wanted;
             if (string.IsNullOrEmpty(id)) { Stop(); return; }
+
+            int level = ConfigurationSettings.EnsureLoaded().music;
+            if (level <= 0)
+            {
+                SilenceOutput();
+                Status = "music: off";
+                return;
+            }
 
             HmpFile hmp = LoadHmp(id);
             if (hmp == null) { Stop(); return; }
@@ -224,6 +289,7 @@ namespace Slipstream.Game
                 _playing = true;
             }
 
+            ApplyVolume(level);
             if (_source != null && !_source.isPlaying) _source.Play();
             Status = "playing " + id;
         }
@@ -310,6 +376,7 @@ namespace Slipstream.Game
 
         void OnDestroy()
         {
+            ConfigurationSettings.Changed -= OnConfigurationChanged;
             lock (_gate)
             {
                 _playing = false;

@@ -104,13 +104,24 @@ namespace Slipstream.Sim
         }
 
         /// <summary>
+        /// FUN_00052035's Damage gate (`0x5205b..0x5206b`): the word at driver record +0x02 is
+        /// the player slot (0 player 1, 1 player 2, 2 an AI driver).  AI drivers skip the setting
+        /// test and always take damage; human drivers take none while the Damage row is Off.
+        /// </summary>
+        public static bool ContactDamageAllowed(int playerSlot, bool damageEnabled) =>
+            playerSlot == 2 || damageEnabled;
+
+        /// <summary>
         /// FUN_00052035's two damage writes: add the contact's amounts (16.16) and clamp to
         /// [0, 0x640000] (100.0).  A value at the clamp destroys the craft; that branch needs
-        /// FUN_0004F414 and is not part of this step.
+        /// FUN_0004F414 and is not part of this step.  <paramref name="damageEnabled"/> is the
+        /// Difficulty panel's Damage row (FUN_00049dc7).
         /// </summary>
-        public static void ApplyContact(DriverRecordTable drivers, int record, int engine, int control)
+        public static void ApplyContact(DriverRecordTable drivers, int record, int engine, int control,
+                                        bool damageEnabled = true)
         {
             if (drivers == null) throw new ArgumentNullException(nameof(drivers));
+            if (!ContactDamageAllowed(drivers.PlayerSlot(record), damageEnabled)) return;
             drivers.SetEngineDamage(record, Clamp(drivers.EngineDamage(record) + engine));
             drivers.SetControlDamage(record, Clamp(drivers.ControlDamage(record) + control));
         }

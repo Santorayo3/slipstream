@@ -211,6 +211,12 @@ namespace Slipstream.Game
                 SetIdle();
                 return;
             }
+            if (!ConfigurationSettings.EnsureLoaded().speech)
+            {
+                // FUN_00052f10 does not load the comment bank with Speech Off.
+                SetIdle();
+                return;
+            }
             OriginalMachine machine = session != null ? session.Machine : null;
             if (machine == null)
             {
@@ -262,6 +268,7 @@ namespace Slipstream.Game
             Caption = "";
             SampleId = null;
             _playedActive = false;
+            if (_voice != null && _voice.isPlaying) _voice.Stop();
         }
 
         /// <summary>The record's name as a content id: "EM56.SMP" is the archive's "em56.smp".</summary>
@@ -281,6 +288,7 @@ namespace Slipstream.Game
         void PlayVoice()
         {
             if (string.IsNullOrEmpty(SampleId) || _voice == null) return;
+            if (!ConfigurationSettings.EnsureLoaded().speech) return;
 
             if (!string.Equals(SampleId, _loadedSampleId, System.StringComparison.OrdinalIgnoreCase))
             {

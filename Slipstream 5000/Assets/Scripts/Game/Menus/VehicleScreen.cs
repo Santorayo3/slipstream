@@ -208,6 +208,8 @@ namespace Slipstream.Game
 
         void OnConfigurationChanged()
         {
+            if (!ConfigurationSettings.EnsureLoaded().speech && _voice != null && _voice.isPlaying)
+                _voice.Stop();
             RefreshLanguage();
         }
 
@@ -842,6 +844,7 @@ namespace Slipstream.Game
         void PlayVoice(string id)
         {
             if (string.IsNullOrEmpty(id)) return;
+            if (!ConfigurationSettings.EnsureLoaded().speech) return;   // FUN_00011184's Speech gate
 
             if (_voice == null)
             {

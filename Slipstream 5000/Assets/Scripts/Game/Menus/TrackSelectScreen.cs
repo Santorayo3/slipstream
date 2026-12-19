@@ -112,8 +112,13 @@ namespace Slipstream.Game
             }
         }
 
-        /// <summary>True when the gate at 0x5b1b6 would accept <paramref name="row"/>.</summary>
-        public bool IsRowAllowed(int row) => TrackSelect.IsRowAllowed(row, AllowedRow);
+        /// <summary>
+        /// True when the gate at 0x5b1b6 would accept <paramref name="row"/>.  The original's
+        /// 0x5b1a4 skips the gate entirely while [0x53fc8] (the REFINERY cheat) is set; the locked
+        /// rows still carry the CHTRACKB overlay because that setup pass reads only the count.
+        /// </summary>
+        public bool IsRowAllowed(int row) =>
+            CheatState.Enabled || TrackSelect.IsRowAllowed(row, AllowedRow);
 
         /// <summary>True when the row carries the CHTRACKB.SPR lock overlay.</summary>
         public bool IsRowLocked(int row) => TrackSelect.IsRowLocked(row, AllowedRow);

@@ -159,8 +159,20 @@ namespace Slipstream.Game
         void OnConfigurationChanged()
         {
             if (!Ready) return;
+            if (!ConfigurationSettings.EnsureLoaded().speech)
+            {
+                _voiceWaiting = false;
+                if (_voice != null && _voice.isPlaying) _voice.Stop();
+            }
             RefreshLanguage();
         }
+
+        /// <summary>
+        /// 0x5766e: the caption is skipped when the selected language is not English (0), the
+        /// machine has a sound card, and Speech is On.  With Speech Off - or in English - it draws.
+        /// </summary>
+        public static bool CaptionAllowed(int language, bool speechEnabled) =>
+            language == 0 || !speechEnabled;
 
         /// <summary>Re-reads the current caption in the selected language.</summary>
         public bool RefreshLanguage()
@@ -494,6 +506,12 @@ namespace Slipstream.Game
         {
             if (_captionLines == null || _captionHighlights == null) return;
 
+            if (!CaptionAllowed(Localisation.Language, ConfigurationSettings.EnsureLoaded().speech))
+            {
+                ClearCaption();
+                return;
+            }
+
             if (string.IsNullOrEmpty(_captionText))
             {
                 ClearCaption();
@@ -584,6 +602,11 @@ namespace Slipstream.Game
 
         void StartVoice(string tag)
         {
+            if (!ConfigurationSettings.EnsureLoaded().speech)
+            {
+                _voiceWaiting = false;
+                return;
+            }
             string id = TrackIntro.VoiceSampleId(tag, Localisation.Language);
             if (id == null)
             {

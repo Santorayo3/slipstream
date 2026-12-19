@@ -308,12 +308,15 @@ the fits' scatter, not a rule: the rule that produces the direction is still owe
    `[0x543f4] != 0 ? 10 : FUN_00049a23()`; `FUN_00049a23` returns `[0x493e6]`, overridden by
    `[0x54008]` when that word is non-zero (the boot path stores the `AllowedTrack` config entry at
    `0x54008`).  The confirm is `0x5b1b6 CMP AX,BX; JG not-confirmed` - the hovered row must be **<=**
-   the count, not equal to it - and `0x5b1a4` skips the gate when `[0x53fc8] != 0` (the REFINE cheat
-   toggled at `0x4d207`).  `MenuController.OpenTrack` now sets `TrackSelectScreen.AllowedRow` from
+   the count, not equal to it - and `0x5b1a4` skips the gate when `[0x53fc8] != 0` (the REFINERY cheat
+   toggled at `0x4d207` by typing the word at any menu list; see `docs/formats/mainmenu.md`).
+   `MenuController.OpenTrack` now sets `TrackSelectScreen.AllowedRow` from
    `FastLapBook.allowedTrack` for a single-player game and to 10 for split screen; `TrackSelect.IsRowAllowed`
    / `IsRowLocked` are pinned by `TrackSelectTests`.  `AllowedRow = 0` remains the port's no-gate probe
-   convention.  The REFINE cheat's other checks (`0x4c041`, `0x4c0a0`, ...) and its activation are not
-   implemented, so the gate is always applied from the menu path.
+   convention.  `TrackSelectScreen.IsRowAllowed` bypasses the gate while `CheatState.Enabled`, while
+   `IsRowLocked` still follows the count so the `CHTRACKB` overlay stays.  The cheat's other checks
+   (`0x4c041`, `0x4c0a0`, ...) now live in `VehicleLoadoutScreen.CanPurchase` / `CashAfterPurchase`
+   (free garage purchases).
 6. ~~**The screen after.**~~ - **done.**  A confirmed pick returns its track id; `MenuController.TickTrack`
    starts Practice directly (`0x55ad0`, mode `0x11`) or opens the garage (`0x4baee`) for the other modes.
    The race setup is implemented in the existing branches (see `docs/formats/race-config.md` and

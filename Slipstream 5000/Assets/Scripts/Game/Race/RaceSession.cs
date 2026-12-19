@@ -349,7 +349,7 @@ namespace Slipstream.Game
                 _championship = championshipOwner != null ? championshipOwner.Championship : null;
                 if (_championship == null)
                 {
-                    _championship = ChampionshipSeries.NewGame(0);
+                    _championship = ChampionshipSeries.NewGame(0, ConfigurationSettings.EnsureLoaded().difficulty);
                     if (championshipOwner != null) championshipOwner.SetChampionship(_championship);
                 }
                 if (!_raceConfig.HasValue && _loadout.Supplied == false)
@@ -1418,7 +1418,7 @@ namespace Slipstream.Game
                 if (_championship == null)
                     _championship = bootstrap != null && bootstrap.Championship != null
                         ? bootstrap.Championship
-                        : ChampionshipSeries.NewGame(0);
+                        : ChampionshipSeries.NewGame(0, ConfigurationSettings.EnsureLoaded().difficulty);
                 if (drivers != null) _championship.ApplyRaceResult(drivers);
                 if (bootstrap != null) bootstrap.BeginChampionshipReview(_championship);
             }
@@ -1450,7 +1450,7 @@ namespace Slipstream.Game
             var series = _championship != null ? _championship : (bootstrap != null ? bootstrap.Championship : null);
             if (series == null)
             {
-                series = ChampionshipSeries.NewGame(0);
+                series = ChampionshipSeries.NewGame(0, ConfigurationSettings.EnsureLoaded().difficulty);
                 _championship = series;
             }
 

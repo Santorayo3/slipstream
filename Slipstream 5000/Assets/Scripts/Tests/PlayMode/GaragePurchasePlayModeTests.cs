@@ -1,0 +1,137 @@
+// The weapon grid's displayed price and the price BuyWeapon charges must both come from
+// FUN_0005C06D: the garage's [0x47234] = -1 makes FUN_00049F04 answer [0x492EA] = 1, so both pods
+// show and charge the middle price (+0x14).  With exactly $750, Ambler (750) is buyable while
+// Super Frag (800) is not - even though its left-hand +0x10 price is 750.
+using System.Collections;
+using System.IO;
+using NUnit.Framework;
+using Slipstream.Content;
+using Slipstream.Game;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Slipstream.PlayMode.Tests
+{
+    public class GaragePurchasePlayModeTests
+    {
+        Scene _scene;
+        ContentSettings _settings;
+
+        static string Archive()
+        {
+            string path = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "res", "game", "SLIPCD.RES"));
+            return File.Exists(path) ? path : null;
+        }
+
+        [SetUp]
+        public void SetUp()
+        {
+            CheatState.Reset();
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            CheatState.Reset();
+            if (_scene.IsValid() && _scene.isLoaded)
+            {
+                var unload = SceneManager.UnloadSceneAsync(_scene);
+                if (unload != null) while (!unload.isDone) yield return null;
+            }
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            if (_settings != null) Object.Destroy(_settings);
+            yield return null;
+        }
+
+        static T FindInScene<T>(Scene scene) where T : Component
+        {
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                var found = root.GetComponentInChildren<T>(true);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static IEnumerator WaitUntil(System.Func<bool> condition, string what, float seconds = 8f)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                if (condition()) yield break;
+                yield return null;
+            }
+            Assert.Fail("timed out waiting for " + what);
+        }
+
+        static Vector2 CellCentre(GarageGrid kind, int tile)
+        {
+            var cell = GarageArt.Cells(kind)[GarageArt.WeaponCellOfTile(tile)];
+            return new Vector2((cell[0] + cell[2]) * 0.5f, (cell[1] + cell[3]) * 0.5f);
+        }
+
+        [UnityTest]
+        public IEnumerator TheWeaponGridShowsAndChargesTheMiddlePrice()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            _settings = ScriptableObject.CreateInstance<ContentSettings>();
+            _settings.SetPaths(Archive(), Path.Combine(Path.GetTempPath(), "slipstream-garage-price-" +
+                                                              System.Guid.NewGuid().ToString("N").Substring(0, 8)));
+            var opened = ContentRuntime.Initialize(_settings);
+            Assert.IsTrue(opened.Ok, opened.Problem?.ToString());
+
+            var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
+            Assert.IsNotNull(loading);
+            while (!loading.isDone) yield return null;
+            yield return null;
+            _scene = SceneManager.GetSceneByName("11_Menus");
+
+            var controller = Object.FindFirstObjectByType<MenuController>();
+            Assert.IsNotNull(controller);
+            yield return WaitUntil(() => !controller.Transitioning && controller.CurrentMenu != null &&
+                                        controller.CurrentMenu.name == "Start Menu",
+                                   "the Start Menu");
+            controller.enabled = false;
+
+            var garage = FindInScene<VehicleLoadoutScreen>(_scene);
+            Assert.IsNotNull(garage);
+            Assert.IsTrue(garage.Ready, garage.Problem);
+            garage.Reset();                              // $750, empty pods, default turbo
+            garage.SetVisible(true);
+            Assert.AreEqual(750, garage.Cash);
+
+            garage.Point(63f, 90f);                      // row 1: Weapons
+            garage.Tick(0f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Pods, garage.Phase);
+            garage.Point(63f, 120f);                     // Left Pod (row 2)
+            garage.Tick(0.3f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Weapons, garage.Phase);
+
+            // Super Frag is weapon id 3, tile 2: +0x10 is 750, +0x14 is 800.  FUN_0005C06D uses
+            // FUN_00049F04's 1, so the grid must show and charge 800, not the left slot's 750.
+            Vector2 superFrag = CellCentre(GarageGrid.Weapons, 2);
+            garage.Point(superFrag.x, superFrag.y);
+            Assert.AreEqual(2, garage.HoveredTile);
+            Assert.AreEqual(800, garage.HoveredPrice(), "the displayed price is the middle price");
+            garage.Tick(0.3f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Weapons, garage.Phase,
+                            "$750 cannot buy an $800 weapon");
+            Assert.AreEqual(750, garage.Cash);
+            Assert.AreEqual(-1, garage.WeaponIn(0));
+
+            // Ambler is weapon id 6, tile 5: middle price 750, so exactly $750 buys it.
+            Vector2 ambler = CellCentre(GarageGrid.Weapons, 5);
+            garage.Point(ambler.x, ambler.y);
+            Assert.AreEqual(5, garage.HoveredTile);
+            Assert.AreEqual(750, garage.HoveredPrice(), "Ambler's middle price is $750");
+            garage.Tick(0f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Menu, garage.Phase, "$750 buys the $750 weapon");
+            Assert.AreEqual(6, garage.WeaponIn(0));
+            Assert.AreEqual(0, garage.Cash);
+            garage.SetVisible(false);
+        }
+    }
+}

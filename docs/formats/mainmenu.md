@@ -144,6 +144,23 @@ The confirmed row keeps level `0xFFFF` while the others leave (`FUN_0004D2C5` fo
 * The widget also arms a **30 000 ms** idle timer (`[0x4D376] = 0x7530`, decremented by the frame
   delta at `0x4D224`); when it underflows the menu returns `-1` and the front end idles into the
   attract race.  That is the attract-mode path and is **not** implemented yet.
+* **The hidden REFINERY cheat (implemented 2026-12-19).**  Every menu-list loop (`FUN_0004CF09`)
+  compares each key scancode against the dword sequence at `0x4CD43` (pointer `[0x4CD67]`, reset
+  at `0x4CF25`): `0x13 0x12 0x21 0x17 0x31 0x12 0x13 0x15` = **R E F I N E R Y**, terminated by the
+  zero at `0x4CD63`.  A match advances the pointer; a mismatch resets it to `0x4CD43` at `0x4D20E`;
+  the terminating `Y` toggles bit 0 of `[0x53FC8]` (`XOR dword [0x53FC8],1` at `0x4D207`) and
+  resets the pointer.  The switch is not saved.  While it is set, `FUN_0004D2C5` (the widget's
+  draw) blits the message string at `0x4D463` - **"Cheating will get you everywhere."** - in
+  `SMALL.FNT` (`[0x54382]`), solid ink `0xFF`, centred across x `0..0x13F`, pen row `EDX = 0xBE`
+  (190) (`0x4D2DF..0x4D31E`); every menu drawn by the widget shows it.  The switch's other
+  effects: `0x5B1A4` skips Choose Track's `[0x493E6]` confirm gate (locked rows keep their
+  `CHTRACKB` overlay), and `0x4C041`, `0x4C0A0`, `0x4C17F`, `0x4C3B2`, `0x4C603`, `0x4C8C2` skip the
+  garage's price checks and cash deductions.  The port implements all of these in `CheatState`
+  (`Sequence`, `Feed`, `Enabled`), `MenuController.ProcessCheatInput` (physical letter keys in
+  scancode order; modifiers ignored so the word types in either case), scene-authored
+  `Cheat Message` TMP labels on the four menu canvases (`MenuScreen.RefreshCheatMessage`),
+  `TrackSelectScreen.IsRowAllowed` and `VehicleLoadoutScreen.CanPurchase` / `CashAfterPurchase`.
+  `MenuTests`, `TrackSelectTests`, `VehicleLoadoutTests` and `CheatPlayModeTests` cover it.
 
 ## What the port implements (2026-12-13)
 

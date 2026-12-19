@@ -481,6 +481,7 @@ namespace Slipstream.Game
         void PlaySample(string sampleId)
         {
             if (string.IsNullOrEmpty(sampleId)) return;
+            if (!ConfigurationSettings.EnsureLoaded().speech) return;   // FUN_00011184's Speech gate
             if (!ContentRuntime.Ready && !ContentPreview.EnsureStarted(null)) return;
             var audio = EnsureVoice();
 

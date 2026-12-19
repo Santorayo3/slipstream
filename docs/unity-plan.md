@@ -609,19 +609,22 @@ The Unity side:
   The template's `UI` map stays in the same asset for menu widgets.
 * `InputRouter` loads the asset (`Resources.Load`, so it needs no scene wiring and ships in the
   build) and looks every action up **by name**; `InputRouter.ActionNames` lists them and
-  `InputTests` fails if the asset loses one, so a rename cannot silently unbind a control;
+  `InputTests` fails if the asset loses one, so a rename cannot silently unbind a control.  The
+  race's two binding records (`ConfigurationSettings.controls1`/`controls2`, `ControlBinding`)
+  now drive `Sample`/`SampleSecond`: keyboard scan codes, up to two Gamepad/Joystick devices,
+  mouse scheme, and Reverse Accelerator's bit-0 XOR; the asset continues to supply Roll, Pause,
+  the mouse pointer/delta and the view keys.
 * `InputRouter` latches the action state **once per simulation tick** (not per render frame) and
   writes the same bit values and axis targets the original reads; a render frame that runs two
   ticks applies the same latch to both.  `RaceSession.ControlsOf` turns the sample into the seven
   `MachineControls` bits the original's key table is sampled into;
-* gamepad sticks are mapped to the same discrete/analogue rule (the game already has a joystick
-  path; map the modern stick into its 0..65535 range rather than inventing a new one);
-* **rebinding is wired, not designed**: `InputRouter.Rebind(action, bindingIndex)` runs the Input
-  System's interactive rebind and saves the asset's binding overrides; `SaveOverrides` /
-  `ResetOverrides` / `Describe` are what a settings screen needs, and the overrides survive a
-  restart through `PlayerPrefs`.  The eventual home for a saved profile is the original's own
-  config table (keycodes, not Unity paths) once its controls screen is transcribed, so a profile
-  written there remains meaningful to both programs;
+* gamepad sticks are mapped to the two original joystick ports (the first two `Gamepad`/`Joystick`
+  devices, with `JoystickCalibration` normalizing observed ranges); the DOS analogue ramp
+  (`FUN_00059a05`) is still direct full-scale for keyboard directions;
+* **rebinding**: the Configuration screen's Controls / Player Controls dialogs transcribe the
+  original key-code table and records into `slipstream-config.json`; `InputRouter.Rebind` /
+  `SaveOverrides` / `ResetOverrides` / `Describe` remain available for the Input System action
+  asset's own overrides;
 * menus use the Input System UI module + EventSystem; the cursor is the original sprite if
   available, with a fallback.
 
@@ -2004,8 +2007,12 @@ shipped image's defaults; `RaceHud`'s speed unit follows `speedDisplay`.  `Confi
 cycle and the real additive scene.  The race's `RaceHud`, `RaceMinimap` and `RaceMirror` now consume
 `speedDisplay`, `trackMap`, `rearMonitor` and `weaponsMonitor` live (`docs/formats/configuration.md`);
 the weapons monitor tracks `[0x43237]` and draws the active player shot's pose and `TIME.FNT` weapon
-name in the shared mirror box.  Still owed: the Controls, Detail, Difficulty and Sound panels (their
-rows hover and draw, confirm says so).
+name in the shared mirror box.  Controls, Difficulty and Sound are implemented
+(`docs/formats/configuration.md`; Controls has the Player Controls and conflict dialogs, with
+the calibration dialog kept internal after the two menu buttons were omitted, and the exact
+`SMALL.FNT` 8 px solid `0x18` text, `0x37` row fill and `CONBLOCK` overlay; the conflict dialog
+uses `CNFFONT` titles and Ok labels, the `FUN_000491AE` blue-bordered `JOYCAL`/`JOYCALD` button
+slices and `SMALL.FNT` justified messages).
 
 **Progress (2026-12-17): one front-end UI system, and the language applies everywhere.**
 All front-end uGUI screens in `11_Menus.unity` are now authored scene content with serialized
@@ -2018,8 +2025,9 @@ elements at run time.  `Localisation` (`Game/Content/Localisation.cs`) maps the 
 scene `.st0` bindings to the current language.  Verified by `LocalisationTests` (three tables for
 every implemented screen, the maximum five View lines), `MenusLocalisationPlayModeTests` (the real
 `11_Menus` scene relabels to French live, including the garage on activation) and the updated
-`VehicleViewPlayModeTests` (View from the authored scene).  Still owed, as above: the remaining
-Configuration panels; the race monitor and track-map options are wired (`RaceMirror`, `RaceMinimap`).
+`VehicleViewPlayModeTests` (View from the authored scene).  Controls, Difficulty and Sound are
+implemented (`docs/formats/configuration.md`); the race monitor and track-map options are wired
+(`RaceMirror`, `RaceMinimap`).
 
 **Progress (2026-12-17, second pass): the Two Players → Split Screen menu flow.**
 The list tree (`FUN_0004CD6B`), the link dispatcher (`FUN_0004D485`) and the mode branch
@@ -2259,11 +2267,13 @@ The tail of a Single Race is read and transcribed (`docs/formats/results.md`): t
   and pinned by `TrackSelectTests`, `PracticeFlowPlayModeTests` and `TwoPlayerFlowPlayModeTests`),
   and the Championship branch after the results (`ChampionshipSeries`, `0x561CF`/`0x5623E`/
   `0x56FF0`/`0x55DAD`, covered by `ChampionshipSeriesTests` and the Championship PlayMode tests).
-  The REFINE cheat's `[0x53FC8]` bypass of the Choose Track gate is read and documented in
-  `docs/formats/constants.md` §10, but its activation and other checks are not implemented.
-  (The Practice branch's return to the front end is a scene load to `11_Menus`; the original's
-  `0x55AD5` jumps to its own menu loop `0x557D1` - the port's front end is the scene, so that is
-  its equivalent.)
+  The REFINERY cheat is implemented too: typing the word at any menu list toggles `[0x53FC8]`
+  and shows the `0x4D463` line "Cheating will get you everywhere." in SMALL.FNT at pen row 190
+  (`CheatState`, `MenuController.ProcessCheatInput`, scene-authored `Cheat Message` labels on the
+  four menu canvases); the switch bypasses the Choose Track gate at `0x5B1A4` and makes the
+  garage's purchases free at `0x4C3B2`/`0x4C603`/`0x4C8C2`.  (The Practice branch's return to the
+  front end is a scene load to `11_Menus`; the original's `0x55AD5` jumps to its own menu loop
+  `0x557D1` - the port's front end is the scene, so that is its equivalent.)
 
 **Progress (2026-12-18, second pass): the Replay.**  The results screen's Replay is the original's
 replay, not a fresh race (`docs/formats/results.md` §1.2): the Single Race front end installs the

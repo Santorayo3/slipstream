@@ -390,10 +390,11 @@ also what the track list uses: `FUN_0005B339` returns it (or ten when `[0x543F4]
 screen setup at `0x5AF4C`..`0x5AFD0` stamps `CHTRACKB.SPR` (132x15, transparent index 0,
 checkerboard index `0x78`) over both the normal and highlight bitmaps of every row above the
 count, and `0x5B1B6` compares the hovered row with `CMP AX,BX; JG` so rows `<= count` are
-accepted.  (With `[0x53FC8] != 0`, the REFINE cheat toggled at `0x4D207`, `0x5B1A4` skips the
-gate altogether.)  The port wires `FastLapBook.allowedTrack` into
-`TrackSelectScreen.AllowedRow` from `MenuController.OpenTrack` (10 for split screen) and draws
-the `CHTRACKB` overlay on locked rows; the REFINE cheat itself is not implemented.  `[0x493E6]`
+accepted.  (With `[0x53FC8] != 0`, the REFINERY cheat toggled at `0x4D207` by typing the word at a
+menu list, `0x5B1A4` skips the gate altogether; the locked rows keep their `CHTRACKB` overlay.)  The
+port wires `FastLapBook.allowedTrack` into `TrackSelectScreen.AllowedRow` from
+`MenuController.OpenTrack` (10 for split screen) and draws the `CHTRACKB` overlay on locked rows;
+`TrackSelectScreen.IsRowAllowed` implements the `0x5B1A4` bypass when `CheatState.Enabled`.  `[0x493E6]`
 is 1 in the shipped image.
 
 ## 3. The fastest-lap book and `FUN_000422EC`

@@ -1,4 +1,4 @@
-# The Configuration screen (root + General panel)
+# The Configuration screen (root + General + Detail + Difficulty + Sound)
 
 The front end's configuration menu.  The root screen is `FUN_000472fb` (loop) with `FUN_0004746a`
 (draw); its General panel is `FUN_0004796a` (loop) with `FUN_00047a67` (draw).  Both are the same
@@ -6,10 +6,11 @@ The front end's configuration menu.  The root screen is `FUN_000472fb` (loop) wi
 routine `FUN_0005609f`, and `FUN_0005b84e`'s hit test over a count-prefixed table of inclusive
 `(x1, y1, x2, y2)` rectangles.
 
-Status: **decoded and implemented for the root and General panels (2026-12-16)**; the **Detail panel
-is implemented as the port's Resolution option** (2026-12-17) using `FUN_000475d2`'s layout instead
-of its six graphics rows.  The other three root rows (Controls, Difficulty, Sound) are in the same
-hit table but their panels are still unread; the rows are present and inert.
+Status: **decoded and implemented for the root, General and Difficulty panels and the Sound panel**
+(General 2026-12-16, Difficulty 2026-12-19, Sound 2026-12-19); the **Detail panel is implemented as
+the port's Resolution option** (2026-12-17) using `FUN_000475d2`'s layout instead of its six
+graphics rows.  The remaining root row (Controls) is in the same hit table but its panel is still
+unread; the row is present and inert.
 
 ## What the screen loads
 
@@ -23,6 +24,8 @@ hit table but their panels are still unread; the rows are present and inert.
 | `CNFBLOCK.SPR` | `0x47208` / handle `0x47222` | the 119x19 half-tone block over Difficulty |
 | `CONFIG.ST<lang>` | `0x4751c` | root labels: `TITL`, `BUT1`..`BUT6` |
 | `GENERAL.ST<lang>` | `0x47c14` | General labels and values: `CAT1`..`CAT5`, `BUT1`, `TITL`, `OFF0`, `OFF1` |
+| `DIFF.ST<lang>` | `0x48210` | Difficulty labels and values: `CAT1`, `CAT2`, `BUT1`, `TITL`, `OFF0`, `OFF1`, `LEV0`..`LEV2` |
+| `SOUND.ST<lang>` | `0x47F50` | Sound labels and values: `CAT1`..`CAT4`, `BUT1`, `TITL`, `OFF0`, `OFF1`, `ENG0`..`ENG2` |
 
 `<lang>` is `[0x492E8]` (`0` English, `1` French, `2` German), set by `FUN_0002867f` through
 `FUN_00049a15`; `FUN_000285f5` opens the entry and `FUN_00028685` resolves a tag.  The full tables
@@ -123,6 +126,105 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
 | 5 | `FUN_00049efb` | `[0x492DE] ^= 1` (Speed Display) |
 | 6 | `FUN_00047a08` | exit the panel back to root; key `1` (Escape) takes the same exit |
 
+## Difficulty panel (FUN_00047fee / FUN_000480c7)
+
+The Difficulty loop opens its own `DIFF.ST<lang>` table with the stem at `0x48210` (`"DIFF    "`),
+stores the handle at `0x4821c` and the hover index at `0x48218`, and installs the three-item option
+list at `0x48256` (`0x48015..0x48024`).  Its draw routine selects `GARAGEA` as the backdrop and
+`GARAGEB`/`GARAGEA` for the button interiors exactly as General does.
+
+Hit table `0x48234` (count 4, rectangles from `0x48236`); tag list `0x48224` is
+`[0, 0, "BUT1", "TITL"]`:
+
+| row | rectangle | label / tag | value | action |
+|---|---|---|---|---|
+| 1 | (25,43)-(281,59) | `CAT1` Level: | `LEV0`/`LEV1`/`LEV2` from `FUN_00049f04` | `FUN_00049f14` cycles `[0x492EA]` 0 -> 1 -> 2 -> 0 |
+| 2 | (25,63)-(281,79) | `CAT2` Damage: | `OFF0`/`OFF1` from `FUN_00049dc7` | `FUN_00049dd7` toggles `[0x492EE] ^= 1` |
+| 3 | (100,169)-(195,187) | `BUT1` Ok (centred at y 174) | - | exit the panel back to root (`0x48096`) |
+| 4 | (100,10)-(220,28) | `TITL` Difficulty (centred at y 15) | - | title, skipped before the hover store (`0x48038`) |
+
+* Rows 1 and 2 are drawn by `FUN_0005609f` with **no label** (tag 0): frame + `GARAGEB` interior
+  (`GARAGEA` if hovered).  Rows 3 and 4 carry their labels in the button call.
+* Labels: `FUN_0002a631(mode 0, gutter -1, CX = 25, DX = 200)` at pen x **31**, y **46** and **66**,
+  tags `0x43415431 + row` (`CAT1`/`CAT2`).
+* Values: `FUN_0002a631(mode 2, gutter -1, CX = 204, DX = 281)` with ink `0xFFFF`, at `CX = 0`,
+  y **47** and **67**.  The level's tag is `0x4C455630 + value` = `LEV0`/`LEV1`/`LEV2`; the damage
+  tag is `0x4F464630 + value` = `OFF0`/`OFF1`, both in `DIFF.ST<lang>`:
+  - `DIFF.ST0` — `CAT1` `Level:`, `CAT2` `Damage:`, `BUT1` `Ok`, `TITL` `Difficulty`, `LEV0` `Easy`,
+    `LEV1` `Normal`, `LEV2` `Hard`, `OFF0` `Off`, `OFF1` `On`.
+  - `DIFF.ST1` — `Niveau` / `Dommage` / `Ok` / `Difficulté` / `Facile` / `Normal` / `Difficile` /
+    `Off` / `On`.
+  - `DIFF.ST2` — `Level:` / `Schaden:` / `OK` / `Schwierigkeitsgrad` / `Leicht` / `Normal` /
+    `Schwer` / `Aus` / `Ein`.
+* Option list at `0x48256` (count 3: Level, Damage, Ok): up `{-1,0,1}`, down `{1,2,-1}`, left/right
+  all `-1`; centres (153,51) (153,71) (147,178).  Confirm is key `0x1C` (Enter) or `0x80` (mouse
+  button); Escape (key `1`) takes the same exit as Ok.
+* **The two globals and their overrides.**  `FUN_00049f04` returns `[0x47234]` when it is not `-1`,
+  otherwise `[0x492ea]` (image **1** = Normal); `FUN_00049f14` increments `[0x492ea]`, wrapping past
+  2 to 0.  `FUN_00049dc7` returns `[0x47238]` when it is not `-1`, otherwise `[0x492ee]` (image
+  **1** = On); `FUN_00049dd7` XORs `[0x492ee]` with 1.  The root handler (`0x472fc..0x4730f`) clears
+  both override words to `-1` when `[0x47230] != 0` (front-end entry); from the race the row is
+  locked and covered by `CNFBLOCK`, so the panel cannot be opened there.  The garage resets both to
+  `-1` on entry (`0x4cd71`/`0x4cd7b`), and the race/demo record setup (`FUN_00059ae3`, `0x59be6..`)
+  saves and restores them.  Consumers read the getters:
+  - `FUN_0005c06d` indexes the weapon price at `record + 0x10 + difficulty*4`, so Easy/Normal/Hard
+    select the `+0x10`/`+0x14`/`+0x18` price (`Frag` 500/550/600; the shipped Normal default is
+    the middle price the reference frame shows);
+  - `FUN_000557b6` at `0x55d84` selects the series length at `0x543e4 + 4*difficulty` (6 / 8 / 10
+    rounds, `ChampionshipSeries.SeriesLengthForDifficulty`);
+  - `FUN_00052035` at `0x52063` gates a human driver's contact damage on `FUN_00049dc7` (Damage Off
+    zeroes the two contact amounts for player slots 0/1; AI drivers keep taking damage);
+  - `FUN_00051b0a` at `0x51c10` selects the per-track power class table at `0x5409c` by difficulty.
+
+## Sound panel (FUN_00047cca / FUN_00047dae)
+
+The Sound loop opens `SOUND.ST<lang>` with the stem at `0x47f50` (`"SOUND   "`), stores the handle
+at `0x47f5c` and the hover index at `0x47f58`, and installs the five-item option list at `0x47fae`
+(`0x47d69..0x47d78`).  It draws like General: `GARAGEA` backdrop, `GARAGEB` interiors and
+`GARAGEA` for the hovered row.
+
+Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is `[0, 0, 0, 0,
+"BUT1", "TITL"]`:
+
+| row | rectangle | label / tag | value | action |
+|---|---|---|---|---|
+| 1 | (25,43)-(281,59) | `CAT1` Sound Effects: | `OFF0`/`OFF1` from `FUN_00049ddf` | `0x49de7` toggles `[0x492e0] ^= 1` |
+| 2 | (25,63)-(281,79) | `CAT2` Engine Sounds: | `ENG0`/`ENG1`/`ENG2` from `FUN_00049e01` | `0x49e09` cycles `[0x492e2]` 0 -> 1 -> 2 -> 0 |
+| 3 | (25,83)-(281,99) | `CAT3` Speech: | `OFF0`/`OFF1` from `FUN_00049df0` | `0x49df8` toggles `[0x492e4] ^= 1` |
+| 4 | (25,103)-(281,119) | `CAT4` Music: | `ENG0`/`ENG1`/`ENG2` from `FUN_00049e44` | `0x47da3` cycles `[0x492e6]` via `0x49e4c`, then `0x49e24` sets the volume through `0x110dc` -> `0x621c9` |
+| 5 | (100,169)-(195,187) | `BUT1` Ok (centred at y 174) | - | exit the panel back to root (`0x47d72`) |
+| 6 | (100,10)-(220,28) | `TITL` Sound (centred at y 15) | - | title, skipped before the hover store (`0x47d14`) |
+
+* Rows 1..4 are drawn by `FUN_0005609f` with **no label**; rows 5 and 6 carry their labels in the
+  button call.  Labels: mode 0, gutter -1, `CX = 25`, `DX = 200`; letters at pen x **31**, y **46,
+  66, 86, 106**.  Values: mode 2, gutter -1, `CX = 204`, `DX = 281`; ink `0xFFFF`; at `CX = 0`, y
+  **47, 67, 87, 107**.  The row-1/3 value tags are `"OFF" + value`; rows 2 and 4 use
+  `"ENG" + value` (0 Off, 1 Quiet, 2 Normal).
+* Option list at `0x47fae` (count 5: Sound Effects, Engine Sounds, Speech, Music, Ok): up
+  `{-1,0,1,2,3}`, down `{1,2,3,4,-1}`, left/right all `-1`; centres (153,51) (153,71) (153,91)
+  (153,111) (147,178).  Confirm is key `0x1C` (Enter) or `0x80` (mouse button); Escape (key `1`)
+  takes the same exit as Ok.
+* **The four globals** (the image holds `[0x492e0] = 1`, `[0x492e2] = 1`, `[0x492e4] = 1`,
+  `[0x492e6] = 1`):
+  - `[0x492e0]` Sound Effects (`1` On).  Off gates the sound wrappers at `0x110fc`, `0x1120c`,
+    `0x11298`, `0x112d8`, `0x11318` and `0x113e8`, and `FUN_00056766`'s studio-logo voice.
+  - `[0x492e2]` Engine Sounds (`0` Off, `1` Quiet, `2` Normal).  `FUN_00011318` reads it at
+    `0x11339`: the engine loop needs Sound Effects On and this nonzero; Quiet plays at `0x3000`
+    and Normal at `0x6000` on the `0x7fff` scale.
+  - `[0x492e4]` Speech (`1` On).  It gates speech playback (`FUN_00011184`: race comments/results
+    at `FUN_000530b8`, track intro at `0x573b7`, preview at `0x57a79`, vehicle View at `0x458c8`)
+    and the comment-bank load (`FUN_00052f10` at `0x52f24`).
+  - `[0x492e6]` Music (`0` Off, `1` Quiet, `2` Normal).  `FUN_00010f44` returns without starting
+    when Off; the race loop (`0x58f9e`) and front-end loop (`0x55954`) start/stop accordingly.
+    `0x49e24` maps the level to MIDI volume words `0` / `0x3f` / `0x7f`.
+* `SOUND.ST0` — `CAT1` `Sound Effects:`, `CAT2` `Engine Sounds:`, `CAT3` `Speech:`, `CAT4`
+  `Music:`, `BUT1` `Ok`, `TITL` `Sound`, `OFF0` `Off`, `OFF1` `On`, `ENG0` `Off`, `ENG1` `Quiet`,
+  `ENG2` `Normal`.
+  - `SOUND.ST1` — `Effets sonores:`, `Bruit des moteurs:`, `Dialogues:`, `Musique:`, `Ok`, `Son`,
+    `Off`, `On`, `Off`, `Léger`, `Normal`.
+  - `SOUND.ST2` — `Soundeffekte:`, `Triebwerksgeräusche:`, `Sprache:`, `Musik:`, `OK`, `Sound`,
+    `Aus`, `Ein`, `Aus`, `Leise`, `Normal`.
+
 ## Port implementation
 
 * **Scene**: `Slipstream 5000/Assets/Scenes/12_Configuration.unity`, listed in the build settings.
@@ -130,19 +232,34 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
   * Canvas (`Screen Space Overlay`, sorting order 10) + `CanvasScaler` (320x240 reference, Expand)
     + `GraphicRaycaster`, with a `BlackBackground` Image stretch and a `Screen` RectTransform
     320x200 scaled `y = 1.2` (the 4:3 CRT pixel aspect, same as the other menu canvases);
-  * `Backdrop` Image (`GARAGEA`); under `Root` and `General`, 14 rows, each a **Button** with a
-    `Body` Image and four border `Image`s (top/left/bottom/right), and 19 **TextMeshProUGUI**
-    labels/values on the baked `cnffont.fnt` asset with a `TmpFontHydrator` (`cnffont.fnt`,
-    palette `garagea.spr`) for the player path; the Difficulty `CNFBLOCK` Image lives in `Root`.
-    Under `Detail` (inactive) the three Buttons are the Resolution row, Ok and title with four
-    TextMeshProUGUI children.
+  * `Backdrop` Image (`GARAGEA`); under `Root`, `General` (inactive), `Detail` (inactive),
+    `Difficulty` (inactive), `Sound` (inactive), `Controls` (inactive), `Player Controls`
+    (inactive), `Joystick Calibration` (inactive) and `Control Conflict` (inactive).  The four
+    main panels and the Controls rows are **Buttons** with a `Body` Image and four border
+    `Image`s (top/left/bottom/right); the text is **TextMeshProUGUI** on the baked `cnffont.fnt`
+    asset with a `TmpFontHydrator` (`cnffont.fnt`, palette `garagea.spr`) for the player path.
+    The Player Controls dialog's ten `Label`s and the calibration/conflict `Message` labels use
+    the baked `small.fnt` asset with a `TmpFontHydrator` (`small.fnt`, `solidInk`, runtime
+    rebuild), while the dialog titles and Ok labels stay on `cnffont.fnt`.  The Difficulty
+    `CNFBLOCK` Image lives in `Root`; `Player Controls` also carries ten dark-red `Highlight`
+    Images (`0x37`) and the `CONBLOCK` Image, and the calibration/conflict layers carry
+    scene-authored backdrop Images (`CONTROLS.SPR`/`JOYCAL.SPR` assigned at run time), title and
+    message labels, and their Ok rows.  Under `Detail` the three Buttons are the Resolution row,
+    Ok and title; under `Difficulty` the four Buttons are Row 1 Level, Row 2 Damage, Ok and title;
+    under `Sound` the six Buttons are Row 1 Sound Effects, Row 2 Engine Sounds, Row 3 Speech,
+    Row 4 Music, Ok and title; under `Controls` the five Buttons are Player 1 Controls, Player 2
+    Controls, Reverse Accelerator, Ok and title (the original Calibrate Joystick 1/2 buttons are
+    intentionally omitted); under `Player Controls` the ten transparent hit rows match the original table
+    `0x490e0` with their labels as direct children of the dialog panel.
   * `ConfigurationScreen` (`Assets/Scripts/Game/Menus/ConfigurationScreen.cs`) holds the
     serialized references; at run time it loads the archive art (`ConfigurationArt`) and assigns
     sprites, border colours, localized strings and value texts only.
 * **Behaviour**: `Point` / `TryPoint` implement the inclusive hit test and the title-row skip;
-  `ConfirmHovered` invokes the hovered row's `Button.onClick`; `ActivateRow` implements the root and
-  General jump tables; `Cancel` returns General -> Root and closes from Root; `HandleArrows` uses the
-  original option-list arrays.  `CloseRequested` is raised once for Continue/Escape.
+  `ConfirmHovered` invokes the hovered row's `Button.onClick`; `ActivateRow` implements the root,
+  General, Detail, Difficulty, Sound, Controls, Player Controls, Joystick Calibration and
+  Control Conflict jump tables; `Cancel` returns any sub-panel -> Root (or a dialog to its
+  parent) and closes from Root; `HandleArrows` uses the original option-list arrays.
+  `CloseRequested` is raised once for Continue/Escape.
 * **Additive loading**: `ConfigurationScene.Load(fromRace)` / `Unload()`.
   * `MenuController` opens it from the start menu's `OPT4` row (Configuration, row index 3) as an
     additive overlay over `11_Menus` and unloads it on close.
@@ -165,7 +282,7 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
       with the shot.  The image defaults (`rearMonitor=false`, `weaponsMonitor=true`,
       `trackMap=true`) therefore open with the map on and the box hidden until a monitored shot
       is fired or Rear Monitor is enabled.
-* **Persistence**: the original has no configuration file (the five values live only in the image's
+* **Persistence**: the original has no configuration file (the values live only in the image's
   globals and are gone on restart).  The port writes them immediately on every change to
   **`slipstream-config.json` beside the executable** (`Application.dataPath`'s parent; in the Editor
   that is the project folder, so a build folder stays portable with the file in it):
@@ -177,13 +294,39 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
     "language": 0,
     "trackMap": true,
     "speedDisplay": 1,
-    "resolution": 0
+    "resolution": 0,
+    "difficulty": 1,
+    "damage": true,
+    "soundEffects": true,
+    "engineSounds": 1,
+    "speech": true,
+    "music": 1,
+    "controls1": {
+      "scheme": 1, "left": 75, "right": 77, "up": 72, "down": 80,
+      "accel": 130, "fire": 131, "select": 31
+    },
+    "controls2": {
+      "scheme": 0, "left": 24, "right": 25, "up": 16, "down": 30,
+      "accel": 50, "fire": 45, "select": 44
+    },
+    "reverseAccelerator": false,
+    "joystick1": { "calibrated": false, "axis1Min": -1.0, "axis1Max": 1.0,
+                   "axis2Min": -1.0, "axis2Max": 1.0 },
+    "joystick2": { "calibrated": false, "axis1Min": -1.0, "axis1Max": 1.0,
+                   "axis2Min": -1.0, "axis2Max": 1.0 }
   }
   ```
 
-  The defaults are the image's own five words (0 / 1 / 0 / 1 / 1) plus the port's `resolution` 0
-  (High).  A missing, malformed or partial file falls back to the defaults field by field;
-  `language` is clamped to 0..2, `speedDisplay` to 0/1 and `resolution` to 0..2.
+  The defaults are the image's own words (`rearMonitor` 0, `weaponsMonitor` 1, `language` 0,
+  `trackMap` 1, `speedDisplay` 1, `difficulty` 1 Normal, `damage` 1 On, `soundEffects` 1 On,
+  `engineSounds` 1 Quiet, `speech` 1 On, `music` 1 Quiet, `controls1` the record at `0x492BA`
+  = Joystick 1 / arrows / J1B1+J1B2+S, `controls2` the record at `0x492CA` = Keyboard / O P Q A
+  / M X Z, `reverseAccelerator` 0 Off) plus the port's `resolution` 0 (High).
+  A missing, malformed or partial file falls back to the defaults field by field; `language` is
+  clamped to 0..2, `speedDisplay` to 0/1, `resolution` to 0..2, `difficulty` to 0..2,
+  `engineSounds` and `music` to 0..2, each record scheme to 0..3, unknown key/button codes to the
+  keyboard defaults, and calibration ranges to `[-1, 1]` (an out-of-range value returns to its
+  default).
 * **Detail panel (port's Resolution option, 2026-12-17)**: the original's `FUN_000475d2` loop and
   `FUN_000476a5` draw have eight hit rectangles at `0x478d2` and six graphics rows with labels
   `CAT1`..`CAT6` and values from `OFF`/`TEX`/`WIN`/`SHA` tags in `DETAIL.ST<lang>`.  The port keeps
@@ -210,6 +353,118 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
   configuration overlay (10).  Because it is a normal Unity render target the split-screen
   viewport rectangles map onto the virtual frame; the HUD canvases and the rear-view mirror's own
   render texture keep the display's resolution.
+* **Difficulty panel (2026-12-19)**: the original `FUN_00047fee` loop and `FUN_000480c7` draw are
+  transcribed into `ConfigurationScreen.Panel.Difficulty`, with the four-button table
+  `DifficultyRects` / option list `DifficultyUp`/`DifficultyDown` and the two settings
+  `ConfigurationSettings.difficulty` (0 Easy, 1 Normal, 2 Hard) and `ConfigurationSettings.damage`
+  (Off/On).  Clicking Level cycles Easy -> Normal -> Hard -> Easy (`NextDifficulty`); clicking
+  Damage toggles Off/On; Ok or Escape returns to the root; the title row is inert.  Both changes
+  save immediately and raise `ConfigurationSettings.Changed`.  The existing consumers read the
+  configured values: `MenuController` and `RaceSession` pass `difficulty` into
+  `ChampionshipSeries.NewGame` (and `SaveGameBridge.FromPayload` on load), giving the 6 / 8 / 10
+  round series; `VehicleLoadoutScreen.HoveredPrice`/`BuyWeapon` index the weapon record's
+  `+0x10 + difficulty*4` slot price (the 500/550/600 example); the contact handler
+  (`RaceRules.ApplyContact`) is the seam for Damage Off once the vehicle update calls it (the gate
+  is `FUN_00052035`'s human-slot check).  The panel's scene objects (`Row 1 Level`, `Row 2 Damage`,
+  `Ok`, `Title` and their six TMP labels) are authored in `12_Configuration.unity` and referenced
+  by `ConfigurationScreen.difficultyRows` / `difficultyPanel`; `DIFF.ST0/1/2` localise every label
+  and the `LEV`/`OFF` values.
+* **Sound panel (2026-12-19)**: the original `FUN_00047cca` loop and `FUN_00047dae` draw are
+  transcribed into `ConfigurationScreen.Panel.Sound`, with the six-button table `SoundRects` /
+  option list `SoundUp`/`SoundDown`/`SoundLeft`/`SoundRight` and the four settings
+  `ConfigurationSettings.soundEffects` (Off/On), `engineSounds` (0 Off, 1 Quiet, 2 Normal),
+  `speech` (Off/On) and `music` (0/1/2) with the image's defaults (On / Quiet / On / Quiet).
+  Clicking Sound Effects or Speech toggles it; Engine Sounds and Music cycle 0 -> 1 -> 2 -> 0
+  (`NextSoundLevel`); Ok or Escape returns to the root; the title row is inert.  Every change saves
+  immediately and raises `ConfigurationSettings.Changed`.  The panel's scene objects (`Row 1 Sound
+  Effects`, `Row 2 Engine Sounds`, `Row 3 Speech`, `Row 4 Music`, `Ok`, `Title` and their ten TMP
+  texts) are authored in `12_Configuration.unity` and referenced by `ConfigurationScreen.soundRows`
+  / `soundPanel`; `SOUND.ST0/1/2` localise every label and the `OFF`/`ENG` values.  The existing
+  audio paths follow the settings live:
+  - `MusicPlayer` stops while Music is Off and resumes the wanted sequence when it is turned on;
+    Quiet/Normal play at `63/127` and full volume (`MusicPlayer.VolumeFor`, `0x49e24`'s words);
+  - `RaceAudio` suppresses voices, direct requests and engine loops while Sound Effects is Off;
+    the engine loops need Engine Sounds nonzero and play Quiet at `0x3000/0x7fff`, Normal at
+    `0x6000/0x7fff` (`RaceAudio.EngineVolumeFor`);
+  - Speech gates the voice playback and comment visibility in `RaceComments` (the bank is not
+    loaded), the results announcement in `RaceResults`, the track intro/preview voice in
+    `TrackIntroScreen`/`TrackPreviewScreen`, the View voice in `VehicleScreen`, and the track-intro
+    caption at `0x5766e` (`TrackIntroScreen.CaptionAllowed`: non-English captions draw only when
+    Speech is Off).
+* **Controls panel, Player Controls, calibration and conflict (2026-12-20)**: the original
+  `FUN_0004827e` loop and `FUN_000483b3` draw are transcribed into
+  `ConfigurationScreen.Panel.Controls`; the port omits the two Calibrate Joystick buttons (this
+  port does no calibration) and moves Reverse Accelerator up into the third slot.  The port's
+  hit table `ControlsRects` therefore has five rows: Player 1 Controls `(25,43)-(281,61)`,
+  Player 2 Controls `(25,65)-(281,83)`, Reverse Accelerator `(25,87)-(281,105)`, Ok
+  `(100,169)-(195,187)` and title `(100,10)-(220,28)`.  The option list has four items
+  (Player 1, Player 2, Reverse Accelerator, Ok) with `ControlsUp = {-1,0,1,2}` and
+  `ControlsDown = {1,2,3,-1}`.  The first two rows open the Player Controls dialogs; Reverse
+  Accelerator toggles `ConfigurationSettings.reverseAccelerator` (`[0x493E8]`, Off/On from
+  `OFF0/OFF1` of `CONTROLS.ST<n>`); Ok and Escape return to Root and run the original conflict
+  check.  `CONTROLS.ST0/1/2` supply all labels and values (the `CAL1`/`CAL2` strings remain in
+  the tables but have no menu entry).
+  * `Panel.PlayerControls` is `FUN_00048b22`/`FUN_00048cdb`: `PlayerControlRects` is the screen
+    form of hit table `0x490e0` (Movement Control and scheme value, Up/Left/Right/Down/Select/
+    Fire/Accel, Ok); `PlayerControlUp`/`Down`/`Left`/`Right` are the table at `0x49132`.  The
+    dialog is `CONTROLS.SPR` at `(39,53)`; **all ten lines are `SMALL.FNT` 7x8 in solid ink
+    `0x18` (121,121,121)** (not `CNFFONT`), and each box is the inclusive hit rectangle at its
+    table position.  The hovered row fills the same inclusive rectangle with palette `0x37`
+    (101,0,0) beneath the text (`FUN_0002CC14`), and when the selected player's scheme is not
+    Keyboard the `CONBLOCK.SPR` 133x35 mask is blitted last at screen `(54,86)` (dialog-local
+    15,33) over the four direction bindings.  The Movement Control row cycles Keyboard ->
+    Joystick 1 -> Joystick 2 -> Mouse -> Keyboard (`ControlBinding.NextScheme`, `FUN_00049D12`);
+    a binding row starts capture and the next known key/button code from the table at `0x201BF`
+    (`ControlCodes`, including LMB/RMB and J1B1..J2B2, plus the port's
+    `J1LB/J1RB/J1LT/J1RT` and `J2LB/J2RB/J2LT/J2RT` extensions for the four shoulder/trigger
+    controls and `J1B3/J1B4/J2B3/J2B4` for the remaining two face buttons on each gamepad) is
+    stored in that word of the player's record (`ControlBinding`, record offsets
+    `+2/+4/+6/+8/+A/+C/+E`).  Escape cancels a capture, or returns to the Controls panel when not
+    capturing.  The scheme names are the original literals (`Keyboard`, `Joystick 1`, `Joystick 2`,
+    `Mouse`); the `DEF0..DEF6` labels substitute `%s` with the code's table name (`J1LT`, `J2RT`, ...).
+  * `Panel.JoystickCalibration` is `FUN_000487fe`/`FUN_000489b3`: the dialog remains implemented
+    in the scene/code, though the port's Controls panel no longer exposes Calibrate buttons.
+    `CalibrationRects` is the local
+    Ok rectangle `(83,75)-(141,90)` at dialog origin `(39,53)`, with `CONTROLS.ST` `JCT1` when
+    no device is present on that port and `JCT2` when it is; `JCB1` is Ok.  The backdrop is
+    `JOYCAL.SPR`; the **`CNFFONT` title** `CAL1`/`CAL2` is mode 2 across the full local width
+    0..232 at y10 (screen `(39,63)`, 233x13), and the **`SMALL.FNT` mode 1 body** (`JCT1`/`JCT2`)
+    is solid white at screen `(54,88)` in box x54..256.  The Ok button is
+    `FUN_000491ae`: local screen rect `(122,128)-(180,143)`, border lines left `0xA4`, top
+    `0xA5`, right `0x8C`, bottom `0x8B` (`182,210,238`, `190,214,242`, `80,113,153`,
+    `72,105,145` after the project's six-bit conversion), a 57x14 interior slice of `JOYCALD.SPR`
+    normally or `JOYCAL.SPR` while hovered, and the `CNFFONT` Ok label centred in x122..180 at
+    y131 (`top+3`).  A present device's raw stick range is captured and saved to
+    `joystick1`/`joystick2`, and `InputRouter` applies the normalized range; with no device Ok
+    exits without setting the calibrated flag.
+  * `Panel.ControlConflict` is `FUN_0004858a`/`FUN_000486a3`: leaving Controls compares the two
+    records (`ControlBinding.HasConflict`, `FUN_00049B3A`) - the same non-keyboard scheme is a
+    conflict, and any key/button code one player uses that the other also uses is a conflict
+    (keyboard records contribute all seven codes, joystick/mouse records their three buttons).
+    It uses the same `JOYCAL` backdrop, Ok button geometry/colours and fonts: `CNFT` is the
+    `CNFFONT` 13 title at `(39,63)`, `CONF` the `SMALL.FNT` 8 solid-white body at `(54,88)`,
+    and `JCB1` the `CNFFONT` Ok label at `(131)`.  Both messages are laid out by
+    `ConfigurationScreen.FormatDialogMessage`, a transcription of `FUN_00029DF4`/`FUN_0002A297`/
+    `FUN_0002A51B`: the local 15..217 box, 9 px line pitch (`FUN_0002A66A` = height + 1) and the
+    fixed-point per-space justification of every wrapped line (the last line stays left-aligned).
+    The scene's TMP labels carry the resulting explicit lines and `<space=N>` rich-text gaps;
+    the public message accessors return the raw `.ST` text.
+  * Startup fallback `FUN_0004989c` is `ControlBinding.ApplyDeviceFallback`: Player 1's shipped
+    Joystick 1 record becomes Keyboard + arrows + Space/Alt/Ctrl when no joystick is present, and
+    a missing mouse or joystick scheme falls back to Keyboard.  `ConfigurationScreen` applies it
+    once to the loaded settings; `InputRouter` also resolves it per sample when needed.
+  * `InputRouter.Sample`/`SampleSecond` now sample the two records: keyboard scan-code mappings
+    (`ControlCodes.TryKey`), up to two `Gamepad`/`Joystick` devices mapped to original ports 1/2
+    (`InputRouter.JoystickDevice(0/1)`, `buttonSouth`/`buttonEast`/`buttonWest`/`buttonNorth`
+    as JnB1/JnB2/JnB3/JnB4, `leftShoulder`/`rightShoulder` as JnLB/JnRB,
+    `leftTrigger`/`rightTrigger` as JnLT/JnRT), Mouse-scheme relative axes, and Reverse
+    Accelerator XORing button bit 0 on each player's mask.  The existing `InputSystem_Actions` map still supplies Roll, Pause, mouse
+    pointer/delta and the view keys.  Port adaptation documented rather than hidden: the DOS
+    keyboard ramp (`FUN_00059a05`) is still direct full-scale in the sampler, and DOS
+    joystick-driver raw calibration is represented by normalized device range capture
+    (    `JoystickCalibration`); modern gamepads map all four face buttons
+    (`buttonSouth/East/West/North` as B1/B2/B3/B4) and their four shoulder/trigger controls to the
+    extra binding codes.
 * **Language everywhere (2026-12-17)**: the saved language word is global through `Localisation`.
   `ConfigurationSettings.NotifyChanged()` reaches the Start/Race menus (`mainmenu.st<n>`), Vehicle
   Select (`ch_team.st<n>`), View descriptions (`viewcar.st<n>`), Choose Track title (`chtrack.st<n>`)
@@ -219,9 +474,14 @@ are `[0,0,0,0,0,"BUT1","TITL"]`:
 
 ## Still owed
 
-* `Controls` (`FUN_0004827e`), `Difficulty` (`FUN_00047fee`) and `Sound` (`FUN_00047cca`) panels:
-  the root rows exist, hover and draw correctly, and confirm logs that the panel is not built yet.
-  `Detail` (`FUN_000475d2`) is built as the port's single-option Resolution panel above; the
+* `Detail` (`FUN_000475d2`) is built as the port's single-option Resolution panel above; the
   original's six graphics settings are not transcribed.
-* The `[0x47234]`/`[0x47238]` words the root handler clears when `[0x47230] != 0` (their readers are
-  `0x49DC7`/`0x49F04`) are not yet interpreted.
+* The original keyboard-axis ramp (`FUN_00059a05`) is not ported yet: `InputRouter` reports the
+  keyboard directions at full scale, and the DOS joystick driver's raw calibration arithmetic is
+  replaced by normalized stick-range calibration (`JoystickCalibration`).
+* The front-end studio-logo voice (`FUN_00056766`'s `REFINERY.SMP`) and `SELECT.SMP` are not
+  played by the port yet; when they are added they take the Sound Effects gate.
+* The contact-damage gate on `damage` is implemented in `FUN_00052035`'s original; the port's
+  `RaceRules.ApplyContact` has no vehicle-update caller yet, so the Damage row's gameplay effect
+  becomes live when step 3/4 lands.  The per-track AI class table `0x5409c` (`FUN_00051b0a`) reads
+  the same difficulty word and is likewise owed with the AI controller.

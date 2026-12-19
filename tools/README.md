@@ -2858,7 +2858,7 @@ entity, the driver record and the input words dumped at exit.
 **The bindings.**  The profile record is `0x492BA` (player 1; `0x492CA` player 2) and it reads
 
 ```
-+0  word   0     scheme: 0 = keyboard, 1 = joystick, 2 = mouse, 3 = ...
++0  word   0     scheme: 0 = Keyboard, 1 = Joystick 1, 2 = Joystick 2, 3 = Mouse
 +2  word   0x4B  axis 1 negative   (left arrow)
 +4  word   0x4D  axis 1 positive   (right arrow)
 +6  word   0x48  axis 2 negative   (up arrow)
@@ -2867,6 +2867,15 @@ entity, the driver record and the input words dumped at exit.
 +C  word   0x38  button 1 (alt)   -> mask bit 1
 +E  word   0x1D  button 2 (ctrl)  -> mask bit 2
 ```
+
+The image's own P1 record is Joystick 1 with `82/83/1F` (`J1B1/J1B2/S`); the keyboard record above
+is what `FUN_0004989C` writes at startup when no joystick answers.  The Configuration screen's
+Controls dialogs (`FUN_0004827E`, `FUN_00048B22`, `FUN_000487FE`, `FUN_0004858A`) read and rebind
+these same words using the key-name table at `0x201BF`; the port transcribes them in
+`ControlBinding`/`ConfigurationScreen` and samples both records in `InputRouter`.  The port also
+recognises four gamepad shoulder/trigger codes per joystick port beyond the image's table:
+`J1LB/J1RB/J1LT/J1RT` (`0x86..0x89`) and `J2LB/J2RB/J2LT/J2RT` (`0x8A..0x8D`), plus the other
+two face buttons `J1B3/J1B4` (`0x8E..0x8F`) and `J2B3/J2B4` (`0x90..0x91`).
 
 Measured: each key, pressed, writes **3** (bits 0 and 1 = make) into the hook's byte at
 `0x3490 + scancode` (`0x34C9` for space, `0x34DB` left, `0x34C8` alt, `0x34AD` ctrl); the break

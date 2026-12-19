@@ -16,6 +16,25 @@ namespace Slipstream.Tests
         public void UseDefaultLanguage()
         {
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            CheatState.Reset();
+        }
+
+        [TearDown]
+        public void ResetCheat()
+        {
+            CheatState.Reset();
+        }
+
+        [Test]
+        public void TheRefineryCheatBuysWithoutPaying()
+        {
+            Assert.IsFalse(VehicleLoadoutScreen.CanPurchase(0, 550), "cash 0 cannot pay 550");
+            Assert.AreEqual(200, VehicleLoadoutScreen.CashAfterPurchase(750, 550));
+
+            CheatState.Set(true);
+            Assert.IsTrue(VehicleLoadoutScreen.CanPurchase(0, 550), "0x4C3B2 skips the cash comparison");
+            Assert.AreEqual(0, VehicleLoadoutScreen.CashAfterPurchase(0, 550), "no cash is deducted");
+            Assert.AreEqual(750, VehicleLoadoutScreen.CashAfterPurchase(750, 550));
         }
 
         [Test]

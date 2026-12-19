@@ -33,9 +33,11 @@ namespace Slipstream.Game
 
             public readonly string Name;
 
-            /// <summary>+0x10, +0x14, +0x18: what the weapon costs in the left pod, the right pod and a
-            /// third slot.  The garage's hover overlay prints the price of the pod being filled - the
-            /// reference frame shows `$550` on Frag with the middle pod open.</summary>
+            /// <summary>+0x10, +0x14, +0x18: what the weapon costs at difficulty 0, 1 and 2.
+            /// The garage's hover overlay and purchase both call FUN_0005C06D, whose FUN_00049F04
+            /// resolves [0x47234] = -1 (0x4CD71) through the configured [0x492EA]; the shipped
+            /// image's difficulty 1 shows and charges the middle price (`+0x14`), which is the
+            /// reference frame's `$550` on Frag with cash `$750`.</summary>
             public readonly int Slot1Price;
             public readonly int Slot2Price;
             public readonly int Slot3Price;
@@ -136,10 +138,10 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The price a pod's weapon costs: `FUN_0005C06D` indexes the record's price dwords by the word
-        /// at 0x47234, and the screen sets that to -1 on entry (0x4CD71), so `FUN_00049F04` answers 1 and
-        /// the **middle** price (`+0x14`) is what both pods charge - Frag 550, which is what the reference
-        /// frame's `CASH: $200` after a purchase shows (750 - 550).
+        /// The original's default price slot (Normal = 1): `FUN_0005C06D` indexes the record's price
+        /// dwords by `FUN_00049F04`, and the garage sets [0x47234] to -1 on entry (0x4CD71) so that
+        /// getter answers [0x492EA], the configured difficulty from the Difficulty panel.  This
+        /// constant is the shipped image's starting value, not a fixed price index.
         /// </summary>
         public const int PurchaseSlot = 1;
 

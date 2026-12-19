@@ -1,6 +1,7 @@
 using Slipstream.Sim;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 
 namespace Slipstream.Game
 {
@@ -111,12 +112,17 @@ namespace Slipstream.Game
             ActionP2Throttle, ActionP2Fire, ActionP2SelectWeapon, ActionP2Yaw, ActionP2Pitch,
         };
 
+        /// <summary>The port supports the original's two joystick ports (devices 1 and 2).</summary>
+        public const int MaxJoysticks = 2;
+
         const string OverridesKey = "slipstream.input.overrides";
 
         InputActionAsset _asset;
         InputActionMap _map;
         InputActionRebindingExtensions.RebindingOperation _rebind;
         bool _warned;
+        readonly int[] _mouseYaw = new int[2];
+        readonly int[] _mousePitch = new int[2];
 
         public InputSample Current { get; private set; }
 
@@ -238,27 +244,301 @@ namespace Slipstream.Game
             if (!string.IsNullOrEmpty(json)) _asset.LoadBindingOverridesFromJson(json);
         }
 
+        /// <summary>The number of joystick/gamepad devices available to the two joystick ports (capped at 2).</summary>
+        public static int JoystickCount
+        {
+            get
+            {
+                int count = 0;
+                var devices = InputSystem.devices;
+                for (int i = 0; i < devices.Count && count < MaxJoysticks; i++)
+                {
+                    var device = devices[i];
+                    if (device == null || !device.added || !device.enabled) continue;
+                    if (device is Gamepad || device is Joystick) count++;
+                }
+                return count;
+            }
+        }
+
+        /// <summary>The device on original joystick port 0/1: first and second Gamepad/Joystick.</summary>
+        public static InputDevice JoystickDevice(int index)
+        {
+            if (index < 0 || index >= MaxJoysticks) return null;
+            int seen = 0;
+            var devices = InputSystem.devices;
+            for (int i = 0; i < devices.Count; i++)
+            {
+                var device = devices[i];
+                if (device == null || !device.added || !device.enabled) continue;
+                if (!(device is Gamepad) && !(device is Joystick)) continue;
+                if (seen == index) return device;
+                seen++;
+                if (seen >= MaxJoysticks) break;
+            }
+            return null;
+        }
+
+        public static bool JoystickPresent(int index) => JoystickDevice(index) != null;
+
+        /// <summary>
+        /// True while a gamepad/joystick control is held.  <paramref name="control"/> is the
+        /// decoded slot from <see cref="ControlCodes.TryDecodeJoystickCode"/>: 0/1 face buttons
+        /// 1/2, 2/3 left/right shoulder, 4/5 left/right trigger, 6/7 face buttons 3/4.
+        /// </summary>
+        public static bool JoystickButtonPressed(int index, int control)
+        {
+            var device = JoystickDevice(index);
+            if (device is Gamepad gamepad)
+            {
+                switch (control)
+                {
+                    case 0: return gamepad.buttonSouth != null && gamepad.buttonSouth.isPressed;
+                    case 1: return gamepad.buttonEast != null && gamepad.buttonEast.isPressed;
+                    case 2: return gamepad.leftShoulder != null && gamepad.leftShoulder.isPressed;
+                    case 3: return gamepad.rightShoulder != null && gamepad.rightShoulder.isPressed;
+                    case 4: return gamepad.leftTrigger != null && gamepad.leftTrigger.isPressed;
+                    case 5: return gamepad.rightTrigger != null && gamepad.rightTrigger.isPressed;
+                    case 6: return gamepad.buttonWest != null && gamepad.buttonWest.isPressed;
+                    case 7: return gamepad.buttonNorth != null && gamepad.buttonNorth.isPressed;
+                    default: return false;
+                }
+            }
+            if (device is Joystick joystick)
+            {
+                if (control == 0 || control == 4)
+                    return joystick.trigger != null && joystick.trigger.isPressed;
+                if (control == 1 || control == 5)
+                {
+                    var b2 = device.TryGetChildControl<ButtonControl>(control == 1 ? "button2" : "rightTrigger");
+                    if (b2 != null && b2.isPressed) return true;
+                    return joystick.trigger != null && joystick.trigger.isPressed;
+                }
+                if (control == 2) return ChildPressed(device, "leftShoulder", "button3");
+                if (control == 3) return ChildPressed(device, "rightShoulder", "button4");
+                if (control == 6) return ChildPressed(device, "button3");
+                if (control == 7) return ChildPressed(device, "button4");
+            }
+            return false;
+        }
+
+        static bool ChildPressed(InputDevice device, params string[] names)
+        {
+            for (int i = 0; i < names.Length; i++)
+            {
+                var control = device.TryGetChildControl<ButtonControl>(names[i]);
+                if (control != null && control.isPressed) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Reads one joystick port's raw stick vector, false when no device answers.</summary>
+        public static bool TryReadJoystickRaw(int index, out float x, out float y)
+        {
+            x = 0f;
+            y = 0f;
+            var device = JoystickDevice(index);
+            if (device is Gamepad gamepad)
+            {
+                if (gamepad.leftStick == null) return false;
+                Vector2 value = gamepad.leftStick.ReadValue();
+                x = value.x;
+                y = value.y;
+                return true;
+            }
+            if (device is Joystick joystick)
+            {
+                if (joystick.stick == null) return false;
+                Vector2 value = joystick.stick.ReadValue();
+                x = value.x;
+                y = value.y;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Applies FUN_0004989C's unavailable-device fallback to a copy of a binding record.</summary>
+        public static ControlBinding ResolveControl(ControlBinding binding)
+        {
+            if (binding == null) return null;
+            return binding.WithDeviceFallback(JoystickPresent(0), JoystickPresent(1), Mouse.current != null);
+        }
+
+        /// <summary>The effective control record for player 1 or 2 under the current devices.</summary>
+        public static ControlBinding EffectiveControls(int player)
+        {
+            var settings = ConfigurationSettings.EnsureLoaded();
+            return ResolveControl(player == 2 ? settings.controls2 : settings.controls1);
+        }
+
+        /// <summary>
+        /// One key/button code the player pressed this frame (for the Player Controls rebind
+        /// dialog), or -1.  Uses the original table at 0x201BF and adds mouse/joystick pseudo codes.
+        /// </summary>
+        public static int CaptureControlCode()
+        {
+            var keyboard = Keyboard.current;
+            if (keyboard != null)
+            {
+                for (int i = 0; i < ControlCodes.KeyEntryCount; i++)
+                {
+                    var entry = ControlCodes.KeyEntryAt(i);
+                    var control = keyboard[entry.Key];
+                    if (control != null && control.wasPressedThisFrame) return entry.Code;
+                }
+                if (keyboard.rightCtrlKey != null && keyboard.rightCtrlKey.wasPressedThisFrame)
+                    return ControlBinding.CodeCtrl;
+                if (keyboard.rightAltKey != null && keyboard.rightAltKey.wasPressedThisFrame)
+                    return ControlBinding.CodeAlt;
+                if (keyboard.numpadEnterKey != null && keyboard.numpadEnterKey.wasPressedThisFrame)
+                    return ControlBinding.CodeEnter;
+            }
+
+            var mouse = Mouse.current;
+            if (mouse != null)
+            {
+                if (mouse.leftButton.wasPressedThisFrame) return ControlBinding.CodeLmb;
+                if (mouse.rightButton.wasPressedThisFrame) return ControlBinding.CodeRmb;
+            }
+
+            for (int i = 0; i < MaxJoysticks; i++)
+            {
+                var device = JoystickDevice(i);
+                if (device is Gamepad gamepad)
+                {
+                    if (gamepad.buttonSouth != null && gamepad.buttonSouth.wasPressedThisFrame)
+                        return ControlCodes.CodeForJoystickControl(i, 0);
+                    if (gamepad.buttonEast != null && gamepad.buttonEast.wasPressedThisFrame)
+                        return ControlCodes.CodeForJoystickControl(i, 1);
+                    if (gamepad.buttonWest != null && gamepad.buttonWest.wasPressedThisFrame)
+                        return ControlCodes.CodeForJoystickControl(i, 6);
+                    if (gamepad.buttonNorth != null && gamepad.buttonNorth.wasPressedThisFrame)
+                        return ControlCodes.CodeForJoystickControl(i, 7);
+                    if (gamepad.leftShoulder != null && gamepad.leftShoulder.wasPressedThisFrame)
+                        return ControlCodes.CodeForJoystickControl(i, 2);
+                    if (gamepad.rightShoulder != null && gamepad.rightShoulder.wasPressedThisFrame)
+                        return ControlCodes.CodeForJoystickControl(i, 3);
+                    if (gamepad.leftTrigger != null && gamepad.leftTrigger.wasPressedThisFrame)
+                        return ControlCodes.CodeForJoystickControl(i, 4);
+                    if (gamepad.rightTrigger != null && gamepad.rightTrigger.wasPressedThisFrame)
+                        return ControlCodes.CodeForJoystickControl(i, 5);
+                }
+                else if (device is Joystick joystick && joystick.trigger != null &&
+                         joystick.trigger.wasPressedThisFrame)
+                {
+                    return ControlCodes.CodeForJoystickControl(i, 0);
+                }
+            }
+            return -1;
+        }
+
         /// <summary>Take the one sample a step is allowed to see.</summary>
         public InputSample Sample()
         {
             EnsureActions();
-            if (_map == null) return Current = default;
-
-            Vector2 mouse = Vector2.zero;
-            InputAction delta = Find(ActionMouseDelta);
-            if (delta != null) mouse = delta.ReadValue<Vector2>();
-
-            Current = new InputSample(
-                Axis(Find(ActionYaw)),
-                Axis(Find(ActionPitch)),
-                Axis(Find(ActionRoll)),
-                (Held(ActionThrottle) ? GameplayConstants.ButtonThrottle : 0) |
-                (Held(ActionFire) ? GameplayConstants.ButtonFire : 0) |
-                (Held(ActionSelectWeapon) ? GameplayConstants.ButtonSelectWeapon : 0) |
-                (Held(ActionPause) ? GameplayConstants.ButtonPause : 0),
-                Mathf.RoundToInt(mouse.x),
-                Mathf.RoundToInt(mouse.y));
+            var settings = ConfigurationSettings.EnsureLoaded();
+            Vector2 mouse = ReadPointerDelta();
+            Current = SampleBinding(settings.controls1, 0, true, Axis(Find(ActionRoll)), mouse, settings);
             return Current;
+        }
+
+        InputSample SampleBinding(ControlBinding configured, int player, bool includePause, int roll,
+                                  Vector2 pointerDelta, ConfigurationSettings settings)
+        {
+            var joystick1 = JoystickPresent(0);
+            var joystick2 = JoystickPresent(1);
+            bool mousePresent = Mouse.current != null;
+            var binding = configured != null
+                ? configured.WithDeviceFallback(joystick1, joystick2, mousePresent)
+                : ControlBinding.Player1KeyboardDefault();
+
+            int yaw = 0;
+            int pitch = 0;
+            switch (binding.scheme)
+            {
+                case ControlBinding.SchemeKeyboard:
+                {
+                    int horizontal = (HeldCode(binding.right) ? 1 : 0) - (HeldCode(binding.left) ? 1 : 0);
+                    int vertical = (HeldCode(binding.up) ? 1 : 0) - (HeldCode(binding.down) ? 1 : 0);
+                    yaw = horizontal * GameplayConstants.AxisFullScale;
+                    pitch = vertical * GameplayConstants.AxisFullScale;
+                    break;
+                }
+                case ControlBinding.SchemeJoystick1:
+                case ControlBinding.SchemeJoystick2:
+                {
+                    int port = binding.scheme - ControlBinding.SchemeJoystick1;
+                    if (TryReadJoystickRaw(port, out float rawX, out float rawY))
+                    {
+                        var calibration = port == 0 ? settings.joystick1 : settings.joystick2;
+                        float x = rawX;
+                        float y = rawY;
+                        if (calibration != null) calibration.TryNormalize(rawX, rawY, out x, out y);
+                        yaw = Mathf.RoundToInt(Mathf.Clamp(x, -1f, 1f) * GameplayConstants.AxisFullScale);
+                        pitch = Mathf.RoundToInt(Mathf.Clamp(y, -1f, 1f) * GameplayConstants.AxisFullScale);
+                    }
+                    break;
+                }
+                case ControlBinding.SchemeMouse:
+                {
+                    Vector2 delta = Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero;
+                    _mouseYaw[player] = Mathf.Clamp(
+                        _mouseYaw[player] + Mathf.RoundToInt(delta.x * 512f),
+                        -GameplayConstants.AxisFullScale, GameplayConstants.AxisFullScale);
+                    _mousePitch[player] = Mathf.Clamp(
+                        _mousePitch[player] + Mathf.RoundToInt(delta.y * 512f),
+                        -GameplayConstants.AxisFullScale, GameplayConstants.AxisFullScale);
+                    yaw = _mouseYaw[player];
+                    pitch = _mousePitch[player];
+                    break;
+                }
+            }
+
+            int buttons = 0;
+            if (HeldCode(binding.accel)) buttons |= GameplayConstants.ButtonThrottle;
+            if (HeldCode(binding.fire)) buttons |= GameplayConstants.ButtonFire;
+            if (HeldCode(binding.select)) buttons |= GameplayConstants.ButtonSelectWeapon;
+            if (settings.reverseAccelerator) buttons ^= GameplayConstants.ButtonThrottle;
+            if (includePause && PauseHeld()) buttons |= GameplayConstants.ButtonPause;
+
+            return new InputSample(yaw, pitch, roll, buttons,
+                                   Mathf.RoundToInt(pointerDelta.x), Mathf.RoundToInt(pointerDelta.y));
+        }
+
+        Vector2 ReadPointerDelta()
+        {
+            InputAction delta = Find(ActionMouseDelta);
+            if (delta != null) return delta.ReadValue<Vector2>();
+            return Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero;
+        }
+
+        static bool HeldCode(int code)
+        {
+            if (ControlCodes.TryDecodeJoystickCode(code, out int joystickPort, out int joystickControl))
+                return JoystickButtonPressed(joystickPort, joystickControl);
+
+            var mouse = Mouse.current;
+            if (code == ControlBinding.CodeLmb) return mouse != null && mouse.leftButton.isPressed;
+            if (code == ControlBinding.CodeRmb) return mouse != null && mouse.rightButton.isPressed;
+
+            var keyboard = Keyboard.current;
+            if (keyboard == null || !ControlCodes.TryKey(code, out Key key)) return false;
+            var control = keyboard[key];
+            if (control != null && control.isPressed) return true;
+            if (code == ControlBinding.CodeCtrl && keyboard.rightCtrlKey != null &&
+                keyboard.rightCtrlKey.isPressed) return true;
+            if (code == ControlBinding.CodeAlt && keyboard.rightAltKey != null &&
+                keyboard.rightAltKey.isPressed) return true;
+            if (code == ControlBinding.CodeEnter && keyboard.numpadEnterKey != null &&
+                keyboard.numpadEnterKey.isPressed) return true;
+            return false;
+        }
+
+        bool PauseHeld()
+        {
+            if (Held(ActionPause)) return true;
+            var keyboard = Keyboard.current;
+            return keyboard != null && keyboard.escapeKey.isPressed;
         }
 
         static int Axis(InputAction action)
@@ -271,24 +551,15 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// Player 2's sample of the same step: the second binding record's keys through the
+        /// Player 2's sample of the same step: the second binding record at 0x492CA through the
         /// second stick pair (0x5442C yaw, 0x5442E pitch, 0x54430 buttons - FUN_00059869), with
-        /// no mouse and no pause: the pause key is player 1's.
+        /// no pause: the pause key is player 1's.
         /// </summary>
         public InputSample SampleSecond()
         {
             EnsureActions();
-            if (_map == null) return Second = default;
-
-            Second = new InputSample(
-                Axis(Find(ActionP2Yaw)),
-                Axis(Find(ActionP2Pitch)),
-                0,
-                (Held(ActionP2Throttle) ? GameplayConstants.ButtonThrottle : 0) |
-                (Held(ActionP2Fire) ? GameplayConstants.ButtonFire : 0) |
-                (Held(ActionP2SelectWeapon) ? GameplayConstants.ButtonSelectWeapon : 0),
-                0,
-                0);
+            var settings = ConfigurationSettings.EnsureLoaded();
+            Second = SampleBinding(settings.controls2, 1, false, 0, Vector2.zero, settings);
             return Second;
         }
 

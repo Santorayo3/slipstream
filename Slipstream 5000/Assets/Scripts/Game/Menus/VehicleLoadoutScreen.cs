@@ -486,6 +486,18 @@ namespace Slipstream.Game
             return -1;
         }
 
+        /// <summary>
+        /// The price can be paid: the original's 0x4C3B2 / 0x4C603 / 0x4C8C2 tests skip the cash
+        /// comparison and deduction while [0x53FC8] (the REFINERY cheat) is set.  The price label
+        /// still colours by the cash on hand.
+        /// </summary>
+        public static bool CanPurchase(int cash, int price) =>
+            CheatState.Enabled || Garage.CanAfford(cash, price);
+
+        /// <summary>Cash left after a purchase: unchanged while the [0x53FC8] cheat is on.</summary>
+        public static int CashAfterPurchase(int cash, int price) =>
+            CheatState.Enabled ? cash : cash - price;
+
         void BuyWeapon()
         {
             // the grid lists the eleven weapons for sale (Blaster is the pod's own) plus Cancel
@@ -493,10 +505,10 @@ namespace Slipstream.Game
             if (tile < 0 || tile >= Garage.Weapons.Length - 1) { _stage = Stage.Menu; return; }
 
             int id = tile + 1;
-            int price = Garage.Weapons[id].PriceForSlot(Garage.PurchaseSlot);
-            if (!Garage.CanAfford(_cash, price)) return;
+            int price = Garage.Weapons[id].PriceForSlot(ConfigurationSettings.EnsureLoaded().difficulty);
+            if (!CanPurchase(_cash, price)) return;
 
-            _cash -= price;
+            _cash = CashAfterPurchase(_cash, price);
             _weapons[_pod] = id;
             _ammo[_pod] = Garage.AmmoFor(id, _fitted[SystemLoader]);
             _stage = Stage.Menu;
@@ -511,9 +523,9 @@ namespace Slipstream.Game
             if (tile < 0 || tile >= Garage.Turbos.Length) { _stage = Stage.Menu; return; }
 
             int price = Garage.Turbos[tile].Price;
-            if (!Garage.CanAfford(_cash, price)) return;
+            if (!CanPurchase(_cash, price)) return;
 
-            _cash -= price;
+            _cash = CashAfterPurchase(_cash, price);
             _turbo = tile;
             _stage = Stage.Menu;
         }
@@ -530,9 +542,9 @@ namespace Slipstream.Game
             if (_fitted[tile]) return;
 
             int price = Garage.SystemPrices[tile];
-            if (!Garage.CanAfford(_cash, price)) return;
+            if (!CanPurchase(_cash, price)) return;
 
-            _cash -= price;
+            _cash = CashAfterPurchase(_cash, price);
             _fitted[tile] = true;
             _stage = Stage.Menu;
         }
@@ -541,7 +553,10 @@ namespace Slipstream.Game
         public int HoveredPrice()
         {
             if (_stage == Stage.Weapons && _hoveredTile >= 0 && _hoveredTile < Garage.Weapons.Length - 1)
-                return Garage.Weapons[_hoveredTile + 1].PriceForSlot(_pod);
+                // 0x4C5BB and 0x4C610 both call FUN_0005C06D, which resolves the slot through
+                // FUN_00049F04: [0x47234] is -1 (0x4CD71), so it answers the configured difficulty
+                // [0x492EA] (0 Easy, 1 Normal, 2 Hard) and that price is both shown and charged.
+                return Garage.Weapons[_hoveredTile + 1].PriceForSlot(ConfigurationSettings.EnsureLoaded().difficulty);
             if (_stage == Stage.Turbos && _hoveredTile >= 0 && _hoveredTile < Garage.Turbos.Length)
                 return Garage.Turbos[_hoveredTile].Price;
             if (_stage == Stage.Systems && _hoveredTile >= 0 && _hoveredTile < Systems.Length)

@@ -124,6 +124,11 @@ namespace Slipstream.Game
 
         void OnConfigurationChanged()
         {
+            if (!ConfigurationSettings.EnsureLoaded().speech)
+            {
+                _voiceWaiting = false;
+                if (_voice != null && _voice.isPlaying) _voice.Stop();
+            }
             if (Ready) RefreshLanguage();
         }
 
@@ -555,6 +560,11 @@ namespace Slipstream.Game
 
         void StartVoice(string tag)
         {
+            if (!ConfigurationSettings.EnsureLoaded().speech)
+            {
+                _voiceWaiting = false;
+                return;
+            }
             string id = TrackIntro.VoiceSampleId(tag, Localisation.Language);
             if (id == null)
             {

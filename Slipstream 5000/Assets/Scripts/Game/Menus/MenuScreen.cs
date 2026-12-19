@@ -4,6 +4,7 @@
 // to draw - "OPT1" with 5 rows for the main menu, "OP11" with 3 for Practice / Single Race /
 // Championship.  That is exactly a screen here: one canvas per menu, its rows named by tags.
 using Slipstream.Content;
+using TMPro;
 using UnityEngine;
 
 namespace Slipstream.Game
@@ -33,6 +34,9 @@ namespace Slipstream.Game
         [Tooltip("The .ST0 tags of the rows, in order - OPT1..OPT5 for the main menu, OP11..OP13 for the race type.")]
         [SerializeField] string[] tags = new string[0];
 
+        [Tooltip("The REFINERY cheat confirmation line (FUN_0004D2C5's 0x4D463 string; shown while [0x53FC8] is set).")]
+        [SerializeField] TMP_Text cheatMessage;
+
         MenuRow[] _rows;
         int _hovered = -1;
         Canvas _canvas;
@@ -48,6 +52,12 @@ namespace Slipstream.Game
             _rows != null && index >= 0 && index < _rows.Length && _rows[index] != null
                 ? _rows[index].LabelText : null;
 
+        /// <summary>True while the cheat confirmation line is drawn (the original's [0x53FC8] set).</summary>
+        public bool CheatMessageVisible => cheatMessage != null && cheatMessage.enabled;
+
+        /// <summary>The cheat confirmation line, for tests and probes.</summary>
+        public string CheatMessageText => cheatMessage != null ? cheatMessage.text : null;
+
         /// <summary>
         /// The last dissolve level handed to the rows (the widget's [0x4D434]).
         /// </summary>
@@ -62,8 +72,28 @@ namespace Slipstream.Game
         public void SetVisible(bool visible)
         {
             if (_canvas == null) _canvas = GetComponent<Canvas>();
+            RefreshCheatMessage();
             if (_canvas != null) _canvas.enabled = visible;
             Visible = visible;
+        }
+
+        /// <summary>For the scene builder and the tests.</summary>
+        public void SetCheatMessage(TMP_Text label) => cheatMessage = label;
+
+        /// <summary>
+        /// FUN_0004D2C5's 0x4D2DF..0x4D31E: while the global cheat switch is set, draw 0x4D463 in
+        /// SMALL.FNT, solid ink 0xFF, centred across 0..0x13F at pen row 0xBE (190).
+        /// </summary>
+        public void RefreshCheatMessage()
+        {
+            if (cheatMessage == null) return;
+            var font = ScreenText.FontOf(CheatState.MessageFontId);
+            int glyph = font != null && font.Height > 0 ? font.Height : 8;
+            ScreenText.Place(cheatMessage, CheatState.MessageLeft, CheatState.MessageRow,
+                             CheatState.MessageRight, glyph, ScreenText.AlignCentre);
+            cheatMessage.text = CheatState.Message;
+            cheatMessage.color = Color.white;
+            cheatMessage.enabled = CheatState.Enabled;
         }
 
         /// <summary>True while this menu's canvas is the one being drawn.</summary>
@@ -105,6 +135,7 @@ namespace Slipstream.Game
 
             ConfigurationSettings.Changed -= OnConfigurationChanged;
             ConfigurationSettings.Changed += OnConfigurationChanged;
+            RefreshCheatMessage();
         }
 
         void OnDestroy()

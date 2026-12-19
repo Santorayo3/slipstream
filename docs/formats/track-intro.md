@@ -248,8 +248,10 @@ of that palette and it is byte-identical to STARS'.  The caption inks are palett
 ## 6. The caption box
 
 The caption is drawn at `0x5764f`..`0x5770c` when the tag `[0x57928]` is nonzero and the language
-gate passes (`language == 0 || [0x54084] == 0 || [0x492e4] == 0`; the two sound-configuration
-globals are not decoded and the port always draws the caption):
+gate passes (`language == 0 || [0x54084] == 0 || [0x492e4] == 0`).  `[0x492e4]` is the Sound
+panel's **Speech** setting (`SOUND.ST<lang>`, see [configuration.md](./configuration.md)); in the
+port `[0x54084]` (digital audio present) is always nonzero, so `TrackIntroScreen.CaptionAllowed`
+draws the caption when the language is English or Speech is Off:
 
 1. select the font `[0x54382]` = **SMALL.FNT** (`0x2a5fd`);
 2. `0x2a631(mode = 2, gutter = -1, left = 0xB8 = 184, right = 0x134 = 308)` - centred lines, 125
@@ -298,6 +300,8 @@ is 130, the first line starts at x = 189 in the dark box and 190 in the highligh
   archive with the STARS palette.
 * `TrackIntroScreen` - the scene-authored canvas's component: `SetUp`, `Open`, the script timeline,
   captions, face binding, voice AudioSource, globe (`TrackGlobeView`), and the skip/complete outcome.
+  Speech Off gates the kind-2 voice and (for non-English) the caption at `0x5766e` via
+  `CaptionAllowed`; the same setting stops a playing voice live.
 * `MenuController` - the Championship branch from the Race Type row (`championshipRow = 2`) through
   the showroom to `OpenChampionshipIntro` (`ChampionshipRound` default 1), then to the intro; when
   the intro finishes or is skipped it opens the track preview (`Stage.Preview`), then the IN1
@@ -323,8 +327,8 @@ skip -> track preview COLPREV -> skip -> IN1 report COLIN1 -> skip -> garage).
   the captured preview state of the original machine (its remaining omissions are listed there).
 * The Championship **series** beyond round 1 (round advance, points, the later rounds' garages and
   races) and the results-screen entry point for the `*IN1` after-race report are not built.
-* The caption gate globals `[0x54084]` and `[0x492e4]`, and the `[0x53FD8]` override of the round,
-  are not decoded/implemented (`ChampionshipRound` is a property defaulting to 1).
+* The `[0x53FD8]` override of the round is not decoded/implemented (`ChampionshipRound` is a
+  property defaulting to 1).
 * The original screen's timing is real milliseconds from `0x12e7b`; Unity passes
   `Time.unscaledDeltaTime` clamped to 0..1 s, i.e. the same 0..1000 ms delta `0x12f2c` clamps.
 * Unknown bytes in the INT/IN1 header: `+0x0C` is 0 on all twenty entries; `+0x08`'s role as the

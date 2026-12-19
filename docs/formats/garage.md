@@ -286,10 +286,22 @@ the **loader** is fitted (bit 2 of the systems mask `+0x46`) and capping at 9 (`
 Rounds are per weapon: Blaster -1, Disrupter 8, Frag/Super Frag/Seeker/Ambler/Scrambler/Hyper
 Neuro/Smoker/Bomber 3, Super Seeker 4, Mini Mines 8.
 
-**Which price.**  `FUN_0005C06D` indexes `record + 0x10 + slot*4` by the word at `0x47234`, and the
-screen sets that to **-1** on entry (`0x4CD71`), so `FUN_00049F04` answers 1 and both pods pay the
-**middle** price (`+0x14`) - Frag 550, which is why the reference frame reads `CASH: $200` after one
-purchase (750 - 550).
+**Which price.**  `FUN_0005C06D` indexes `record + 0x10 + slot*4` by the value `FUN_00049F04`
+answers.  The garage sets `[0x47234]` to **-1** on entry (`0x4CD71`), so the getter returns the
+configured difficulty word `[0x492EA]` (0 Easy, 1 Normal, 2 Hard) from the Configuration screen's
+Difficulty panel: Easy shows and charges `+0x10`, Normal `+0x14` and Hard `+0x18`.  The shipped
+image's default difficulty is 1 (Normal), so both pods pay the **middle** price (`+0x14`) - Frag
+550, which is why the reference frame reads `CASH: $200` after one purchase (750 - 550).
+`VehicleLoadoutScreen` reads `ConfigurationSettings.difficulty` for both `HoveredPrice()` and
+`BuyWeapon()`.
+
+**The cheat switch.**  When `[0x53FC8]` (the REFINERY cheat, toggled from any menu list; see
+`docs/formats/mainmenu.md`) is non-zero the garage's purchase checks skip both the cash comparison
+and the deduction: the two pod paths at `0x4C041`/`0x4C0A0` (`JNZ 0x4C05F`/`0x4C0BE`), the turbo path
+at `0x4C17F` (`JNZ 0x4C19A`), the systems path at `0x4C3B2` (`JNZ 0x4C3D4`), and the grid confirm
+checks at `0x4C603`/`0x4C8C2` (`JNZ 0x4C622`/`0x4C8EA`).  The price label still colours by the cash
+on hand.  `VehicleLoadoutScreen.CanPurchase`/`CashAfterPurchase` implement the rule; the item is
+still fitted and its rounds/mask written as normal.
 
 **The opening.**  The garage loop sets `[0x4BECC] = 0` and `[0x4BECE] = 0x4000` on entry
 (`0x4BC3F`, `0x4BC48`) and each frame adds `(0x8000 * delta) >> 14` = **2·delta**, clamped to the

@@ -23,6 +23,13 @@ namespace Slipstream.Tests
         public void UseDefaultLanguage()
         {
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            CheatState.Reset();
+        }
+
+        [TearDown]
+        public void ResetCheat()
+        {
+            CheatState.Reset();
         }
 
         static string Archive()
@@ -112,6 +119,30 @@ namespace Slipstream.Tests
             Assert.IsFalse(TrackSelect.IsRowLocked(1, 1));
             Assert.IsFalse(TrackSelect.IsRowLocked(10, 0));
             Assert.IsFalse(TrackSelect.IsRowLocked(10, 10));
+        }
+
+        [Test]
+        public void TheRefineryCheatBypassesTheGateButNotTheLockOverlay()
+        {
+            var host = new GameObject("track gate probe");
+            try
+            {
+                var screen = host.AddComponent<TrackSelectScreen>();
+                screen.AllowedRow = 1;
+                Assert.IsFalse(screen.IsRowAllowed(2));
+                Assert.IsTrue(screen.IsRowLocked(2));
+
+                CheatState.Set(true);
+                Assert.IsTrue(screen.IsRowAllowed(2), "0x5b1a4 skips the gate while [0x53fc8] is set");
+                Assert.IsTrue(screen.IsRowAllowed(10));
+                Assert.IsTrue(screen.IsRowLocked(2),
+                              "the CHTRACKB setup pass still uses the count, not the cheat switch");
+            }
+            finally
+            {
+                CheatState.Reset();
+                UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
         [Test]

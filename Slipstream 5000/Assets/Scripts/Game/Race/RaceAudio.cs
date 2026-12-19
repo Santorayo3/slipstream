@@ -93,6 +93,17 @@ namespace Slipstream.Game
         /// <summary>`FUN_0004b769`'s numerator: the top of the volume scale the card is played at.</summary>
         public const int MaxVolume = 0x7FFF;
 
+        /// <summary>FUN_00011318's engine volumes for Engine Sounds Quiet / Normal (0 = Off).</summary>
+        public const int QuietEngineVolumeWord = 0x3000;
+
+        public const int NormalEngineVolumeWord = 0x6000;
+
+        /// <summary>The normalized engine volumes (word / 0x7fff) for level 0 Off, 1 Quiet, 2 Normal.</summary>
+        public static float EngineVolumeFor(int engineLevel) =>
+            engineLevel <= 0 ? 0f
+            : engineLevel == 1 ? QuietEngineVolumeWord / (float)MaxVolume
+            : NormalEngineVolumeWord / (float)MaxVolume;
+
         /// <summary>`FUN_0004b4db` starts at most four voices a frame (`EBX = 4` at 0x4b596).</summary>
         public const int VoicesPerFrame = 4;
 
@@ -295,17 +306,31 @@ namespace Slipstream.Game
             int listenerObject1 = U16(_listenerRaw, 0x10), listenerObject2 = U16(_listenerRaw, 0x12);
             int pool = Pool();
 
-            AdvanceVoices(listenerMode, lx, ly, lz, listenerObject1, listenerObject2, pool);
+            ConfigurationSettings config = ConfigurationSettings.EnsureLoaded();
+            AdvanceVoices(listenerMode, lx, ly, lz, listenerObject1, listenerObject2, pool,
+                          config.soundEffects);
             bool engineWanted = machine.Read(EngineEnabledAddress, _byteRaw, 4) && I32(_byteRaw, 0) != 0;
             if (machine.Read(EngineAddress, _enginesRaw, _enginesRaw.Length))
-                AdvanceEngines(engineWanted);
+                AdvanceEngines(engineWanted, config.soundEffects, config.engineSounds);
 
-            AdvanceDirect(machine);
+            AdvanceDirect(machine, config.soundEffects);
         }
 
         void AdvanceVoices(int listenerMode, int lx, int ly, int lz,
-                           int listenerObject1, int listenerObject2, int pool)
+                           int listenerObject1, int listenerObject2, int pool, bool soundEffects)
         {
+            if (!soundEffects)
+            {
+                for (int i = 0; i < _voices.Length; i++)
+                {
+                    Voice v = _voices[i];
+                    v.Id = 0;
+                    v.Slot = -1;
+                    if (v.Source != null && v.Source.isPlaying) v.Source.Stop();
+                }
+                return;
+            }
+
             int played = 0;
             var line = logVoices ? new System.Text.StringBuilder("RaceAudio:") : null;
 
@@ -387,8 +412,9 @@ namespace Slipstream.Game
             }
         }
 
-        void AdvanceEngines(bool wanted)
+        void AdvanceEngines(bool wanted, bool soundEffects, int engineLevel)
         {
+            bool active = wanted && soundEffects && engineLevel > 0;
             for (int i = 0; i < EngineCount; i++)
             {
                 AudioSource source = _engines[i];
@@ -396,7 +422,7 @@ namespace Slipstream.Game
                 int handle = U16(_enginesRaw, at);
                 int pitchWord = I32(_enginesRaw, at + 8);
 
-                if (!wanted || handle == 0)
+                if (!active || handle == 0)
                 {
                     if (source.isPlaying) source.Stop();
                     source.volume = 0f;
@@ -410,7 +436,7 @@ namespace Slipstream.Game
                 // 0x4b570: pitch = (the slot's speed >> 2) + 0x10000, in 16.16.
                 float pitch = 1f + (pitchWord >> 2) / 65536f;
                 source.pitch = Mathf.Clamp(pitch, 0.25f, 4f);
-                source.volume = 1f;                       // FUN_0004b975's play takes no volume
+                source.volume = EngineVolumeFor(engineLevel);
                 if (!source.isPlaying) source.Play();
             }
         }
@@ -420,12 +446,13 @@ namespace Slipstream.Game
         /// time, so a change of its pointer is a request this frame has not seen.  A request for a
         /// voice-table sample is ignored - those are played from the table, with their positions.
         /// </summary>
-        void AdvanceDirect(OriginalMachine machine)
+        void AdvanceDirect(OriginalMachine machine, bool soundEffects)
         {
             if (!machine.Read(PlayRequestAddress, _requestRaw, _requestRaw.Length)) return;
             int pointer = I32(_requestRaw, 0);
             if (pointer == 0 || pointer == _lastRequestPointer) return;
             _lastRequestPointer = pointer;
+            if (!soundEffects) return;
 
             int slot = SlotOfPointer(machine, pointer);
             if (slot < 0 || Array.IndexOf(DirectSlots, slot) < 0) return;
