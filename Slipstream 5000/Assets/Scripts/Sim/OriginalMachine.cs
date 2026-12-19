@@ -66,6 +66,16 @@ namespace Slipstream.Sim
             public int Field;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct NativeChampRecord
+        {
+            public int Vehicle, Slot, Cash, Points, Standing, Grid, AiClass;
+        }
+
+        [DllImport(Dll, EntryPoint = "slip_championship_set", CallingConvention = CallingConvention.Cdecl)]
+        static extern int ChampionshipSet([In] NativeChampRecord[] records, int count, int round,
+                                          int rosterKnown, byte[] error, int errorLen);
+
         [DllImport(Dll, EntryPoint = "slip_race_config_set", CallingConvention = CallingConvention.Cdecl)]
         static extern int RaceConfigSet(ref NativeRaceConfig cfg, byte[] error, int errorLen);
 
@@ -322,6 +332,47 @@ namespace Slipstream.Sim
             };
             Array.Clear(_error, 0, _error.Length);
             if (RaceConfigSet(ref cfg, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Installs a Championship state into a machine opened from a race-setup fixture
+        /// (docs/formats/results.md section 1.4): the mode word, the round and the ten driver
+        /// records' persistent words.  Call before <see cref="SetRaceConfig(RaceConfig)"/> and
+        /// before the guest starts; that call then sees the Championship mode word and writes
+        /// the track and the garage loadout.  For a new series (no roster yet) the fixture's
+        /// own ten-record field is kept and the showroom's vehicle is swapped into record 0.
+        /// </summary>
+        public bool SetChampionship(ChampionshipSeries series)
+        {
+            if (series == null) return true;
+            var records = new NativeChampRecord[ChampionshipSeries.FieldSize];
+            records[0].Vehicle = series.PlayerVehicle;
+            if (series.RosterKnown && series.Entries != null)
+            {
+                for (int r = 0; r < records.Length && r < series.Entries.Length; r++)
+                {
+                    var e = series.Entries[r];
+                    if (e == null) continue;
+                    records[r] = new NativeChampRecord
+                    {
+                        Vehicle = e.VehicleType,
+                        Slot = e.PlayerSlot,
+                        Cash = e.Cash,
+                        Points = e.Points,
+                        Standing = e.Standing,
+                        Grid = e.Grid,
+                        AiClass = e.AiClass,
+                    };
+                }
+            }
+            Array.Clear(_error, 0, _error.Length);
+            if (ChampionshipSet(records, records.Length, series.Round, series.RosterKnown ? 1 : 0,
+                                _error, _error.Length) == 0)
             {
                 Status = Ascii(_error);
                 return false;

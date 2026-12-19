@@ -6,8 +6,8 @@
 // box (RACERES.SPR when hovered, RACERESD.SPR when not), the text centred inside in the current
 // font with colour 0xFFFF, i.e. each glyph's own palette indices - and then prints one row per
 // finishing place: the place "n." at x = 20, the racer's name at x = 40 and the clock at x = 240,
-// one row every 13 pixels from y = 40, in RESULTSA.FNT for the two human players and RESULTSB.FNT
-// for an AI driver (record +0x02 == 2).  The clock is MM'SS"hh (FUN_00017DB4's buffer with its two
+// one row every 13 pixels from y = 40, in RESULTSA.FNT for an AI driver (record +0x02 == 2) and
+// RESULTSB.FNT for a human player.  The clock is MM'SS"hh (FUN_00017DB4's buffer with its two
 // separators replaced).
 //
 // Input is the original's: the pointer (FUN_0005B84E over 0x5AD16) picks the hovered button, Enter
@@ -429,7 +429,9 @@ namespace Slipstream.Game
                 if (!used) continue;
 
                 var entry = list[i];
-                var font = entry.Ai && fontB != null ? fontB : fontA;
+                // 0x5aaea: slot +0x02 == 2 (an AI driver) keeps RESULTSA; the human players
+                // (slots 0 and 1) switch to RESULTSB.
+                var font = !entry.Ai && fontB != null ? fontB : fontA;
                 SetLabel(row.rank, RaceResultsModel.RankLabel(entry.Rank), font);
                 SetLabel(row.name, entry.Name, font);
                 SetLabel(row.time, entry.Time, font);

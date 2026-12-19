@@ -2,9 +2,10 @@
 // from the user's archive, the same two calls TmpFontHydrator makes (TmpFontBuilder.BuildComplete),
 // so the Editor's baked asset and the player's rebuild cannot drift.
 //
-// The results screen draws its rows in RESULTSA or RESULTSB depending on the row (a human player
-// or an AI driver) and the best-drivers screen draws its text in BESTDRV over its own palette, so
-// those fonts belong to the screen rather than to one label.
+// The results screen draws its rows in RESULTSA (AI drivers) or RESULTSB (human players), its
+// title/buttons in RESULTSA, and the championship standings use the same rule with C/D; the
+// best-drivers screen draws its text in BESTDRV over its own palette, so those fonts belong to
+// the screen rather than to one label.
 using System.Collections.Generic;
 using Slipstream.Content;
 using TMPro;

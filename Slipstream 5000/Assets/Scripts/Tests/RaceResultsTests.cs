@@ -59,7 +59,7 @@ namespace Slipstream.Tests
             Assert.AreEqual(1, rows[0].Rank);
             Assert.AreEqual("Charles Edward-Royce", rows[0].Name);
             Assert.AreEqual("00'48\"50", rows[0].Time);
-            Assert.IsTrue(rows[0].Ai, "an AI row (+0x02 == 2) is drawn in RESULTSB");
+            Assert.IsTrue(rows[0].Ai, "an AI row (+0x02 == 2) is drawn in RESULTSA");
             Assert.AreEqual(2, rows[0].Record);
 
             Assert.AreEqual(2, rows[1].Rank);
@@ -69,7 +69,7 @@ namespace Slipstream.Tests
             Assert.AreEqual(3, rows[2].Rank);
             Assert.AreEqual("Cobra", rows[2].Name);
             Assert.AreEqual("00'54\"00", rows[2].Time);
-            Assert.IsFalse(rows[2].Ai, "a human player's row is drawn in RESULTSA");
+            Assert.IsFalse(rows[2].Ai, "a human player's row is drawn in RESULTSB");
             Assert.AreEqual(1, rows[2].Record);
         }
 

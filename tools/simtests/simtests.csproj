@@ -31,6 +31,8 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceState.cs" Link="Sim\RaceState.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceSimulation.cs" Link="Sim\RaceSimulation.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceTrace.cs" Link="Sim\RaceTrace.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\RaceConfig.cs" Link="Sim\RaceConfig.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\ChampionshipSeries.cs" Link="Sim\ChampionshipSeries.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\OriginalMachine.cs" Link="Sim\OriginalMachine.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\OriginalRaceScript.cs" Link="Sim\OriginalRaceScript.cs" />
 

@@ -186,6 +186,37 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(6, controller.SelectedTrack);
             Assert.AreEqual(RaceBootMode.Championship, controller.SelectedMode);
 
+            var garage = controller.CurrentLoadout;
+            var bootstrap = GameBootstrap.Instance;
+            Assert.IsNotNull(bootstrap);
+            Assert.IsNotNull(bootstrap.Championship, "the showroom craft started the series");
+            Assert.AreEqual(1, bootstrap.Championship.Round);
+            Assert.AreEqual(controller.SelectedVehicle, bootstrap.Championship.PlayerVehicle);
+            Assert.AreEqual(VehicleLoadoutScreen.StartCash, bootstrap.Championship.Loadout.Cash);
+            Assert.AreEqual(VehicleLoadoutScreen.StartCash, garage.Cash,
+                            "the garage is seeded from the series' carried cash");
+
+            GameBootstrap.DeferSceneLoad = true;
+            try
+            {
+                garage.Point(63f, 181f);
+                Assert.AreEqual(VehicleLoadoutScreen.StartRow, garage.HoveredRow);
+                garage.Tick(0f, true, false);
+            }
+            finally
+            {
+                GameBootstrap.DeferSceneLoad = false;
+            }
+            Assert.IsTrue(bootstrap.PendingRace.HasValue, "Start Race publishes the Championship round");
+            var race = bootstrap.PendingRace.Value;
+            Assert.AreEqual(RaceBootMode.Championship, race.Mode);
+            Assert.AreEqual(6, race.TrackId);
+            Assert.IsTrue(race.Loadout.Supplied, "the garage's loadout goes to the race");
+            Assert.AreEqual(VehicleLoadoutScreen.StartCash, race.Loadout.Cash);
+            Assert.AreEqual(VehicleLoadoutScreen.StartCash, bootstrap.Championship.Loadout.Cash);
+            bootstrap.TakePendingRace();
+            bootstrap.ClearChampionship();
+
             var unload = SceneManager.UnloadSceneAsync(scene);
             if (unload != null) while (!unload.isDone) yield return null;
             ContentRuntime.Shutdown();

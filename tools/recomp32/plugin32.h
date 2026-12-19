@@ -106,6 +106,31 @@ typedef struct {
  * setup reads as soon as it runs).  Returns 1, or 0 with the reason in `err`. */
 SLIP_API int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len);
 
+/* One driver record's persistent Championship words (docs/formats/results.md section 1.4): the
+ * subset FUN_000557B6 carries from round to round.  `vehicle` is +0x00 (1..10), `slot` +0x02
+ * (0 player 1, 1 player 2, 2 AI), `cash` +0x04, `points` +0x08, `standing` +0x0A,
+ * `grid` +0x24 (the start-grid rank, written to +0x24 and +0x26) and `ai_class` +0x4A. */
+typedef struct {
+    int vehicle;
+    int slot;
+    int cash;
+    int points;
+    int standing;
+    int grid;
+    int ai_class;
+} slip_champ_record;
+
+/* Installs a Championship state into a machine opened from a race-setup fixture: sets the mode
+ * word [0x543F0] to 0x13, the round [0x543FE], and the ten driver records' persistent words.
+ * With roster_known = 0 (round 1) the fixture's own FUN_00058448 roster is kept and only
+ * record 0's vehicle (and the AI weapon tables for the swapped record) comes from records[0];
+ * with roster_known = 1 all ten records are written and every AI record's weapons are rebuilt
+ * for its vehicle from the guest's own 0x58675/0x5869D tables.  Call before the guest starts
+ * and before slip_race_config_set(), which then sees the Championship mode word and applies
+ * the track and the garage loadout.  Returns 1, or 0 with the reason in `err`. */
+SLIP_API int slip_championship_set(const slip_champ_record *records, int count, int round,
+                                   int roster_known, char *err, int err_len);
+
 /* The loadout alone, writable on any open machine while the guest is parked: the
  * front-end walk has no fixture to write it before the guest starts, so the host applies
  * it once the race has been reached.  Returns 1, or 0 with the reason in `err`. */

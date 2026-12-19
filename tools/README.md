@@ -219,7 +219,7 @@ ground truth, an interpretation of it is not.
 | `recomp32/build32.ps1` | compiles `re\recomp32` + `runtime32.c` + the generated tables into `build32\slipstrm32.exe` (MSVC x86); it stops at a compile error instead of linking the previous run's objects, which is how a broken `runtime32.c` once shipped a stale `.exe` |
 | `recomp32/le32.c`, `recomp32/le32.h` | `le-image.ps1`'s loader in C, so the machine can build its flat image from the user's own `SLIPSTRM.EXE` at run time; `tools/machinecheck` proves the output byte-identical to `re\import\slipstrm.img` |
 | `recomp32/plugin32.c`, `recomp32/plugin32.h` | the host that runs the translation *as the Unity player's native plugin*: a guest thread that parks at its own retrace boundary, one original frame per call, the player's keys through the INT 15h hook, and the frame's state as a version-2 record |
-| `recomp32/build-plugin.ps1` | builds `re\recomp32` + the machine + the host into `build64plugin\slipstream_native.dll` (x64, `-DSLIP_PLUGIN_NO_MAIN`) and copies it to `Slipstream 5000\Assets\Plugins\x86_64`, where Unity loads it; `-SkipInstall` builds only, so the machine can be iterated on with `machinecheck --plugin build64plugin` while the editor holds the installed DLL |
+| `recomp32/build-plugin.ps1` | builds `re\recomp32` + the machine + the host into `build64plugin\slipstream_native.dll` (x64, `-DSLIP_PLUGIN_NO_MAIN`) and copies it to `Slipstream 5000\Assets\Plugins\x86_64`, where Unity loads it; `-SkipInstall` builds only, so the machine can be iterated on with `machinecheck --plugin build64plugin` while the editor holds the installed DLL. Uses MSVC x64 when `vcvars64.bat` is present and falls back to MSYS2 Clang (`clang64`, x86_64-w64-windows-gnu; pass `-Clang <path>`) when Visual Studio is not installed |
 | `machinecheck/` | the proof of the plugin: the image, then every frame's record against a harness run taken at the same retrace edge (`SLIP_SIM_FRAME=1`) |
 | `replayrec/` | records the debug replay (docs/formats/results.md §1.3): a race flown by the program's own AI (`[0x5440E]` = 1, `[0x50254]` = 1), saved with `slip_replay_save` to `build32\debug-replay.slipreplay`, then played back on a fresh fixture through `slip_replay_load` and compared frame for frame with the race (`--baseline` also runs the results screen's own Replay on the machine that ran it, for comparison).  The Unity Editor's F9 key loads that file (`Slipstream.Game.DebugReplay`) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
@@ -410,7 +410,13 @@ row/id pair that disagrees with the guest's table is refused too.  With `has_loa
 same call writes the garage's loadout into the player's driver record (cash `+0x04`, pod weapon
 ids and rounds, turbo `+0x42`, systems mask `+0x46`); `slip_loadout_set` writes the same fields on
 a parked machine for the front-end-walk fallback, which has no fixture to write them earlier.
-Measured: race at
+`slip_championship_set(records, 10, round, roster_known, ...)` installs a Championship series
+(docs/formats/results.md section 1.4): it sets the mode word `[0x543F0] = 0x13`, the round
+`[0x543FE]`, the ten-record field and each record's carried vehicle, slot, cash, points,
+standing, grid and AI class, rebuilding AI weapons from `0x58675`/`0x5869D`; it is called
+**before** `slip_race_config_set`, which then sees mode `0x13` and applies the round's track and
+the loadout.  For a new series (`roster_known = 0`) the fixture's own roster is kept and the
+showroom's vehicle is swapped into record 0.  Measured: race at
 37 223 520 polls in **2.0 s** per session (walked path: 7.2 s), `parity: identical` over 200 frames
 for two sessions in one process, and the same fixture with row 2 loads track 1, no script.
 
@@ -459,7 +465,7 @@ no `/GL`+`/LTCG`), and the per-access access ring/watchpoints, per-entry bookkee
 `host_call_check` ran even in a plain run.  Phase 1 caches the trace flags, computes `g_diag` once in
 `machine_prepare` from all trace/watch/state/simulation/script options (the full bookkeeping runs
 when any is set; a plain run skips it) and builds with `/GL` + `/LTCG` in both `build-plugin.ps1` and
-`build32.ps1`.  Measured on the installed plugin (`--fixture build32\race.slips32`, same polls and
+`build32.ps1` (MSVC; the Clang fallback builds `-O2`).  Measured on the installed plugin (`--fixture build32\race.slips32`, same polls and
 `guest_ms`): open **42 ms**, loader **129 ms**, first frame **202 ms** - about **0.38 s to the race**
 where the same machine took ~9.4 s - and later frames **9-10 ms**.  Verified: `machinecheck` 200
 frames Single Race and 100 frames Practice (`parity: identical`), plus a diagnostics-enabled smoke

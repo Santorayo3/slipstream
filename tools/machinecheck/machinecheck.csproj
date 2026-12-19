@@ -21,6 +21,7 @@
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\SimulationState.cs" Link="Sim\SimulationState.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\GameplayConstants.cs" Link="Sim\GameplayConstants.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\RaceConfig.cs" Link="Sim\RaceConfig.cs" />
+    <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\ChampionshipSeries.cs" Link="Sim\ChampionshipSeries.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceRecords.cs" Link="Sim\RaceRecords.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\Race\RaceState.cs" Link="Sim\RaceState.cs" />
     <Compile Include="..\..\Slipstream 5000\Assets\Scripts\Sim\OriginalMachine.cs" Link="Sim\OriginalMachine.cs" />

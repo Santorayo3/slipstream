@@ -287,11 +287,27 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
     the announcer asks for the rank line (`FUN_000530B8(dword[0x5A7A4 + 4*rank])`, ids 65..74);
   * an **AI** record's finish plays that driver's line instead (`0x5A6B4`, ids 75..84), and the comment
     box prints `"FINISHED"` in place of the rank for any finished speaker (`0x58C42`).
-* **Championship state** (round, points carried between races): the mode's branch reads `[0x543FE]`
-  (the round, `ChampionshipRound` in `MenuController`, default 1) before the track and its
-  introduction ([track-intro.md](./track-intro.md)); the round is now read for the front end's
-  track lookup, while the series progression/points carried between races are not measured or
-  built.
+* **Championship state - implemented 2026-12-19.**  The series' carried state is in
+  `Assets/Scripts/Sim/ChampionshipSeries.cs`: the round (`[0x543FE]`), the ten records'
+  vehicle `+0x00`, slot `+0x02`, cash `+0x04`, points `+0x08`, standing `+0x0A`, grid
+  `+0x24`/`+0x26` and AI class `+0x4A`, plus the series length from `0x543E4` (`{6,8,10}`,
+  default difficulty 1 = 8 rounds) and the round track from `byte[0x54E0F+round]`
+  (`{6,1,7,8,4,9,5,2,3,10}`).  The plugin's `slip_championship_set(records, count=10, round,
+  roster_known)` writes `[0x543F0]=0x13`, `[0x543FE]`, `[0x54440]=10`, `[0x54444]=10` and
+  those record words; it is called from `MachineHost.Boot` **before** `slip_race_config_set`,
+  which then sees mode `0x13` and applies the round's track and the garage loadout.
+  For rounds after 1 (`roster_known=1`) all ten records are written and every AI record's
+  weapons are rebuilt for its vehicle from the guest's own `0x58675`/`0x5869D` tables.  For
+  round 1 (`roster_known=0`) the fixture's `FUN_00058448` roster is kept and the showroom's
+  craft is swapped into record 0 (the displaced vehicle goes to the AI record that held the
+  chosen craft, whose weapons are rebuilt).  The exact original shuffle order for a
+  non-default showroom craft has not been measured: the fixture's own shuffle is the baseline,
+  and the swap is the port's rule (`docs/formats/results.md` §1.4).
+  `RaceSession` boots Championship from `race-0x13.slips32` when present, otherwise from the
+  Single Race fixture `race-0x12.slips32` with the mode word overwritten; the measured
+  front-end walk cannot reach Championship (it waits at the countdown's sound check
+  `FUN_0004B41F`).  The points step, grid reversal and screens are documented in
+  `docs/formats/results.md` §1.4.
 * **Two players - implemented 2026-12-18, see "Two players" below.**
 
 ## Two players (implemented 2026-12-18)

@@ -178,8 +178,11 @@ and calls the track introduction `FUN_000573b7` (`0x55C09`).  The introduction s
 with the reporter, the caption script and the voice sample - is implemented in
 [track-intro.md](./track-intro.md).  It is followed by the 3D track preview `FUN_00057a79`
 ([track-preview.md](./track-preview.md)), the commentator's `*IN1` report (`FUN_000573b7` with
-EBX = 1) and the garage (`FUN_0004BAEE`); the series itself (later rounds, points and standings)
-and the results-screen entry point into the report remain owed.
+EBX = 1) and the garage (`FUN_0004BAEE`).  The series itself - points and prize money, the
+standing order, grid reversal, the next round's introduction without the showroom,
+Championship Positions and Final Positions - is implemented (2026-12-19, see
+[results.md](./results.md) section 1.4 and [race-config.md](./race-config.md)); the Save Game
+screen it offers (`FUN_00053536`) and the main menu's OPT3 Saved Game screen are still owed.
 
 **Two Players → Split Screen (2026-12-17).**  The branch is read out of `FUN_0004CD6B` and
 `FUN_000557B6` and transcribes as:

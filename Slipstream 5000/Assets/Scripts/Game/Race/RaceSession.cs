@@ -127,6 +127,7 @@ namespace Slipstream.Game
 
         OriginalMachine _machine;
         RaceLoadout _loadout = RaceLoadout.None;
+        ChampionshipSeries _championship;          // the series this race is a round of, if any
         RaceConfig? _raceConfig;                   // the pending race the front end published, if any
         bool _splitScreen;                         // _raceConfig.TwoPlayer
         bool _hostStarted;
@@ -338,6 +339,28 @@ namespace Slipstream.Game
             var bootstrapOwner = GameBootstrap.Instance;
             if (bootstrapOwner != null) _input = bootstrapOwner.Input;
 
+            // The Championship round: the series the front end started at the showroom and the
+            // race's own mode.  The points step (FUN_000561cf) runs on the final table in
+            // ContinueFromResults, so the same object survives this scene and is handed back to
+            // the menu for the Championship Positions / Final Positions screen.
+            if (bootMode == RaceBootMode.Championship)
+            {
+                var championshipOwner = launch != null ? launch : FindFirstObjectByType<GameBootstrap>();
+                _championship = championshipOwner != null ? championshipOwner.Championship : null;
+                if (_championship == null)
+                {
+                    _championship = ChampionshipSeries.NewGame(0);
+                    if (championshipOwner != null) championshipOwner.SetChampionship(_championship);
+                }
+                if (!_raceConfig.HasValue && _loadout.Supplied == false)
+                    _loadout = _championship.Loadout;
+            }
+
+            // A race scene loaded after an earlier race finished inherits the persistent runner,
+            // which the previous session disabled when its race loop returned (OnRaceLoopReturned
+            // / the Championship cheat).  This session owns the runner again; without re-enabling
+            // it the machine is never adopted or stepped and the loading screen waits forever.
+            _runner.enabled = true;
             _runner.Attach(this);
 
             // The race's sequence (FUN_00057a79: one of the four INGAME entries).  Started before
@@ -432,6 +455,16 @@ namespace Slipstream.Game
         /// </summary>
         void Update()
         {
+            // Debug cheat: Ctrl+W in a running Championship race completes the round as a
+            // player win and returns to the menu's Championship review step.
+            if (State != null && bootMode == RaceBootMode.Championship && !_raceOver &&
+                !_paused && !_configurationOpen && !_configurationClosing &&
+                ChampionshipCheatPressed())
+            {
+                FinishChampionshipRaceCheat();
+                return;
+            }
+
             if (!pauseMenuOnEscape || State == null) return;
             if (_raceOver || _configurationOpen || _configurationClosing) return;
 
@@ -489,6 +522,7 @@ namespace Slipstream.Game
             if (pauseMenu != null) pauseMenu.Close();
             if (_runner != null) _runner.enabled = true;
             var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance : FindFirstObjectByType<GameBootstrap>();
+            if (bootMode == RaceBootMode.Championship && bootstrap != null) bootstrap.ClearChampionship();
             if (bootstrap != null) bootstrap.GoTo(MenuSceneName);
             else SceneManager.LoadScene(MenuSceneName);
         }
@@ -661,6 +695,20 @@ namespace Slipstream.Game
             // setup builds the race - about two seconds, no click script.  The front-end walk
             // stays as the fallback for a machine that has no fixture yet.
             string fixture = MachineHost.FixturePath(bootMode);
+            if (bootMode == RaceBootMode.Championship &&
+                (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)))
+            {
+                // The Championship fixture is the single-race race-setup capture until a
+                // mode-0x13 capture exists: the plugin writes the mode word (0x543F0 = 0x13),
+                // the round and the series records into the same race-setup state.
+                string fallback = MachineHost.FixturePath(RaceBootMode.SingleRace);
+                if (!string.IsNullOrEmpty(fallback) && File.Exists(fallback))
+                {
+                    Debug.Log("RaceSession: no Championship fixture - booting from " +
+                              Path.GetFileName(fallback) + " with the Championship state");
+                    fixture = fallback;
+                }
+            }
             if (_debugReplay != null)
             {
                 // The debug replay (docs/formats/results.md, "A recorded replay"): the machine
@@ -675,7 +723,8 @@ namespace Slipstream.Game
                 }
                 var replayConfig = _raceConfig.HasValue ? _raceConfig.Value
                                                         : RaceConfig.Track(bootMode, trackId, _loadout);
-                if (!MachineHost.StartFromFixture(exe, source, fixture, replayConfig, aiPlayer, _debugReplay))
+                if (!MachineHost.StartFromFixture(exe, source, fixture, replayConfig, aiPlayer,
+                                                  _debugReplay, _championship))
                 {
                     string why = MachineHost.Error;
                     Status = "cannot boot the recorded replay from " + Path.GetFileName(_debugReplay) +
@@ -691,7 +740,7 @@ namespace Slipstream.Game
             {
                 var config = _raceConfig.HasValue ? _raceConfig.Value
                                                   : RaceConfig.Track(bootMode, trackId, _loadout);
-                if (!MachineHost.StartFromFixture(exe, source, fixture, config, aiPlayer))
+                if (!MachineHost.StartFromFixture(exe, source, fixture, config, aiPlayer, _championship))
                 {
                     Status = "cannot boot from " + Path.GetFileName(fixture);
                     Debug.LogError("RaceSession: " + Status, this);
@@ -708,6 +757,15 @@ namespace Slipstream.Game
                 // the second binding record and the second player's record is the walk's own
                 // route and has never been scripted, so the fixture is the only way in.
                 Status = "two players needs a race fixture - " + fixture +
+                         " is missing (SLIP_RACE_FIXTURE names one)";
+                Debug.LogError("RaceSession: " + Status, this);
+                return false;
+            }
+            if (bootMode == RaceBootMode.Championship)
+            {
+                // the measured front-end walk stops at the Championship countdown's sound wait
+                // (FUN_0004B41F), so a Championship round needs a race-setup fixture.
+                Status = "Championship needs a race fixture - " + fixture +
                          " is missing (SLIP_RACE_FIXTURE names one)";
                 Debug.LogError("RaceSession: " + Status, this);
                 return false;
@@ -1355,7 +1413,89 @@ namespace Slipstream.Game
             if (bootstrap != null)
                 for (int i = 0; i < inserted.Count; i++) bootstrap.QueueNameEntry(trackId, inserted[i]);
 
+            if (bootMode == RaceBootMode.Championship)
+            {
+                if (_championship == null)
+                    _championship = bootstrap != null && bootstrap.Championship != null
+                        ? bootstrap.Championship
+                        : ChampionshipSeries.NewGame(0);
+                if (drivers != null) _championship.ApplyRaceResult(drivers);
+                if (bootstrap != null) bootstrap.BeginChampionshipReview(_championship);
+            }
+
             GoToMenu(bootstrap);
+        }
+
+        static bool ChampionshipCheatPressed()
+        {
+            var keyboard = Keyboard.current;
+            if (keyboard == null || !keyboard.wKey.wasPressedThisFrame) return false;
+            return keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed;
+        }
+
+        /// <summary>
+        /// Debug cheat for exercising the Championship series without driving every race: called
+        /// by Ctrl+W while a Championship race is running (and directly by tests).  It marks every
+        /// record finished with the player first (the remaining records take places 2..count),
+        /// runs the series' points step (FUN_000561cf) on that table, stops the machine, and goes
+        /// back to the front end with the post-race review request so Championship Positions /
+        /// Final Positions opens there.  The results screen and the best-lap book are skipped.
+        /// </summary>
+        public bool FinishChampionshipRaceCheat()
+        {
+            if (bootMode != RaceBootMode.Championship || _raceOver || State == null) return false;
+
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            var series = _championship != null ? _championship : (bootstrap != null ? bootstrap.Championship : null);
+            if (series == null)
+            {
+                series = ChampionshipSeries.NewGame(0);
+                _championship = series;
+            }
+
+            var drivers = State.Drivers;
+            int count = Mathf.Min((int)drivers.Count, Slipstream.Sim.DriverRecordTable.MaxRecords);
+            if (count <= 0) return false;
+            int player = drivers.FindPlayerRecord(1);
+            if (player < 0 || player >= count) player = 0;
+
+            int rank = 1;
+            for (int r = 0; r < count; r++)
+            {
+                if (r == player) continue;
+                drivers.SetFinished(r, true);
+                drivers.SetRank(r, (ushort)(++rank));
+            }
+            drivers.SetFinished(player, true);
+            drivers.SetRank(player, 1);
+
+            series.ApplyRaceResult(drivers);
+            _championship = series;
+            _raceOver = true;
+            _paused = false;
+            if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
+            if (_runner != null) _runner.enabled = false;
+            if (results != null && results.IsOpen) results.Close();
+            if (_machine != null || _hostStarted)
+            {
+                MachineHost.Stop();
+                _machine = null;
+                _hostStarted = false;
+            }
+
+            if (bootstrap != null)
+            {
+                bootstrap.BeginChampionshipReview(series);
+                GoToMenu(bootstrap);
+            }
+            else
+            {
+                SceneManager.LoadScene(MenuSceneName);
+            }
+            Debug.Log("RaceSession: Ctrl+W Championship cheat - round " + series.Round +
+                      " won by the player; returning to the menu review");
+            return true;
         }
 
         void GoToMenu(GameBootstrap bootstrap)

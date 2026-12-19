@@ -232,6 +232,30 @@ namespace Slipstream.Game
             SetUp();
         }
 
+        /// <summary>
+        /// Seeds the garage from the series' carried profile (docs/formats/results.md section 1.4): the
+        /// cash, both pods, the turbo and the three systems the driver record held when the last
+        /// Championship race ended.  The original re-enters the garage with the same record every
+        /// round (FUN_000557B6 skips the showroom, not the garage), so the purchases persist.
+        /// </summary>
+        public void SetProfile(RaceLoadout loadout)
+        {
+            _cash = Mathf.Max(0, loadout.Cash);
+            _weapons[0] = loadout.LeftWeapon >= 0 ? loadout.LeftWeapon : -1;
+            _weapons[1] = loadout.RightWeapon >= 0 ? loadout.RightWeapon : -1;
+            _ammo[0] = _weapons[0] >= 0 ? Mathf.Max(0, loadout.LeftAmmo) : -1;
+            _ammo[1] = _weapons[1] >= 0 ? Mathf.Max(0, loadout.RightAmmo) : -1;
+            _turbo = Mathf.Clamp(loadout.Turbo, 0, 4);
+            for (int i = 0; i < _fitted.Length; i++) _fitted[i] = (loadout.Systems & (1 << i)) != 0;
+            _stage = Stage.Menu;
+            _pod = 0;
+            _hoveredRow = 0;
+            _hoveredTile = -1;
+            _repeat = 0f;
+            _popup = 0f;
+            Refresh();
+        }
+
         void OnEnable()
         {
             ConfigurationSettings.Changed += OnConfigurationChanged;

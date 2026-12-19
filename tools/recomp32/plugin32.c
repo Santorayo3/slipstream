@@ -605,6 +605,125 @@ static void write_player_record(uint32_t rec, unsigned vehicle, unsigned slot, u
     (void)count;
 }
 
+/* FUN_00058641: the AI weapon block for a vehicle from the guest's own per-vehicle tables at
+ * 0x58675 (weapon id -> +0x32) and 0x5869D (rounds -> +0x3A); the right pod empty, no turbo
+ * and no systems. */
+static void set_champ_ai_weapons(uint32_t rec, unsigned vehicle)
+{
+    mem_write32(rec + 0x36u, 0xffffffffu);
+    mem_write32(rec + 0x3eu, 0);
+    mem_write32(rec + 0x42u, 0);
+    mem_write32(rec + 0x46u, 0);
+    mem_write32(rec + 0x32u, guest_u32(0x58675u + 4u * vehicle));
+    mem_write32(rec + 0x3au, guest_u32(0x5869du + 4u * vehicle));
+}
+
+/* The Championship state between races (docs/formats/results.md section 1.4).  The race-setup fixture
+ * was captured after FUN_00058448 built ten records for one player; the series overwrites the
+ * persistent words the game keeps across rounds and leaves the per-race fields fresh.  For
+ * round 1 the roster is the fixture's own, with the showroom's craft swapped into record 0;
+ * later rounds carry all ten records back verbatim. */
+int slip_championship_set(const slip_champ_record *records, int count, int round,
+                          int roster_known, char *err, int err_len)
+{
+    unsigned fixt_mode, rec_count, r;
+    if (err && err_len) err[0] = 0;
+    if (!g_open) { set_error("slip_championship_set: no machine is open"); goto failed; }
+    if (!g_from_fixture) {
+        set_error("slip_championship_set: the machine was opened at the program's entry");
+        goto failed;
+    }
+    if (g_started) {
+        set_error("slip_championship_set: the configuration must be set before the guest starts");
+        goto failed;
+    }
+    if (!records || count != 10) {
+        set_error("slip_championship_set: ten driver records are needed");
+        goto failed;
+    }
+    fixt_mode = (unsigned)guest_u32(0x543f0u);
+    if (fixt_mode != 0x12u && fixt_mode != 0x13u) {
+        set_error("slip_championship_set: the fixture is not a Single Race or Championship race");
+        goto failed;
+    }
+    rec_count = (unsigned)guest_u16(0x54444u);
+    if (rec_count < 10u) {
+        set_error("slip_championship_set: the fixture has fewer than ten driver records");
+        goto failed;
+    }
+    if (round < 1 || round > 10) {
+        set_error("slip_championship_set: the round is 1..10");
+        goto failed;
+    }
+
+    mem_write32(0x543f0u, 0x13u);
+    mem_write16(0x543feu, (uint16_t)round);
+    mem_write32(0x54440u, 10u);
+    mem_write16(0x54444u, 10u);
+
+    if (!roster_known) {
+        unsigned chosen = (unsigned)records[0].vehicle;
+        uint32_t rec0 = 0x54446u;
+        if (guest_u16(rec0 + 0x02u) != 0u) {
+            set_error("slip_championship_set: record 0 is not player 1 (+0x02 = 0)");
+            goto failed;
+        }
+        if (chosen >= 1u && chosen <= 10u) {
+            unsigned current = (unsigned)guest_u16(rec0 + 0x00u);
+            if (chosen != current) {
+                for (r = 1u; r < 10u; r++) {
+                    uint32_t other = 0x54446u + r * 0x4eu;
+                    if ((unsigned)guest_u16(other + 0x00u) == chosen) break;
+                }
+                if (r >= 10u) {
+                    set_error("slip_championship_set: the chosen vehicle is not in the fixture's field");
+                    goto failed;
+                }
+                {
+                    uint32_t other = 0x54446u + r * 0x4eu;
+                    mem_write16(other + 0x00u, (uint16_t)current);
+                    mem_write16(rec0 + 0x00u, (uint16_t)chosen);
+                    set_champ_ai_weapons(other, current);
+                }
+            }
+            mem_write16(0x543f8u, (uint16_t)chosen);
+        } else if (chosen != 0) {
+            set_error("slip_championship_set: the chosen vehicle is 0..10");
+            goto failed;
+        }
+    } else {
+        for (r = 0u; r < 10u; r++) {
+            const slip_champ_record *e = &records[r];
+            uint32_t rec = 0x54446u + r * 0x4eu;
+            if (e->vehicle < 1 || e->vehicle > 10 || e->slot < 0 || e->slot > 2 ||
+                e->cash < 0 || e->points < 0 || e->standing < 0 || e->standing > 10 ||
+                e->grid < 0 || e->grid > 10 || e->ai_class < 0 || e->ai_class > 3) {
+                set_error("slip_championship_set: a driver record word is out of range");
+                goto failed;
+            }
+            mem_write16(rec + 0x00u, (uint16_t)e->vehicle);
+            mem_write16(rec + 0x02u, (uint16_t)e->slot);
+            mem_write32(rec + 0x04u, (uint32_t)e->cash);
+            mem_write16(rec + 0x08u, (uint16_t)e->points);
+            mem_write16(rec + 0x0au, (uint16_t)e->standing);
+            mem_write16(rec + 0x24u, (uint16_t)e->grid);
+            mem_write16(rec + 0x26u, (uint16_t)e->grid);
+            mem_write32(rec + 0x4au, (uint32_t)e->ai_class);
+            if (e->slot == 2) set_champ_ai_weapons(rec, (unsigned)e->vehicle);
+        }
+        mem_write16(0x543f8u, (uint16_t)records[0].vehicle);
+    }
+
+    fprintf(stderr, "plugin: championship: round %d, roster %s, vehicle %u\n",
+            round, roster_known ? "restored" : "fixture-from", (unsigned)guest_u16(0x543f8u));
+    g_error[0] = 0;
+    return 1;
+
+failed:
+    if (err && err_len) snprintf(err, err_len, "%s", g_error);
+    return 0;
+}
+
 /* The two-player split-screen race, rebuilt from the single-race fixture (docs/formats/
  * race-config.md, "Two players").  The fixture was captured after FUN_00058448 built ten
  * records for one player, so the records are rewritten the way that builder would have

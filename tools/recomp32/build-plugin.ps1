@@ -6,7 +6,9 @@
     Compiles re\recomp32\slipstrm_*.c (the whole translation) plus tools\recomp32\*.c (the
     machine, the DOS/4GW loader and the plugin host) into slipstream_native.dll with the
     **x64** MSVC toolchain, then copies it where Unity loads it:
-    "Slipstream 5000\Assets\Plugins\x86_64\".
+    "Slipstream 5000\Assets\Plugins\x86_64\".  If Visual Studio's vcvars64.bat is not
+    installed, the same sources are built with clang (MSYS2 clang64, x86_64-w64-windows-gnu);
+    pass -Clang <path> to name it explicitly.
 
     Unity maps that file at import and keeps it mapped for the life of the process: the copy
     succeeds while the editor runs, but a play session after a rebuild still runs the old
@@ -35,6 +37,7 @@ param(
     # mapped and checked with tools/machinecheck --plugin <build dir>.
     [switch]$SkipInstall,
     [string]$VcVars = '',
+    [string]$Clang = '',
     # /wd4101: unreferenced uNNNN temporaries (the emitter keeps them per function)
     # /wd4102: labels that are never a static goto target (call_near() re-enters bodies)
     [string]$ExtraFlags = '/W3 /O2 /GL /TC /wd4101 /wd4102 /D_CRT_SECURE_NO_WARNINGS /DSLIP_PLUGIN_NO_MAIN'
@@ -45,11 +48,30 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Push-Location $root
 $script = $null
 try {
+    $useClang = $false
     if (-not $VcVars) {
         $cand = Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio\*\*\VC\Auxiliary\Build\vcvars64.bat' -ErrorAction SilentlyContinue |
                 Sort-Object FullName -Descending | Select-Object -First 1
-        if (-not $cand) { throw "vcvars64.bat not found - pass -VcVars" }
-        $VcVars = $cand.FullName
+        if ($cand) {
+            $VcVars = $cand.FullName
+        } else {
+            if (-not $Clang) {
+                $cmd = Get-Command clang.exe -ErrorAction SilentlyContinue
+                if ($cmd) { $Clang = $cmd.Source }
+            }
+            if (-not $Clang) {
+                $candidates = @(
+                    'H:\Meine Pgoramme\MSYS2\clang64\bin\clang.exe',
+                    'C:\msys64\clang64\bin\clang.exe'
+                )
+                if ($env:MSYS2_ROOT) { $candidates = @((Join-Path $env:MSYS2_ROOT 'clang64\bin\clang.exe')) + $candidates }
+                foreach ($p in $candidates) {
+                    if (Test-Path $p) { $Clang = $p; break }
+                }
+            }
+            if (-not $Clang) { throw "vcvars64.bat not found and no clang.exe - pass -VcVars or -Clang" }
+            $useClang = $true
+        }
     }
     $srcDir = (Resolve-Path $Src).Path
     $incDir = (Resolve-Path 'tools\recomp32').Path
@@ -65,6 +87,34 @@ try {
     & (Join-Path $incDir 'gen-oracle-tables.ps1') -Src $Src -Out (Join-Path $Out 'oracle_tables.c')
     if (-not $?) { throw "gen-oracle-tables.ps1 failed" }
     $sources += (Join-Path $root (Join-Path $Out 'oracle_tables.c'))
+
+    if ($useClang) {
+        $objDir = Join-Path $outDir 'clang'
+        New-Item -ItemType Directory -Force -Path $objDir | Out-Null
+        $dll = Join-Path $outDir 'slipstream_native.dll'
+        $clangFlags = @('--target=x86_64-w64-windows-gnu', '-c', '-O2', '-fms-extensions', '-w',
+                        '-Wno-error=implicit-function-declaration',
+                        '-D_CRT_SECURE_NO_WARNINGS', '-DSLIP_PLUGIN_NO_MAIN',
+                        "-Itools\recomp32", "-I$Src")
+        $clangObjs = @()
+        Write-Host "clang: $($sources.Count) translation units -> $objDir (x64, -DSLIP_PLUGIN_NO_MAIN)"
+        foreach ($source in $sources) {
+            $obj = Join-Path $objDir ([IO.Path]::GetFileNameWithoutExtension($source) + '.obj')
+            $clangObjs += $obj
+            & $Clang @clangFlags $source '-o' $obj
+            if ($LASTEXITCODE -ne 0) { throw "build failed on $source with exit code $LASTEXITCODE" }
+        }
+        & $Clang '--target=x86_64-w64-windows-gnu' '-shared' '-O2' @clangObjs '-o' $dll '-lwinmm'
+        if ($LASTEXITCODE -ne 0) { throw "link failed with exit code $LASTEXITCODE" }
+        if (-not $SkipInstall) {
+            $destDir = Join-Path $root $Dest
+            New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+            Copy-Item $dll (Join-Path $destDir 'slipstream_native.dll') -Force
+            Write-Host "installed: $(Join-Path $destDir 'slipstream_native.dll')"
+        }
+        Write-Host "plugin: $dll"
+        return
+    }
 
     $quoted = ($sources | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $clLine = 'cl /nologo /c ' + $ExtraFlags + ' /I"' + $incDir + '" /I"' + $srcDir + '" /Fo"' + $outDir + '\\" ' + $quoted

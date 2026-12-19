@@ -58,8 +58,26 @@ namespace Slipstream.Sim
         /// <summary>+0x04: cash, 750 in the shipped profile.</summary>
         public uint Cash(int r) => U32(r, 0x04);
 
+        /// <summary>+0x08: the Championship points carried between races (0 to start with).</summary>
+        public ushort Points(int r) => U16(r, 0x08);
+
         /// <summary>+0x0A: index in the field, 1-based (the player is 1 in Practice, 10 of 10).</summary>
         public ushort FieldIndex(int r) => U16(r, 0x0A);
+
+        /// <summary>
+        /// +0x0A after the Championship points step (FUN_000561cf): the 1-based position in
+        /// the standings, which is also what the games' screens walk in order.
+        /// </summary>
+        public ushort Standing(int r) => FieldIndex(r);
+
+        /// <summary>+0x4A: the AI aggression class (0..3; 3 on the two player records).</summary>
+        public uint AiClass(int r) => U32(r, 0x4A);
+
+        /// <summary>+0x42: the fitted turbo index, 0..4 or -1 for none.</summary>
+        public int TurboIndex(int r) => I32(r, 0x42);
+
+        /// <summary>+0x46: the systems mask (bit 0 Charger, bit 1 Targetter, bit 2 Loader).</summary>
+        public uint SystemsMask(int r) => U32(r, 0x46);
 
         /// <summary>+0x0D: the finished byte, written by 0x5A676 and tested by 0x51549.</summary>
         public bool Finished(int r) => _records[OffsetOf(r) + 0x0D] != 0;
@@ -132,7 +150,15 @@ namespace Slipstream.Sim
 
         public void SetVehicleType(int r, int type) => W32(r, 0x00, (uint)type);
         public void SetCash(int r, uint cash) => W32(r, 0x04, cash);
+        public void SetPoints(int r, ushort points) => W16(r, 0x08, points);
         public void SetFieldIndex(int r, ushort index) => W16(r, 0x0A, index);
+        public void SetStanding(int r, ushort standing) => SetFieldIndex(r, standing);
+        public void SetAiClass(int r, uint aiClass) => W32(r, 0x4A, aiClass);
+        public void SetPlayerSlot(int r, ushort slot) => W16(r, 0x02, slot);
+        public void SetWeaponId(int r, int slot, int id) => W32(r, slot == 1 ? 0x32 : 0x36, (uint)id);
+        public void SetWeaponLevel(int r, int slot, int level) => W32(r, slot == 1 ? 0x3A : 0x3E, (uint)level);
+        public void SetTurboIndex(int r, int value) => W32(r, 0x42, (uint)value);
+        public void SetSystemsMask(int r, uint value) => W32(r, 0x46, value);
 
         /// <summary>
         /// The measured spawn dump's four 0xFFFF words at +0x32..+0x39: both weapon slots empty

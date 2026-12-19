@@ -24,8 +24,10 @@ All addresses are offsets in the flat image (`re/import/slipstrm.img`); the disa
 | `0x55BFA` | `CALL 0x20104`, `CALL 0x5BCB2`, `JMP 0x557D1` - back to the front end's menu loop |
 
 The Practice branch has **no** results screen and no best-lap update; the Championship branch
-runs the same results screen and update but then continues into the series screens
-(`0x561CF`, `0x49F04`, `0x5623E`, `0x53536`, `0x56FF0`), which the port does not have.
+runs the same results screen and update, then continues into the series: the points step
+(`FUN_000561cf`), the series length (`FUN_00049f04`), Championship Positions (`FUN_0005623e`),
+the Save Game screen (`FUN_00053536`, not built yet) and Final Positions (`FUN_00056ff0`) -
+see section 1.4.
 
 A **split-screen** race (`[0x543F4] == 1`) shows the same results screen: `0x5A88F` skips the
 announcement's comment bank and `0x422EC` visits both human records (slots 0 and 1), filling up
@@ -235,6 +237,82 @@ untouched.  `ReplayPlayModeTests` covers the Replay button's path on a played ra
 `DebugReplayPlayModeTests` records its own race, starts the debug replay and covers the
 recording's playback and the screen's Replay over it.
 
+## 1.4 The Championship branch - implemented 2026-12-19
+
+`FUN_000557B6`'s Championship branch (`[0x543F0] == 0x13`, from `0x55C09`) runs the showroom
+once, builds the ten records with `FUN_00058448`, and then repeats for each round: track
+introduction `0x573B7`, report `0x573B7(EBX=1)`, garage `0x4BAEE`, race loop, results screen,
+best-lap update, the points step `FUN_000561cf`, series length `FUN_00049f04`, Championship
+Positions `FUN_0005623e` (Save Game or Continue), round++ and each record's grid word reversed.
+After the last round (`round == [0x543E4 + 4*difficulty]`) it shows Final Positions
+`FUN_00056ff0` instead of Championship Positions.  The later rounds do not revisit the showroom.
+
+The tables (in `re/import/slipstrm.img`, transcribed by `Assets/Scripts/Sim/ChampionshipSeries.cs`):
+
+| address | table | values |
+|---|---|---|
+| `0x556E8` | points by finishing rank 1..10 | `{10, 6, 4, 3, 2, 1, 0, 0, 0, 0}` |
+| `0x556FC` | prize money by finishing rank 1..10 | `{650, 450, 350, 200, 100, 50, 0, 0, 0, 0}` |
+| `0x543E4` | series length by difficulty 0..2 | `{6, 8, 10}` (the image's `[0x492EA]` is 1, so 8 rounds) |
+| `0x54E0F` | round 1..10 -> track id | `{6, 1, 7, 8, 4, 9, 5, 2, 3, 10}` |
+
+**The points step `FUN_000561cf`.**  For every record whose finished byte `+0x0D` is non-zero,
+the finishing rank `word[+0x24]` indexes the two tables: `word[+0x08] += points[rank-1]` and
+`dword[+0x04] += prize[rank-1]`.  Then every record's standing word `+0x0A` is set to `-1`,
+and places 1..count are assigned by repeatedly picking, in array order, an unassigned record
+with the greatest signed point word.  The compare is `CMP word[+0x08], AX; JL skip`, so on
+equal points the **later record** wins the place.  `ChampionshipSeries.ApplyRaceResult`
+transcribes that loop; `AdvanceRound` increments `Round` (`[0x543FE]`) and sets each record's
+next grid rank `+0x24`/`+0x26` to `0x0B - finishingRank`.
+
+**The screens.**  Both are scene-authored canvases in `11_Menus.unity` and both draw ten rows
+from y = 40 every 13 pixels: the place `"%d."` at x = 20, the racer's name (`0x54E94` by
+vehicle type) at x = 40 and the points `"%d"` at x = 250; the title and frame buttons use the
+globally selected `RESULTSA.FNT` / `RESULTSC.FNT` (`0x56348`, `0x570c5`), AI records
+(`+0x02 == 2`) keep that font (`0x5641a`, `0x5717b`) and every other record switches to the
+human font `RESULTSB.FNT` / `RESULTSD.FNT`.
+
+| screen | assets | title | buttons | frame helper |
+|---|---|---|---|---|
+| Championship Positions `FUN_0005623e` | `RACERES.SPR`/`RACERESD.SPR`, `CHAMPPOS.ST<n>`, `RESULTSA/B.FNT` | `TITL` "Championship Positions" at `(59,10)-(258,26)` | `BUT1` "Save Game" `(40,175)-(127,191)`, `BUT2` "Continue" `(190,175)-(277,191)` | `FUN_00056137`: text row at top + 4; Escape returns 1 (Save Game), hovered Enter/mouse returns 1 or 2 |
+| Final Positions `FUN_00056ff0` | `FINALPOS.SPR`/`FINPOSD.SPR`, `FINALPOS.ST<n>`, `RESULTSC/D.FNT` | `TITL` "Final Positions" at `(92,11)-(226,27)` | `BUT1` "Ok" `(109,175)-(209,191)` | `FUN_0005609f`: text row at top + 5; only Enter/mouse over Ok returns, Escape is not checked |
+
+The frame borders are the four one-pixel palette lines `0x25` left, `0x2B` top and `0x0A`
+bottom/right; the interior is the backdrop picture's own pixels clipped to the box, bright
+while hovered and the dark copy otherwise.
+
+**What the port does.**  `ChampionshipSeries` carries the ten records and the round between
+loaded scenes; `GameBootstrap` holds it across the menu/race load.  `RaceSession.ContinueFromResults`
+runs the best-lap update and name entries first, then `ApplyRaceResult` and
+`GameBootstrap.BeginChampionshipReview`; `MenuController` opens `Championship Positions` (or
+`Final Positions` when `IsFinalRound`), and its Continue advances the round and opens the next
+round's track introduction (no showroom).  The garage is seeded from the carried loadout and
+cash (`VehicleLoadoutScreen.SetProfile`); Start Race writes the loadout back into the series.
+Ok on Final Positions clears the series and returns to the main menu; Quit Race clears it too.
+
+The standings canvases in `11_Menus.unity` use the baked `RESULTSA.FNT` (positions) and
+`RESULTSC.FNT` (final) assets for the title and button labels; their boxes are the original frames
+and their text rows sit at top + 4 / top + 5.  `MenuController` ignores confirm/cancel on the
+opening frame of the track introduction and preview, so the Continue click or key that opens the
+introduction cannot be read again in the same frame as its skip (`0x5787b`).
+
+The **Save Game button** (`FUN_00053536`, six slots through `SAVED.ST<n>`) is still not built:
+`ChampionshipStandingsScreen.SaveRequested` (also the Positions screen's Escape path) logs
+that the Saved Game screen is missing and leaves Championship Positions up, so Continue can
+still advance the round.  The save/load format is part of Step 5's remaining work
+(`docs/formats/mainmenu.md`, `docs/unity-plan.md`).
+
+**Debug cheat (2026-12-19).**  Pressing **Ctrl+W** during a running Championship race calls
+`RaceSession.FinishChampionshipRaceCheat`: every record is marked finished with the player first
+and the opponents placed 2..count, the series' `ApplyRaceResult` (`FUN_000561cf`) runs, the
+machine stops, and the front end loads with the post-race review request so Championship
+Positions (or Final Positions on the last round) opens; the results screen and best-lap book are
+skipped.  This is a test aid only and is ignored outside Championship races.
+
+Tests: `ChampionshipSeriesTests` (EditMode), `ChampionshipStandingsPlayModeTests` and
+`ChampionshipSeriesPlayModeTests` (PlayMode: fixture boot with carried records/round/loadout,
+Positions Continue to the next round's track, Final Positions Ok to the menu).
+
 ## 2. The results screen - `FUN_0005A820`
 
 Arguments: `EAX` = track id, `ESI` = `0x54444` (the `u16` count and the `0x4E`-byte records).
@@ -275,7 +353,7 @@ Arguments: `EAX` = track id, `ESI` = `0x54444` (the `u16` count and the `0x4E`-b
 4. **the table**: `FUN_0002A631(0, -1, 20, 300)` sets left alignment and the text mode; `DX`
    (the row) starts at 40 (`0x28`) and steps 13 (`0x0D`) for each of the `count` finishing
    places (`0x5AAC2`..`0x5AB16`).  For each place the record whose rank word `+0x24` is that
-   place is found; if its `+0x02` is **2** the font is `RESULTSB.FNT`, otherwise `RESULTSA.FNT`;
+   place is found; if its `+0x02` is **2** the font is `RESULTSA.FNT`, otherwise `RESULTSB.FNT`;
    `FUN_0005ABF6` then prints
    * the racer's name at x = 40: `name = dword[0x54E98 + 4*vehicleType]`, the table
      `Charles Edward-Royce`, `Rysho`, `Horst`, `Victoria Venice`, `The Shaman`, `Slayed`,

@@ -78,6 +78,12 @@ namespace Slipstream.Game
         [Tooltip("The Best Drivers screen: the fastest laps of each track (FUN_0004208E).")]
         [SerializeField] BestDriversScreen bestDrivers;
 
+        [Tooltip("The Championship Positions screen after rounds 1..N-1 (FUN_0005623E).")]
+        [SerializeField] ChampionshipStandingsScreen championshipPositions;
+
+        [Tooltip("The Final Positions screen after the last round (FUN_00056FF0).")]
+        [SerializeField] ChampionshipStandingsScreen finalPositions;
+
         [Tooltip("The row of the main menu that opens Best Drivers (4 = OPT5).")]
         [SerializeField] int bestDriversRow = 4;
 
@@ -112,6 +118,19 @@ namespace Slipstream.Game
 
         /// <summary>True while the Best Drivers screen (or its name entry) is up over the front end.</summary>
         bool _bestDriversOpen;
+
+        /// <summary>The Championship Positions / Final Positions screen currently up, if any.</summary>
+        ChampionshipStandingsScreen _championshipScreen;
+
+        /// <summary>True while a Championship standings screen owns the input (its Update polls it).</summary>
+        bool _championshipScreenOpen;
+
+        /// <summary>
+        /// The frame the intro / preview was opened on.  A click on the screen that opened it
+        /// (e.g. Championship Continue) still has wasPressedThisFrame set when this controller's
+        /// Update runs later in that same frame, so the new screen must not consume it as a skip.
+        /// </summary>
+        int _stageOpenedFrame = -1;
 
         /// <summary>
         /// Which of the two kinds of screen is up: the list widget's menus (MenuScreen) or the vehicle
@@ -169,6 +188,8 @@ namespace Slipstream.Game
 
         /// <summary>The garage, whether or not it is the screen that is up.</summary>
         public VehicleLoadoutScreen CurrentLoadout => loadoutScreen;
+        /// <summary>The Championship Positions / Final Positions screen while one is up, else null.</summary>
+        public ChampionshipStandingsScreen CurrentChampionshipScreen => _championshipScreen;
         public Stage CurrentStage => _stage;
 
         /// <summary>The track id the last confirmed row answered with (0 while none is).</summary>
@@ -297,6 +318,9 @@ namespace Slipstream.Game
                 previewScreen.SetVisible(false);
             }
 
+            if (championshipPositions != null) WireStandings(championshipPositions, false);
+            if (finalPositions != null) WireStandings(finalPositions, true);
+
             EnsureLoadout();
 
             // the race's results screen leaves a new best-lap entry here for its name to be typed
@@ -307,13 +331,37 @@ namespace Slipstream.Game
                 if (_bestDriversOpen) return;
             }
 
+            if (OpenPendingChampionshipReview()) return;
+
             _current = startMenu;
             BeginIn();
         }
 
         void OnDestroy()
         {
+            if (_championshipScreen != null)
+            {
+                _championshipScreen.SaveRequested -= OnChampionshipSave;
+                _championshipScreen.ContinueRequested -= OnChampionshipContinue;
+                _championshipScreen.OkRequested -= OnChampionshipFinalOk;
+            }
             if (Instance == this) Instance = null;
+        }
+
+        void WireStandings(ChampionshipStandingsScreen screen, bool isFinal)
+        {
+            if (isFinal)
+            {
+                screen.OkRequested -= OnChampionshipFinalOk;
+                screen.OkRequested += OnChampionshipFinalOk;
+            }
+            else
+            {
+                screen.SaveRequested -= OnChampionshipSave;
+                screen.SaveRequested += OnChampionshipSave;
+                screen.ContinueRequested -= OnChampionshipContinue;
+                screen.ContinueRequested += OnChampionshipContinue;
+            }
         }
 
         void Update()
@@ -322,6 +370,8 @@ namespace Slipstream.Game
             if (_configurationOpen) return;
             // The Best Drivers screen polls its own pointer and keyboard.
             if (_bestDriversOpen) return;
+            // The Championship positions / final screen polls its own pointer and keyboard.
+            if (_championshipScreenOpen) return;
 
             if (_stage == Stage.Vehicle)
             {
@@ -422,6 +472,12 @@ namespace Slipstream.Game
                 // track (byte[0x54e0f + [0x543fe]] -> [0x543fc]) and 0x573b7 shows its introduction.
                 if (SelectedMode == RaceBootMode.Championship && SelectedLink == 0)
                 {
+                    // 0x55C09: the showroom's craft starts the series; [0x543FE] = 1 and the
+                    // driver records FUN_00058448 builds are carried across the rounds.
+                    var series = ChampionshipSeries.NewGame(SelectedVehicle);
+                    var bootstrap = Bootstrap();
+                    if (bootstrap != null) bootstrap.SetChampionship(series);
+                    ChampionshipRound = 1;
                     OpenChampionshipIntro();
                     return;
                 }
@@ -559,6 +615,14 @@ namespace Slipstream.Game
                 return;
             }
 
+            var bootstrap = Bootstrap();
+            var series = bootstrap != null ? bootstrap.Championship : null;
+            if (series != null)
+            {
+                ChampionshipRound = series.Round;
+                if (series.PlayerVehicle > 0) SelectedVehicle = series.PlayerVehicle;
+            }
+
             int round = Mathf.Clamp(ChampionshipRound, 1, TrackSelect.RowCount);
             int track = TrackIntro.TrackOfRound(round);
             if (track < 1)
@@ -580,6 +644,7 @@ namespace Slipstream.Game
             }
 
             _stage = Stage.Intro;
+            _stageOpenedFrame = Time.frameCount;
             introScreen.SetVisible(true);
             Debug.Log("MenuController: Championship round " + round + " -> track " + track + " (" +
                       TrackIntro.TitleOfTrack(track) + ") - track introduction (0x573b7)");
@@ -601,7 +666,9 @@ namespace Slipstream.Game
             var intro = introScreen;
             if (intro == null) return;
 
-            intro.Tick(Time.unscaledDeltaTime, ConfirmPressed() || CancelPressed());
+            bool acceptInput = Time.frameCount > _stageOpenedFrame;
+            intro.Tick(Time.unscaledDeltaTime,
+                       acceptInput && (ConfirmPressed() || CancelPressed()));
             if (!intro.Finished) return;
 
             if (!intro.Report)
@@ -648,6 +715,7 @@ namespace Slipstream.Game
             }
 
             _stage = Stage.Preview;
+            _stageOpenedFrame = Time.frameCount;
             previewScreen.SetVisible(true);
 
             var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
@@ -667,7 +735,9 @@ namespace Slipstream.Game
             var preview = previewScreen;
             if (preview == null) return;
 
-            preview.Tick(Time.unscaledDeltaTime, ConfirmPressed() || CancelPressed());
+            bool acceptInput = Time.frameCount > _stageOpenedFrame;
+            preview.Tick(Time.unscaledDeltaTime,
+                         acceptInput && (ConfirmPressed() || CancelPressed()));
             if (!preview.Finished) return;
 
             Debug.Log("MenuController: Championship track preview " + preview.Outcome +
@@ -706,18 +776,27 @@ namespace Slipstream.Game
             }
 
             _stage = Stage.Intro;
+            _stageOpenedFrame = Time.frameCount;
             introScreen.SetVisible(true);
             Debug.Log("MenuController: Championship track report (0x573b7 EBX=1) on track " + SelectedTrack);
         }
 
-        /// <summary>Hides the Championship introduction and shows the start menu again (the built stop point).</summary>
+        /// <summary>
+        /// Hides the Championship screens and shows the start menu again (the front-end loop
+        /// 0x557D1).  Reaching here from a Championship error or the Final Positions screen
+        /// abandons the series, so the carried state is cleared with the screen.
+        /// </summary>
         void ReturnToMainMenu()
         {
+            if (_championshipScreen != null) CloseChampionshipScreen();
             introScreen?.SetVisible(false);
             previewScreen?.SetVisible(false);
             MachineHost.StopPreview();
             vehicleScreen?.SetVisible(false);
             trackScreen?.SetVisible(false);
+            loadoutScreen?.SetVisible(false);
+            var bootstrap = Bootstrap();
+            if (bootstrap != null) bootstrap.ClearChampionship();
             _stage = Stage.Menu;
             _player = 0;
             _pending = null;
@@ -728,6 +807,125 @@ namespace Slipstream.Game
             _current.SetHover(-1);
             _current.SetVisible(true);
             BeginIn();
+        }
+
+        GameBootstrap Bootstrap()
+        {
+            return GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                  : FindFirstObjectByType<GameBootstrap>();
+        }
+
+        void CloseChampionshipScreen()
+        {
+            if (_championshipScreen != null)
+            {
+                _championshipScreen.Close();
+                _championshipScreen = null;
+            }
+            _championshipScreenOpen = false;
+        }
+
+        /// <summary>
+        /// Takes the post-race review request the race scene left on the bootstrap and opens the
+        /// screen FUN_000557B6 picks after the points step: Championship Positions between rounds,
+        /// Final Positions after the last round (0x55C2A / 0x55C4A).
+        /// </summary>
+        bool OpenPendingChampionshipReview()
+        {
+            var bootstrap = Bootstrap();
+            if (bootstrap == null || !bootstrap.TakeChampionshipReview()) return false;
+            var series = bootstrap.Championship;
+            if (series == null) return false;
+            ShowChampionshipStandings(series, series.IsFinalRound);
+            return true;
+        }
+
+        void ShowChampionshipStandings(ChampionshipSeries series, bool final)
+        {
+            var screen = final ? finalPositions : championshipPositions;
+            if (screen == null)
+            {
+                Debug.LogWarning("MenuController: the " + (final ? "Final Positions" : "Championship Positions") +
+                                 " screen is not in the scene", this);
+                ReturnToMainMenu();
+                return;
+            }
+            if (!screen.Ready && !screen.SetUp())
+            {
+                Debug.LogError("MenuController: the standings screen could not be set up: " + screen.Problem,
+                               screen);
+                ReturnToMainMenu();
+                return;
+            }
+
+            if (_championshipScreen != null && _championshipScreen != screen) _championshipScreen.Close();
+            WireStandings(screen, final);
+            startMenu?.SetHover(-1);
+            startMenu?.SetVisible(false);
+            raceTypeMenu?.SetVisible(false);
+            twoPlayerMenu?.SetVisible(false);
+            twoPlayerModeMenu?.SetVisible(false);
+            vehicleScreen?.SetVisible(false);
+            trackScreen?.SetVisible(false);
+            introScreen?.SetVisible(false);
+            previewScreen?.SetVisible(false);
+            loadoutScreen?.SetVisible(false);
+
+            _championshipScreen = screen;
+            _championshipScreenOpen = true;
+            _stage = Stage.Menu;
+            _player = 0;
+            _pending = null;
+            _pendingVehicle = false;
+            _pendingPlayer = 0;
+            _pinnedRow = -1;
+            _current = null;
+
+            screen.Show(series);
+            Debug.Log("MenuController: " + (final ? "Final Positions (0x56ff0)" : "Championship Positions (0x5623e)") +
+                      " after round " + series.Round + " of " + series.SeriesLength);
+        }
+
+        void OnChampionshipSave()
+        {
+            // FUN_0005623e row 1 opens FUN_00053536's six-slot Save Game screen.  The front end's
+            // Save/Load screen is not built in this port yet (docs/unity-plan.md); the positions
+            // screen stays up so Continue still advances the series.
+            Debug.Log("MenuController: Save Game requested - the Saved Game screen is not built yet; " +
+                      "staying on Championship Positions");
+        }
+
+        void OnChampionshipContinue()
+        {
+            var bootstrap = Bootstrap();
+            var series = bootstrap != null ? bootstrap.Championship : null;
+            CloseChampionshipScreen();
+            if (series == null)
+            {
+                ReturnToMainMenu();
+                return;
+            }
+
+            // 0x55DB5: the round advances and each record's grid rank becomes 0x0B - rank.
+            series.AdvanceRound();
+            ChampionshipRound = series.Round;
+            SelectedMode = RaceBootMode.Championship;
+            SelectedField = 10;
+            SelectedLink = 0;
+            if (series.PlayerVehicle > 0) SelectedVehicle = series.PlayerVehicle;
+            SelectedLoadout = series.Loadout;
+            Debug.Log("MenuController: Championship Continue - round " + series.Round + " of " +
+                      series.SeriesLength + ", track " + TrackIntro.TrackOfRound(series.Round));
+            OpenChampionshipIntro();
+        }
+
+        void OnChampionshipFinalOk()
+        {
+            CloseChampionshipScreen();
+            var bootstrap = Bootstrap();
+            if (bootstrap != null) bootstrap.ClearChampionship();
+            ChampionshipRound = 1;
+            ReturnToMainMenu();
         }
 
         /// <summary>
@@ -786,8 +984,14 @@ namespace Slipstream.Game
             previewScreen?.SetVisible(false);
             _stage = Stage.Loadout;
             _player = SelectedLink == 1 ? 1 : 0;
+
+            var bootstrap = Bootstrap();
+            var series = bootstrap != null ? bootstrap.Championship : null;
+            bool championship = SelectedMode == RaceBootMode.Championship && SelectedLink == 0 && series != null;
+            if (championship && series.PlayerVehicle > 0) SelectedVehicle = series.PlayerVehicle;
             loadout.SetVehicle(SelectedVehicle);
-            loadout.Reset();
+            if (championship && series.Loadout.Supplied) loadout.SetProfile(series.Loadout);
+            else loadout.Reset();
             loadout.SetVisible(true);
         }
 
@@ -843,6 +1047,18 @@ namespace Slipstream.Game
             {
                 Debug.LogWarning("MenuController: Start Race without a confirmed track - staying here", this);
                 return;
+            }
+
+            if (SelectedMode == RaceBootMode.Championship)
+            {
+                var series = bootstrap.Championship;
+                if (series == null)
+                {
+                    series = ChampionshipSeries.NewGame(SelectedVehicle);
+                    bootstrap.SetChampionship(series);
+                }
+                if (SelectedVehicle > 0) series.PlayerVehicle = SelectedVehicle;
+                series.Loadout = loadout;
             }
 
             // the words the original's setup reads: the mode [0x543F0] the race-type row wrote, the
@@ -1035,6 +1251,10 @@ namespace Slipstream.Game
                 OpenBestDrivers(pending.TrackId - 1, pending.Entry);
                 return;
             }
+
+            // 0x55C04 -> 0x55C2A: after the best-lap entries the Championship branch shows its
+            // positions screen (or Final Positions after the last round) before the menu returns.
+            if (OpenPendingChampionshipReview()) return;
 
             // back to the main menu, as the original's jump to 0x557D1 redraws it
             _stage = Stage.Menu;

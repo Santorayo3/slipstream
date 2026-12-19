@@ -163,7 +163,7 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsNotNull(rows[0].name.font);
             Assert.IsNotNull(rows[1].name.font);
             Assert.AreNotSame(rows[0].name.font, rows[1].name.font,
-                              "an AI row is drawn in RESULTSB, a human row in RESULTSA");
+                              "an AI row is drawn in RESULTSA, a human row in RESULTSB");
             Assert.AreSame(rows[0].name.font, rows[2].name.font);
 
             // the hover swaps the button interior (RACERESD -> RACERES) and the hit test is inclusive

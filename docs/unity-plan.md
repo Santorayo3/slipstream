@@ -2102,17 +2102,29 @@ the original's Practice branch (`FUN_000557B6` at `0x55A16`) end to end.
   showroom -> Accept -> Choose Track -> race published with mode `0x11`, track, craft and no
   loadout/garage; and the race booted from the Practice fixture with 1 record, vehicle 3,
   CON2 console family and no countdown).
-* **Championship track introduction and preview** - the `0x55C09` branch's showroom -> round track
-  -> `0x573b7` intro -> `0x57a79` track preview -> `0x573b7` IN1 report -> `0x4baee` garage flow is
-  built: the authored `Track Introduce` and `Track Preview` canvases in `11_Menus.unity`, the
-  `TrackIntroScript` / `FaceAnimScript` / `AnnotationFile` readers, the `FaceAnimator` interpreter,
-  `TrackIntroArt`, `TrackPreviewView` and `TrackPreviewScreen`; `docs/formats/track-intro.md` and
-  `docs/formats/track-preview.md` are the records.  The preview's flight and `FUN_0003bd0d`
-  progress are the original machine's, running from a preview fixture captured at `FUN_00057a79`'s
-  entry (`MachineHost.StartPreview`); the remaining omissions (camera station hysteresis, effect
-  audio) and the rest of the Championship series (rounds after 1, points, standings, the
-  results-screen IN1 entry) are still owed; the walk fallback's craft/track are still the measured
-  script's.
+* **Championship track introduction, preview and series** - the `0x55C09` branch's showroom ->
+  round track -> `0x573b7` intro -> `0x57a79` track preview -> `0x573b7` IN1 report -> `0x4baee`
+  garage flow is built: the authored `Track Introduce` and `Track Preview` canvases in
+  `11_Menus.unity`, the `TrackIntroScript` / `FaceAnimScript` / `AnnotationFile` readers,
+  `FaceAnimator` interpreter, `TrackIntroArt`, `TrackPreviewView` and `TrackPreviewScreen`;
+  `docs/formats/track-intro.md` and `docs/formats/track-preview.md` are the records.  The
+  preview's flight and `FUN_0003bd0d` progress are the original machine's, running from a
+  preview fixture captured at `FUN_00057a79`'s entry (`MachineHost.StartPreview`).
+  The series after the race is now implemented too (2026-12-19): `ChampionshipSeries`
+  transcribes the points/prize tables (`0x556E8`, `0x556FC`), the `FUN_000561cf` standing
+  order (ties to the later record), the `0x543E4` lengths, the `0x54E0F` round tracks and the
+  `0x55DAD..0x55DD7` grid reversal; `MachineHost`/`OriginalMachine.SetChampionship` install the
+  series into the native race (`slip_championship_set`) from `race-0x13.slips32` when present,
+  otherwise the Single Race fixture with mode set to `0x13`; `ChampionshipStandingsScreen`
+  presents the scene-authored `Championship Positions` (`FUN_0005623e`) and `Final Positions`
+  (`FUN_00056ff0`) canvases in `11_Menus.unity`; `MenuController` advances rounds after
+  Continue, reopens the next round's intro (no showroom) and seeds the garage from the carried
+  cash/loadout.  Still owed from this branch: the Save Game screen `FUN_00053536` reached from
+  Championship Positions (the button logs and stays on the screen), the saved-game file format,
+  the measured field shuffle for a non-default Championship craft (the round-1 fixture roster
+  is kept with the chosen craft swapped into record 0), and the walk fallback's craft/track are
+  still the measured script's; the preview's camera station hysteresis and effect audio remain
+  as noted above.
 
 **Progress (2026-12-19): the view keys and all nine cameras.**
 `docs/race-screen.md` Â§3 now carries the keys as the **scan codes** they are (`0x3B..0x3F` = F1..F5,
@@ -2190,7 +2202,7 @@ The tail of a Single Race is read and transcribed (`docs/formats/results.md`): t
   `20_Race.unity` (`Results`: `Background` = RACERES.SPR, `Title` + `Replay` + `Continue` frames
   of four one-pixel edge Images and a TMP label, ten rows of three TMP labels).
   `RaceResultsModel` holds the table's rules (rows by rank, the names at `0x54E98`, `MM'SS"hh`
-  from `FUN_00017DB4`, AI rows in RESULTSB, the announcement ids and WIN/LOSE.HMP).
+  from `FUN_00017DB4`, AI rows in RESULTSA, the announcement ids and WIN/LOSE.HMP).
   Fonts: `FontPaletteTable` now names RACERES.SPR for RESULTSA/B and BESTBACK.SPR for BESTDRV
   (rebaked); the two results fonts are built per screen by `ScreenFonts`.
 * **Best-lap book** - `FastLapBook` (`Game/Race/FastLapBook.cs`): the ten 3-entry tables with the

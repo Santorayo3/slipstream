@@ -43,8 +43,9 @@ namespace Slipstream.Game
             // archive's own GARAGEA palette block; GARAGEB carries the same 248 entries)
             { "cnffont.fnt", "garagea.spr" },
 
-            // the results screen's two fonts (docs/formats/results.md): RESULTSA.FNT draws the two
-            // human players and RESULTSB.FNT the AI drivers, both in the palette RACERES.SPR carries
+            // the results screen's two fonts (docs/formats/results.md): RESULTSA.FNT draws the AI
+            // drivers (and the title/buttons) and RESULTSB.FNT the human players, both in the
+            // palette RACERES.SPR carries
             { "resultsa.fnt", "raceres.spr" },
             { "resultsb.fnt", "raceres.spr" },
 

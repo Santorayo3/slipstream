@@ -30,6 +30,7 @@ namespace Slipstream.Game
         static string _res = "";
         static string _fixture = "";
         static RaceConfig _config;
+        static ChampionshipSeries _championship;
         static RaceLoadout _loadout;
         static RaceBootMode _mode;
         static bool _aiPlayer;
@@ -143,10 +144,12 @@ namespace Slipstream.Game
         /// written between the two, before anything has run.
         /// </summary>
         public static bool StartFromFixture(string exePath, string resRoot, string fixture,
-                                            RaceConfig config, bool aiPlayer = false)
+                                            RaceConfig config, bool aiPlayer = false,
+                                            ChampionshipSeries championship = null)
         {
             if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)) return false;
-            return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer, config.Loadout);
+            return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer, config.Loadout, "",
+                         championship);
         }
 
         /// <summary>
@@ -158,7 +161,8 @@ namespace Slipstream.Game
         /// must be the recording's.
         /// </summary>
         public static bool StartFromFixture(string exePath, string resRoot, string fixture,
-                                            RaceConfig config, bool aiPlayer, string replayPath)
+                                            RaceConfig config, bool aiPlayer, string replayPath,
+                                            ChampionshipSeries championship = null)
         {
             if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)) return false;
             if (!string.IsNullOrEmpty(replayPath) && !File.Exists(replayPath))
@@ -166,11 +170,13 @@ namespace Slipstream.Game
                 lock (Gate) _error = "machine: no replay recording at " + replayPath;
                 return false;
             }
-            return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer, config.Loadout, replayPath);
+            return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer, config.Loadout, replayPath,
+                         championship);
         }
 
         static bool Start(string exePath, string resRoot, string fixture, RaceConfig config,
-                          RaceBootMode mode, bool aiPlayer, RaceLoadout loadout, string replayPath = "")
+                          RaceBootMode mode, bool aiPlayer, RaceLoadout loadout,
+                          string replayPath = "", ChampionshipSeries championship = null)
         {
             Stop();
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
@@ -184,6 +190,7 @@ namespace Slipstream.Game
                 _res = resRoot;
                 _fixture = fixture ?? "";
                 _config = config;
+                _championship = championship;
                 _loadout = loadout;
                 _mode = mode;
                 _aiPlayer = aiPlayer;
@@ -293,6 +300,12 @@ namespace Slipstream.Game
                     if (!machine.OpenState(_exe, _res, _fixture))
                     {
                         lock (Gate) _error = "machine: " + machine.Status;
+                        return;
+                    }
+                    if (_championship != null && !machine.SetChampionship(_championship))
+                    {
+                        string why = machine.Status.Length > 0 ? machine.Status : machine.NativeError;
+                        lock (Gate) _error = "machine: championship: " + why;
                         return;
                     }
                     if (!machine.SetRaceConfig(_config))
@@ -583,6 +596,7 @@ namespace Slipstream.Game
                 machine = _machine;
                 _machine = null;
                 _ready = false;
+                _championship = null;
             }
             if (thread != null && thread.IsAlive && !thread.Join(10000))
                 System.Diagnostics.Debug.WriteLine("MachineHost: the boot thread did not end");

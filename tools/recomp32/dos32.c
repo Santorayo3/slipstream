@@ -125,7 +125,7 @@ static int desc_index(uint16_t sel)
     return (g_desc[i].used && g_desc[i].sel == sel) ? (int)i : -1;
 }
 
-static uint32_t seg_base(uint16_t sel)
+static uint32_t dos32_desc_base(uint16_t sel)
 {
     int i = desc_index(sel);
     return i < 0 ? 0 : g_desc[i].base;
@@ -155,8 +155,8 @@ static uint16_t alloc_desc(void)
 
 /* A DOS pointer: the guest hands DOS a 32-bit offset in EDX (or SI) and DOS/4GW
  * resolves it against the DS selector at the INT. */
-static uint32_t dos_ptr32(void) { return seg_base(DS()) + R32(0x008); }
-static uint32_t dos_ptrsi(void) { return seg_base(DS()) + R32(0x018); }
+static uint32_t dos_ptr32(void) { return dos32_desc_base(DS()) + R32(0x008); }
+static uint32_t dos_ptrsi(void) { return dos32_desc_base(DS()) + R32(0x018); }
 
 /* ---- the vectors the machine owns --------------------------------------------- */
 /* The only handler the machine owns is the BIOS tick on vector 08h (MACHINE_BIOS_TICK),
@@ -514,7 +514,7 @@ void dos32_init(void)
 
 int dos32_exited(void) { return g_exited; }
 
-uint32_t dos32_seg_base(uint16_t selector) { return seg_base(selector); }
+uint32_t dos32_seg_base(uint16_t selector) { return dos32_desc_base(selector); }
 
 uint32_t dos32_vector(uint8_t n) { return g_ivt[n]; }
 uint16_t dos32_vector_sel(uint8_t n) { return g_ivt_sel[n]; }
@@ -783,7 +783,7 @@ static int int31(void)
             set_cf(0);
             return 1;
         case 0x0006:                        /* get segment base: BX = selector -> CX:DX */
-            base = seg_base(BX());
+            base = dos32_desc_base(BX());
             CX() = (uint16_t)(base >> 16);
             DX() = (uint16_t)base;
             if (trace_dpmi())

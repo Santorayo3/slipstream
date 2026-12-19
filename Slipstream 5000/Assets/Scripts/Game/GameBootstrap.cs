@@ -88,6 +88,55 @@ namespace Slipstream.Game
         /// <summary>How many name entries are still queued (a probe hook).</summary>
         public int PendingNameCount => _pendingNames.Count;
 
+        /// <summary>
+        /// The Championship series in progress, carried across the menu and race scene loads
+        /// (docs/formats/results.md section 1.4).  Null outside a Championship: the front end starts one
+        /// at the showroom, the race reads it and writes the points step's result back, and the
+        /// menu it returns to draws the Championship Positions screen (or Final Positions after
+        /// the last round).  The original keeps [0x543FE] and the ten driver records in the one
+        /// process; this object is the equivalent.
+        /// </summary>
+        public ChampionshipSeries Championship { get; private set; }
+
+        /// <summary>The series this app is playing, or null.</summary>
+        public bool HasChampionship => Championship != null;
+
+        /// <summary>Starts or replaces the active Championship series.</summary>
+        public void SetChampionship(ChampionshipSeries series)
+        {
+            Championship = series;
+        }
+
+        /// <summary>Abandons the active series (Quit Race, returning to the main menu).</summary>
+        public void ClearChampionship()
+        {
+            Championship = null;
+            ChampionshipReviewPending = false;
+        }
+
+        /// <summary>
+        /// True after a Championship race's Continue: the front end it loads then shows the
+        /// Championship Positions screen (FUN_0005623e) or, after the last round, Final Positions
+        /// (FUN_00056ff0), before its next menu step.  This is the step the original runs after
+        /// the results screen and the best-lap name entry.
+        /// </summary>
+        public bool ChampionshipReviewPending { get; private set; }
+
+        /// <summary>The race scene hands the updated series back and asks the menu for the positions.</summary>
+        public void BeginChampionshipReview(ChampionshipSeries series)
+        {
+            Championship = series;
+            ChampionshipReviewPending = true;
+        }
+
+        /// <summary>Takes the review request once; the menu then opens the right positions screen.</summary>
+        public bool TakeChampionshipReview()
+        {
+            bool pending = ChampionshipReviewPending;
+            ChampionshipReviewPending = false;
+            return pending;
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void EnsureExists()
         {

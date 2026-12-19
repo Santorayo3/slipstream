@@ -5,7 +5,7 @@
 // at x = 20, the racer's name at x = 40 and the total time at x = 240, one row every 13 pixels
 // from y = 40.  The name is not on the record: the record carries the vehicle type word (+0x00)
 // and the name is the pointer table at 0x54E98 (index = the type, 1..10).  An AI driver
-// (+0x02 == 2) is drawn in RESULTSB.FNT, the two human players in RESULTSA.FNT.
+// (+0x02 == 2) is drawn in RESULTSA.FNT, the human players in RESULTSB.FNT.
 //
 // The time is the original's clock buffer: FUN_00017DB4 fills "HH:MM:SS:hh", the screen replaces
 // the minutes' and seconds' colon with ' and " and prints from buffer+3, so the hours are dropped
@@ -63,7 +63,7 @@ namespace Slipstream.Game
             "Slayed", "Cobra", "Isis the Crisis", "Kin and Gin Matsu", "Ted 'Malibu' Beech",
         };
 
-        /// <summary>PlayerSlot value that selects RESULTSB.FNT (word[+0x02] == 2, i.e. an AI driver).</summary>
+        /// <summary>PlayerSlot value that selects RESULTSA.FNT (word[+0x02] == 2, i.e. an AI driver).</summary>
         public const int AiSlot = 2;
 
         /// <summary>The racer's name for a vehicle type word (1..10); empty for anything else.</summary>
@@ -98,7 +98,7 @@ namespace Slipstream.Game
             public string Time;
             public bool Finished;
 
-            /// <summary>True when the row is drawn in RESULTSB.FNT (the AI font).</summary>
+            /// <summary>True when the row is drawn in RESULTSA.FNT (the AI font).</summary>
             public bool Ai => Slot == AiSlot;
         }
 
