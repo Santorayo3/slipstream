@@ -451,6 +451,21 @@ editor from a clean shell when measuring a boot.
 Until Phase 2 the walk stays, and afterwards it stays as the fallback and as the way a fixture is
 recorded.
 
+**Runtime hot paths (2026-12-19).**  The ~10 s fixture boot was measured to be 43 ms of
+`slip_machine_open_state` + 3.05 s loader + 6.32 s first race frame, all host-side overhead in the
+translated runtime rather than disk or RAM (`runtime32.c`): `getenv("SLIP_TRACE_REP")` was called on
+every REP instruction (`host_rep_charge`), the cross-TU runtime calls were not inlined (the build had
+no `/GL`+`/LTCG`), and the per-access access ring/watchpoints, per-entry bookkeeping and
+`host_call_check` ran even in a plain run.  Phase 1 caches the trace flags, computes `g_diag` once in
+`machine_prepare` from all trace/watch/state/simulation/script options (the full bookkeeping runs
+when any is set; a plain run skips it) and builds with `/GL` + `/LTCG` in both `build-plugin.ps1` and
+`build32.ps1`.  Measured on the installed plugin (`--fixture build32\race.slips32`, same polls and
+`guest_ms`): open **42 ms**, loader **129 ms**, first frame **202 ms** - about **0.38 s to the race**
+where the same machine took ~9.4 s - and later frames **9-10 ms**.  Verified: `machinecheck` 200
+frames Single Race and 100 frames Practice (`parity: identical`), plus a diagnostics-enabled smoke
+run reaching the same polls.  Phase 2 (event-driven `host_poll`) remains; a prototype measured
+~0.2 s total.
+
 ## Memory: what went wrong, and what guards it now
 
 A full pipeline run once took the machine down: Windows Event 2004

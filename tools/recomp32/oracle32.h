@@ -66,6 +66,7 @@ void oracle_replay_end(const char *cause);
 /* --state-dir/--state/--state-out/--state-at/--state-entry/--call/--diff-state on the
  * command line. */
 void oracle_option(int argc, char **argv);
+int  oracle_diag_active(void);
 
 /* --bodies-report: count the distinct translated bodies a run enters (the oracle's
  * coverage: a body it never enters is a body the per-function harness can only reach

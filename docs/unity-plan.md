@@ -221,7 +221,7 @@ fixture's entry, so a config written after the fixture cannot change the car thr
    a 6-11 s one.  **The ~2 s is accepted (decision, 2026-12-10):** it is the original's loader doing
    its job, and the front end will present it with a loading animation - presentation is Tier B, so
    *how* it looks is free, but the wait itself is not a defect to engineer away (a fixture captured
-   after the loader would be instant and would freeze the track, which is the wrong trade).  The
+   after the loader would be instant and would freeze the track, which is the wrong trade).  **Update 2026-12-19:** the 2 s was later measured to be host overhead in the recompiled runtime (a `getenv` on every REP, un-inlined runtime calls, always-on diagnostic bookkeeping), not the loader's own work; after caching those, gating diagnostics and enabling `/GL`+`/LTCG` the same fixture boot is ~0.4 s with identical state parity (`tools/README.md`, "Runtime hot paths") and the fixture still starts at the setup entry.  The
    config writes the track (row -> id through the guest's own
    `byte[0x54E0F+row]`): the same fixture with `--row 2` loads **track 1** with ten records and no
    script.  A mode or vehicle that differs from the fixture is **refused** with the reason (those
@@ -1969,6 +1969,18 @@ full-screen black overlay with "Loading" above the HUD and camera from the first
 it out over 0.35 s once `RaceSession.PlayerAtStart` holds: the player's entity exists, has a
 non-zero world position, and both frames the presentation blends are past that spawn.  Verified
 in Play Mode on the Single Race fixture (`RaceLoadingPlayModeTests`).
+
+**The spawn frame starts the race timeline (2026-12-19).**  On the fast runtime the first
+`slip_step` after adoption (the original's spawn pass and the rest of its track load) finishes in
+~0.24 s but advances the guest clock by **5.4-6.7 s** (CAN 5 443 ms, CHICAGO 6 714 ms).  Pacing
+from the adopted frame then held every later frame back until real time caught up with that jump,
+and the presentation's delay (`1.3 x span`) kept the pre-spawn adopted frame in the blend, so
+`PlayerAtStart` stayed false and the loading cover stayed up for the whole jump (measured ~8 s
+after the boot's 0.36 s).  `RaceSession.RebaseAfterLoad` now makes the frame that places the
+player the start of the pacing and presentation timeline (history and delay reset on it;
+`_spawnRebased`).  Measured in the Editor: click Start Race -> cover gone in ~1.2 s (0.36 s boot,
+0.24 s spawn frame, 0.35 s fade); `RaceLoadingPlayModeTests` asserts the cover lifts on the spawn
+frame rather than after the load frame's clock jump.
 
 **Progress (2026-12-16): the Configuration screen is its own scene.**  `docs/formats/configuration.md`
 records the decode and the implementation: `FUN_000472fb` / `FUN_0004746a` (root) and `FUN_0004796a`

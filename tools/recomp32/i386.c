@@ -87,6 +87,18 @@ static int          g_trace_at;  /* 1 when the range filter is armed */
 static long         g_budget;    /* SLIP_CPU_STEPS=n */
 static unsigned long g_steps;
 
+/* Environment flags checked on the interpreter's hot paths; read once. */
+static int env_flag(int *cache, const char *name)
+{
+    if (*cache < 0) {
+        const char *e = getenv(name);
+        *cache = (e != NULL);
+    }
+    return *cache;
+}
+static int g_trace_rep_on = -1, g_trace_seg_on = -1, g_trace_far_on = -1;
+static int g_trace_cpu_on = -1, g_trace_enter_on = -1;
+
 #define CPU_RING 16
 static struct { uint16_t cs; uint32_t eip; uint8_t b[4]; } g_ring[CPU_RING];
 static unsigned g_ring_n;
@@ -612,7 +624,7 @@ static void do_string(cpu *c, uint8_t op, int src_seg)
          * run whose registers are not the machine's. */
         if (c->program && start_cnt > cnt) {
             /* the charge delivers interrupts: the machine has to see this CPU */
-            if (getenv("SLIP_TRACE_REP"))
+            if (env_flag(&g_trace_rep_on, "SLIP_TRACE_REP"))
                 fprintf(stderr, "repc: op=%02x start=%u remaining=%u edi=%08x es=%04x al=%02x"
                         " esi=%08x ds=%04x (ds base %08x)\n",
                         op, start_cnt, cnt, c->r[EDI], c->s[S_ES], c->r[EAX] & 0xffu,
@@ -1092,7 +1104,7 @@ static int step(cpu *c)
     if (traced) {
         unsigned k = (g_ring_n - 1) % CPU_RING;
         if (g_trace > 0) g_trace--;
-        if (getenv("SLIP_TRACE_SEG"))
+        if (env_flag(&g_trace_seg_on, "SLIP_TRACE_SEG"))
             fprintf(stderr, "seg: cs=%04x base=%08x ds=%04x dsbase=%08x real=%d lin=%08x bytes=%02x %02x %02x %02x\n",
                     (unsigned)c->s[S_CS], sbase(c, S_CS), (unsigned)c->s[S_DS],
                     sbase(c, S_DS), c->real_mode, sbase(c, S_CS) + start_eip,
@@ -1665,7 +1677,7 @@ static int step(cpu *c)
         case 0xea: {
             uint32_t off = fetch_n(c, c->os);
             uint16_t sel = (uint16_t)fetch_n(c, 2);
-            if (getenv("SLIP_TRACE_FAR"))
+            if (env_flag(&g_trace_far_on, "SLIP_TRACE_FAR"))
                 fprintf(stderr, "far: jmp %04x:%08x -> linear %08x (esp=%08x)\n",
                         sel, (unsigned)off, (unsigned)(dos32_seg_base(sel) + off),
                         (unsigned)c->r[ESP]);
@@ -2111,7 +2123,7 @@ static int run_cpu(uint32_t offset, uint16_t selector, int opsize)
      * restores CS from the return frame, and the program relies on it (`PUSH CS; POP ES`
      * hands the *program's* code selector to INT 33h 000Ch, not the last module's). */
     uint16_t saved_cs = R16(0x102);
-    if (!g_cpu_quiet && getenv("SLIP_TRACE_CPU"))
+    if (!g_cpu_quiet && env_flag(&g_trace_cpu_on, "SLIP_TRACE_CPU"))
         fprintf(stderr, "cpu: enter %04x:%08x eax=%08x ebx=%08x ecx=%08x edx=%08x esi=%08x"
                 " edi=%08x esp=%08x ds=%04x fs=%04x%s\n", selector, (unsigned)offset, c.r[EAX],
                 c.r[EBX], c.r[ECX], c.r[EDX], c.r[ESI], c.r[EDI], c.r[ESP], c.s[S_DS], c.s[S_FS],
@@ -2119,7 +2131,7 @@ static int run_cpu(uint32_t offset, uint16_t selector, int opsize)
     while (step(&c)) {
         if ((long)g_steps >= g_budget) cpu_stop(&c, "step budget exhausted");
     }
-    if (!g_cpu_quiet && getenv("SLIP_TRACE_CPU"))
+    if (!g_cpu_quiet && env_flag(&g_trace_cpu_on, "SLIP_TRACE_CPU"))
         fprintf(stderr, "cpu: return to caller eax=%08x edx=%08x ebx=%08x ecx=%08x esp=%08x"
                 " (steps %lu)\n", c.r[EAX], c.r[EDX], c.r[EBX], c.r[ECX], c.r[ESP], g_steps);
     cpu_store(&c);
@@ -2411,7 +2423,7 @@ int i386_enter_seg(uint32_t entry, uint16_t selector)
     ok = run_loop(&c, &r);
     cpu_store(&c);
     g_active_cpu = 0;
-    if (getenv("SLIP_TRACE_ENTER"))
+    if (env_flag(&g_trace_enter_on, "SLIP_TRACE_ENTER"))
         fprintf(stderr, "enter: %08x ended at %04x:%08x esp=%08x (ok=%d depth=%d)\n",
                 entry, (unsigned)c.s[S_CS], (unsigned)c.eip, (unsigned)c.r[ESP], ok, r.depth);
     return ok;

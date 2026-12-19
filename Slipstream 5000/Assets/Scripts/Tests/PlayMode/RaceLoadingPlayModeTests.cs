@@ -32,10 +32,17 @@ namespace Slipstream.PlayMode.Tests
 
             var runner = session.Runner;
             Assert.IsNotNull(runner);
+            bool adopted = false;
+            int stepsAfterAdoption = 0;
             float until = Time.realtimeSinceStartup + 180f;
             while (!session.PlayerAtStart && Time.realtimeSinceStartup < until)
             {
                 runner.StepOnce();
+                if (session.Source == RaceSource.Original)
+                {
+                    if (adopted) stepsAfterAdoption++;
+                    adopted = true;
+                }
                 yield return null;
                 if (!session.PlayerAtStart) Assert.IsFalse(loading.IsFading, "the cover stays until the player is placed");
             }
@@ -45,6 +52,10 @@ namespace Slipstream.PlayMode.Tests
                 Assert.Ignore("no original machine here: " + session.Status);
             }
 
+            // The spawn frame is the start of the race timeline: the loader frame must not
+            // poison pacing or the presentation delay and hold the cover for seconds.
+            Assert.LessOrEqual(stepsAfterAdoption, 30,
+                               "the cover lifts on the spawn frame, not after the load frame's clock jump");
             yield return null;
             int entity = session.PlayerEntity;
             Assert.GreaterOrEqual(entity, 0);

@@ -37,7 +37,7 @@ param(
     [string]$VcVars = '',
     # /wd4101: unreferenced uNNNN temporaries (the emitter keeps them per function)
     # /wd4102: labels that are never a static goto target (call_near() re-enters bodies)
-    [string]$ExtraFlags = '/W3 /O2 /TC /wd4101 /wd4102 /D_CRT_SECURE_NO_WARNINGS /DSLIP_PLUGIN_NO_MAIN'
+    [string]$ExtraFlags = '/W3 /O2 /GL /TC /wd4101 /wd4102 /D_CRT_SECURE_NO_WARNINGS /DSLIP_PLUGIN_NO_MAIN'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,7 +74,7 @@ try {
     })
     $mapFile = Join-Path $outDir 'slipstream_native.map'
     $dll = Join-Path $outDir 'slipstream_native.dll'
-    $linkLine = 'link /nologo /DLL /OPT:NOICF /OPT:NOREF /DYNAMICBASE:NO /MAP:"' + $mapFile + '" /out:"' + $dll + '" ' + ($objs -join ' ')
+    $linkLine = 'link /nologo /DLL /LTCG /OPT:NOICF /OPT:NOREF /DYNAMICBASE:NO /MAP:"' + $mapFile + '" /out:"' + $dll + '" ' + ($objs -join ' ')
 
     $lines = New-Object 'System.Collections.Generic.List[string]'
     $lines.Add('@echo off')

@@ -184,6 +184,15 @@ void oracle_replay_end(const char *cause)
 
 int oracle_diff_requested(void) { return g_diff_a != NULL; }
 
+/* True when any oracle state option is active.  runtime32.c uses this to keep the full
+ * entry/state bookkeeping when a fixture is being recorded or replayed. */
+int oracle_diag_active(void)
+{
+    return g_state_dir != NULL || g_state_in != NULL || g_state_out != NULL ||
+           (g_state_at >= 0 && g_state_at_path != NULL) ||
+           g_state_entry_path != NULL || g_body_report;
+}
+
 /* A fixture at every first entry.  The machine state is captured before the body runs,
  * so the fixture is exactly the state the recorded run entered it with. */
 void oracle_record_entry(uint32_t entry)

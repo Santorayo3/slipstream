@@ -25,7 +25,7 @@ param(
     # matter; the model keeps them per function, so unreferenced ones are expected.
     # /wd4102: every instruction address carries a label so call_near() can re-enter a
     # body anywhere; most labels are never the target of a static goto.
-    [string]$ExtraFlags = '/W3 /O2 /TC /wd4101 /wd4102 /D_CRT_SECURE_NO_WARNINGS'
+    [string]$ExtraFlags = '/W3 /O2 /GL /TC /wd4101 /wd4102 /D_CRT_SECURE_NO_WARNINGS'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,7 +88,7 @@ try {
         # them would make the map name the wrong body; /OPT:NOREF keeps every body so a
         # target reached only through a computed jump still has a symbol.
         $mapFile = Join-Path $outDir 'slipstrm32.map'
-        $linkLine = 'link /nologo /OPT:NOICF /OPT:NOREF /DYNAMICBASE:NO /MAP:"' + $mapFile + '" /out:"' + (Join-Path $outDir 'slipstrm32.exe') + '" ' + ($objs -join ' ')
+        $linkLine = 'link /nologo /LTCG /OPT:NOICF /OPT:NOREF /DYNAMICBASE:NO /MAP:"' + $mapFile + '" /out:"' + (Join-Path $outDir 'slipstrm32.exe') + '" ' + ($objs -join ' ')
         $lines.Add($linkLine)
     }
     $lines.Add('exit /b %ERRORLEVEL%')

@@ -48,6 +48,12 @@ static unsigned long long g_max_polls;
 static unsigned long long g_entries;
 static unsigned long long g_max_entries;
 
+/* Diagnostics enabled.  Computed once per machine from the trace/watch/state/simulation
+ * options (diag_compute, below).  When 0 the machine skips the per-access ring, the
+ * entry trace bookkeeping and the call-stack check; neither the guest's state nor its
+ * timing depends on them. */
+static int g_diag = 1;
+
 /* set by a host that owns the machine (plugin32.c): the hook that parks the guest thread
  * when the program ends or the machine faults.  Declared here because the fault paths
  * below come before the port model that defines the pointers. */
@@ -477,28 +483,79 @@ static inline void mem_check(uint32_t a, unsigned n, unsigned write, const void 
     if (a > GUEST_RAM_SIZE - n) guest_bad_mem(a, n);
 }
 
-uint8_t  mem_read8(uint32_t a)             { uint8_t v; mem_check(a, 1, 0, _ReturnAddress()); v = g_mem[a]; watch_mem(0, a, 1, v, _ReturnAddress()); return v; }
-uint16_t mem_read16(uint32_t a)            { uint16_t v; mem_check(a, 2, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 2); watch_mem(0, a, 2, v, _ReturnAddress()); return v; }
-uint32_t mem_read32(uint32_t a)            { uint32_t v; mem_check(a, 4, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 4); watch_mem(0, a, 4, v, _ReturnAddress()); return v; }
-uint64_t mem_read64(uint32_t a)            { uint64_t v; mem_check(a, 8, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 8); watch_mem(0, a, 8, v, _ReturnAddress()); return v; }
-void mem_write8(uint32_t a, uint8_t v)     { mem_check(a, 1, 1, _ReturnAddress()); watch_mem(1, a, 1, v, _ReturnAddress()); watch_value(a, v); g_mem[a] = v; }
-void mem_write16(uint32_t a, uint16_t v)   { mem_check(a, 2, 1, _ReturnAddress()); watch_mem(1, a, 2, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 2); }
-void mem_write32(uint32_t a, uint32_t v)   { mem_check(a, 4, 1, _ReturnAddress()); watch_mem(1, a, 4, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 4); }
-void mem_write64(uint32_t a, uint64_t v)   { mem_check(a, 8, 1, _ReturnAddress()); watch_mem(1, a, 8, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 8); }
+static inline void mem_bounds(uint32_t a, unsigned n)
+{
+    if (a > GUEST_RAM_SIZE - n) guest_bad_mem(a, n);
+}
+
+uint8_t  mem_read8(uint32_t a)
+{
+    uint8_t v;
+    if (g_diag) { mem_check(a, 1, 0, _ReturnAddress()); v = g_mem[a]; watch_mem(0, a, 1, v, _ReturnAddress()); return v; }
+    mem_bounds(a, 1); return g_mem[a];
+}
+uint16_t mem_read16(uint32_t a)
+{
+    uint16_t v;
+    if (g_diag) { mem_check(a, 2, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 2); watch_mem(0, a, 2, v, _ReturnAddress()); return v; }
+    mem_bounds(a, 2); memcpy(&v, g_mem + a, 2); return v;
+}
+uint32_t mem_read32(uint32_t a)
+{
+    uint32_t v;
+    if (g_diag) { mem_check(a, 4, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 4); watch_mem(0, a, 4, v, _ReturnAddress()); return v; }
+    mem_bounds(a, 4); memcpy(&v, g_mem + a, 4); return v;
+}
+uint64_t mem_read64(uint32_t a)
+{
+    uint64_t v;
+    if (g_diag) { mem_check(a, 8, 0, _ReturnAddress()); memcpy(&v, g_mem + a, 8); watch_mem(0, a, 8, v, _ReturnAddress()); return v; }
+    mem_bounds(a, 8); memcpy(&v, g_mem + a, 8); return v;
+}
+void mem_write8(uint32_t a, uint8_t v)
+{
+    if (g_diag) { mem_check(a, 1, 1, _ReturnAddress()); watch_mem(1, a, 1, v, _ReturnAddress()); watch_value(a, v); g_mem[a] = v; return; }
+    mem_bounds(a, 1); g_mem[a] = v;
+}
+void mem_write16(uint32_t a, uint16_t v)
+{
+    if (g_diag) { mem_check(a, 2, 1, _ReturnAddress()); watch_mem(1, a, 2, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 2); return; }
+    mem_bounds(a, 2); memcpy(g_mem + a, &v, 2);
+}
+void mem_write32(uint32_t a, uint32_t v)
+{
+    if (g_diag) { mem_check(a, 4, 1, _ReturnAddress()); watch_mem(1, a, 4, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 4); return; }
+    mem_bounds(a, 4); memcpy(g_mem + a, &v, 4);
+}
+void mem_write64(uint32_t a, uint64_t v)
+{
+    if (g_diag) { mem_check(a, 8, 1, _ReturnAddress()); watch_mem(1, a, 8, v, _ReturnAddress()); watch_value(a, v); memcpy(g_mem + a, &v, 8); return; }
+    mem_bounds(a, 8); memcpy(g_mem + a, &v, 8);
+}
 
 uint64_t mem_read_n(uint32_t a, unsigned n)
 {
     uint64_t v = 0;
-    mem_check(a, n, 0, _ReturnAddress());
+    if (g_diag) {
+        mem_check(a, n, 0, _ReturnAddress());
+        for (unsigned i = 0; i < n && i < 8; i++) v |= (uint64_t)g_mem[a + i] << (8 * i);
+        watch_mem(0, a, n, v, _ReturnAddress());
+        return v;
+    }
+    mem_bounds(a, n);
     for (unsigned i = 0; i < n && i < 8; i++) v |= (uint64_t)g_mem[a + i] << (8 * i);
-    watch_mem(0, a, n, v, _ReturnAddress());
     return v;
 }
 
 void mem_write_n(uint32_t a, unsigned n, uint64_t v)
 {
-    mem_check(a, n, 1, _ReturnAddress());
-    watch_mem(1, a, n, v, _ReturnAddress());
+    if (g_diag) {
+        mem_check(a, n, 1, _ReturnAddress());
+        watch_mem(1, a, n, v, _ReturnAddress());
+        for (unsigned i = 0; i < n && i < 8; i++) g_mem[a + i] = (uint8_t)(v >> (8 * i));
+        return;
+    }
+    mem_bounds(a, n);
     for (unsigned i = 0; i < n && i < 8; i++) g_mem[a + i] = (uint8_t)(v >> (8 * i));
 }
 
@@ -647,7 +704,9 @@ static void deliver_vector(uint8_t vec, int irq)
 {
     uint32_t handler = dos32_vector(vec);
     uint32_t esp_in = R32(0x010);
-    if (getenv("SLIP_TRACE_VEC"))
+    static int vec_trace = -1;
+    if (vec_trace < 0) { const char *e = getenv("SLIP_TRACE_VEC"); vec_trace = e != NULL; }
+    if (vec_trace)
         fprintf(stderr, "vec: deliver %02x irq=%d handler=%08x (in_isr=%d pc=%08x sel=%04x base=%08x code=%02x %02x %02x %02x)\n",
                 vec, irq, handler, g_in_isr, g_pc_hint, dos32_vector_sel(vec),
                 dos32_seg_base(dos32_vector_sel(vec)),
@@ -730,19 +789,21 @@ int guest_machine_handler(uint32_t offset)
      * machine itself never jumps into the program, and a body is only ever entered from
      * the body that preceded it.  SLIP_TRACE_JUMP=lo:hi prints the previous entry when a
      * transfer lands in a range - the way a jump into a data region shows itself. */
-    if (g_jump_hi && offset >= g_jump_lo && offset <= g_jump_hi && g_jumps_shown < 8) {
-        uint32_t sp = R32(0x010);
-        g_jumps_shown++;
-        fprintf(stderr, "entry: %08x <- %08x (esp %08x, chain:", offset, g_prev_entry, sp);
-        for (int i = 0; i < 10; i++) {
-            uint32_t a = sp + (uint32_t)(i * 4), v = 0;
-            if (a <= GUEST_RAM_SIZE - 4) memcpy(&v, g_mem + a, 4);
-            fprintf(stderr, " %08x", v);
+    if (g_diag) {
+        if (g_jump_hi && offset >= g_jump_lo && offset <= g_jump_hi && g_jumps_shown < 8) {
+            uint32_t sp = R32(0x010);
+            g_jumps_shown++;
+            fprintf(stderr, "entry: %08x <- %08x (esp %08x, chain:", offset, g_prev_entry, sp);
+            for (int i = 0; i < 10; i++) {
+                uint32_t a = sp + (uint32_t)(i * 4), v = 0;
+                if (a <= GUEST_RAM_SIZE - 4) memcpy(&v, g_mem + a, 4);
+                fprintf(stderr, " %08x", v);
+            }
+            fprintf(stderr, ")\n");
         }
-        fprintf(stderr, ")\n");
+        g_prev_entry = offset;
+        g_prev_ring[g_prev_n++ % ENTRY_RING] = offset;
     }
-    g_prev_entry = offset;
-    g_prev_ring[g_prev_n++ % ENTRY_RING] = offset;
     if (offset != MACHINE_BIOS_TICK) return 0;
     g_tick_chain++;
     MEMW32(0x46C, MEM32(0x46C) + 1);        /* 0040:006C, the BIOS tick counter */
@@ -810,6 +871,7 @@ int press_add(unsigned long long at, unsigned long long release_at, unsigned sca
     g_press[g_presses].scan = (uint8_t)scan;
     g_press[g_presses].down = 0;
     g_presses++;
+    g_diag = 1;
     return 1;
 }
 
@@ -837,10 +899,12 @@ static void machine_key(uint8_t scan)
 {
     uint32_t rm = dos32_rm_vector(0x15);
     int consumed = 0;
+    static int key_trace = -1;
+    if (key_trace < 0) { const char *e = getenv("SLIP_TRACE_KEY"); key_trace = e != NULL; }
     g_keys_served++;
     tape_event((scan & 0x80) ? TAPE_EV_KEY_BREAK : TAPE_EV_KEY_MAKE,
                (uint8_t)(scan & 0x7f), 0, 0, 0);
-    if (getenv("SLIP_TRACE_KEY"))
+    if (key_trace)
         fprintf(stderr, "key: scan %02x at poll %llu -> real-mode INT 15h %08x\n",
                 scan, g_polls, rm);
     if (rm) {
@@ -855,7 +919,7 @@ static void machine_key(uint8_t scan)
             R32(0x010) -= 2; MEMW16(R32(0x010), 0);
             R32(0x000) = 0x4F00u | scan;
             if (i386_call_far16(off, sel)) consumed = !R8(0x200);
-            if (getenv("SLIP_TRACE_KEY"))
+            if (key_trace)
                 fprintf(stderr, "key:   hook returned cf=%d (consumed=%d)\n",
                         (int)R8(0x200), consumed);
             R32(0x010) = esp0;
@@ -917,17 +981,20 @@ int poke_add(unsigned long long at, uint32_t addr, unsigned len, unsigned value)
     g_poke[g_pokes].value = value;
     g_poke[g_pokes].done = 0;
     g_pokes++;
+    g_diag = 1;
     return 1;
 }
 
 static void poke_tick(void)
 {
+    static int poke_trace = -1;
+    if (poke_trace < 0) { const char *e = getenv("SLIP_TRACE_POKE"); poke_trace = e != NULL; }
     for (int i = 0; i < g_pokes; i++) {
         if (g_poke[i].done || g_polls < g_poke[i].at) continue;
         g_poke[i].done = 1;
         for (unsigned k = 0; k < g_poke[i].len; k++)
             MEMW8(g_poke[i].addr + k, (uint8_t)(g_poke[i].value >> (8 * k)));
-        if (getenv("SLIP_TRACE_POKE"))
+        if (poke_trace)
             fprintf(stderr, "poke: %08x (%u) <- %08x at poll %llu\n",
                     g_poke[i].addr, g_poke[i].len, g_poke[i].value, g_polls);
     }
@@ -968,6 +1035,7 @@ int mouse_add(unsigned long long at, int event, int dx, int dy)
     g_mouse_ev[g_mouse_ev_n].dx = dx;
     g_mouse_ev[g_mouse_ev_n].dy = dy;
     g_mouse_ev_n++;
+    g_diag = 1;
     return 1;
 }
 
@@ -975,13 +1043,15 @@ static void machine_mouse(int event, int dx, int dy)
 {
     uint16_t mask = 0;
     uint32_t handler;
+    static int mouse_trace = -1;
+    if (mouse_trace < 0) { const char *e = getenv("SLIP_TRACE_MOUSE"); mouse_trace = e != NULL; }
     g_mouse_served++;
     tape_event(TAPE_EV_MOUSE, 0, (int16_t)dx, (int16_t)dy, (uint16_t)event);
     if (dx || dy) dos32_mouse_move(dx, dy);
     if (event & 2) dos32_mouse_buttons(1);
     if (event & 4) dos32_mouse_buttons(0);
     handler = dos32_mouse_handler(&mask);
-    if (getenv("SLIP_TRACE_MOUSE")) {
+    if (mouse_trace) {
         /* the client reads the position with INT 33h 0003h; printing the driver's own
          * position is what makes a script's geometry checkable (a click that misses is a
          * delta problem, and this is the only place the absolute position is known) */
@@ -1637,11 +1707,13 @@ void call_far(uint32_t pointer_address)
     uint16_t sel = mem_read16(pointer_address + 4);
     uint32_t base = dos32_seg_base(sel);
     uint32_t lin = base + off;
+    static int far_trace = -1;
+    if (far_trace < 0) { const char *e = getenv("SLIP_TRACE_FAR"); far_trace = e != NULL; }
 
     /* A far call is the DOS/4GW callback path; the banner was the bring-up's main tool and
      * is off by default now (SLIP_TRACE_FAR=1): it costs a line per call and the boot makes
      * thousands of them.  Nothing it prints is state. */
-    if (getenv("SLIP_TRACE_FAR")) {
+    if (far_trace) {
         fprintf(stderr, "guest: CALL FAR %08x:%04x (slot %08x) -> linear %08x",
                 off, sel, pointer_address, lin);
         if (lin + 8 <= GUEST_RAM_SIZE)
@@ -1956,7 +2028,9 @@ void host_rep_charge(uint32_t elements, unsigned element_bytes)
      * stale address in the other, and the two builds' stacks differed from then on
      * (ram 0007a648). */
     uint32_t hint = g_pc_hint;
-    if (getenv("SLIP_TRACE_REP"))
+    static int rep_trace = -1;
+    if (rep_trace < 0) { const char *e = getenv("SLIP_TRACE_REP"); rep_trace = e != NULL; }
+    if (rep_trace)
         fprintf(stderr, "rep: %u element(s) x %u = %llu bytes -> %llu poll(s) at %08x polls=%llu"
                 " ecx=%08x edi=%08x es=%04x\n",
                 elements, element_bytes, bytes, polls, g_pc_hint, g_polls,
@@ -1979,6 +2053,7 @@ void host_call_check(uint32_t target, uint32_t esp_in)
 {
     static int reported, on = -1, nrange;
     static uint32_t lo[8], hi[8];
+    if (!g_diag) return;
     if (on < 0) {
         const char *e = getenv("SLIP_TRACE_STACK");
         on = e != NULL;
@@ -2375,11 +2450,14 @@ static void count_init(void)
 void guest_entry(uint32_t addr)
 {
     g_entries++;
-    if (g_entry_set_on) entry_set_mark(addr);
-    for (int i = 0; i < g_countn; i++)
-        if (g_count[i].a == addr) g_count[i].n++;
+    if (g_diag) {
+        if (g_entry_set_on) entry_set_mark(addr);
+        for (int i = 0; i < g_countn; i++)
+            if (g_count[i].a == addr) g_count[i].n++;
+    }
     g_pc_hint = addr;
     if (addr == 0x4b4dbu) sound_snapshot();
+    if (!g_diag) return;
     oracle_state_at(addr, g_entries);
     oracle_state_entry(addr);
     g_trace[g_trace_n % TRACE_RING] = addr;
@@ -2616,6 +2694,40 @@ static void simstate_frame_hook(void)
     if (g_tape_fp) tape_record();
 }
 
+/* Decides whether this machine runs with the full diagnostic bookkeeping.  Any trace,
+ * watch, fixture/simulation capture, scripted input or debug option sets it; a plain
+ * run (the plugin booting a race) does not and takes the fast paths in guest_entry,
+ * the memory accessors and host_call_check instead. */
+static void diag_compute(void)
+{
+    static const char *const env_names[] = {
+        "GUEST_WATCH", "GUEST_WATCH_READ", "SLIP_WATCH_VALUE", "SLIP_WATCH_MAX",
+        "SLIP_PRESS", "SLIP_POKE", "SLIP_MOUSE", "SLIP_DUMP_LOG", "SLIP_DUMP_SLOTS",
+        "SLIP_COUNT", "SLIP_ENTRY_SET", "SLIP_SIM_FRAME", "SLIP_SIM_SNAPSHOT",
+        "SLIP_TAPE", "SLIP_SOUNDLOG", "SLIP_FILL_LOG", "SLIP_FILL_MAX", "SLIP_OPLLOG",
+        "SLIP_AI_LOG", "SLIP_AI_EVERY", "SLIP_AI_ENTS",
+        "SLIP_AUTO_PATH", "SLIP_AUTO_SLOTS", "SLIP_AUTO_EVERY", "SLIP_AUTO_AT",
+        "SLIP_AUTO_NEAR", "SLIP_AUTO_LOOK", "SLIP_AUTO_LOG",
+        "SLIP_DMA_CAPTURE", "SLIP_DMA_MAX", "SLIP_ORACLE", "SLIP_RUN_AT", "SLIP_CPU_STEPS",
+        "SLIP_TRACE_CPU", "SLIP_TRACE_CPU_AT", "SLIP_TRACE_ENTRY", "SLIP_TRACE_REGS",
+        "SLIP_TRACE_STACK", "SLIP_TRACE_VEC", "SLIP_TRACE_KEY", "SLIP_TRACE_POKE",
+        "SLIP_TRACE_MOUSE", "SLIP_TRACE_DOS", "SLIP_TRACE_REP", "SLIP_TRACE_FAR",
+        "SLIP_TRACE_INT", "SLIP_TRACE_POLL", "SLIP_TRACE_JUMP", "SLIP_TRACE_PORT",
+        "SLIP_TRACE_DMA", "SLIP_TRACE_DPMI", "SLIP_TRACE_SB16", "SLIP_TRACE_SEG",
+        "SLIP_TRACE_ENTER"
+    };
+    int on = oracle_diag_active() || g_port_trace || g_trace_regs || g_dump_verbose ||
+             g_max_entries || g_hash_on || g_dumps_n || g_dump_at || g_dump_every ||
+             g_dump_fb || g_dump_regs || g_port_report ||
+             g_watch_w || g_watch_r || g_watch_v || g_fill_on || g_trace_poll_hi ||
+             g_jump_hi || g_presses || g_pokes || g_mouse_ev_n || g_auto_on ||
+             g_auto_log || g_sim_fp != NULL || g_tape_fp != NULL || g_sim_frame_mode ||
+             g_countn || g_entry_set_on;
+    for (size_t i = 0; !on && i < sizeof env_names / sizeof env_names[0]; i++)
+        if (getenv(env_names[i])) on = 1;
+    g_diag = on;
+}
+
 /* The boot sequence: registers, the device models, the resource root.  The image is
  * already in g_mem (load_image for the harness, le32.c for the plugin).  main() and
  * plugin32.c both call this so the two hosts start the machine identically. */
@@ -2683,6 +2795,7 @@ int machine_prepare(const char *res_root)
      * 0xFED6 - the program's own arithmetic, which the machine now reproduces instead of
      * correcting.  INT 33h reports no driver unless SLIP_MOUSE asks for one.) */
     R16(0x102) = dos32_flat_selector();
+    diag_compute();
     if (g_sim_frame_mode) g_frame_hook = simstate_frame_hook;
     return 1;
 }

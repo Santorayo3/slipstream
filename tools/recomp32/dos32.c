@@ -72,6 +72,15 @@ static int trace_dpmi(void)
     return on;
 }
 
+/* SLIP_TRACE_DOS: file-service trace.  Cached once; a loader opens and reads thousands of
+ * files, and the trace check sits on that path. */
+static int trace_dos(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("SLIP_TRACE_DOS"); on = e != NULL; }
+    return on;
+}
+
 /* ---- register helpers --------------------------------------------------------- */
 #define AX() R16(0x000)
 #define BX() R16(0x00c)
@@ -622,7 +631,7 @@ static int int21(void)
             guest_str(dos_ptr32(), name, sizeof name);
             host_path(name, path, sizeof path);
             f = create ? fopen(path, "wb") : fopen(path, (AX() & 3) ? "r+b" : "rb");
-            if (getenv("SLIP_TRACE_DOS"))
+            if (trace_dos())
                 fprintf(stderr, "guest: DOS %s %08x -> \"%s\" -> %s%s\n",
                         create ? "create" : "open  ", (unsigned)R32(0x008), name, path,
                         f ? "" : "  (not found)");
@@ -660,7 +669,7 @@ static int int21(void)
             if (want > GUEST_RAM_SIZE - at) want = GUEST_RAM_SIZE - at;
             n = (uint32_t)fread(g_mem + at, 1, want, f);
             guest_touch(at, n);
-            if (getenv("SLIP_TRACE_DOS"))
+            if (trace_dos())
                 fprintf(stderr, "guest: DOS read   h=%d %08x <- %u of %u bytes\n",
                         h, at, n, want);
             R32(0x000) = n;
@@ -699,7 +708,7 @@ static int int21(void)
                 AX() = 1; set_cf(1); return 1;
             }
             pos = ftell(f);
-            if (getenv("SLIP_TRACE_DOS"))
+            if (trace_dos())
                 fprintf(stderr, "guest: DOS seek   h=%d %ld (%d) -> %ld\n", h, off,
                         AX() & 0xff, (long)pos);
             DX() = (uint16_t)((uint32_t)pos >> 16);

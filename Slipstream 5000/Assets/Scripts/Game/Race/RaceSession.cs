@@ -141,6 +141,13 @@ namespace Slipstream.Game
         ConfigurationScreen _configuration;
         bool _paused;
 
+        /// <summary>
+        /// True once the spawn frame has become the start of the presentation's timeline
+        /// (<see cref="RebaseAfterLoad"/>).  The adopted frame precedes the original's spawn pass,
+        /// so the frame that places the craft is where pacing and interpolation begin.
+        /// </summary>
+        bool _spawnRebased;
+
         /// <summary>True once the race loop has returned and the results screen (or the menu) is up.</summary>
         bool _raceOver;
 
@@ -768,6 +775,7 @@ namespace Slipstream.Game
             _frameCount = 0;
             _frameHead = 0;
             RecordFrame(_machine.GuestMilliseconds);         // the presentation starts at the adopted frame
+            _spawnRebased = NewestPlayerPlaced();
             Status = _debugReplay != null
                 ? "original machine: recorded replay " + Path.GetFileName(_debugReplay)
                 : "original machine: " + bootMode;
@@ -1088,6 +1096,12 @@ namespace Slipstream.Game
                 }
                 PushFrame(_machine.GuestMilliseconds);
 
+                if (!_spawnRebased && NewestPlayerPlaced())
+                {
+                    RebaseAfterLoad(frame.Milliseconds);
+                    break;
+                }
+
                 // What the loop chases is the guest's own clock (`[0x12e54]`, the 70 Hz retrace
                 // accumulator, docs/formats/clock.md).  A frame that did not move it is not progress:
                 // nothing this step can run will reach the target, so the remaining frames would only
@@ -1102,6 +1116,38 @@ namespace Slipstream.Game
                 _clockStalled = false;
             }
             State = _current;
+        }
+
+        /// <summary>True when the session's last-read state has the player's craft (or both
+        /// split-screen crafts) at a spawned position (<see cref="IsPlayerPlaced"/>).</summary>
+        bool NewestPlayerPlaced()
+        {
+            if (!IsPlayerPlaced(_current)) return false;
+            return !_splitScreen || IsPlayerPlaced(_current, 2);
+        }
+
+        /// <summary>
+        /// The first frame after a race is adopted carries the rest of the original's load (the
+        /// spawn pass and the track build).  On the fast machine it finishes in a fraction of a
+        /// second but still advances the guest clock by seconds to come (6.7 s on CHICAGO,
+        /// 5.4 s on CAN): pacing from the adopted frame would hold every later frame back until
+        /// real time caught up with that jump, and the presentation's delay (1.3 x the frame
+        /// span) would keep the pre-spawn adopted frame in the blend.  The loading cover waits
+        /// for both blended frames to be placed, so it then stayed up for those seconds.  The
+        /// spawn frame is the start of the race timeline instead: rebase pacing and history there.
+        /// </summary>
+        void RebaseAfterLoad(double runnerMs)
+        {
+            _spawnRebased = true;
+            _guestBaseMs = _machine.GuestMilliseconds;
+            _simBaseMs = (long)runnerMs;
+            _simNowMs = _guestBaseMs;
+            _frameCount = 0;
+            _frameHead = 0;
+            _presentOlder = -1;
+            _presentAlpha = 1f;
+            _presentDelayMs = 0;
+            RecordFrame(_machine.GuestMilliseconds);
         }
 
         // ---------------------------------------------------------------- the end of the race
@@ -1256,6 +1302,7 @@ namespace Slipstream.Game
             _simBaseMs = -1;
             _simNowMs = _guestBaseMs;
             RecordFrame(_machine.GuestMilliseconds);
+            _spawnRebased = NewestPlayerPlaced();
             Status = "original machine: replay";
 
             var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
