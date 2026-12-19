@@ -162,8 +162,8 @@ the sequence's first values, the level's "draw when below" rule, and the label's
 
 One Player opens the race-type screen; Two Players opens `Split Screen / Serial / Modem / Network`,
 Split Screen opens `Head to Head / Single Race`, and both mode rows lead into the split-screen front
-end (below).  Saved Game shows and highlights but leads nowhere yet; Best Drivers opens the
-fastest-laps screen (`BestDriversScreen`, `docs/formats/results.md`).  Confirming a race type records
+end (below).  Saved Game shows the six-slot load screen (`FUN_00053318`, [save-game.md](./save-game.md));
+Best Drivers opens the fastest-laps screen (`BestDriversScreen`, `docs/formats/results.md`).  Confirming a race type records
 the mode word (`0x11`/`0x12`/`0x13`) and the ten-record field (`0x4CED6`) and, for **Practice**
 (`0x11`, `0x55A16`) and **Single Race** (`0x12`, `0x55ADF`), opens the vehicle showroom
 `FUN_000458C8`; the showroom's Accept leads to the track list (`FUN_0005AD44`).  **Practice then
@@ -182,7 +182,8 @@ EBX = 1) and the garage (`FUN_0004BAEE`).  The series itself - points and prize 
 standing order, grid reversal, the next round's introduction without the showroom,
 Championship Positions and Final Positions - is implemented (2026-12-19, see
 [results.md](./results.md) section 1.4 and [race-config.md](./race-config.md)); the Save Game
-screen it offers (`FUN_00053536`) and the main menu's OPT3 Saved Game screen are still owed.
+screen it offers (`FUN_00053536`) and the main menu's OPT3 Saved Game screen (`FUN_00053318`)
+are implemented too ([save-game.md](./save-game.md)).
 
 **Two Players → Split Screen (2026-12-17).**  The branch is read out of `FUN_0004CD6B` and
 `FUN_000557B6` and transcribes as:
@@ -208,8 +209,9 @@ publishes the split-screen `RaceConfig` and loads `20_Race` (2026-12-18: docs/fo
 its parent (`LNK1` → `OPT1`, `OP21` → `LNK1`, `OP11` → `OPT1`).
 
 Still owed, in the order the original takes them: the Serial / Modem / Network link screens, the
-Saved Game screen, the driver profile and the attract
-timeout.  Configuration is now its own additive scene (`docs/formats/configuration.md`), and the
+driver profile and the attract timeout.  Saved Game (`FUN_00053318`/`FUN_00053536`) is implemented
+as the scene-authored `Saved Game` canvas in `11_Menus.unity` ([save-game.md](./save-game.md)).
+Configuration is now its own additive scene (`docs/formats/configuration.md`), and the
 language switch is implemented (`Localisation` reads `mainmenu.st0`/`.st1`/`.st2` through
 `ConfigurationSettings.Changed`; the rows relabel live).  Best Drivers is a scene Canvas in
 `11_Menus.unity` (`docs/formats/results.md`), which is also where a new fastest-lap entry's name

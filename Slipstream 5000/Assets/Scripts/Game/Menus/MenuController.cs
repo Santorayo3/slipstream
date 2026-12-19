@@ -87,6 +87,12 @@ namespace Slipstream.Game
         [Tooltip("The row of the main menu that opens Best Drivers (4 = OPT5).")]
         [SerializeField] int bestDriversRow = 4;
 
+        [Tooltip("The Saved Game screen: FUN_00053318 (main menu OPT3) and FUN_00053536 (Championship Positions).")]
+        [SerializeField] SaveGameScreen savedGame;
+
+        [Tooltip("The row of the main menu that opens the Saved Game screen (2 = OPT3).")]
+        [SerializeField] int savedGameRow = 2;
+
         [Tooltip("The row of the two-player submenu that is Split Screen (0 = LNK1).")]
         [SerializeField] int splitScreenRow = 0;
 
@@ -124,6 +130,12 @@ namespace Slipstream.Game
 
         /// <summary>True while a Championship standings screen owns the input (its Update polls it).</summary>
         bool _championshipScreenOpen;
+
+        /// <summary>True while the Saved Game screen (load or save) owns the input.</summary>
+        bool _savedGameOpen;
+
+        /// <summary>True when the Saved Game screen was opened from Championship Positions.</summary>
+        bool _savedGameFromChampionship;
 
         /// <summary>
         /// The frame the intro / preview was opened on.  A click on the screen that opened it
@@ -190,6 +202,9 @@ namespace Slipstream.Game
         public VehicleLoadoutScreen CurrentLoadout => loadoutScreen;
         /// <summary>The Championship Positions / Final Positions screen while one is up, else null.</summary>
         public ChampionshipStandingsScreen CurrentChampionshipScreen => _championshipScreen;
+
+        /// <summary>The Saved Game screen while it is up (or assigned in the scene), else null.</summary>
+        public SaveGameScreen SavedGame => savedGame;
         public Stage CurrentStage => _stage;
 
         /// <summary>The track id the last confirmed row answered with (0 while none is).</summary>
@@ -345,7 +360,24 @@ namespace Slipstream.Game
                 _championshipScreen.ContinueRequested -= OnChampionshipContinue;
                 _championshipScreen.OkRequested -= OnChampionshipFinalOk;
             }
+            if (savedGame != null)
+            {
+                savedGame.Loaded -= OnSavedGameLoaded;
+                savedGame.Saved -= OnSavedGameSaved;
+                savedGame.Cancelled -= OnSavedGameCancelled;
+            }
             if (Instance == this) Instance = null;
+        }
+
+        void WireSavedGame()
+        {
+            if (savedGame == null) return;
+            savedGame.Loaded -= OnSavedGameLoaded;
+            savedGame.Loaded += OnSavedGameLoaded;
+            savedGame.Saved -= OnSavedGameSaved;
+            savedGame.Saved += OnSavedGameSaved;
+            savedGame.Cancelled -= OnSavedGameCancelled;
+            savedGame.Cancelled += OnSavedGameCancelled;
         }
 
         void WireStandings(ChampionshipStandingsScreen screen, bool isFinal)
@@ -372,6 +404,8 @@ namespace Slipstream.Game
             if (_bestDriversOpen) return;
             // The Championship positions / final screen polls its own pointer and keyboard.
             if (_championshipScreenOpen) return;
+            // The Saved Game screen polls its own pointer and keyboard.
+            if (_savedGameOpen) return;
 
             if (_stage == Stage.Vehicle)
             {
@@ -789,6 +823,9 @@ namespace Slipstream.Game
         void ReturnToMainMenu()
         {
             if (_championshipScreen != null) CloseChampionshipScreen();
+            if (savedGame != null && savedGame.IsOpen) savedGame.Close();
+            _savedGameOpen = false;
+            _savedGameFromChampionship = false;
             introScreen?.SetVisible(false);
             previewScreen?.SetVisible(false);
             MachineHost.StopPreview();
@@ -870,6 +907,8 @@ namespace Slipstream.Game
             introScreen?.SetVisible(false);
             previewScreen?.SetVisible(false);
             loadoutScreen?.SetVisible(false);
+            if (savedGame != null && savedGame.IsOpen) savedGame.Close();
+            _savedGameOpen = false;
 
             _championshipScreen = screen;
             _championshipScreenOpen = true;
@@ -888,11 +927,146 @@ namespace Slipstream.Game
 
         void OnChampionshipSave()
         {
-            // FUN_0005623e row 1 opens FUN_00053536's six-slot Save Game screen.  The front end's
-            // Save/Load screen is not built in this port yet (docs/unity-plan.md); the positions
-            // screen stays up so Continue still advances the series.
-            Debug.Log("MenuController: Save Game requested - the Saved Game screen is not built yet; " +
-                      "staying on Championship Positions");
+            // FUN_0005623e row 1 (or Escape) opens FUN_00053536's six-slot Save Game screen.
+            // Its successful save falls through 0x55dad like Continue; Cancel returns to
+            // FUN_0005623e's positions loop.
+            var series = _championshipScreen != null ? _championshipScreen.Series : null;
+            var bootstrap = Bootstrap();
+            if (series == null && bootstrap != null) series = bootstrap.Championship;
+            if (series == null)
+            {
+                Debug.LogWarning("MenuController: Save Game requested without a Championship series", this);
+                return;
+            }
+            if (savedGame == null)
+            {
+                Debug.LogWarning("MenuController: the Saved Game screen is not in the scene", this);
+                return;
+            }
+            if (!savedGame.Ready && !savedGame.SetUp()) return;
+
+            WireSavedGame();
+            CloseChampionshipScreen();
+            _savedGameOpen = true;
+            _savedGameFromChampionship = true;
+            if (!savedGame.ShowSave(series))
+            {
+                _savedGameOpen = false;
+                _savedGameFromChampionship = false;
+                ShowChampionshipStandings(series, false);
+            }
+        }
+
+        void OpenSavedGameLoad()
+        {
+            if (savedGame == null)
+            {
+                Debug.LogWarning("MenuController: the Saved Game screen is not in the scene", this);
+                return;
+            }
+            if (!savedGame.Ready && !savedGame.SetUp()) return;
+
+            WireSavedGame();
+            _current?.SetHover(-1);
+            _current?.SetVisible(false);
+            _phase = Phase.Idle;
+            _pending = null;
+            _pendingVehicle = false;
+            _pendingPlayer = 0;
+            _pinnedRow = -1;
+            _savedGameOpen = true;
+            _savedGameFromChampionship = false;
+            if (!savedGame.ShowLoad())
+            {
+                _savedGameOpen = false;
+                RestoreStartMenu();
+            }
+        }
+
+        void OnSavedGameLoaded(SaveGamePayload payload)
+        {
+            _savedGameOpen = false;
+            _savedGameFromChampionship = false;
+            var series = SaveGameBridge.FromPayload(payload);
+            var bootstrap = Bootstrap();
+            if (series.DriverCount <= 0 || series.PlayerRecord < 0)
+            {
+                // 0x5596e scans the loaded records for slot +0x02 == 0; with none it jumps
+                // back to the front-end loop (0x557d1) without opening Championship Positions.
+                Debug.Log("MenuController: the loaded save has no player record - back to the menu");
+                if (bootstrap != null) bootstrap.ClearChampionship();
+                RestoreStartMenu();
+                return;
+            }
+
+            if (bootstrap != null) bootstrap.SetChampionship(series);
+            SelectedMode = RaceBootMode.Championship;
+            SelectedField = 10;
+            SelectedLink = 0;
+            SecondVehicle = 0;
+            SecondLoadout = RaceLoadout.None;
+            SplitScreenReady = false;
+            ChampionshipRound = series.Round;
+            SelectedVehicle = series.PlayerVehicle;
+            SelectedLoadout = series.Loadout;
+            SelectedWeaponLeft = series.Loadout.LeftWeapon;
+            SelectedWeaponRight = series.Loadout.RightWeapon;
+            SelectedTurbo = series.Loadout.Turbo;
+
+            Debug.Log("MenuController: loaded saved game - round " + series.Round + ", craft " +
+                      series.PlayerVehicle + ", cash " + series.Loadout.Cash);
+            ShowChampionshipStandings(series, false);
+        }
+
+        void OnSavedGameSaved()
+        {
+            _savedGameOpen = false;
+            if (!_savedGameFromChampionship)
+            {
+                Debug.LogWarning("MenuController: Saved came from a load screen", this);
+                return;
+            }
+            _savedGameFromChampionship = false;
+
+            // 0x536b8 returns 0; the caller's do/while falls through 0x55dad (round++, reverse
+            // grid, next round intro) exactly as Continue does.
+            OnChampionshipContinue();
+        }
+
+        void OnSavedGameCancelled()
+        {
+            _savedGameOpen = false;
+            if (_savedGameFromChampionship)
+            {
+                _savedGameFromChampionship = false;
+                var bootstrap = Bootstrap();
+                var series = bootstrap != null ? bootstrap.Championship : null;
+                if (series != null)
+                {
+                    ShowChampionshipStandings(series, false);
+                    return;
+                }
+                ReturnToMainMenu();
+                return;
+            }
+            RestoreStartMenu();
+        }
+
+        void RestoreStartMenu()
+        {
+            _stage = Stage.Menu;
+            _player = 0;
+            _pending = null;
+            _pendingVehicle = false;
+            _pendingPlayer = 0;
+            _pinnedRow = -1;
+            _current = startMenu;
+            if (_current != null)
+            {
+                _current.SetHover(-1);
+                _current.SetVisible(true);
+            }
+            BeginIn();
         }
 
         void OnChampionshipContinue()
@@ -1345,7 +1519,14 @@ namespace Slipstream.Game
                     return;
                 }
 
-                // Saved Game opens its own screen in the original; not built yet
+                if (row == savedGameRow)
+                {
+                    // OPT3: 0x5596e calls FUN_00053318's six-slot load screen.
+                    OpenSavedGameLoad();
+                    return;
+                }
+
+                // the remaining rows have no screen yet
                 Debug.Log("MenuController: \"" + _current.name + "\" row " + row +
                           " has no screen yet - the row is inert");
                 return;

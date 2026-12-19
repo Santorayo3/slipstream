@@ -37,5 +37,35 @@ namespace Slipstream.Content
         }
 
         public static string Decode(byte[] bytes) => Decode(bytes, 0, bytes == null ? 0 : bytes.Length);
+
+        /// <summary>The CP437 byte for one character (the inverse of <see cref="Decode(byte)"/>).</summary>
+        public static bool TryEncode(char value, out byte code)
+        {
+            if (value < 0x80)
+            {
+                code = (byte)value;
+                return true;
+            }
+
+            int at = High.IndexOf(value);
+            if (at >= 0)
+            {
+                code = (byte)(0x80 + at);
+                return true;
+            }
+
+            code = 0;
+            return false;
+        }
+
+        /// <summary>Encodes a string to CP437; a character the code page lacks becomes '?'.</summary>
+        public static byte[] Encode(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return new byte[0];
+            var bytes = new byte[text.Length];
+            for (int i = 0; i < text.Length; i++)
+                bytes[i] = TryEncode(text[i], out byte code) ? code : (byte)'?';
+            return bytes;
+        }
     }
 }

@@ -26,7 +26,7 @@ All addresses are offsets in the flat image (`re/import/slipstrm.img`); the disa
 The Practice branch has **no** results screen and no best-lap update; the Championship branch
 runs the same results screen and update, then continues into the series: the points step
 (`FUN_000561cf`), the series length (`FUN_00049f04`), Championship Positions (`FUN_0005623e`),
-the Save Game screen (`FUN_00053536`, not built yet) and Final Positions (`FUN_00056ff0`) -
+the Save Game screen (`FUN_00053536`, [save-game.md](./save-game.md)) and Final Positions (`FUN_00056ff0`) -
 see section 1.4.
 
 A **split-screen** race (`[0x543F4] == 1`) shows the same results screen: `0x5A88F` skips the
@@ -296,11 +296,14 @@ and their text rows sit at top + 4 / top + 5.  `MenuController` ignores confirm/
 opening frame of the track introduction and preview, so the Continue click or key that opens the
 introduction cannot be read again in the same frame as its skip (`0x5787b`).
 
-The **Save Game button** (`FUN_00053536`, six slots through `SAVED.ST<n>`) is still not built:
-`ChampionshipStandingsScreen.SaveRequested` (also the Positions screen's Escape path) logs
-that the Saved Game screen is missing and leaves Championship Positions up, so Continue can
-still advance the round.  The save/load format is part of Step 5's remaining work
-(`docs/formats/mainmenu.md`, `docs/unity-plan.md`).
+The **Save Game button** (`FUN_00053536`, six slots through `SAVED.ST<n>`, [save-game.md](./save-game.md))
+is implemented as the scene-authored `Saved Game` Canvas in `11_Menus.unity` (`SaveGameScreen`).
+Championship Positions' Save Game button and Escape fire `ChampionshipStandingsScreen.SaveRequested`,
+which opens the save screen; Cancel (zone 7) restores Championship Positions, while a successful
+save (`Saved`) runs the same `OnChampionshipContinue` path as Continue (`0x55dad`: round++,
+grid reversal and the next round's track introduction).  The main menu's OPT3 row opens the
+same canvas in load mode (`ShowLoad`); a loaded payload restores the series, craft and loadout
+and opens Championship Positions, and Escape cancels back to the Start Menu.
 
 **Debug cheat (2026-12-19).**  Pressing **Ctrl+W** during a running Championship race calls
 `RaceSession.FinishChampionshipRaceCheat`: every record is marked finished with the player first

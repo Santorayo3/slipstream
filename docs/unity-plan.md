@@ -2119,12 +2119,32 @@ the original's Practice branch (`FUN_000557B6` at `0x55A16`) end to end.
   presents the scene-authored `Championship Positions` (`FUN_0005623e`) and `Final Positions`
   (`FUN_00056ff0`) canvases in `11_Menus.unity`; `MenuController` advances rounds after
   Continue, reopens the next round's intro (no showroom) and seeds the garage from the carried
-  cash/loadout.  Still owed from this branch: the Save Game screen `FUN_00053536` reached from
-  Championship Positions (the button logs and stays on the screen), the saved-game file format,
-  the measured field shuffle for a non-default Championship craft (the round-1 fixture roster
-  is kept with the chosen craft swapped into record 0), and the walk fallback's craft/track are
-  still the measured script's; the preview's camera station hysteresis and effect audio remain
-  as noted above.
+  cash/loadout.  Still owed from this branch: the measured field shuffle for a non-default
+  Championship craft (the round-1 fixture roster is kept with the chosen craft swapped into
+  record 0), and the walk fallback's craft/track are still the measured script's; the preview's
+  camera station hysteresis and effect audio remain as noted above.
+
+**Progress (2026-12-19): the Saved Game screen and `SLIPSTRM.SAV`.**  `docs/formats/save-game.md`
+records the decode of `FUN_00053318` (main-menu OPT3 load screen), `FUN_00053536` (Save Game from
+Championship Positions) and `FUN_000536e2` (name entry): `SAVED.ST0/1/2` (`CHSE`, `CHS1`, `ENTR`,
+`LOAD`, `NOGA`, `CANC`), `RES_GAME.SPR` palette, `RES_GL1..6.SPR`, the 48 `RES_G0<slot>..RES_G7<slot>.SPR`
+animation frames, `RESGAMEZ.ZON` zones, `SMALL.FNT` inks/coordinates, the 60 ms slot-number and
+1000 ms caret timers, the 100 px width gate and 31-character limit, the LOAD settle loop, the
+no-file 129..134 tower toggles and zone 7 / Escape rules, the 0xDC-byte template, the 6 x 0x24
+slot table, the appended count/round/0x32-byte compact driver records (vehicle, slot, cash,
+points, standing, grid, engine/control damage, left/right weapon ids and rounds, turbo, systems,
+AI class), the ignored checksum and the `0x5596e`/`0x55d98`/`0x55dad` menu flow.
+`SaveGameFile`/`SaveGameBridge` implement the format and series mapping (keeping the full
+compact record in `ChampionshipSeries.Entry`), `SaveGameScreen` runs both modes, the scene-authored
+`Saved Game` Canvas (background, 6 slots, 6 highlights, prompt/slot-name/cancel/entry/name/caret
+labels) is in `11_Menus.unity`, and `MenuController` wires main menu OPT3 and Championship
+Positions Save Game/Escape: Cancel returns to the positions screen and a successful save
+continues to the next round.  `SaveGameFileTests` covers the bytes/append/checksum/corrupt slots/
+CP437 names/series bridge; `SaveGameScreenPlayModeTests` and `SaveGameFlowPlayModeTests` cover the
+authored screen, name entry, load/save and Championship resume.  Native plugin limitation:
+`slip_championship_set` still consumes only the vehicle/slot/cash/points/standing/grid/AI-class
+subset plus the player loadout, so the saved per-record damage/weapon/turbo/system words are
+restored in managed state and re-saved but reset by the next race's native setup.
 
 **Progress (2026-12-19): the view keys and all nine cameras.**
 `docs/race-screen.md` Â§3 now carries the keys as the **scan codes** they are (`0x3B..0x3F` = F1..F5,

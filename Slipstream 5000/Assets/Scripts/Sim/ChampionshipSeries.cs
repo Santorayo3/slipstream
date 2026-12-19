@@ -59,9 +59,30 @@ namespace Slipstream.Sim
             public int Standing;
             /// <summary>
             /// +0x24: at race start the 1-based grid rank; after the race the finishing rank
-            /// (the same word the game stores its live rank in).
+            /// (the same word the game stores its live rank in).  Its low word is the saved
+            /// game slot's +0x0C word.
             /// </summary>
             public int Grid;
+
+            // The rest of the driver record the save format's 0x32-byte compact form carries
+            // (FUN_00053DA9 / FUN_00053B17, docs/formats/save-game.md).
+
+            /// <summary>+0x2A: engine damage (record copy 0x0E).</summary>
+            public int EngineDamage;
+            /// <summary>+0x2E: control damage (record copy 0x12).</summary>
+            public int ControlDamage;
+            /// <summary>+0x32: left pod weapon id (record copy 0x16).</summary>
+            public int LeftWeapon = -1;
+            /// <summary>+0x3A: left pod rounds/level (record copy 0x1E).</summary>
+            public int LeftAmmo;
+            /// <summary>+0x36: right pod weapon id (record copy 0x1A).</summary>
+            public int RightWeapon = -1;
+            /// <summary>+0x3E: right pod rounds/level (record copy 0x22).</summary>
+            public int RightAmmo;
+            /// <summary>+0x42: fitted turbo index (record copy 0x26).</summary>
+            public int Turbo = -1;
+            /// <summary>+0x46: systems mask (record copy 0x2A).</summary>
+            public int Systems;
         }
 
         /// <summary>[0x543FE], 1-based round the series is on.</summary>
@@ -84,6 +105,12 @@ namespace Slipstream.Sim
 
         /// <summary>The ten records in the game's array order (the player is record 0).</summary>
         public Entry[] Entries { get; private set; } = NewEntries();
+
+        /// <summary>
+        /// The record count word [0x54444] carried by the series: 10 in a full Championship
+        /// field, fewer when a loaded file or a test race leaves a shorter table.
+        /// </summary>
+        public int DriverCount { get; set; } = FieldSize;
 
         static Entry[] NewEntries()
         {
@@ -133,8 +160,10 @@ namespace Slipstream.Sim
         {
             get
             {
-                for (int r = 0; r < Entries.Length; r++)
-                    if (Entries[r].PlayerSlot == 0) return r;
+                if (Entries == null) return -1;
+                int count = Math.Min(Math.Max(DriverCount, 0), Entries.Length);
+                for (int r = 0; r < count; r++)
+                    if (Entries[r] != null && Entries[r].PlayerSlot == 0) return r;
                 return -1;
             }
         }
@@ -167,6 +196,14 @@ namespace Slipstream.Sim
                 entry.Cash = (int)drivers.Cash(r);
                 entry.Points = drivers.Points(r);
                 entry.Grid = drivers.Rank(r);
+                entry.EngineDamage = drivers.EngineDamage(r);
+                entry.ControlDamage = drivers.ControlDamage(r);
+                entry.LeftWeapon = drivers.WeaponId(r, 1);
+                entry.LeftAmmo = drivers.WeaponLevel(r, 1);
+                entry.RightWeapon = drivers.WeaponId(r, 2);
+                entry.RightAmmo = drivers.WeaponLevel(r, 2);
+                entry.Turbo = drivers.TurboIndex(r);
+                entry.Systems = (int)drivers.SystemsMask(r);
 
                 int rank = drivers.Rank(r);
                 if (drivers.Finished(r) && rank >= 1 && rank <= PointsByRank.Length)
@@ -176,6 +213,7 @@ namespace Slipstream.Sim
                 }
                 entry.Standing = -1;
             }
+            DriverCount = count;
             RosterKnown = count == FieldSize;
 
             for (int place = 1; place <= count; place++)
@@ -216,7 +254,8 @@ namespace Slipstream.Sim
         {
             Round++;
             if (Entries == null) return;
-            for (int r = 0; r < Entries.Length; r++)
+            int count = Math.Min(Math.Max(DriverCount, 0), Entries.Length);
+            for (int r = 0; r < count; r++)
             {
                 if (Entries[r] == null) continue;
                 Entries[r].Grid = GridReverseBase - Entries[r].Grid;
@@ -244,7 +283,7 @@ namespace Slipstream.Sim
         {
             var rows = new System.Collections.Generic.List<StandingRow>();
             if (Entries == null) return rows;
-            int count = Math.Min(Entries.Length, FieldSize);
+            int count = Math.Min(Math.Min(Math.Max(DriverCount, 0), Entries.Length), FieldSize);
             for (int place = 1; place <= count; place++)
             {
                 int found = -1;
