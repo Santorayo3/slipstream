@@ -177,3 +177,5 @@ crashlytics-build.properties
 
 # The Configuration screen's portable settings file (see docs/formats/configuration.md)
 Slipstream 5000/slipstream-config.json
+# The Saved Game file (docs/formats/save-game.md): the Editor path is the project folder
+Slipstream 5000/SLIPSTRM.SAV
