@@ -172,3 +172,7 @@ sounds were audible: the voices were registered but every one of them was either
 - [ ] whether the driver *restarts* a voice the machine re-issues every frame, or continues it -
       the port continues it and repeats the clip only when it has ended
 - [ ] what the engine slot's `+0x0c`/`+0x10` mean beyond the stop test on `+0x10`
+
+Front-end sounds are outside this race list and are also not played: `REFINERY.SMP` (the studio
+logo voice, `FUN_00056766`) and `SELECT.SMP` ([formats/configuration.md](./formats/configuration.md)
+"Still owed").

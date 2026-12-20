@@ -24,6 +24,11 @@ panels (`config`, `general`).  `TmpFontHydrator` rewrites any scene-authored `.s
 the current language before it reads.  Still the original's own limits: track names in `CHTRACK`,
 weapon/turbo names and the garage panel's English words are not `.ST` content and stay as authored.
 
+**Not implemented:** the four link tables (`2PLAYER`, `LINKSET`, `CONNECT`, `WAITING`) belong to
+the serial/modem/network screens the port omits, and `CWL` is the "Enter Code" screen (also not
+built, see [mainmenu.md](./mainmenu.md)).  `DETAIL.ST<n>` supplies the title and Ok of the port's
+Resolution stand-in; its six original rows are not implemented.
+
 ## Layout
 
 An entry is a chain of chunks, each one a key/value pair, closed by a four-byte terminator:

@@ -21,8 +21,8 @@
 // One original column is 5/6 of a row - 320x200 was shown on a 4:3 screen - so the horizontal half of
 // the design is scaled by PixelAspect (anchored positions, sprite widths and each text's localScale.x).
 //
-// Not drawn yet, because the rule is not read: the view-mode name flash (FUN_00044654's TEXT.FNT line)
-// and the sight (FUN_000522C0, docs/race-screen.md section 7.3).
+// The view-mode name flash is FUN_00044654's TEXT.FNT line, fed through the scene's `viewName` label;
+// the sight is RaceSight (FUN_000522C0, docs/race-screen.md section 7.3).
 //
 // Alignment: the original's text routine has four modes (FUN_0002A439) - 0/1 leave CX where the
 // caller put it, 2 centres the line in the clip rectangle, 3 right-aligns it.  The lap line and the

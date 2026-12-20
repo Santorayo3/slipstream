@@ -6,8 +6,8 @@ own places in it, the pointer is tested against a zone map rather than against r
 a craft fades the screen to grey and *zooms* a panel out of the craft into place.
 
 This is the design of record for `VehicleScreen`, `VehicleArt` and `MenuGrey.shader`.  Every number
-below is a literal from the code or a byte from the data; the section "What is owed" lists what is
-still missing.
+below is a literal from the code or a byte from the data; the section "What is owed (status
+2026-12-20)" lists what is still missing.
 
 ## 1. Where it sits
 
@@ -341,7 +341,14 @@ The panel is left by **any** key: scancodes `0x1c` (Enter), `0x80` (the posted m
 cannot close it again.  The caller then re-uploads the portrait's and the background's palettes
 (`0x46117`, `0x46123`) and the panel draws again.
 
-## 9. What is owed
+## 9. What is owed (status 2026-12-20)
+
+Implemented since the details below were written: **Accept** (the mode branch stores the zone in
+`[0x543F8]`/`[0x543FA]` and opens the track list), **`CAR<n>P1.SPR` / `[0x457F4]`**
+(`VehicleScreen.ReservedZone`, `VehicleArt.TryBuildReserved`), **Languages** (`Localisation`),
+the View panel's model and its voice line (sound bank 2).  Still owed: the mesh-chain question,
+the fan/jet-pod animation, the panel's own sample (`0x45842`/`0x460B3`), the transition-in
+dissolve, and the 1000 ms idle timeout; what draws the `0x469BE` rectangles remains unknown.
 
 * **Accept.**  Accept returns the zone in AX; the mode branch stores it to `[0x543F8]` (player 1)
   or `[0x543FA]` (player 2) and calls `FUN_0005AD44` (track list) next, then `FUN_00058448` and the

@@ -198,7 +198,8 @@ follows the PREV kind-3 record and waits for its voice before leaving.
   One Player -> Championship row 2 -> vehicle -> Accept -> Arizona -> Start) and the credits/menu
   `SLIP_PRESS` without the final `0x2200000` Enter (or with it: the fixture is written at the
   preview entry before that press).  The game looks for `preview.slips32` in
-  `Application.persistentDataPath`, or `SLIP_PREVIEW_FIXTURE` when set.
+  `Application.persistentDataPath`, or `SLIP_PREVIEW_FIXTURE` when set.  The Unity game does not
+  generate this fixture; without it the preview cannot run the original machine flight.
 * **Still owed:** the camera station hysteresis, the `0x4B4DB`/`0x4B498` effect audio, and the
   `0x20104` wait/transition call (`MenuController` switches directly between the preview, report
   and garage).

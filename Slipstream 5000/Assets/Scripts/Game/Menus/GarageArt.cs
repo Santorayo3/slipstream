@@ -84,8 +84,8 @@ namespace Slipstream.Game
 
         /// <summary>
         /// CNFBLOCK.SPR: the 119x19 half-tone block the loader reads, a checkerboard whose first and last
-        /// rows are empty (measured: 58/59 of 119 pixels on every row between them).  What the screen
-        /// blits it for is still unread, so nothing uses it yet.
+        /// rows are empty.  It is the Configuration screen's Difficulty blocker (docs/formats/configuration.md);
+        /// the garage only loads it as a probe, so nothing here uses it.
         /// </summary>
         public const string HoverPatternId = "cnfblock.spr";
 

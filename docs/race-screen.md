@@ -695,6 +695,24 @@ correction was caught.
 | virtual render resolution (`RaceResolutionRenderer`) | implemented — the Configuration screen's Detail/Resolution setting leaves the 3D cameras on the display at High, or renders them into a full-screen `RenderTexture` 480 px (Medium) / 240 px (Low) high with the display's aspect ratio and shows it on a presenter canvas behind the HUD.  The display resolution, the HUD and `RaceMirror`'s own texture are unchanged; the split-screen camera rectangles split the same virtual frame |
 | split-screen two players (`[0x543F4] = 1`) | implemented 2026-12-18 — §8.1 below; player 2's view keys (F6..F10) and index `0x42DB0` are read; owed: the split-screen divider (`0x4322F`) |
 
+**Still owed by the port (inventory 2026-12-20).**
+
+* the **free-camera movement keys** (`FUN_00044FB4` reads numpad +/-, Ins, Del, PgUp, PgDn and
+  Shift; the port delivers only F1..F5 / F6..F10);
+* **TV camera station hysteresis** (`0x430EC`/`0x430F0`/`0x45340`) is not read (section 3);
+* the **chase camera** omits the `0x34CED` track-clearance clamp, the `0x2000` random shake and
+  the damped basis `0x42DD8`/`0x42DEA`; the viewport centre jitter `0x42DBC`/`0x42DBE` is not
+  implemented (section 4);
+* the **weapon tracer's** distance-scaled streak size (section 7.4) and the effects' open
+  turn-sense / flame-record questions (section 7.5);
+* the **attract race HUD**: the original returns immediately from `FUN_000453B8` and suppresses
+  the gauges when `[0x43233]` bit 0 is set; no port code reads `[0x43233]`;
+* the **split-screen divider** `0x4322F` (section 5, table above);
+* the **race music 10-second theme jump** (`FUN_00051F85`, `0x59366`;
+  [formats/hmp.md](./formats/hmp.md));
+* the **unverified sound triggers** and the open voice rules ([race-sounds.md](./race-sounds.md)
+  section 7).
+
 ### 8.1 The split screen (two players)
 
 The original is told it is two players by one word: `[0x543F4] = 1` (and `[0x54402] = 1`, written

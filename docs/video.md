@@ -14,6 +14,12 @@ accepted as verified by playback (the clip's own level is measured through the s
 the deeper SB16/DMA state comparison is documented as an optional check in
 [formats/gdv.md](./formats/gdv.md), not remaining work.
 
+**Port status (2026-12-20):** `GdvVideoPlayer` is wired into the Editor preview scene
+(`32_CutscenePreview.unity`) and the Editor menu only.  The game's launch flow (`00_Boot` ->
+`11_Menus`) does not play `LOGO_S.GDV` or `INTRO.GDV`; the original runs `LOGO.EXE` and
+`PLAYGDV.EXE intro.gdv` from `SLIP.BAT` before `SLIPSTRM`, and the Software Refinery credits
+screen the executable draws before its menu is also not built.
+
 ## 1. A cutscene is an id, not a file
 
 The scene names a clip the same way every other content object names its source:

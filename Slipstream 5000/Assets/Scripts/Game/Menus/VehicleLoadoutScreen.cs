@@ -482,7 +482,8 @@ namespace Slipstream.Game
                         OpenGrid(GarageGrid.Turbos, Stage.Turbos);
                         break;
                     case 3:
-                        _stage = Stage.Systems;      // its items are not decoded yet: nothing to buy
+                        // the systems grid (FUN_0004C19F): three upgrades and Exit
+                        _stage = Stage.Systems;
                         _hoveredTile = -1;
                         _repeat = RepeatSeconds;
                         break;

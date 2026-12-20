@@ -6,6 +6,10 @@ next.  This document starts where [PLAN.md](../PLAN.md) ends: steps 1-7 are done
 exists, and the question is no longer *whether* the state can be made identical but *how* the
 Unity game is built around it.
 
+**Status (2026-12-20):** sections 0b-0d below record the decisions taken since; section 0d is the
+verified list of remaining gaps, and the dated progress paragraphs in Steps 4 and 5 are kept as
+history.
+
 It is a working plan in the same style as PLAN.md: one step per session (or more), each with a
 goal, an exit criterion, an artifact and a risk note.  Read the step you are on at the start of a
 session and update it at the end.
@@ -44,9 +48,12 @@ never runs a step.
 * the attract race and the results/standings screens;
 * the original assets are **user-supplied** (see step 2).
 
-**Not in scope for now** (an accepted deviation with a reason, not a silent gap): serial/modem/network
-two-player modes, the Replay button, and MIDI music.  They can be added after the one-player game
-is at parity.  (The two-player split-screen race was in this list until 2026-12-18 and is
+**Still out of scope** (an accepted deviation with a reason, not a silent gap): the serial/modem/
+network two-player link modes.  The Replay button was implemented on 2026-12-18
+(`RaceResults`/`RaceSession.StartReplay`, docs/formats/results.md section 1.2) and MIDI music is
+rendered through the HMI sequencer and a General MIDI SoundFont (Tier B audio, docs/formats/hmp.md),
+so the link modes are the only v1 exclusion that remains.  The full list of remaining gaps is in
+section 0d.  (The two-player split-screen race was in this list until 2026-12-18 and is
 implemented now: docs/formats/race-config.md "Two players", docs/race-screen.md §8.1.)
 
 ---
@@ -98,12 +105,13 @@ are identical in the clock, the axes, the PRNG and all ten driver and twenty ent
 * the front end, once Step 5 exists, drives the same machine through the original's own hit tests;
   until then a measured script stands in, and that is written down here rather than hidden.
 
-**Known gaps of the bridge**, all named: the machine needs the game's *installed folder*
-(`SLIPSTRM.EXE` + `SLIP*.RES`), not an ISO; there is no sound and no music from the machine yet
-(the models exist, the mixer does not); the weapons' projectiles are drawn only as the original's own
-tracer and impact flash (§7.4/§7.6 of the race screen, below); and the
-boot costs a few seconds (33-37 M polls of front end) before a race appears.  §0c removes that last
-one.
+**Known gaps of the bridge** (updated 2026-12-20; the full list is in section 0d): the machine
+needs the game's *installed folder* (`SLIPSTRM.EXE` + `SLIP*.RES`), not an ISO; and the race
+fixtures the bridge boots from (`race-0x11/0x12/0x13.slips32` and `preview.slips32` in
+`Application.persistentDataPath`) are captured with `tools/recomp32/slipstrm32.exe --state-entry`
+and are not produced by the Unity game.  Sound and music, the projectiles, effects and pickups,
+and the fast fixture boot are implemented (sections 7.4-7.6 and 15 of docs/race-screen.md, and
+section 0c below).
 
 ## 0c. Starting a race without walking the front end (decision, 2026-12-10)
 
@@ -282,6 +290,138 @@ It replaces the *route* to a race (menus, clicks, poll numbers), not the race it
 the AI, the lap and rank rules, the standings still run as the original's code, and parity is still
 measured frame by frame against the harness.  The §0b bridge - `plugin32.c`, the frame boundary, the
 input hook, the record export - is unchanged; only *how the machine is brought to a race* changes.
+
+## 0d. Status: the remaining gaps (inventory 2026-12-20)
+
+This is the verified list of what the Unity port still does not implement, or only approximates,
+compared with the original game.  Older "owed" paragraphs elsewhere in this document and in the
+format docs are kept as history; where they conflict with the code, this section wins.  Serial /
+Modem / Network is the only whole mode still out of scope, but it is not the only gap.
+
+### Missing modes and screens
+
+* **Serial / Modem / Network two-player modes.**  Their rows are removed from `Two Players`
+  (`MenuController`), and with them the `2PLAYER`/`LINKSET`/`CONNECT`/`WAITING` string tables,
+  `LINK_*.SPR`, the serial/modem text-entry screen `FUN_0004DB5F`, the link session packet
+  `FUN_00059AE3`, and the IPX LAN host/join in `multi.bat` (see
+  [formats/mainmenu.md](./formats/mainmenu.md) and [formats/garage.md](./formats/garage.md)).
+* **The Software Refinery credits/studio-logo screen** (`FUN_00056766`, `REFINERY.SMP`) shown by
+  the executable before the main menu, and `SELECT.SMP`, are not built or played; boot goes
+  straight to `11_Menus`.
+* **Logo and intro cutscenes are not in the game flow.**  `SLIP.BAT` runs `LOGO.EXE`,
+  `PLAYGDV.EXE intro.gdv` and then `SLIPSTRM`.  `GdvVideoPlayer` works and both `.GDV` clips play
+  in the Editor, but it is only wired into `32_CutscenePreview.unity`; the launch flow does not
+  play `LOGO_S.GDV` or `INTRO.GDV` ([video.md](./video.md)).
+* **The "Enter Code" screen.**  `CWL.ST0`, `CWLBOX.SPR`, `SLIPSTRM.CWL` and `FUN_0004E98C` (called
+  from the menu widget at `0x4CFAB` when `[0x54300] != 0`) are not implemented.  No writer of
+  `[0x54300]` was found in the image, so the trigger is probably dead or external, but the code
+  and data are shipped.
+* **Unreferenced shipped data**: `DEMOEND.ANN`/`DEMOEND.SPR` and `GARAGE.ANN` (tags `DLE1..4` /
+  `DLG1..5` exist in no `.ST` table or sample name) are not decoded or used; they are likely
+  leftovers.  `10_FrontEnd.unity` is also an unused scene left in the build settings.
+
+### Gameplay and simulation
+
+* **Configuration Difficulty and Damage never reach the original machine.**  The guest reads
+  `[0x492EA]` (AI class table `0x5409C`, `FUN_00051B0A`) and `[0x492EE]` (contact damage gate
+  `FUN_00052035`), but the port only uses `ConfigurationSettings.difficulty`/`damage` in C# for
+  the Championship length and garage prices; nothing writes either word into guest RAM, so the
+  machine-driven race always sees the fixture defaults and Damage Off has no effect there.  In
+  the C# fallback `RaceRules.ApplyContact` still has no vehicle-update caller
+  ([formats/configuration.md](./formats/configuration.md)).
+* **The keyboard axis ramp and the DOS raw joystick calibration** (`FUN_00059A05`) are not
+  ported; `InputRouter` sends full-scale keyboard directions and normalized joystick ranges
+  ([formats/configuration.md](./formats/configuration.md)).
+* **Race and preview fixtures are not produced by the game.**  `race-0x11.slips32`,
+  `race-0x12.slips32`, `race-0x13.slips32` and `preview.slips32` must be placed in
+  `Application.persistentDataPath` (or named by `SLIP_RACE_FIXTURE`/`SLIP_PREVIEW_FIXTURE`); they
+  are captured with `tools/recomp32/slipstrm32.exe --state-entry`.  Without them, Championship,
+  split-screen and the track preview refuse to start, and Practice/Single Race fall back to the
+  ~10 s front-end walk that only reaches Arizona with the scripted craft.  No generator for
+  `race-0x13.slips32` exists in the game flow ([formats/race-config.md](./formats/race-config.md)).
+* **An ISO alone cannot run the machine**: content extraction accepts an ISO, but the machine
+  looks for `SLIPSTRM.EXE` in a source folder
+  ([RaceSession.cs](../Slipstream%205000/Assets/Scripts/Game/Race/RaceSession.cs)).
+* **Championship roster**: the original's `FUN_00058448` shuffle order for a non-default
+  showroom craft is unmeasured; the port keeps the round-1 fixture roster and swaps the chosen
+  craft into record 0 ([formats/race-config.md](./formats/race-config.md)).
+* **Save-game native limitation**: a saved Championship's per-record damage/weapon/turbo/system
+  words are kept in managed state and re-saved, but `slip_championship_set` does not pass them,
+  so the next race setup resets them ([formats/save-game.md](./formats/save-game.md)).
+* **Attract race HUD**: the original suppresses HUD text and gauges when `[0x43233]` bit 0 is
+  set; no port code reads `[0x43233]`, so the attract race draws the full HUD
+  ([race-screen.md](./race-screen.md)).
+* **Escape at the main menu** is inert: the original runs the `0x5592F` cleanup and returns to
+  its front-end loop at `0x557BD` ([formats/mainmenu.md](./formats/mainmenu.md)).
+* **Split-screen divider `0x4322F`** is not drawn ([race-screen.md](./race-screen.md)).
+* **After-race `*IN1` report entry point** (`FUN_000573B7` with `EBX = 1` from the results path)
+  and the `[0x53FD8]` round override are not built/decoded
+  ([formats/track-intro.md](./formats/track-intro.md)).
+* **Persistence format**: the original writes its settings and fastest-lap book to
+  `SLIPSTRM.CFG`; the port uses `slipstream-config.json` and `slipstream-records.json` and does
+  not import an existing `SLIPSTRM.CFG` ([formats/results.md](./formats/results.md)).
+
+### Race presentation, input and audio
+
+* **Free-camera movement keys** (`FUN_00044FB4` reads numpad +/- , Ins, Del, PgUp, PgDn and
+  Shift) are not delivered; only F1..F5 / F6..F10 are.
+* **TV camera station hysteresis** (`0x430EC`/`0x430F0`/`0x45340`) is not read, in the race and
+  the preview; the nearest station is taken every frame.
+* **Chase camera** omits the `0x34CED` track-clearance clamp, the `0x2000` random shake and the
+  damped basis `0x42DD8`/`0x42DEA`; it is placed directly from the craft pose.  The viewport
+  centre jitter `0x42DBC`/`0x42DBE` is not implemented.
+* **Weapon tracer**: the queue entry's distance-scaled streak size is not read; the port draws a
+  fixed three-row stripe.  Effects still treat the turned burst quad's turn sense as unmeasured
+  and the `FUN_0003DB46` flame record as unidentified.
+* **Race music theme changes**: the original's 10-second `FUN_00051F85` sequence jump (`0x59366`)
+  is not reproduced; the port plays the race sequence from its top
+  ([formats/hmp.md](./formats/hmp.md)).
+* **Unverified race sound triggers**: ids 7, 8, 9, 11, 13, 15, 16 and `JETPASS1` have not been
+  produced/logged in either build; whether a re-issued voice restarts or continues and the engine
+  slot's `+0x0C`/`+0x10` meanings remain open ([race-sounds.md](./race-sounds.md)).
+* **Front-end sounds**: `REFINERY.SMP` and `SELECT.SMP`, and the vehicle panel's own per-craft
+  sample (`0x45842`/`0x460B3`), are not played
+  ([formats/configuration.md](./formats/configuration.md),
+  [formats/vehicle-select.md](./formats/vehicle-select.md)).
+* **Vehicle screen**: the 1000 ms idle timeout (`0x45A8A..0x45ACF`), the fan/jet-pod animation,
+  the bank-1 vs bank-2 mesh-chain silhouette question and the `0x469BE` table's drawing remain
+  ([formats/vehicle-select.md](./formats/vehicle-select.md)).
+* **Track Select globe**: `TrackGlobeView.SiteRotation` is a measured prototype (the orientation
+  rule, turn interpolation law/level unit and flag-stand `0x18CF4` call are unread)
+  ([formats/track-select.md](./formats/track-select.md)).
+* **Track intro/preview**: kind 0's `FUN_00035372` pair, the preview effect sounds
+  `0x4B4DB`/`0x4B498`, the `0x20104` wait/transition, the mid-preview exit checks `0x57F4B` and
+  the `0x4429D(0)` console pass are not reproduced
+  ([formats/ann.md](./formats/ann.md), [formats/track-preview.md](./formats/track-preview.md)).
+* **Garage**: the fitted marks on the systems grid (`0x4C444`) are not drawn
+  ([formats/garage.md](./formats/garage.md)).
+* **Best Drivers name entry** is keyboard-only: the gamepad cannot confirm, navigate or cancel
+  it and draws no highlight box.
+* **Attract RNG** starts from the shipped seed rather than the original's live RNG state
+  ([formats/mainmenu.md](./formats/mainmenu.md)).
+
+### Data still unknown
+
+* the rest of the driver record (`+0x4A`, the undecoded tail) and entity `+0xD0` outside the
+  stride ([formats/records.md](./formats/records.md));
+* the `.TRK` header words and the 32 bytes at `+0x90`, and the `.TRD`/`.TRC` box header words
+  ([formats/trk.md](./formats/trk.md), [formats/track.md](./formats/track.md));
+* the `.CAM` equal-distance tie-break and any per-station angle offset
+  ([formats/cam.md](./formats/cam.md));
+* the `.BNK` AdLib instrument banks are unused because music is rendered as General MIDI through
+  a SoundFont (an accepted Tier B audio divergence).
+
+### Packaging and verification (Steps 6 and 7)
+
+* no dynamic-resolution pass, no `authentic` 320x200 mode and no recorded visual review at 4:3,
+  16:9 and 21:9;
+* no installer/launcher, clean-machine validation, accepted-deviations list or final parity run;
+* full-length race parity for tracks beyond the measured ones, and per-vehicle/per-loadout parity,
+  are still listed as owed ([formats/race-config.md](./formats/race-config.md));
+* older doc passages that read "not implemented" where the code now implements the item (the
+  garage, vehicle-select Accept and the attract loop) were corrected in this pass.
+
+---
 
 ## 0a. How an item is implemented (decision, 2026-12-08)
 **Every item that goes into the final project is transcribed from the original's code.**  Before an
@@ -1655,6 +1795,11 @@ tables and the built groups.
 
 **What is still owed, in the order to do it tomorrow**
 
+> **Update 2026-12-20:** this list is history.  Items 1-3 are implemented (the race returns at
+> the results screen - `RaceResults` and `StartReplay`; the standings, projectiles, effects,
+> pickups and attract race are drawn; the ten tracks boot through the fixture path).  The walk
+> fallback still only reaches the first Choose Track row.  The current gaps are in section 0d.
+
 1. A *whole* race from the machine: a driven Single Race needs the game's own AI switch `[0x50254]`
    set **before** the race loop builds its per-record AI state, so `RaceSession` now has a test-only
    `aiPlayer` flag that makes `MachineHost` enqueue the capture's own poke
@@ -2435,6 +2580,10 @@ replaces - kept on `GameBootstrap` across the race scene loads.
 recognisable and coherent at every aspect; the game holds 60 fps at 1080p with dynamic resolution
 on the reference machine; the HUD never overlaps the safe area.
 
+**Status (2026-12-20): not signed off.**  The race presentation, audio and the port's
+virtual-resolution setting are implemented (section 0d), but there is no dynamic-resolution pass,
+no `authentic` 320x200 mode and no recorded visual review at 4:3 / 16:9 / 21:9.
+
 **Artifact.** Shaders, materials, audio mixer, display settings.
 **Risk.** Medium.  Visual fidelity is not state parity; do not let a lighting tweak change a
 simulation value.
@@ -2455,6 +2604,11 @@ simulation value.
 **Exit criterion.** A clean install with no original files starts, explains what it needs,
 extracts a user-supplied release, and plays every v1 mode at parity; the build contains no
 original bytes; the accepted-deviations list is signed off.
+
+**Status (2026-12-20): not complete.**  `ContentBoot`, the build audit and a Windows player build
+exist; the first-run flow does not generate the race fixtures the machine path needs (section 0d),
+and the installer/launcher, clean-machine validation, accepted-deviations list and final parity
+matrix run are outstanding.
 
 **Artifact.** Installer, build audit, performance report, release notes.
 

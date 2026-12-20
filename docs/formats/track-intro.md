@@ -326,7 +326,9 @@ skip -> track preview COLPREV -> skip -> IN1 report COLIN1 -> skip -> garage).
   implemented in [track-preview.md](./track-preview.md); its flight and kind-6 progress come from
   the captured preview state of the original machine (its remaining omissions are listed there).
 * The Championship **series** beyond round 1 (round advance, points, the later rounds' garages and
-  races) and the results-screen entry point for the `*IN1` after-race report are not built.
+  races) is implemented (2026-12-19: `ChampionshipSeries`, `ChampionshipStandingsScreen`,
+  `MachineHost`/`slip_championship_set`, docs/formats/results.md section 1.4).  Still owed: the
+  results-screen entry point for the `*IN1` after-race report.
 * The `[0x53FD8]` override of the round is not decoded/implemented (`ChampionshipRound` is a
   property defaulting to 1).
 * The original screen's timing is real milliseconds from `0x12e7b`; Unity passes

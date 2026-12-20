@@ -6,11 +6,11 @@ The front end's configuration menu.  The root screen is `FUN_000472fb` (loop) wi
 routine `FUN_0005609f`, and `FUN_0005b84e`'s hit test over a count-prefixed table of inclusive
 `(x1, y1, x2, y2)` rectangles.
 
-Status: **decoded and implemented for the root, General and Difficulty panels and the Sound panel**
-(General 2026-12-16, Difficulty 2026-12-19, Sound 2026-12-19); the **Detail panel is implemented as
-the port's Resolution option** (2026-12-17) using `FUN_000475d2`'s layout instead of its six
-graphics rows.  The remaining root row (Controls) is in the same hit table but its panel is still
-unread; the row is present and inert.
+Status: **decoded and implemented for the root, General, Difficulty, Sound and Controls panels**
+(General 2026-12-16, Difficulty 2026-12-19, Sound 2026-12-19, Controls 2026-12-20); the **Detail
+panel is implemented as the port's Resolution option** (2026-12-17) using `FUN_000475d2`'s layout
+instead of its six graphics rows.  The port omits the two Calibrate Joystick buttons.  The current
+gaps are listed under "Still owed" below.
 
 ## What the screen loads
 
@@ -481,7 +481,14 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
   replaced by normalized stick-range calibration (`JoystickCalibration`).
 * The front-end studio-logo voice (`FUN_00056766`'s `REFINERY.SMP`) and `SELECT.SMP` are not
   played by the port yet; when they are added they take the Sound Effects gate.
-* The contact-damage gate on `damage` is implemented in `FUN_00052035`'s original; the port's
-  `RaceRules.ApplyContact` has no vehicle-update caller yet, so the Damage row's gameplay effect
-  becomes live when step 3/4 lands.  The per-track AI class table `0x5409c` (`FUN_00051b0a`) reads
-  the same difficulty word and is likewise owed with the AI controller.
+* **Difficulty and Damage do not reach the original machine.**  The original reads `[0x492EA]`
+  (difficulty, for the per-track AI class table `0x5409c` in `FUN_00051b0a`) and `[0x492EE]`
+  (damage, the contact-damage gate in `FUN_00052035`).  `ConfigurationSettings` stores both and
+  the port uses them in C# for the Championship series length and the garage weapon prices, but
+  nothing writes either word into guest RAM (`MachineHost` only writes the race config and, for a
+  debug replay, the AI switch), so the machine-driven race always sees the fixture's defaults and
+  Damage Off has no effect there.  In the C# fallback, `RaceRules.ApplyContact` still has no
+  vehicle-update caller.
+* The port omits the Controls panel's two Calibrate Joystick buttons, and its joystick calibration
+  is the normalized stick-range version rather than the DOS raw calibration arithmetic (see the
+  keyboard/joystick bullet above).

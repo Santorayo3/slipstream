@@ -71,7 +71,11 @@ and no other kind appears:
 | 10 | `NEWYORK.ANN` | `NYCPREV` | 172 | 18000 | k1=6, k2=11, k3=1, k6=7 | 11 |
 
 The archive also holds the twenty **INT/IN1** entries (`CHIINT.ANN` .. `NYCIN1.ANN`), plus
-`COLORADO.ANN`, making 31 `.ANN` files in all; the next section covers the introduction pair.
+`COLORADO.ANN` (counted among the ten PREV entries) - 30 referenced `.ANN` files in all.  The
+archive's remaining two entries, `DEMOEND.ANN` and `GARAGE.ANN` (32 `.ANN` files in total), use
+the PREV record layout but reference tags (`DLE1..4`, `DLG1..5`) found in no `.ST` table or
+sample name and are not referenced by the image; they are shipped but unused.  The next section
+covers the introduction pair.
 
 ## 2. What the preview dispatcher does with the PREV records
 
@@ -159,3 +163,6 @@ Chicago stream through `FaceAnimator` and wraps every caption in all three langu
 * Still owed: kind 0's `FUN_00035372` pair condition (not used by any shipped preview script); the
   camera-station hysteresis state (`0x430ec`/`0x430f0`/`0x45340` - the same omission the race
   port's TV camera documents); and the preview's `0x4b4db`/`0x4b498` effect audio.
+* Not implemented: `DEMOEND.ANN` and `GARAGE.ANN` are not decoded as a screen - their tags
+  (`DLE1..4`, `DLG1..5`) resolve in no `.ST` table, no sample name exists for them and no code in
+  the image references them (`DEMOEND.SPR` is likewise unreferenced).

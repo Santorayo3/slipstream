@@ -298,7 +298,12 @@ publishes the split-screen `RaceConfig` and loads `20_Race` (2026-12-18: docs/fo
 "Two players", docs/race-screen.md §8.1).  Escape returns from each child list to
 its parent (`LNK1` → `OPT1`, `OP21` → `LNK1`, `OP11` → `OPT1`).
 
-Still owed: the driver profile.  The attract timeout is implemented (2026-12-20, "The attract
+The driver-profile content found in the data - the `VIEWCAR` portraits, biographies and voice
+line, and the `CH_TEAM` showroom panel - is implemented in `VehicleScreen`/`VehicleView` (there
+is no separate driver-profile `.ST` table in the archive).  The vehicle screen's remaining
+omissions (its 1000 ms idle timeout, the panel's own per-craft sample, the fan/jet animation and
+the view model's mesh-chain question) are listed in
+[vehicle-select.md](./vehicle-select.md) section 9.  The attract timeout is implemented (2026-12-20, "The attract
 loop" above).  The original's Serial / Modem / Network
 link screens will not be implemented, and their rows are removed from the port's `Two Players`
 menu.  Saved Game (`FUN_00053318`/`FUN_00053536`) is implemented
@@ -323,3 +328,15 @@ builders: their cameras/globe/mesh children are assembled from the archive at ru
 track hydrators are.)  `MenuScreen`, `VehicleScreen`, `TrackSelectScreen`, `TrackIntroScreen` and
 `VehicleLoadoutScreen` listen to `ConfigurationSettings.Changed` (subscribing/unsubscribing with
 their lifetime) and re-read the language table in place.
+
+**Not implemented (inventory 2026-12-20).**  The Software Refinery credits/studio-logo screen
+(`FUN_00056766`, `REFINERY.SMP`) shown by the executable before this menu, the `LOGO.EXE`/
+`PLAYGDV.EXE` logo and intro cutscenes (only previewed in the Editor, see [../video.md](../video.md)),
+and the `FUN_0004E98C` "Enter Code" screen (`CWL.ST0`, `CWLBOX.SPR`, `SLIPSTRM.CWL`, called from
+the widget at `0x4CFAB` when `[0x54300] != 0`; the flag has no writer found in the image) are not
+built.  The `2PLAYER` (baud/port), `LINKSET` (address/IRQ/dial), `CONNECT` and `WAITING` tables
+belong to the unimplemented link modes; `FUN_0004DB5F` is their text-entry screen, not a garage
+grid ([garage.md](./garage.md) section 1).  The attract race draws the HUD and gauges the
+original suppresses while `[0x43233]` bit 0 is set ([../race-screen.md](../race-screen.md)
+section 6).  Escape at the main menu is inert in the port: the original runs the `0x5592F`
+cleanup and returns to its front-end loop at `0x557BD`.

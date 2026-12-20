@@ -1,8 +1,9 @@
 # The garage: the loadout screen after the track choice
 
-**Status: mapped, not implemented (2026-12-13).**  This document records what has been *proved* about
+**Status: decoded and implemented (2026-12-14 .. 2026-12-19).**  This document records what has been *proved* about
 the screen that follows Choose Track - the hangar with the Weapons / Turbo / Systems / Start Race rows
-and the loadout panel - and what is still owed before it can be transcribed.  Addresses are flat image
+and the loadout panel.  The transcription is `VehicleLoadoutScreen`/`GarageArt`/`Garage` (section 7);
+the one drawing still owed is the fitted mark on the systems grid (`0x4C444`, section 7.5).  Addresses are flat image
 addresses (`re/import/slipstrm.img`); the screens are read out of the listing
 (`re/disasm/slipstrm.asm`), the data out of the image itself.
 
@@ -165,7 +166,10 @@ items' names must be reached through a table rather than a string match.
   `FUN_00051248` cycles the *selected* weapon type in the vehicle block's `+0x14` using those
   inventory fields (`+0x42 != -1` makes type 3, Turbo, available).
 
-## 6. What is owed before this screen can be transcribed
+## 6. What was owed before the transcription (closed 2026-12-19)
+
+All five items below were read from the listing and implemented; section 7 is the record and
+section 7.5 lists the one remaining drawing gap.
 
 1. **The three category screens' bodies.**  `FUN_0004CF09` (weapons), `FUN_0004D4BB` (turbo),
    `FUN_0004DB5F` (systems) and `FUN_0004E4A8` have to be read from the listing, block by block,
@@ -248,27 +252,28 @@ earlier version did) cropped the top and bottom.
 
 ### 7.5 Still owed
 
-1. **The button chrome.**  The rows are drawn as a filled rectangle with a one-pixel outline in the
-   port's own colours; the original's routine is `FUN_0005609F` - four `FUN_0002CDBE` line calls in
-   palette indices `0x25` (top), `0x2b` (left), `0x0a` (bottom/right), then the interior clipped
-   blit and the centred label at row top + 5 (decoded in [configuration.md](./configuration.md)).
-   The rectangles, the labels and the hover behaviour are the original's.
-2. **`CNFBLOCK.SPR`** (119x19, a 50 % checkerboard whose first and last rows are empty) is loaded -
-   what the screen blits it for is not read.  It is not used by the garage itself; the Configuration
-   screen's root panel is the reader ([configuration.md](./configuration.md)): it blits it at (163,65)
-   over the Difficulty button when the screen is opened from the race (`[0x47230] == 0`).
+Everything below was read and implemented (2026-12-17 .. 2026-12-19); the only drawing gap left in
+the garage is the *fitted* marks the systems grid blits (`0x4C444`, item 3 below, not drawn by
+`GarageArt.ComposeGrid`).
+
+1. ~~**The button chrome.**~~ - **done**: `GarageArt` composes the four `FUN_0005609F` lines in
+   palette indices `0x25`/`0x2B`/`0x0A` and the `GARAGE?A` hover patch, with the label centred at
+   row top + 5 ([configuration.md](./configuration.md)).
+2. ~~**`CNFBLOCK.SPR`**~~ - **explained and built**: the 119x19 checkerboard is the Configuration
+   screen's Difficulty blocker ([configuration.md](./configuration.md)), not a garage asset;
+   `GarageArt` loads it under `HoverPatternId` as a probe and nothing uses it (the garage's hover
+   patch is `GARAGE?A`'s own pixels).
 3. **The grid's own drawing loop** (`FUN_0004C476`, `FUN_0004C6FE`): the cells, the pen rows and the
-   two price colours are now read out of those loops and their tables (§7.7), so the remaining gap is
-   only the *fitted* marks the systems grid blits (`0x4C444`) and whatever the purchase sub-panels draw.
-4. **The systems' items — read (2026-12-17).**  The systems screen is `FUN_0004C19F` (called from
-   the garage loop's row 3, `0x4BE27`), not `FUN_0004E4A8`, and `FUN_0004DB5F` is the serial/modem
-   text-entry screen.  Its prices are the dwords at `0x4C46A` (300 / 500 / 700); a purchase sets bit
-   `cell - 1` of the mask and the exit cell (4) writes the mask back to record `+0x46` and the cash
-   to `+0x04` (`0x4C3F0`/`0x4C3F8`).  The port's `BuySystem` keeps that mask in `_fitted` and
-   writes it into the player's record with the rest of the loadout.
-5. The race set-up between this screen and the race: the port publishes the picked track and the
-   loadout and loads `20_Race`; the machine writes the loadout into the player's driver record
-   before the original's setup reads it (§7.6).
+   two price colours are read out of those loops and their tables (section 7.7) and implemented, so
+   the remaining gap is only the *fitted* marks the systems grid blits (`0x4C444`) and whatever the
+   purchase sub-panels draw.
+4. ~~**The systems' items**~~ - **read and implemented (2026-12-17)**: the systems screen is
+   `FUN_0004C19F` (the garage loop's row 3, `0x4BE27`), not `FUN_0004E4A8`; `FUN_0004DB5F` is the
+   serial/modem text-entry screen.  Prices are `300 / 500 / 700` (`0x4C46A`); `BuySystem` keeps
+   the mask in `_fitted` and writes it into the player's record with the rest of the loadout.
+5. ~~**The race set-up**~~ - **done**: the port publishes the picked track and the loadout and
+   loads `20_Race`; the machine writes the loadout into the player's driver record before the
+   original's setup reads it (section 7.6).
 
 ### 7.10 The pod's rounds and the panel's opening
 

@@ -466,7 +466,9 @@ and `allowedTrack`, with the shipped table as its defaults, and saves to
 game data in this repository).  `Record(trackId, drivers)` is `FUN_000422EC` (returning the
 entries it filled, in the order the original prompts for them) and `TryUnlock` is the
 `0x5A82F` unlock step.  The port takes the player's vehicle from the player's own record
-(`+0x00`), which is the word `[0x543F8]` the original compares with.
+(`+0x00`), which is the word `[0x543F8]` the original compares with.  Its name entry is
+keyboard-only: the gamepad cannot confirm, navigate or cancel it, and no gamepad highlight box is
+drawn.
 
 ## 4. The Best Drivers screen - `FUN_0004208E`
 

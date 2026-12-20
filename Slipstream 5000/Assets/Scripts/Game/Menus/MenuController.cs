@@ -638,7 +638,7 @@ namespace Slipstream.Game
         /// <summary>
         /// Escape in the showroom returns 0 from FUN_000458c8.  At 0x55B21 a split-screen player 2
         /// cancellation reopens player 1's showroom (0x55ADF); otherwise 0x55AF3 jumps to 0x557D1 and
-        /// the front end starts over (the attract loop is not built, so the main menu is shown).
+        /// the front end starts over (the port's scene front end shows the main menu).
         /// </summary>
         void CancelShowroom()
         {
@@ -663,8 +663,9 @@ namespace Slipstream.Game
 
         /// <summary>
         /// Escape on a menu list returns to the screen that opened it (FUN_0004cf09's 0: LNK1 -> OPT1,
-        /// OP21 -> LNK1, OP11 -> OPT1).  Escape at the main menu leaves the menu tree for the attract
-        /// loop (0x55934), which is not built yet.
+        /// OP21 -> LNK1, OP11 -> OPT1).  Escape at the main menu is inert here; the original runs the
+        /// cleanup at 0x5592F and returns to its front-end loop at 0x557BD, while the port keeps the
+        /// main menu up.
         /// </summary>
         void CancelCurrentMenu()
         {
