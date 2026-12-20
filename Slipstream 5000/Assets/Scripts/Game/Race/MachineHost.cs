@@ -160,7 +160,7 @@ namespace Slipstream.Game
                                             RaceConfig config, bool aiPlayer = false,
                                             ChampionshipSeries championship = null)
         {
-            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)) return false;
+            if (string.IsNullOrEmpty(fixture)) return false;
             return Start(exePath, resRoot, fixture, config, config.Mode, aiPlayer, config.Loadout, "",
                          championship);
         }
@@ -177,7 +177,7 @@ namespace Slipstream.Game
                                             RaceConfig config, bool aiPlayer, string replayPath,
                                             ChampionshipSeries championship = null)
         {
-            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)) return false;
+            if (string.IsNullOrEmpty(fixture)) return false;
             if (!string.IsNullOrEmpty(replayPath) && !File.Exists(replayPath))
             {
                 lock (Gate) _error = "machine: no replay recording at " + replayPath;
@@ -326,6 +326,17 @@ namespace Slipstream.Game
                     lock (Gate) _error = "machine: " + loadError;
                     return;
                 }
+                if (_fixture.Length > 0 && !File.Exists(_fixture))
+                {
+                    if (!FixtureBuilder.EnsureRaceFixture(_exe, _res, _mode, _fixture,
+                                                          out string captureError))
+                    {
+                        lock (Gate) _error = "machine: " + captureError;
+                        return;
+                    }
+                    UnityEngine.Debug.Log("machine: captured " + Path.GetFileName(_fixture) +
+                                          " from the original program");
+                }
                 machine = new OriginalMachine();
                 if (_fixture.Length > 0)
                 {
@@ -461,9 +472,9 @@ namespace Slipstream.Game
                 return false;
             }
             string fixture = PreviewFixturePath();
-            if (fixture.Length == 0 || !File.Exists(fixture))
+            if (fixture.Length == 0)
             {
-                lock (Gate) _previewError = "preview: no fixture at " + fixture;
+                lock (Gate) _previewError = "preview: no fixture path";
                 return false;
             }
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
@@ -536,6 +547,12 @@ namespace Slipstream.Game
                     lock (Gate) _previewError = "preview: " + loadError;
                     return;
                 }
+                if (!FixtureBuilder.EnsurePreviewFixture(exePath, resRoot, fixture, out string captureError))
+                {
+                    lock (Gate) _previewError = "preview: " + captureError;
+                    return;
+                }
+                UnityEngine.Debug.Log("preview: fixture " + Path.GetFileName(fixture) + " ready");
                 byte[] bytes = File.ReadAllBytes(fixture);
                 if (!PatchPreviewFixture(bytes, trackId, out string patchError))
                 {

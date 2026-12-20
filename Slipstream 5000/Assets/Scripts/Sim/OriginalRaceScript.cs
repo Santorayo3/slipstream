@@ -71,7 +71,8 @@ namespace Slipstream.Sim
         public static IReadOnlyList<MachineMouseEvent> Clicks(RaceBootMode mode)
         {
             int rowY = mode == RaceBootMode.Practice ? 5 : mode == RaceBootMode.SingleRace ? 22 : 40;
-            int vehicleY = mode == RaceBootMode.Practice ? 57 : 40;
+            int vehicleY = mode == RaceBootMode.Practice ? 57 : mode == RaceBootMode.Championship ? 22 : 40;
+            int startDy = mode == RaceBootMode.Championship ? 148 : 143;
             return new[]
             {
                 new MachineMouseEvent(0xc90000, 1, -100, -67),        // One Player (60,33)
@@ -89,7 +90,7 @@ namespace Slipstream.Sim
                 new MachineMouseEvent(0x1c00000, 1, -25, -122),       // Arizona (233,33)
                 new MachineMouseEvent(0x1c10000, 2, 0, 0),
                 new MachineMouseEvent(0x1c20000, 4, 0, 0),
-                new MachineMouseEvent(0x2100000, 1, -173, 143),       // Start Race (60,176)
+                new MachineMouseEvent(0x2100000, 1, -173, startDy),   // Start Race (60,176)
                 new MachineMouseEvent(0x2110000, 2, 0, 0),
                 new MachineMouseEvent(0x2120000, 4, 0, 0),
             };

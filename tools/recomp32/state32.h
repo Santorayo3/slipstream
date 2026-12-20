@@ -43,7 +43,7 @@ typedef struct {
     uint64_t polls, vt_us;
 
     uint8_t  regs[0x1400];
-    uint8_t  fpu[64];               /* g_st[] as bytes (fpu_t is 8 bytes under MSVC) */
+    uint8_t  fpu[64];               /* g_st[] packed as eight doubles (STATE_FPU_BYTES) */
     uint32_t fpu_len;
     int      iflag;
 

@@ -422,12 +422,19 @@ for two sessions in one process, and the same fixture with row 2 loads track 1, 
 
 The Unity side is `Slipstream.Sim.RaceConfig` (the typed mirror of the table: `Fixture(mode)`,
 `Track(mode, id)`, `Row(mode, row)`) and `MachineHost.StartFromFixture`, which `RaceSession` prefers
-over the walk when a fixture exists - looked for at `SLIP_RACE_FIXTURE` or
+over the walk - looked for at `SLIP_RACE_FIXTURE` or
 `<persistentDataPath>/race-0x<mode>.slips32`, one file per mode because the mode is consumed before
-the fixture's entry and a mismatch is refused rather than guessed.  Verified in play mode: track 6
-and track 1 (`trackId` 1) in Single Race and Practice from `race-0x11.slips32`, `Source = Original`
-in each; the walk stays as the fallback and as the way a fixture is recorded (plan section 0c,
-item 5).
+the fixture's entry and a mismatch is refused rather than guessed.  When that file is missing the
+game produces it with `FixtureBuilder`: `slip_machine_open_capture(exe, res, entry, out)` arms an
+`oracle_arm_state_entry` capture at `0x586F2` (or `0x57A79` for the preview), the
+`OriginalRaceScript` walk supplies the menu clicks, and `slip_run_until_capture(max_frames)` runs
+until the fixture has been written (the plugin writes the same `SLIPST32` container as
+`--state-entry`, atomically moved into place by the managed side).  Championship uses the measured
+`es_champr` route (Single Race clicks plus pokes forcing `[0x543F0] = 0x13`, `[0x543EF] = 0x13`
+and round `[0x543FE] = 1`).  Verified in play mode: track 6 and track 1 (`trackId` 1) in Single
+Race and Practice from `race-0x11.slips32`,`race-0x12.slips32`, `race-0x13.slips32` and
+`preview.slips32` generated on demand, `Source = Original` in each; the walk stays as the fallback
+when the machine cannot run (plan section 0c, item 5).
 
 **Adopt the race at the machine's own park.**  A boot is ~2 s: 40-60 ms of open and 2.5 M polls of
 the original's own loader to the race's first frame.  The host must look for the race *there* -
@@ -3057,6 +3064,8 @@ that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
 * x87: `fpu_t` is `long double` where the compiler has one and `double` under MSVC
   (`_MSC_VER`); `FRNDINT` uses round-to-nearest and does not consult `FLDCW` yet.  With
   one integer-square-root helper in the whole program this is noted, not worked around.
+  The fixture container nevertheless stores `g_st[]` as eight IEEE doubles (64 bytes) on
+  every compiler, so clang- and MSVC-built tools read the same `SLIPST32` files.
 * The tag word is only touched by `FFREE`; the p-code does not maintain it, so
   `FSTENV`/`FNSAVE` (1 site, in untranslated code) would be wrong.
 

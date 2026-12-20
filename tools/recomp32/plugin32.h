@@ -54,6 +54,14 @@ SLIP_API int slip_machine_open(const char *exe_path, const char *res_root, char 
 SLIP_API int slip_machine_open_state(const char *exe_path, const char *res_root,
                                      const char *fixture, char *err, int err_len);
 
+/* Opens the machine at the program's entry with a fixture capture armed: the first entry
+ * of `entry` writes the whole machine state to `fixture` (the same container as
+ * tools/recomp32/slipstrm32.exe --state-entry).  The host scripts the front end and runs
+ * slip_run_until_capture().  Returns 1, or 0 with the reason in `err`. */
+SLIP_API int slip_machine_open_capture(const char *exe_path, const char *res_root,
+                                       uint32_t entry, const char *fixture,
+                                       char *err, int err_len);
+
 /* The garage's loadout, as the original's garage writes it into the player's driver record
  * (docs/formats/garage.md): the two pods' weapon ids and rounds at +0x32/+0x3A and
  * +0x36/+0x3E, the fitted turbo index at +0x42, the systems mask at +0x46 (bit 0 Charger,
@@ -168,6 +176,11 @@ SLIP_API long long slip_run_frames(int frames);
 /* Runs whole original frames until a race has loaded (phase 0x11/0x12/0x13 and a driver
  * record).  Returns the frames stepped, or -1 when the budget ran out. */
 SLIP_API long long slip_run_to_race(long long max_frames);
+
+/* Runs whole frames until the fixture capture armed by slip_machine_open_capture() has
+ * taken its entry.  Returns the frames stepped (0 when already taken), or -1 when the
+ * budget ran out or the machine ended. */
+SLIP_API long long slip_run_until_capture(long long max_frames);
 /* Also runs until the loaded race's countdown has finished (phase word 0). */
 SLIP_API long long slip_run_to_start(long long max_frames);
 

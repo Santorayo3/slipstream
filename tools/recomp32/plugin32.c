@@ -15,6 +15,7 @@
 #include "le32.h"
 #include "simstate.h"
 #include "dos32.h"
+#include "oracle32.h"
 #include "slipstrm_recomp.h"
 #include "state32.h"
 
@@ -447,13 +448,36 @@ failed:
 
 int slip_machine_open(const char *exe_path, const char *res_root, char *err, int err_len)
 {
+    oracle_disarm_state_entry();
     return machine_open_common(exe_path, res_root, err, err_len);
+}
+
+int slip_machine_open_capture(const char *exe_path, const char *res_root,
+                              uint32_t entry, const char *fixture, char *err, int err_len)
+{
+    if (!fixture || !*fixture) {
+        set_error("slip_machine_open_capture: no fixture path");
+        if (err && err_len) snprintf(err, err_len, "%s", g_error);
+        return 0;
+    }
+    if (!entry) {
+        set_error("slip_machine_open_capture: no entry address");
+        if (err && err_len) snprintf(err, err_len, "%s", g_error);
+        return 0;
+    }
+    oracle_arm_state_entry(entry, fixture);
+    if (!machine_open_common(exe_path, res_root, err, err_len)) {
+        oracle_disarm_state_entry();
+        return 0;
+    }
+    return 1;
 }
 
 int slip_machine_open_state(const char *exe_path, const char *res_root,
                             const char *fixture, char *err, int err_len)
 {
     guest_state st;
+    oracle_disarm_state_entry();
     if (!machine_open_common(exe_path, res_root, err, err_len)) return 0;
     if (!fixture || !*fixture) {
         set_error("slip_machine_open_state: no fixture");
@@ -1473,6 +1497,18 @@ long long slip_run_to_race(long long max_frames)
     for (long long i = 0; i < max_frames; i++) {
         if (!slip_step()) return -1;
         if (slip_is_race()) return i + 1;
+    }
+    return -1;
+}
+
+long long slip_run_until_capture(long long max_frames)
+{
+    if (!g_open || InterlockedCompareExchange(&g_ended, 1, 1)) return -1;
+    if (!start_guest()) return -1;
+    if (oracle_state_entry_taken()) return 0;
+    for (long long i = 0; i < max_frames; i++) {
+        if (!slip_step()) return -1;
+        if (oracle_state_entry_taken()) return i + 1;
     }
     return -1;
 }

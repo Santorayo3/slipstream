@@ -84,6 +84,8 @@ static long long    g_state_at = -1;      /* --state-at N:FILE: capture at entry
 static const char  *g_state_at_path;
 static uint32_t     g_state_entry;        /* --state-entry ADDR:FILE: capture there */
 static const char  *g_state_entry_path;
+static char         g_state_entry_buf[1024];
+static int          g_state_entry_taken;
 static const char *g_diff_a, *g_diff_b;
 static uint32_t    g_call_addr;
 static uint32_t    g_replay_entry, g_replay_target;
@@ -211,6 +213,28 @@ void oracle_record_entry(uint32_t entry)
 /* --state-entry ADDR:FILE: a fixture at the first entry of one named body.  A race boot
  * wants the machine *before* the loader runs, and the caller cannot say which entry
  * number that is - the count depends on the menu walk.  The body's address can. */
+void oracle_arm_state_entry(uint32_t entry, const char *path)
+{
+    g_state_entry_taken = 0;
+    if (!path || !*path) {
+        g_state_entry_path = NULL;
+        return;
+    }
+    snprintf(g_state_entry_buf, sizeof g_state_entry_buf, "%s", path);
+    g_state_entry = entry;
+    g_state_entry_path = g_state_entry_buf;
+}
+
+void oracle_disarm_state_entry(void)
+{
+    g_state_entry_path = NULL;
+}
+
+int oracle_state_entry_taken(void)
+{
+    return g_state_entry_taken;
+}
+
 void oracle_state_entry(uint32_t entry)
 {
     if (!g_state_entry_path || entry != g_state_entry) return;
@@ -219,6 +243,7 @@ void oracle_state_entry(uint32_t entry)
         fprintf(stderr, "state: wrote %s at the first entry of %08x (poll %llu)\n",
                 g_state_entry_path, entry, host_polls());
     g_state_entry_path = 0;                      /* once */
+    g_state_entry_taken = 1;
 }
 
 /* --state-at N:FILE: the same container, but taken at the Nth entry of the run - the

@@ -50,6 +50,13 @@ namespace Slipstream.Sim
                                            [MarshalAs(UnmanagedType.LPStr)] string fixture,
                                            byte[] error, int errorLen);
 
+        [DllImport(Dll, EntryPoint = "slip_machine_open_capture", CallingConvention = CallingConvention.Cdecl)]
+        static extern int MachineOpenCapture([MarshalAs(UnmanagedType.LPStr)] string exePath,
+                                             [MarshalAs(UnmanagedType.LPStr)] string resRoot,
+                                             uint entry,
+                                             [MarshalAs(UnmanagedType.LPStr)] string fixture,
+                                             byte[] error, int errorLen);
+
         [StructLayout(LayoutKind.Sequential)]
         struct NativeLoadout
         {
@@ -97,6 +104,9 @@ namespace Slipstream.Sim
 
         [DllImport(Dll, EntryPoint = "slip_run_to_race", CallingConvention = CallingConvention.Cdecl)]
         static extern long RunToRaceNative(long maxFrames);
+
+        [DllImport(Dll, EntryPoint = "slip_run_until_capture", CallingConvention = CallingConvention.Cdecl)]
+        static extern long RunUntilCaptureNative(long maxFrames);
 
         [DllImport(Dll, EntryPoint = "slip_run_frames", CallingConvention = CallingConvention.Cdecl)]
         static extern long RunFramesNative(int frames);
@@ -307,6 +317,36 @@ namespace Slipstream.Sim
         }
 
         /// <summary>
+        /// Boots the machine at the program's entry with a fixture capture armed: the first
+        /// entry of <paramref name="entry"/> writes the whole machine state to
+        /// <paramref name="fixture"/> (the container <see cref="OpenState"/> reads).  The guest
+        /// starts lazily on <see cref="RunUntilCapture"/>.
+        /// </summary>
+        public bool OpenCapture(string exePath, string resRoot, uint entry, string fixture)
+        {
+            if (_open) return true;
+            if (!File.Exists(exePath))
+            {
+                Status = "no SLIPSTRM.EXE at " + exePath;
+                return false;
+            }
+            if (string.IsNullOrEmpty(fixture))
+            {
+                Status = "no fixture path";
+                return false;
+            }
+            Array.Clear(_error, 0, _error.Length);
+            if (MachineOpenCapture(exePath, resRoot, entry, fixture, _error, _error.Length) == 0)
+            {
+                Status = Ascii(_error);
+                return false;
+            }
+            _open = true;
+            Status = "";
+            return true;
+        }
+
+        /// <summary>
         /// Writes the measured race words into a machine opened from a fixture
         /// (docs/formats/race-config.md).  A field left 0 keeps the fixture's value; a mode
         /// or vehicle that the fixture cannot honour is refused with the reason, because the
@@ -463,6 +503,12 @@ namespace Slipstream.Sim
 
         /// <summary>Runs up to <paramref name="frames"/> whole frames, parked in between.</summary>
         public long RunFrames(int frames = 200) => RunFramesNative(frames);
+
+        /// <summary>
+        /// Runs whole frames until the capture armed by <see cref="OpenCapture"/> has passed
+        /// its entry: the frames stepped, or -1 when the budget ran out or the machine ended.
+        /// </summary>
+        public long RunUntilCapture(long maxFrames = 20000) => RunUntilCaptureNative(maxFrames);
 
         /// <summary>Runs whole frames until the race's countdown is over.</summary>
         public bool RunToStart(long maxFrames = 1200) => RunToStartNative(maxFrames) >= 0;

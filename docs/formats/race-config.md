@@ -186,6 +186,24 @@ mode is consumed before the fixture's entry and a mismatch is refused, not guess
 play mode (20_Race): track 6 and track 1 in Single Race, and Practice from its own fixture, each
 with `Source = Original` and no click script.
 
+**Capture by the game (implemented 2026-12-20).**  A missing fixture is produced on demand from
+the user's `SLIPSTRM.EXE`: `FixtureBuilder` opens a machine with `slip_machine_open_capture(entry)`
+(the plugin arms `oracle_arm_state_entry` and runs with diagnostics on), schedules
+`OriginalRaceScript.Enqueue` and calls `slip_run_until_capture`.  The capture is written to a
+temporary file and moved to the expected path when the entry is reached:
+* Practice and Single Race use their own measured click scripts and `entry = 0x586F2`;
+* Championship uses the measured `es_champr` route - the Single Race click script plus
+  `SLIP_POKE`-style writes at poll `0x1800000` forcing `[0x543F0] = 0x13`, `[0x543EF] = 0x13`
+  and round `[0x543FE] = 1` - captured at `0x586F2`; this is the generator for
+  `race-0x13.slips32` that the measured front-end walk could not provide (it stalls at
+  `FUN_0004B41F`), and the resulting fixture carries the Championship mode word and round;
+* `preview.slips32` uses the corrected Championship click script at `entry = 0x57A79`
+  (docs/formats/track-preview.md).
+
+`MachineHost.Boot` runs the capture on its background boot thread when `StartFromFixture` is
+called with a missing path; if the machine cannot run (no executable/plugin) the existing
+front-end-walk fallback remains.
+
 ## The id lives in two places (measured 2026-12-14)
 
 The first port of the track choice wrote `[0x543FC]` only, and that is **half** a track switch.  A
@@ -303,11 +321,13 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
   chosen craft, whose weapons are rebuilt).  The exact original shuffle order for a
   non-default showroom craft has not been measured: the fixture's own shuffle is the baseline,
   and the swap is the port's rule (`docs/formats/results.md` §1.4).
-  `RaceSession` boots Championship from `race-0x13.slips32` when present, otherwise from the
-  Single Race fixture `race-0x12.slips32` with the mode word overwritten; the measured
-  front-end walk cannot reach Championship (it waits at the countdown's sound check
-  `FUN_0004B41F`).  The points step, grid reversal and screens are documented in
-  `docs/formats/results.md` §1.4.
+  `RaceSession` boots Championship from `race-0x13.slips32`; when that file is missing the
+  game first captures it with the measured `es_champr` route (mode `[0x543F0] = 0x13`, handler
+  byte `[0x543EF] = 0x13`, round `[0x543FE] = 1`, Single Race clicks; see "Capture by the game"
+  above), and only when the machine cannot run falls back to the Single Race fixture
+  `race-0x12.slips32` with the mode word overwritten.  The measured front-end walk cannot
+  reach Championship (it waits at the countdown's sound check `FUN_0004B41F`).  The points
+  step, grid reversal and screens are documented in `docs/formats/results.md` §1.4.
 * **Two players - implemented 2026-12-18, see "Two players" below.**
 
 ## Two players (implemented 2026-12-18)

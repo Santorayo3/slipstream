@@ -25,6 +25,10 @@
 #define STATE_MAGIC   "SLIPST32"
 #define STATE_VERSION 2u
 #define STATE_REGS    0x1400u
+/* The fixture's x87 stack is always eight IEEE doubles (the MSVC `fpu_t` layout), so a
+ * fixture written by a clang build (where long double is 16 bytes) is still readable by
+ * the MSVC harness and by fixtures captured earlier. */
+#define STATE_FPU_BYTES 64u
 
 /* the RAM block of a fixture: 64 MiB of zeros is a handful of tokens */
 static int rle_pack(FILE *f, const uint8_t *p, uint32_t n)
@@ -61,7 +65,7 @@ static int rle_pack(FILE *f, const uint8_t *p, uint32_t n)
 int state_save_file(const char *path, uint32_t entry, uint32_t target)
 {
     FILE *f;
-    uint32_t version = STATE_VERSION, fpu_len = (uint32_t)sizeof g_st, iflag;
+    uint32_t version = STATE_VERSION, fpu_len = STATE_FPU_BYTES, iflag;
     uint32_t ram_len = GUEST_RAM_SIZE, nblk;
     unsigned long long polls = host_polls(), vt = host_virtual_us();
     uint32_t entry_esp = R32(0x010);
@@ -96,7 +100,11 @@ int state_save_file(const char *path, uint32_t entry, uint32_t target)
     fwrite(&ram_len, 4, 1, f);
     fwrite(&nblk, 4, 1, f);
     fwrite(g_regs, 1, STATE_REGS, f);
-    fwrite(g_st, 1, fpu_len, f);
+    {
+        double fpu_pack[8];
+        for (int i = 0; i < 8; i++) fpu_pack[i] = (double)g_st[i];
+        fwrite(fpu_pack, 1, STATE_FPU_BYTES, f);
+    }
     rle_pack(f, g_mem, ram_len);
     for (int i = 0; i < n; i++) {
         size_t len = sizes[i]();
@@ -238,7 +246,13 @@ int state_apply(const guest_state *st)
 {
     int ok = 1;
     memcpy(g_regs, st->regs, STATE_REGS);
-    memcpy(g_st, st->fpu, st->fpu_len);
+    if (st->fpu_len == STATE_FPU_BYTES) {
+        double fpu_pack[8];
+        memcpy(fpu_pack, st->fpu, STATE_FPU_BYTES);
+        for (int i = 0; i < 8; i++) g_st[i] = (fpu_t)fpu_pack[i];
+    } else {
+        memcpy(g_st, st->fpu, st->fpu_len);
+    }
     g_iflag = st->iflag;
     memcpy(g_mem, st->ram, st->ram_len);
     host_set_clock(st->polls, st->vt_us);

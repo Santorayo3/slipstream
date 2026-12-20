@@ -56,6 +56,13 @@ void oracle_state_at(uint32_t entry, unsigned long long n);
  * must be, without a menu walk's entry count. */
 void oracle_state_entry(uint32_t entry);
 
+/* The same capture armed from a host (plugin32.c) instead of the command line: the path
+ * is copied so it outlives the caller, and `taken` becomes 1 once the entry has passed
+ * (whether or not the file could be written). */
+void oracle_arm_state_entry(uint32_t entry, const char *path);
+void oracle_disarm_state_entry(void);
+int  oracle_state_entry_taken(void);
+
 /* --state FILE: restore that fixture and call --call ADDR (or the recorded entry)
  * instead of booting; --state-out FILE writes the state the replay produced. */
 int  oracle_want_replay(void);          /* --state was given */

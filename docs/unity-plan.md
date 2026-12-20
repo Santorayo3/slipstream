@@ -106,12 +106,12 @@ are identical in the clock, the axes, the PRNG and all ten driver and twenty ent
   until then a measured script stands in, and that is written down here rather than hidden.
 
 **Known gaps of the bridge** (updated 2026-12-20; the full list is in section 0d): the machine
-needs the game's *installed folder* (`SLIPSTRM.EXE` + `SLIP*.RES`), not an ISO; and the race
-fixtures the bridge boots from (`race-0x11/0x12/0x13.slips32` and `preview.slips32` in
-`Application.persistentDataPath`) are captured with `tools/recomp32/slipstrm32.exe --state-entry`
-and are not produced by the Unity game.  Sound and music, the projectiles, effects and pickups,
-and the fast fixture boot are implemented (sections 7.4-7.6 and 15 of docs/race-screen.md, and
-section 0c below).
+needs the game's *installed folder* (`SLIPSTRM.EXE` + `SLIP*.RES`), not an ISO; the race and
+preview fixtures (`race-0x11/0x12/0x13.slips32` and `preview.slips32` in
+`Application.persistentDataPath`) are captured on first need by the Unity game itself from the
+user's `SLIPSTRM.EXE` (`FixtureBuilder`, native `slip_machine_open_capture`), so a clean install
+is self-contained.  Sound and music, the projectiles, effects and pickups, and the fast fixture
+boot are implemented (sections 7.4-7.6 and 15 of docs/race-screen.md, and section 0c below).
 
 ## 0c. Starting a race without walking the front end (decision, 2026-12-10)
 
@@ -330,13 +330,17 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   configured `Difficulty`/`DamageEnabled` and `RaceSimulation.ApplyContact` calls
   `RaceRules.ApplyContact`, but no vehicle update (`IRaceVehicleModel`) detects contacts and
   calls it yet ([formats/configuration.md](./formats/configuration.md)).
-* **Race and preview fixtures are not produced by the game.**  `race-0x11.slips32`,
-  `race-0x12.slips32`, `race-0x13.slips32` and `preview.slips32` must be placed in
-  `Application.persistentDataPath` (or named by `SLIP_RACE_FIXTURE`/`SLIP_PREVIEW_FIXTURE`); they
-  are captured with `tools/recomp32/slipstrm32.exe --state-entry`.  Without them, Championship,
-  split-screen and the track preview refuse to start, and Practice/Single Race fall back to the
-  ~10 s front-end walk that only reaches Arizona with the scripted craft.  No generator for
-  `race-0x13.slips32` exists in the game flow ([formats/race-config.md](./formats/race-config.md)).
+* **Race and preview fixtures are produced by the game on demand (2026-12-20).**
+  `race-0x11.slips32`, `race-0x12.slips32`, `race-0x13.slips32` and `preview.slips32` are
+  captured from the user's `SLIPSTRM.EXE` by `FixtureBuilder` (`Assets/Scripts/Game/Race/`)
+  through the native plugin when the expected file is missing: `slip_machine_open_capture`
+  arms a capture at the first entry of `FUN_000586F2` or `FUN_00057A79`, the measured
+  `OriginalRaceScript` reaches it, and `slip_run_until_capture` writes the state to a temp
+  file moved into place.  Practice and Single Race use their own clicks; Championship uses
+  the measured `es_champr` route (single-race clicks with the mode words forced to `0x13`);
+  the preview uses the Championship route at `FUN_00057A79`.  If the machine cannot run at
+  all, the old front-end-walk fallback remains ([formats/race-config.md](./formats/race-config.md),
+  [formats/track-preview.md](./formats/track-preview.md)).
 * **An ISO alone cannot run the machine**: content extraction accepts an ISO, but the machine
   looks for `SLIPSTRM.EXE` in a source folder
   ([RaceSession.cs](../Slipstream%205000/Assets/Scripts/Game/Race/RaceSession.cs)).
@@ -2606,9 +2610,9 @@ extracts a user-supplied release, and plays every v1 mode at parity; the build c
 original bytes; the accepted-deviations list is signed off.
 
 **Status (2026-12-20): not complete.**  `ContentBoot`, the build audit and a Windows player build
-exist; the first-run flow does not generate the race fixtures the machine path needs (section 0d),
-and the installer/launcher, clean-machine validation, accepted-deviations list and final parity
-matrix run are outstanding.
+exist; the first-run flow now captures the race/preview fixtures from the user's installed
+program when they are missing (`FixtureBuilder`, section 0d), while the installer/launcher,
+clean-machine validation, accepted-deviations list and final parity matrix run are outstanding.
 
 **Artifact.** Installer, build audit, performance report, release notes.
 

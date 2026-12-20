@@ -711,17 +711,20 @@ namespace Slipstream.Game
             string exe = string.IsNullOrEmpty(source) ? "" : Path.Combine(source, "SLIPSTRM.EXE");
             // The normal way in is the recorded machine (docs/unity-plan.md section 0c): the
             // fixture is applied and the measured words are written, so the original's own
-            // setup builds the race - about two seconds, no click script.  The front-end walk
-            // stays as the fallback for a machine that has no fixture yet.
+            // setup builds the race - about two seconds, no click script.  A missing fixture
+            // is captured from the original first; the front-end walk stays as the fallback
+            // when the machine cannot be started at all.
             string fixture = MachineHost.FixturePath(bootMode);
+            bool canCapture = !string.IsNullOrEmpty(exe) && File.Exists(exe);
             if (bootMode == RaceBootMode.Championship &&
                 (string.IsNullOrEmpty(fixture) || !File.Exists(fixture)))
             {
-                // The Championship fixture is the single-race race-setup capture until a
-                // mode-0x13 capture exists: the plugin writes the mode word (0x543F0 = 0x13),
-                // the round and the series records into the same race-setup state.
+                // A mode-0x13 capture is produced when the machine can run.  If it cannot,
+                // keep the fallback to the single-race fixture with the mode word written by
+                // the plugin's Championship state.
                 string fallback = MachineHost.FixturePath(RaceBootMode.SingleRace);
-                if (!string.IsNullOrEmpty(fallback) && File.Exists(fallback))
+                if ((string.IsNullOrEmpty(fixture) || !canCapture) &&
+                    !string.IsNullOrEmpty(fallback) && File.Exists(fallback))
                 {
                     Debug.Log("RaceSession: no Championship fixture - booting from " +
                               Path.GetFileName(fallback) + " with the Championship state");
@@ -734,7 +737,7 @@ namespace Slipstream.Game
                 // boots from the fixture with the recording installed and [0x543D9] = 1, so the
                 // race loop's own replay branch restores the recorded snapshot and RNG and plays
                 // the recorded controls - the original's Replay without a race having been run.
-                if (fixture.Length == 0 || !File.Exists(fixture))
+                if (fixture.Length == 0 || (!File.Exists(fixture) && !canCapture))
                 {
                     Status = "the debug replay needs the race fixture - " + fixture + " is missing";
                     Debug.LogError("RaceSession: " + Status, this);
@@ -755,10 +758,11 @@ namespace Slipstream.Game
                 Status = "booting the recorded replay from " + Path.GetFileName(_debugReplay);
                 return true;
             }
-            if (fixture.Length > 0 && File.Exists(fixture))
+            if (fixture.Length > 0 && (File.Exists(fixture) || canCapture))
             {
                 var config = _raceConfig.HasValue ? _raceConfig.Value
                                                   : RaceConfig.Track(bootMode, trackId, _loadout);
+                bool capturing = !File.Exists(fixture);
                 if (!MachineHost.StartFromFixture(exe, source, fixture, config, aiPlayer, _championship))
                 {
                     Status = "cannot boot from " + Path.GetFileName(fixture);
@@ -766,8 +770,10 @@ namespace Slipstream.Game
                     return false;
                 }
                 _hostStarted = true;
-                Status = (config.TwoPlayer ? "booting the two-player race from " : "booting the original machine from ") +
-                         Path.GetFileName(fixture);
+                Status = capturing
+                    ? "capturing " + Path.GetFileName(fixture) + " from the original machine"
+                    : (config.TwoPlayer ? "booting the two-player race from " : "booting the original machine from ") +
+                      Path.GetFileName(fixture);
                 return true;
             }
             if (_splitScreen)

@@ -192,14 +192,17 @@ follows the PREV kind-3 record and waits for its voice before leaving.
 
 ## 6. Result / state not yet closed
 
-* **Preview fixture capture:** `build32\slipstrm32.exe re\import\slipstrm.img --polls 0x2400000
-  --state-entry 57a79:<Application.persistentDataPath>\preview.slips32` with `SLIP_RES=..\res\game`,
-  the Championship click script in `SLIP_MOUSE` (`build32\parity_extra.ps1`'s `$champ` tail:
-  One Player -> Championship row 2 -> vehicle -> Accept -> Arizona -> Start) and the credits/menu
-  `SLIP_PRESS` without the final `0x2200000` Enter (or with it: the fixture is written at the
-  preview entry before that press).  The game looks for `preview.slips32` in
-  `Application.persistentDataPath`, or `SLIP_PREVIEW_FIXTURE` when set.  The Unity game does not
-  generate this fixture; without it the preview cannot run the original machine flight.
+* **Preview fixture capture (implemented in the game 2026-12-20):** the preview fixture is
+  captured at the first instruction of `FUN_00057a79` (`entry 0x57A79`, before the setup loads
+  the track) with the corrected Championship click script (`OriginalRaceScript`:
+  One Player -> Championship row 2 -> vehicle -> Accept -> Arizona -> Start) and the
+  credits/menu press script.  `MachineHost.StartPreview` calls
+  `FixtureBuilder.EnsurePreviewFixture` on its boot thread when `preview.slips32` is missing;
+  the native `slip_machine_open_capture` writes the fixture atomically to
+  `Application.persistentDataPath` (or `SLIP_PREVIEW_FIXTURE` when set).  The external command
+  remains available for diagnostics: `build32\slipstrm32.exe re\import\slipstrm.img --polls
+  0x2400000 --state-entry 57a79:<path>` with `SLIP_RES=..\res\game` and the same script.
+  The saved `EAX` (track id) is still patched per requested track by `StartPreview`.
 * **Still owed:** the camera station hysteresis, the `0x4B4DB`/`0x4B498` effect audio, and the
   `0x20104` wait/transition call (`MenuController` switches directly between the preview, report
   and garage).
