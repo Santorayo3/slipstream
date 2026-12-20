@@ -215,6 +215,26 @@ namespace Slipstream.PlayMode.Tests
             }
             Assert.Greater(session.PlayerSpeed, 0, "the AI accelerated the player's craft with no input");
 
+            // the attract race never shows the cockpit view, so the sight has nothing to draw on:
+            // its view starts at 0 (0x43BEB), 0's clamp hands over to TV while [0x54410] is set
+            // (0x44C2D) and FUN_00043EA3's dwell cycle picks TV / external cameras only
+            // (0x43FDE..0x4400A).  Expire the dwell and watch the machine's view word [0x42DAE].
+            byte[] view = new byte[2];
+            Assert.IsTrue(machine.Poke(machine.Polls + 2, 0x43239u, 4, 0), "the dwell poke is queued");
+            int viewSteps = 0;
+            int viewMode = -1;
+            while (viewSteps++ < 240)
+            {
+                runner.StepOnce();
+                Assert.IsTrue(machine.Read(RaceCamera.ViewModeAddressPlayer1, view, 2));
+                viewMode = U16(view);
+                if (viewMode != 0) break;
+            }
+            Assert.IsTrue(viewMode == (int)RaceViewMode.Television || viewMode == (int)RaceViewMode.External,
+                          "the attract view cycle selects TV or the external camera (view " + viewMode + ")");
+            Assert.IsFalse(RaceSight.ShowsSight((RaceViewMode)viewMode), "no sight in view " + viewMode);
+            Assert.IsFalse(RaceSight.ShowsSight((RaceViewMode)0), "mode 0 is the chase camera the race opens on");
+
             Object.Destroy(go);
             yield return null;
             MachineHost.Stop();

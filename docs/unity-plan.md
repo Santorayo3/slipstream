@@ -2408,7 +2408,10 @@ replaces - kept on `GameBootstrap` across the race scene loads.
   original's quit path), and when the race loop returns it reads `[0x592D4]` - 0 repeats the
   attract race with the next `AttractSequence.NextRace()`, 1 returns to the menu.  The results
   screen and the best-lap update do not run for an attract race.  On the walk fallback (no
-  fixture) the player's AI poke is set so the demo still drives itself.
+  fixture) the player's AI poke is set so the demo still drives itself.  The attract race never
+  enters the cockpit view (view 0 hands over to TV while `[0x54410]` is set, and the dwell cycle
+  is TV / external), so `RaceSight` - which now draws only in the cockpit view, `FUN_000522C0`'s
+  one caller - shows no crosshair and no target lock.
 * Tests: `MenuTests` (the config and the generator), `AttractFlowPlayModeTests` (the menu's 30 s
   countdown, its 1000 ms cap and the config it publishes, and the attract race's words and AI
   driver on the machine).

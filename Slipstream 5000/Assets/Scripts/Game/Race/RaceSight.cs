@@ -1,6 +1,10 @@
 ﻿// The weapon sight, transcribed from the view layer's own code (docs/race-screen.md section 7.3).
 //
-// The cockpit view (FUN_00044AF6) calls FUN_000522C0 once per frame (0x44B22):
+// The cockpit view (FUN_00044AF6) calls FUN_000522C0 once per frame (0x44B22) - and it is the
+// routine's only caller: the other view routines (chase, TV, external, rear, finished position)
+// never draw the sight, so the sight belongs to the cockpit view.  The attract race never enters
+// it: its opening view 0 switches to TV while [0x54410] is set (0x44C2D) and FUN_00043EA3 cycles
+// TV / external every 15 s (0x43FDE..0x4400A).
 //   * it reads the vehicle block's weapon type (entity +0x74): 0 = the fixed blaster, 1 and 2 = the
 //     two slots, and 3 (Turbo) returns before anything is drawn, so a turbo carries no sight;
 //   * it reads the target handle `word[vehicle + 0x1C]` (entity +0x7C) and calls FUN_0005C234,
@@ -72,6 +76,7 @@ namespace Slipstream.Game
         int _blink;
         int _lockSprite = -1;
         float _blinkClock;
+        RaceCamera _viewCamera;
 
         public RaceSession Session
         {
@@ -113,7 +118,34 @@ namespace Slipstream.Game
         /// <summary>The blink flag [0x5BFC1]: 0 shows TSIGHT0, 1 shows TSIGHT1.</summary>
         public int Blink => _blink;
 
+        /// <summary>
+        /// 0x44B22: FUN_000522C0 has one caller, the cockpit view routine FUN_00044AF1 (the view
+        /// table's row 3), so only the cockpit view draws the neutral sight and the target lock.
+        /// The chase, TV, external, rear and finished-position routines never call it, which is why
+        /// the attract race shows neither (docs/race-screen.md section 7.3).
+        /// </summary>
+        public static bool ShowsSight(RaceViewMode viewMode) => viewMode == RaceViewMode.Cockpit;
+
         // ---------------------------------------------------------------- the frame
+
+        /// <summary>
+        /// The view in effect, from the camera's own <see cref="RaceCamera"/> (the machine's view
+        /// word 0x42DAE/0x42DB0).  With no RaceCamera on the view the sight keeps drawing: without a
+        /// view there is nothing to gate on, and the scene's serialized mode is the cockpit.
+        /// </summary>
+        RaceViewMode CurrentView()
+        {
+            RaceCamera raceCamera = ViewCamera();
+            return raceCamera != null ? raceCamera.Mode : RaceViewMode.Cockpit;
+        }
+
+        RaceCamera ViewCamera()
+        {
+            if (view == null) return null;
+            if (_viewCamera == null || _viewCamera.gameObject != view.gameObject)
+                _viewCamera = view.GetComponent<RaceCamera>();
+            return _viewCamera;
+        }
 
         void LateUpdate()
         {
@@ -122,6 +154,29 @@ namespace Slipstream.Game
             if (session == null || session.State == null) return;
 
             RaceState state = session.State;
+
+            // [0x5BFC1] ^= 1 once per race-loop frame (0x58B1C): the loop flips the flag whether or
+            // not the sight is drawn, so it runs before the view gate.  FrameDelta is that frame's
+            // length.
+            _blinkClock += Time.unscaledDeltaTime * 1000f;
+            float interval = Mathf.Max(1f, state.FrameDelta);
+            if (_blinkClock >= interval)
+            {
+                _blinkClock -= interval;
+                _blink ^= 1;
+            }
+
+            // 0x44B22: FUN_000522C0 is called from the cockpit view routine alone, so the sight is
+            // drawn in the cockpit view and in no other - not over the chase, TV, external, rear or
+            // finished-position cameras, and not during the attract race (which cycles TV and the
+            // external camera and never selects the cockpit).
+            if (!ShowsSight(CurrentView()))
+            {
+                Show(sight, false);
+                Show(target, false);
+                return;
+            }
+
             int owner = session.PlayerEntityOf(player);
             if (owner < 0)
             {
@@ -140,15 +195,6 @@ namespace Slipstream.Game
             // screen projects into - which in the port is the camera's own viewport centre.
             if (armed && view != null)
                 Place(sight, SpriteRect(SightWidth, SightHeight, ToPixels(view.rect.center), SightLeft, SightAbove));
-
-            // [0x5BFC1] ^= 1 once per race-loop frame (0x58B1C); FrameDelta is that frame's length
-            _blinkClock += Time.unscaledDeltaTime * 1000f;
-            float interval = Mathf.Max(1f, state.FrameDelta);
-            if (_blinkClock >= interval)
-            {
-                _blinkClock -= interval;
-                _blink ^= 1;
-            }
 
             // FUN_000522C0 hands FUN_0005C234 word[vehicle + 0x1C]; the lock follows that entity.
             // The word is the machine's own aim-scan verdict (entity +0x7C), so nothing is scanned

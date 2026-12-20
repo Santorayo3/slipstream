@@ -102,6 +102,20 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void OnlyTheCockpitViewDrawsTheSight()
+        {
+            // FUN_000522C0 has a single caller: the cockpit view routine (0x44B22 inside
+            // FUN_00044AF1, the view table's row 3).  The chase, TV, external, rear, spring and
+            // finished-position cameras never call it - so the attract race, whose opening view 0
+            // switches to TV while [0x54410] is set (0x44C2D) and whose FUN_00043EA3 cycle is TV /
+            // external only (0x43FF7), draws no crosshair and no target lock.
+            Assert.IsTrue(RaceSight.ShowsSight(RaceViewMode.Cockpit));
+            foreach (RaceViewMode mode in System.Enum.GetValues(typeof(RaceViewMode)))
+                if (mode != RaceViewMode.Cockpit)
+                    Assert.IsFalse(RaceSight.ShowsSight(mode), mode + " is not the cockpit view");
+        }
+
+        [Test]
         public void TheLockAlternatesTheTwoSprites()
         {
             // [0x43211]/[0x43213], indexed by [0x5BFC1] (0x5C278)

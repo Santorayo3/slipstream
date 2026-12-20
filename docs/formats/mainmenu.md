@@ -203,6 +203,12 @@ The race itself is the original's ordinary Single Race loop with those words (th
 * `[0x50254]`: `FUN_000512D9` hands the AI's control triple to the player's craft (`0x512E2`).
 * `[0x5440e] = 1`: all ten cars finish after one lap (`0x5A676`), `FUN_0005135E` stops steering a
   finished record (`0x51549`) and the loop runs its normal end (`0x592D4 = 0`).
+* **No cockpit, so no sight**: the race screen starts on view 0 (`0x43BEB`), the chase-spring camera
+  that hands over to **TV** while `[0x54410]` is set (`0x44C2D`, instead of the cockpit `F1`), and
+  `FUN_00043EA3`'s dwell (`0x4E20`, then `0x3A98` ms) calls `FUN_00044054` with `0x3E` (TV Camera)
+  or `0x3F` (External Camera) only (`0x43FF7..0x4400A`).  `FUN_000522C0`, which draws the neutral
+  sight `NSIGHT.SPR` and the lock `TSIGHT*.SPR`, is called by the cockpit view routine alone
+  (`0x44B22`, docs/race-screen.md §7.3) - the attract race shows neither, in any of its views.
 
 The port implements it as:
 
@@ -221,7 +227,8 @@ The port implements it as:
   and its weapon block is rebuilt from the vehicle tables).
 * `RaceSession`: in an attract race the pause key leaves for the menu; when the race loop returns it
   reads `[0x592D4]` - 0 repeats the attract race with `AttractSequence.NextRace()`, 1 returns to the
-  menu.  No results screen and no best-lap update runs for the attract race.
+  menu.  No results screen and no best-lap update runs for the attract race, and no sight is drawn:
+  `RaceSight` follows the machine's view word and draws in the cockpit view only.
 
 Tests: `MenuTests` (the config and the generator) and `AttractFlowPlayModeTests` (the menu's timeout
 and the attract race's words on the machine).
