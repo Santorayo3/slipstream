@@ -299,6 +299,8 @@ namespace Slipstream.Game
             var bootstrap = GameBootstrap.Instance;
             if (bootstrap != null && bootstrap.Music != null)
                 bootstrap.Music.Play(MusicTracks.Intro);
+            if (bootstrap != null && bootstrap.FrontEndAudio != null)
+                bootstrap.FrontEndAudio.PlayStudioLogoOnce();
 
             if (startMenu == null || raceTypeMenu == null)
             {
@@ -565,7 +567,7 @@ namespace Slipstream.Game
 
             if (GamepadUi.Connected && vehicle.PreselectForGamepad()) ClaimGamepadHover(vehicle, mouse);
 
-            vehicle.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
+            vehicle.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed(), PointerConfirmPressed());
 
             if (vehicle.CancelRequested)
             {
@@ -1652,8 +1654,20 @@ namespace Slipstream.Game
             return keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame;
         }
 
+        /// <summary>
+        /// The mouse button alone: the vehicle panel treats a click on the craft silhouette as a
+        /// per-craft sample (0x4609C..0x460E4) but Enter/gamepad on the same area as Accept.
+        /// </summary>
+        static bool PointerConfirmPressed()
+        {
+            var mouse = Mouse.current;
+            return mouse != null && mouse.leftButton.wasPressedThisFrame;
+        }
+
         void Confirm(int row)
         {
+            if (row >= 0) Bootstrap()?.FrontEndAudio?.PlaySelect();
+
             if (_current == startMenu)
             {
                 if (row == configurationRow)
@@ -1775,6 +1789,7 @@ namespace Slipstream.Game
 
         void BeginIn()
         {
+            Bootstrap()?.FrontEndAudio?.PlaySelect();
             _from = 0;
             _to = 0xFFFF;
             _step = 0;

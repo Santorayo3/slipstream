@@ -19,10 +19,11 @@ namespace Slipstream.Game
         public const string Lose = "lose.hmp";
 
         /// <summary>
-        /// One of the race sequences.  The original draws it from its own generator (FUN_000242c0
-        /// over 0..3); the choice is presentation here, so it does not consume the simulation's
-        /// random stream.
+        /// One of the race sequences, chosen from the generator at 0x59312 (`FUN_000242c0` over 0..3);
+        /// the choice is presentation here, so it does not consume the simulation's random stream.
         /// </summary>
-        public static string PickRace() => Race[UnityEngine.Random.Range(0, Race.Length)];
+        public static int PickRaceIndex() => UnityEngine.Random.Range(0, Race.Length);
+
+        public static string PickRace() => Race[PickRaceIndex()];
     }
 }

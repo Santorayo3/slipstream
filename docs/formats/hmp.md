@@ -199,11 +199,20 @@ The per-vehicle music is not a file per craft: it is the theme sections of `INTR
   record offset wherever in the song it happens - the six seconds after a jump to 0xB5 at 10 s
   and at 20 s are the same stream - and the theme sections are what the craft table names.
 * The races have their own theme changes: every 10 s `FUN_00051F85` picks an entry of the
-  per-song 8-dword sequence at 0x59366.. (`{0x3E, 0x3C, 0x3B, 0x3D, ...}`), the driver gets its
-  id (0x59143 / 0x5916B) and the sequence jumps there (the same 0x624F2 path).  Not reproduced
-  yet: what `FUN_00051F85` returns is not read.  The port plays a race sequence from the top of
-  its tracks - its first section (theme 0xBE on INGAME2/3/6, 0xBF on INGAME4) - and does not
-  jump.
+  per-song sequence at 0x59366.. (`{0x3E, 0x3C, 0x3B, 0x3D, ...}`; rank 1..9 maps through the
+  dwords at 0x59116, and finished/rank 0 takes the second entry), the driver gets its id
+  (0x59143 / 0x5916B, OR 0x80 in `FUN_000624F2`) and the sequence jumps there.  The port is
+  implemented: `RaceMusic` holds the four per-song tables and the rank table, and `RaceSession`
+  reads the machine's song (`0x59312`) and resolved theme (`0x5930a`) after adoption and every
+  original frame (`SyncRaceMusic`), calling `MusicPlayer.Play(MusicTracks.Race[song])` and
+  `MusicPlayer.SetTheme(0x80 | theme)`.  `MusicPlayer`'s pending theme now survives a SoundFont
+  load (`ApplyWanted` no longer clears `_pendingTheme`), so a race or vehicle-screen `SetTheme`
+  before the first sound-font load is kept.
+* The four race entries' branch records are the theme ids the rank table selects: `INGAME2/3/6`
+  hold `0xBE 0x81 0xBD 0x83 0xBC 0x85 0xBB 0x87`; `INGAME4` holds
+  `0xBF 0x81 0xBE 0x83 0xBD 0x85 0xBC 0x87` (docs above).  `MusicTracks.PickRace` remains the
+  fallback for a race with no original machine; with the machine running `RaceSession` reads the
+  actual `[0x59312]` instead.
 
 ## Playing the sequences at runtime
 
@@ -241,8 +250,7 @@ the `Music` group of `Assets/Audio/MainMixer` (the `MusicVolume` parameter).
   editor exports (`Slipstream > Export music as MIDI`); its `ToStandardMidi(true)` variant, with
   the loop controllers left as controller events for MeltySynth's `MidiFileSequencer`, is no
   longer on the runtime path.
-* **What is not reproduced** - the race's own theme progression (the 10 s `FUN_00051F85` pick,
-  above), the controller-restore mask / patch on branch entry (ccrestore is zero in every
-  shipped entry, and the sequencer sends the record's controller list when it is set), and the
-  branch records of a track that lacks the id jumped to (the original scans off the end of the
-  record list; the sequencer leaves that track where it is, which no shipped theme hits).
+* **What is not reproduced** - the controller-restore mask / patch on branch entry (ccrestore is
+  zero in every shipped entry, and the sequencer sends the record's controller list when it is set),
+  and the branch records of a track that lacks the id jumped to (the original scans off the end of
+  the record list; the sequencer leaves that track where it is, which no shipped theme hits).

@@ -264,7 +264,24 @@ namespace Slipstream.Game
             "em24.smp", "ef02.smp", "em26.smp", "ef03.smp", "em25.smp",
         };
 
+        /// <summary>
+        /// The vehicle panel's own sample table at 0x45842 (1-based by zone; entry 0 is a sentinel):
+        /// FUN_000458C8 loads [0x45842 + 4*zone] and 0x460B3 plays it when the craft silhouette is clicked.
+        /// </summary>
+        static readonly string[] PanelSamples =
+        {
+            "em47.smp", "em50.smp", "em49.smp", "ef45.smp", "em51.smp",
+            "em52.smp", "em48.smp", "ef43.smp", "ef44.smp", "em53.smp",
+        };
+
         public static int Count => Distances.Length;
+
+        /// <summary>The panel's per-craft sample id for <paramref name="zone"/> (1..10), or null.</summary>
+        public static string PanelSample(int zone)
+        {
+            if (zone < 1 || zone > PanelSamples.Length) return null;
+            return PanelSamples[zone - 1];
+        }
 
         /// <summary>Everything the view needs about craft <paramref name="zone"/> (1..10).</summary>
         public static VehicleViewModel Model(int zone)

@@ -17,8 +17,12 @@
 //   0x4b0f0  20 x 0x14   the one-shot voices: +0 sound id, +4 mode, +6 object handle, +8/+c/+10
 //                   position when the mode is 2 (`FUN_0004b92a` stores them, `FUN_0004b4db` plays)
 //   0x4b0c4  2 x 0x16    the engine loops: +0 object handle, +2 gear, +4 last update (ms),
-//                   +8 the speed the pitch comes from, +10 a flip-flop the update reads,
-//                   +12 the driver's handle (0 = not running) (`FUN_0004b86d` writes it)
+//                   +8 the speed the pitch comes from, +0xc is written from the caller's leftover
+//                   ECX and never read.  +0x10 is the per-frame "touched" counter: FUN_0004b86d
+//                   increments it for the craft being updated and FUN_0004b498 clears it after the
+//                   play pass; the play pass stops a driver handle and clears +0 when +0 is set and
+//                   +0x10 is zero.  +0x12 is the driver's handle (0 = not running)
+//                   (`FUN_0004b86d` writes it).
 //   0x4b644  listener: +0 mode (1 in a race), +4/+8/+c a position 16.16, +0x10/+0x12 the two
 //                   listener objects.  In a race the *objects* are the listener: `FUN_0004b4db`
 //                   resolves object 1's record position and ignores the stored point (0x4b5e6),
@@ -41,10 +45,12 @@
 // is mono at 11 025 Hz (docs/formats/smp.md), so there is no panning to preserve.
 //
 // Presentation choices, allowed to differ (Tier B): the machine plays a voice by re-issuing its play
-// call every frame, and re-registers every voice every frame (`FUN_0004b498` clears the table right
-// after the frame's play pass), so a held sound - a scrape, a firing weapon - is a retrigger at the
-// frame rate.  The port plays a voice's clip once when its id appears and repeats it only if the
-// clip has finished while the id is still registered: same sounds, same moments, without the 12 Hz
+// call every frame it is wanted (`FUN_0004b4db` clears the table right after the pass, so a held
+// sound - a scrape, a firing weapon - is registered again each frame), and each call to the SOS
+// service (`FUN_00062718`) allocates the first free 32-slot driver voice and starts the sample from
+// its beginning; it never looks for an already playing copy, so the machine retriggers rather than
+// continues.  The port plays a voice's clip once when its id appears and repeats it only if the clip
+// has finished while the id is still registered: same sounds, same moments, without the 12 Hz
 // chopping.  The engine loops are played as real loops, with the pitch the machine puts in the slot.
 using System;
 using Slipstream.Content;
@@ -103,6 +109,16 @@ namespace Slipstream.Game
             engineLevel <= 0 ? 0f
             : engineLevel == 1 ? QuietEngineVolumeWord / (float)MaxVolume
             : NormalEngineVolumeWord / (float)MaxVolume;
+
+        /// <summary>
+        /// Whether an engine slot is active this frame.  `FUN_0004b4db` tests the slot's object
+        /// (+0) and touched counter (+0x10): when +0 is set and +0x10 is zero it stops the driver
+        /// handle and clears +0; `FUN_0004b86d` increments +0x10 and `FUN_0004b498` clears it every
+        /// play pass, so +0x10 is "this craft was updated this frame".
+        /// </summary>
+        public static bool EngineActive(bool wanted, bool soundEffects, int engineLevel, int objectHandle,
+                                        int touched) =>
+            wanted && soundEffects && engineLevel > 0 && objectHandle != 0 && touched != 0;
 
         /// <summary>`FUN_0004b4db` starts at most four voices a frame (`EBX = 4` at 0x4b596).</summary>
         public const int VoicesPerFrame = 4;
@@ -399,8 +415,9 @@ namespace Slipstream.Game
                 else
                 {
                     voice.Source.volume = volume;
-                    // The machine re-issues a held voice every frame (FUN_0004b769); the port keeps the
-                    // sound going rather than chopping it - see the file header.
+                    // The machine re-issues a held voice every frame and its SOS play call starts a
+                    // fresh voice slot each time (FUN_00062718); the port keeps one sound going
+                    // rather than chopping it - the Tier B choice explained in the file header.
                     if (!voice.Source.isPlaying) voice.Source.Play();
                 }
             }
@@ -414,15 +431,15 @@ namespace Slipstream.Game
 
         void AdvanceEngines(bool wanted, bool soundEffects, int engineLevel)
         {
-            bool active = wanted && soundEffects && engineLevel > 0;
             for (int i = 0; i < EngineCount; i++)
             {
                 AudioSource source = _engines[i];
                 int at = i * EngineStride;
                 int handle = U16(_enginesRaw, at);
+                int touched = U16(_enginesRaw, at + 0x10);
                 int pitchWord = I32(_enginesRaw, at + 8);
 
-                if (!active || handle == 0)
+                if (!EngineActive(wanted, soundEffects, engineLevel, handle, touched))
                 {
                     if (source.isPlaying) source.Stop();
                     source.volume = 0f;

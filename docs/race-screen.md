@@ -1618,11 +1618,13 @@ race, so a mistyped row shows up as a warning instead of as the wrong sound.
 | `0x5d5bc` | 7 | MINEDROP | a mine released |
 
 **The engine loops.**  Two slots of 0x16 bytes at `0x4b0c4`: `+0` object handle, `+2` gear word,
-`+4` the last update time (ms), `+8` the speed the pitch comes from, `+0x10` a flip-flop the update
-reads, `+0x12` the driver's handle (0 = not running).  `FUN_0004b86d` fills one from the vehicle
-update (`0x5118f`, `0x512b8`: the craft's handle, `FUN_00027145` = record `+0x2c` = **speed**,
-gear 0), and `FUN_0004b4db` starts **`LOW.SMP`** on it (`0x4b55d` reads `[0x4b004]`) and sets the
-pitch every frame:
+`+4` the last update time (ms), `+8` the speed the pitch comes from, `+0x0c` is written from the
+caller's leftover ECX and never read, `+0x10` is the touched-this-frame counter, `+0x12` the
+driver's handle (0 = not running).  `FUN_0004b86d` fills one from the vehicle update (`0x5118f`,
+`0x512b8`: the craft's handle, `FUN_00027145` = record `+0x2c` = **speed**, gear 0) and increments
+`+0x10`; `FUN_0004b498` clears `+0x10` after every play pass.  `FUN_0004b4db` stops the driver and
+clears `+0` when `+0` is set and `+0x10 == 0`, and otherwise starts **`LOW.SMP`** on it (`0x4b55d`
+reads `[0x4b004]`) and sets the pitch every frame:
 
 ```
 pitch (16.16) = (speed >> 2) + 0x10000        ; 0x4b570, i.e. 1.0 + speed/4
@@ -1649,7 +1651,8 @@ and:
   applied as the machine applies it.  The listener is the player's craft in a race and a voice on
   the craft itself plays at full volume, both exactly as `0x4b5e6`/`0x4b5c1` do - getting those two
   wrong is what made the player's own blaster, scrapes, hits and pickups silent;
-* keeps `LOW.SMP` looping while an engine slot's driver handle is set, at the machine's pitch;
+* keeps `LOW.SMP` looping while an engine slot's `+0` object is set **and its `+0x10` touched counter
+  is non-zero** (`RaceAudio.EngineActive`), at the machine's pitch;
 * plays `JETPASS1`, the two per-track engine samples and `WOOSH` from the play block when its
   pointer changes, ignoring the pointers of the samples the voice table already covers.
 
@@ -1658,15 +1661,17 @@ reproduce; the distance rule above *is* the stereo image the game had.  Every so
 **Sound** group of `Assets/Audio/MainMixer` (Master > Sound, Music), so the two halves of the mix can
 be balanced independently; each source's group is set in the scene.
 
-**What is still unknown, and therefore not implemented.**  Whether the SOS play service *restarts* a
-sample that is re-issued every frame or continues it (the port takes the continuing reading: one
-play per voice, repeated only when the clip has ended); what the engine slot's `+0x0c` and `+0x10`
-mean beyond the stop test the update makes on `+0x10`.  `HIGH`, `PITSLP` and `CROWDLP` (slots 1, 9
-and 10) are in the bank but **no instruction anywhere in the image reads their pointers** - the five
-by-address reads of `0x4b004` are slots 0, 2, 12, 18 and 23, and the only indexed read is the id
-table - so a race can never ask for them and the port never plays them
-([race-sounds.md](./race-sounds.md) §3 has the scan).  Music is out of
-scope: the MIDI path (`0x4ae8b`, `0x4b280`, `FUN_0004b658`) is a separate module.
+**What was unknown and is now settled.**  The SOS play service **restarts** a sample re-issued
+every frame: `FUN_00062718` takes the first free slot of the 32 per-driver voice records and starts
+the sample there; it has no lookup for an already playing copy.  The port still takes the
+continuing reading (one play per voice, repeated only when the clip has ended) as a Tier B
+presentation choice.  The engine slot's `+0x10` is the touched-this-frame counter and `+0x0c` is
+never read (above).  `HIGH`, `PITSLP` and `CROWDLP` (slots 1, 9 and 10) are in the bank but **no
+instruction anywhere in the image reads their pointers** - the five by-address reads of `0x4b004`
+are slots 0, 2, 12, 18 and 23, and the only indexed read is the id table - so a race can never ask
+for them and the port never plays them ([race-sounds.md](./race-sounds.md) §3 has the scan).
+Music is out of scope here: the MIDI path (`0x4ae8b`, `0x4b280`, `FUN_0004b658`) is a separate
+module; the race theme selector lives in [formats/hmp.md](./formats/hmp.md).
 
 The checklist of every sound a race can make, with the site, the trigger and what has been heard
 in the port, is in [race-sounds.md](./race-sounds.md).

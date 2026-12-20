@@ -346,9 +346,11 @@ cannot close it again.  The caller then re-uploads the portrait's and the backgr
 Implemented since the details below were written: **Accept** (the mode branch stores the zone in
 `[0x543F8]`/`[0x543FA]` and opens the track list), **`CAR<n>P1.SPR` / `[0x457F4]`**
 (`VehicleScreen.ReservedZone`, `VehicleArt.TryBuildReserved`), **Languages** (`Localisation`),
-the View panel's model and its voice line (sound bank 2).  Still owed: the mesh-chain question,
-the fan/jet-pod animation, the panel's own sample (`0x45842`/`0x460B3`), the transition-in
-dissolve, and the 1000 ms idle timeout; what draws the `0x469BE` rectangles remains unknown.
+the View panel's model and its voice line (sound bank 2), and **the panel's own sample**
+(`VehicleView.PanelSample`, `0x45842`; played Speech-gated by `FrontEndAudio` on a mouse click of
+the craft silhouette — 0x460B3 — while Enter/gamepad on it still Accepts).  Still owed: the
+mesh-chain question, the fan/jet-pod animation, the transition-in dissolve, and the 1000 ms idle
+timeout; what draws the `0x469BE` rectangles remains unknown.
 
 * **Accept.**  Accept returns the zone in AX; the mode branch stores it to `[0x543F8]` (player 1)
   or `[0x543FA]` (player 2) and calls `FUN_0005AD44` (track list) next, then `FUN_00058448` and the
@@ -365,8 +367,9 @@ dissolve, and the 1000 ms idle timeout; what draws the `0x469BE` rectangles rema
   `FUN_00011e06` stores the node's own angle at `+0x10a`.  Which axis that angle turns the node about
   is not read, so the port turns the hull only.
 * **The panel's own sample.**  `0x45842` names one `.SMP` per craft and the block at `0x460b3` plays it
-  while the portrait shows; the View's voice line (sound bank 2) *is* wired, the panel's is not
-  ([smp.md](./smp.md) has the format).
+  through `FUN_00011184` (Speech gate); `VehicleView.PanelSample` holds the ten names and
+  `FrontEndAudio.PlayVehiclePanelSample` plays it, the mouse button (0x80) on the craft silhouette
+  showing the panel sample without accepting (`PointerOnCraft`), while Enter/gamepad still accepts.
 * **The transition in.**  The mode branch of `FUN_000557B6` calls the screen directly at `0x55AE9` /
   `0x55B11` (no dissolve of its own); the port reuses the list widget's dissolve to enter the canvas.
 * **`CAR<n>P1.SPR` and `[0x457F4]`.**  The picture the screen is *entered* with (its position table is

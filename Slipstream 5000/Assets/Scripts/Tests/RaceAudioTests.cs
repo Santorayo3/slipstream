@@ -116,5 +116,22 @@ namespace Slipstream.Tests
 
             CollectionAssert.AreEquivalent(new[] { 2, 12, 18, 23 }, RaceAudio.DirectSlots);
         }
+
+        /// <summary>
+        /// The engine slot's +0x10 is the touched-this-frame counter (FUN_0004b86d increments it,
+        /// FUN_0004b498 clears it after the play pass); FUN_0004b4db stops a loop and clears the slot
+        /// when its object is set and +0x10 is zero.  +0x0c is never read.
+        /// </summary>
+        [Test]
+        public void AnEngineSlotIsOnlyActiveWhileTouchedThisFrame()
+        {
+            Assert.IsTrue(RaceAudio.EngineActive(true, true, 2, 0x6cc, 1));
+            Assert.IsTrue(RaceAudio.EngineActive(true, true, 1, 0x6cc, 3));
+            Assert.IsFalse(RaceAudio.EngineActive(true, true, 2, 0x6cc, 0), "the stop test");
+            Assert.IsFalse(RaceAudio.EngineActive(true, true, 2, 0, 1), "no craft on the slot");
+            Assert.IsFalse(RaceAudio.EngineActive(false, true, 2, 0x6cc, 1));
+            Assert.IsFalse(RaceAudio.EngineActive(true, false, 2, 0x6cc, 1));
+            Assert.IsFalse(RaceAudio.EngineActive(true, true, 0, 0x6cc, 1));
+        }
     }
 }

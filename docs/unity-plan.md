@@ -305,9 +305,10 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   `LINK_*.SPR`, the serial/modem text-entry screen `FUN_0004DB5F`, the link session packet
   `FUN_00059AE3`, and the IPX LAN host/join in `multi.bat` (see
   [formats/mainmenu.md](./formats/mainmenu.md) and [formats/garage.md](./formats/garage.md)).
-* **The Software Refinery credits/studio-logo screen** (`FUN_00056766`, `REFINERY.SMP`) shown by
-  the executable before the main menu, and `SELECT.SMP`, are not built or played; boot goes
-  straight to `11_Menus`.
+* **The Software Refinery credits/studio-logo screen** (`FUN_00056766`) shown by the executable
+  before the main menu is not built; boot goes straight to `11_Menus`.  Its sample `REFINERY.SMP`
+  plays once when the front end first opens, and `SELECT.SMP` plays on every list-widget entry and
+  confirm (`FrontEndAudio`).
 * **Logo and intro cutscenes are not in the game flow.**  `SLIP.BAT` runs `LOGO.EXE`,
   `PLAYGDV.EXE intro.gdv` and then `SLIPSTRM`.  `GdvVideoPlayer` works and both `.GDV` clips play
   in the Editor, but it is only wired into `32_CutscenePreview.unity`; the launch flow does not
@@ -378,15 +379,25 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   one-pixel lines, positive turn about camera +Z) and the `FUN_0003DB46` flame record is identified
   as the shot's own queued tracer segment (`0x3D4B7`/`0x3E26C`, `+0x2C` bit 31, `+0x30` zero),
   drawn at its second endpoint.
-* **Race music theme changes**: the original's 10-second `FUN_00051F85` sequence jump (`0x59366`)
-  is not reproduced; the port plays the race sequence from its top
+* **Race music theme changes**: the original's 10-second `FUN_00051F85`/`0x59366` sequence jump is
+  implemented — `RaceMusic` carries the four per-song theme arrays (0x59366..) and the rank table
+  (0x59112), and `RaceSession.SyncRaceMusic` reads `[0x59312]`/`[0x5930a]` after adoption and every
+  original frame and calls `MusicPlayer.Play`/`SetTheme(0x80 | theme)`; `MusicPlayer.ApplyWanted` no
+  longer clears a theme set while the SoundFont loads
   ([formats/hmp.md](./formats/hmp.md)).
-* **Unverified race sound triggers**: ids 7, 8, 9, 11, 13, 15, 16 and `JETPASS1` have not been
-  produced/logged in either build; whether a re-issued voice restarts or continues and the engine
-  slot's `+0x0C`/`+0x10` meanings remain open ([race-sounds.md](./race-sounds.md)).
+* **Race sound triggers verified in the oracle**: ids 7, 8, 9, 11, 13, 15, 16 and `JETPASS1` have been
+  produced and logged in `build32\slipstrm32.exe` runs (ids 7/11/13/15/16 by poked player pods,
+  id 8 by the CAN wall material renamed to `WATE`, id 9 in the baseline race, `JETPASS1` by F4's TV
+  camera station change — it is a camera-station sound, not a craft fly-by); the SOS start service
+  `FUN_00062718` allocates a fresh voice slot per call (the machine restarts/overlaps re-issued
+  voices; the port's continuing clip is a Tier B choice), and the engine slot's `+0x10` is the
+  touched-this-frame counter (cleared after every play pass; `RaceAudio.EngineActive` now tests it)
+  while `+0x0c` is written and never read ([race-sounds.md](./race-sounds.md)).
 * **Front-end sounds**: `REFINERY.SMP` and `SELECT.SMP`, and the vehicle panel's own per-craft
-  sample (`0x45842`/`0x460B3`), are not played
-  ([formats/configuration.md](./formats/configuration.md),
+  sample (`0x45842`/`0x460B3`), are played by `FrontEndAudio` (`SELECT` on the list widget's entry
+  and confirm; `REFINERY` once when the front end first opens, in place of the still-unbuilt logo
+  screen; the panel sample Speech-gated on a mouse click of the craft silhouette, while Enter/
+  gamepad still accepts) ([formats/configuration.md](./formats/configuration.md),
   [formats/vehicle-select.md](./formats/vehicle-select.md)).
 * **Vehicle screen**: the 1000 ms idle timeout (`0x45A8A..0x45ACF`), the fan/jet-pod animation,
   the bank-1 vs bank-2 mesh-chain silhouette question and the `0x469BE` table's drawing remain

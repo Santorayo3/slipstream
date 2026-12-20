@@ -22,6 +22,9 @@ namespace Slipstream.Game
         /// <summary>The runtime music player on this object (it survives every scene load).</summary>
         public MusicPlayer Music { get; private set; }
 
+        /// <summary>The front end's one-shot samples (SELECT/SELECT, REFINERY, the panel samples).</summary>
+        public FrontEndAudio FrontEndAudio { get; private set; }
+
         /// <summary>
         /// The attract race's random track and vehicle picks (docs/formats/mainmenu.md, "The
         /// attract loop"): the menu's idle timeout and each repeated attract race draw from it,
@@ -174,6 +177,9 @@ namespace Slipstream.Game
             Music = GetComponent<MusicPlayer>();
             if (Music == null) Music = gameObject.AddComponent<MusicPlayer>();
             Music.MusicGroup = musicGroup;
+
+            FrontEndAudio = GetComponent<FrontEndAudio>();
+            if (FrontEndAudio == null) FrontEndAudio = gameObject.AddComponent<FrontEndAudio>();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             // F9 plays a recorded race back through the original's Replay (DebugReplay.cs)
             if (GetComponent<DebugReplayKey>() == null) gameObject.AddComponent<DebugReplayKey>();

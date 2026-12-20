@@ -484,8 +484,6 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
 
 * `Detail` (`FUN_000475d2`) is built as the port's single-option Resolution panel above; the
   original's six graphics settings are not transcribed.
-* The front-end studio-logo voice (`FUN_00056766`'s `REFINERY.SMP`) and `SELECT.SMP` are not
-  played by the port yet; when they are added they take the Sound Effects gate.
 * **Difficulty and Damage reach the original machine; the C# fallback's contact caller is still
   owed.**  `MachineHost` captures `ConfigurationSettings.difficulty`/`damage` on the main thread
   and writes `[0x492EA]`, `[0x492EE]` and both override words (`[0x47234]`/`[0x47238] = -1)

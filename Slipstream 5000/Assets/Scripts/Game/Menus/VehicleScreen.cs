@@ -110,6 +110,13 @@ namespace Slipstream.Game
         public int SelectedZone { get; private set; }
         public int HoverSlot { get; private set; }
 
+        /// <summary>
+        /// True while the pointer is over the craft's own silhouette in the panel (the hit list's
+        /// appended record, result 4): a mouse click there plays the per-craft sample (0x460B3) and
+        /// does not accept, while Enter/gamepad on it still accepts.
+        /// </summary>
+        public bool PointerOnCraft { get; private set; }
+
         /// <summary>The View panel's own data while it is up (FUN_00046a94); null otherwise.</summary>
         public VehicleViewArt ViewArt => _view;
 
@@ -207,13 +214,17 @@ namespace Slipstream.Game
             if (_grey != null) Destroy(_grey);
             if (_titleGrey != null) Destroy(_titleGrey);
             if (_voice != null && _voice.clip != null) Destroy(_voice.clip);
+            FrontEnd()?.StopVehiclePanelSample();
             _art?.Release();
         }
 
         void OnConfigurationChanged()
         {
-            if (!ConfigurationSettings.EnsureLoaded().speech && _voice != null && _voice.isPlaying)
-                _voice.Stop();
+            if (!ConfigurationSettings.EnsureLoaded().speech)
+            {
+                if (_voice != null && _voice.isPlaying) _voice.Stop();
+                FrontEnd()?.StopVehiclePanelSample();
+            }
             RefreshLanguage();
         }
 
@@ -375,6 +386,7 @@ namespace Slipstream.Game
             SelectedZone = 0;
             HoverZone = 0;
             HoverSlot = 0;
+            PointerOnCraft = false;
             Level = 0;
             ZoomLevel = 0;
             Phase = Stage.Showroom;
@@ -440,7 +452,14 @@ namespace Slipstream.Game
         /// One frame of the screen's own clock.  <paramref name="confirm"/> is the mouse button or Enter
         /// (the handler at 0x1FED6 posts the button as key 0x80) and <paramref name="cancel"/> is Escape.
         /// </summary>
-        public void Tick(float deltaTime, bool confirm, bool cancel)
+        public void Tick(float deltaTime, bool confirm, bool cancel) => Tick(deltaTime, confirm, cancel, false);
+
+        /// <summary>
+        /// The same tick with the confirm split by source: <paramref name="pointerClick"/> is the
+        /// mouse button alone (the posted key 0x80), which over the craft silhouette plays the panel's
+        /// sample instead of accepting (0x4609C..0x460E4); Enter/gamepad keeps the Accept answer.
+        /// </summary>
+        public void Tick(float deltaTime, bool confirm, bool cancel, bool pointerClick)
         {
             if (!Ready) return;
 
@@ -467,7 +486,7 @@ namespace Slipstream.Game
                     break;
 
                 case Stage.Panel:
-                    TickPanel(confirm, cancel);
+                    TickPanel(confirm, cancel, pointerClick);
                     break;
 
                 case Stage.View:
@@ -519,6 +538,8 @@ namespace Slipstream.Game
                 panelY < craft.Y - VehicleArt.PanelY + craft.Height)
             {
                 SetHoverSlot(0);
+                PointerOnCraft = true;
+                RefreshHighlight();
                 return;
             }
 
@@ -587,7 +608,7 @@ namespace Slipstream.Game
             }
         }
 
-        void TickPanel(bool confirm, bool cancel)
+        void TickPanel(bool confirm, bool cancel, bool pointerClick)
         {
             if (cancel)
             {
@@ -596,6 +617,17 @@ namespace Slipstream.Game
             }
 
             if (!confirm) return;
+
+            // 0x4609C..0x460E4: the mouse button (0x80) over the craft silhouette stops the previous
+            // panel sample, plays this craft's own sample (FUN_00011184, Speech-gated) and loops
+            // without accepting.  Enter and the buttons below go to 0x460E9's confirm branch.
+            if (pointerClick && PointerOnCraft)
+            {
+                PlayPanelSample();
+                return;
+            }
+
+            FrontEnd()?.StopVehiclePanelSample();
 
             switch (HoverSlot)
             {
@@ -614,6 +646,19 @@ namespace Slipstream.Game
                     AcceptRequested = true;
                     break;
             }
+        }
+
+        /// <summary>The panel's per-craft sample (table 0x45842, played at 0x460B3), Speech-gated.</summary>
+        void PlayPanelSample()
+        {
+            FrontEnd()?.PlayVehiclePanelSample(SelectedZone);
+        }
+
+        FrontEndAudio FrontEnd()
+        {
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            return bootstrap != null ? bootstrap.FrontEndAudio : null;
         }
 
         /// <summary>
@@ -712,6 +757,7 @@ namespace Slipstream.Game
         void SetHoverSlot(int slot)
         {
             HoverSlot = slot;
+            PointerOnCraft = false;
             if (_portrait != null && _panel != null)
             {
                 // 0x46032/0x46052: the panel is redrawn with the picture under the pointer blitted over it
@@ -933,7 +979,7 @@ namespace Slipstream.Game
             }
 
             if (Phase == Stage.Panel && HoverSlot >= 0 && HoverSlot < VehicleArt.ButtonCount &&
-                _portrait != null && _portrait.gameObject.activeSelf)
+                !PointerOnCraft && _portrait != null && _portrait.gameObject.activeSelf)
             {
                 var label = _panelLabels[HoverSlot];
                 if (label == null || !label.gameObject.activeSelf)
@@ -993,6 +1039,7 @@ namespace Slipstream.Game
 
         void BeginCancel()
         {
+            FrontEnd()?.StopVehiclePanelSample();
             // 0x46172: Cancel answers FUN_00055EFC(0) before the panel zooms out - the default theme.
             var bootstrap = GameBootstrap.Instance;
             if (bootstrap != null && bootstrap.Music != null)
@@ -1172,6 +1219,8 @@ namespace Slipstream.Game
             if (_portrait != null) _portrait.gameObject.SetActive(false);
             _panel = null;
             HoverSlot = -1;
+            PointerOnCraft = false;
+            FrontEnd()?.StopVehiclePanelSample();
             RefreshHighlight();
         }
         void ApplyLevel()

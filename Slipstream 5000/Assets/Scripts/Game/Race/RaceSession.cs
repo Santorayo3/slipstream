@@ -126,6 +126,8 @@ namespace Slipstream.Game
         uint _skyFarAccumulator;
 
         OriginalMachine _machine;
+        int _raceMusicSong = -1;
+        int _raceMusicTheme = -1;
         RaceLoadout _loadout = RaceLoadout.None;
         ChampionshipSeries _championship;          // the series this race is a round of, if any
         RaceConfig? _raceConfig;                   // the pending race the front end published, if any
@@ -372,13 +374,18 @@ namespace Slipstream.Game
             _runner.enabled = true;
             _runner.Attach(this);
 
-            // The race's sequence (FUN_00057a79: one of the four INGAME entries).  Started before
-            // the loading screen and the machine boot - both paths return early from here.
-            if (launch != null && launch.Music != null)
-                launch.Music.Play(MusicTracks.PickRace());
+            // The race's sequence (FUN_00057a79: one of the four INGAME entries).  With the original
+            // machine running, the sequence and its theme are read from 0x59312/0x5930a as soon as
+            // the machine is adopted, so nothing random is started before that.
+            if (launch != null && launch.Music != null && !useOriginalMachine)
+                StartFallbackRaceMusic(launch.Music);
 
             LoadTrack();
             if (useOriginalMachine && StartMachineBoot()) return;
+
+            if (launch != null && launch.Music != null && _raceMusicSong < 0)
+                StartFallbackRaceMusic(launch.Music);
+
             LoadTraceOrSpawn();
             CreateCrafts();
         }
@@ -851,6 +858,7 @@ namespace Slipstream.Game
             _current.Restore(state);
             State = _current;
             _source = RaceSource.Original;
+            SyncRaceMusic();
             // A debug replay is a race loop entered in its replay mode: like the results screen's
             // Replay, its return leaves the replayed records in the restored copy at 0x54A68 and
             // the screen's table is the recorded race's final one at 0x54444 (written with the
@@ -1441,11 +1449,56 @@ namespace Slipstream.Game
             _spawnRebased = NewestPlayerPlaced();
             Status = "original machine: replay";
 
+            _raceMusicSong = -1;
+            _raceMusicTheme = -1;
+            SyncRaceMusic();
+            if (_raceMusicSong < 0)
+            {
+                var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                               : FindFirstObjectByType<GameBootstrap>();
+                if (bootstrap != null && bootstrap.Music != null)
+                    StartFallbackRaceMusic(bootstrap.Music);
+            }
+            if (_runner != null) _runner.enabled = true;
+        }
+
+        void StartFallbackRaceMusic(MusicPlayer music)
+        {
+            _raceMusicSong = MusicTracks.PickRaceIndex();
+            _raceMusicTheme = -1;
+            music.Play(MusicTracks.Race[_raceMusicSong]);
+        }
+
+        /// <summary>
+        /// Reads the race sequence's own song (0x59312) and resolved theme (0x5930a) and hands
+        /// them to the HMI player: a new song calls Play, and a new resolved theme calls SetTheme
+        /// with the 0x80 branch bit FUN_000624F2 adds (the 10 s check at 0x590b6..0x5916b).
+        /// </summary>
+        void SyncRaceMusic()
+        {
+            if (_machine == null) return;
             var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
                                                            : FindFirstObjectByType<GameBootstrap>();
-            if (bootstrap != null && bootstrap.Music != null)
-                bootstrap.Music.Play(MusicTracks.PickRace());
-            if (_runner != null) _runner.enabled = true;
+            MusicPlayer music = bootstrap != null ? bootstrap.Music : null;
+            if (music == null) return;
+
+            var raw = new byte[4];
+            if (_machine.Read(RaceMusic.SongAddress, raw, 4))
+            {
+                int song = raw[0] | (raw[1] << 8) | (raw[2] << 16) | (raw[3] << 24);
+                if (song >= 0 && song < MusicTracks.Race.Length && song != _raceMusicSong)
+                {
+                    _raceMusicSong = song;
+                    _raceMusicTheme = -1;
+                    music.Play(MusicTracks.Race[song]);
+                }
+            }
+
+            if (!_machine.Read(RaceMusic.ThemeAddress, raw, 4)) return;
+            int theme = raw[0] | (raw[1] << 8) | (raw[2] << 16) | (raw[3] << 24);
+            if (theme < 0 || theme == _raceMusicTheme) return;
+            _raceMusicTheme = theme;
+            music.SetTheme(RaceMusic.BranchId(theme));
         }
 
         /// <summary>
@@ -1605,6 +1658,7 @@ namespace Slipstream.Game
             var state = _machine.ReadState();
             if (state == null) return;
             _current.Restore(state);
+            SyncRaceMusic();
             RecordFrame(guestMs);
             var advanced = OriginalFrameAdvanced;
             if (advanced != null) advanced();

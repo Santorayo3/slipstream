@@ -330,7 +330,9 @@ track hydrators are.)  `MenuScreen`, `VehicleScreen`, `TrackSelectScreen`, `Trac
 their lifetime) and re-read the language table in place.
 
 **Not implemented (inventory 2026-12-20).**  The Software Refinery credits/studio-logo screen
-(`FUN_00056766`, `REFINERY.SMP`) shown by the executable before this menu, the `LOGO.EXE`/
+(`FUN_00056766`, `REFINERY.SMP`) shown by the executable before this menu is not built; the sample
+itself is now played once when the front end first opens (`FrontEndAudio.PlayStudioLogoOnce`).  The
+`LOGO.EXE`/
 `PLAYGDV.EXE` logo and intro cutscenes (only previewed in the Editor, see [../video.md](../video.md)),
 and the `FUN_0004E98C` "Enter Code" screen (`CWL.ST0`, `CWLBOX.SPR`, `SLIPSTRM.CWL`, called from
 the widget at `0x4CFAB` when `[0x54300] != 0`; the flag has no writer found in the image) are not

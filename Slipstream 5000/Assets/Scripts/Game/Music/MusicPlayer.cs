@@ -283,7 +283,6 @@ namespace Slipstream.Game
 
             lock (_gate)
             {
-                _pendingTheme = -1;
                 _synth.Reset();
                 _sequencer.Play(hmp);
                 _playing = true;
