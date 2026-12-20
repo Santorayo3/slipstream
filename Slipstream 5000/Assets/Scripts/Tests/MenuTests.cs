@@ -6,6 +6,7 @@ using NUnit.Framework;
 using Slipstream.Content;
 using Slipstream.Editor;
 using Slipstream.Game;
+using Slipstream.Sim;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -258,6 +259,61 @@ namespace Slipstream.Tests
                 UnityEngine.Object.DestroyImmediate(go);
                 ContentRuntime.Shutdown();
                 UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        /// <summary>
+        /// The attract race's configuration is FUN_000557B6's prologue (0x5581A..0x558CB):
+        /// Single Race (0x12) with one player ([0x543F4] = 0), ten driver records, the random
+        /// track and vehicle, one lap ([0x5440E] = 1), [0x54410] = [0x54414] = 1 and
+        /// [0x50254] = 1.
+        /// </summary>
+        [Test]
+        public void TheAttractRaceConfigCarriesThePrologueWords()
+        {
+            RaceConfig race = RaceConfig.AttractRace(4, 9);
+            Assert.IsTrue(race.Attract);
+            Assert.AreEqual(RaceBootMode.SingleRace, race.Mode);
+            Assert.AreEqual(4, race.TrackId);
+            Assert.AreEqual(9, race.Vehicle);
+            Assert.AreEqual(10, race.Field);
+            Assert.IsFalse(race.TwoPlayer);
+            Assert.IsFalse(race.Loadout.Supplied);
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceConfig.AttractRace(0, 5));
+            Assert.Throws<ArgumentOutOfRangeException>(() => RaceConfig.AttractRace(6, 11));
+        }
+
+        /// <summary>
+        /// The attract picks draw from the game's own 16-bit generator (FUN_0002428D, the shipped
+        /// seed 0x5A4A/0x0248/0xB753) scaled by FUN_000242C0: EAX = 9; CALL; INC EAX -> 1..10,
+        /// repeated while the result equals the word it replaces (0x55860, 0x5587A).
+        /// </summary>
+        [Test]
+        public void TheAttractSequenceFollowsTheGamesGeneratorAndNeverRepeatsAWord()
+        {
+            var attract = new AttractSequence();
+            RaceConfig first = attract.NextRace();
+            Assert.AreEqual(1, first.TrackId, "the first draw: 0x13E5 -> (0x13E5 * 10 >> 16) + 1");
+            Assert.AreEqual(5, first.Vehicle, "the second draw: 0x72BF -> 5");
+            Assert.IsTrue(first.Attract);
+
+            RaceConfig second = attract.NextRace();
+            Assert.AreEqual(2, second.TrackId, "0x2E2B -> 2, different from 1");
+            Assert.AreEqual(3, second.Vehicle, "0x4871 -> 3, different from 5");
+            Assert.AreEqual(second.TrackId, attract.Track);
+            Assert.AreEqual(second.Vehicle, attract.Vehicle);
+
+            RaceConfig previous = second;
+            for (int i = 0; i < 200; i++)
+            {
+                RaceConfig next = attract.NextRace();
+                Assert.GreaterOrEqual(next.TrackId, 1);
+                Assert.LessOrEqual(next.TrackId, 10);
+                Assert.GreaterOrEqual(next.Vehicle, 1);
+                Assert.LessOrEqual(next.Vehicle, 10);
+                Assert.AreNotEqual(previous.TrackId, next.TrackId, "the track never repeats the last word");
+                Assert.AreNotEqual(previous.Vehicle, next.Vehicle, "the vehicle never repeats the last word");
+                previous = next;
             }
         }
     }

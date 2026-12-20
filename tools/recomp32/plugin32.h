@@ -74,10 +74,11 @@ typedef struct {
  * chosen, and the id it maps to) and, when has_loadout is 1, the garage's loadout.  The
  * mode and the vehicle are *checked* against the fixture and refused when they differ,
  * because the countdown and the driver records are built before that entry - writing them
- * there would build a race the fields do not describe.  Two exceptions: a Practice fixture
+ * there would build a race the fields do not describe.  Three exceptions: a Practice fixture
  * (mode 0x11, one driver record) takes the showroom's craft, which is FUN_00058448's AX to
- * FUN_0005854F and is written into record 0 and [0x543F8]; and a two_player configuration
- * rewrites the driver records for the split screen (below).
+ * FUN_0005854F and is written into record 0 and [0x543F8]; a two_player configuration
+ * rewrites the driver records for the split screen (below); and `attract` (the front end's
+ * idle-timeout race) writes its prologue's words and swaps `vehicle` into record 0.
  *
  * two_player turns the race into the split-screen two-player race the front end's
  * Two Players -> Split Screen branch builds (docs/formats/race-config.md, "Two players"):
@@ -99,6 +100,13 @@ typedef struct {
     int has_second_loadout;  /* 1 = write second_loadout into player 2's record */
     slip_loadout second_loadout;
     int field;       /* two_player: driver records, 2 = Head to Head or 10 = Single Race, 0 = 10 */
+    int attract;     /* 1 = the front end's attract race (FUN_000557B6's prologue, 0x5581A..0x558CB):
+                      *     Single Race (0x12) on the ten-record fixture, one lap ([0x5440E] = 1),
+                      *     [0x54410] = [0x54414] = 1 (the 15 s view cycle and the quit keys
+                      *     ignored), the player's craft on the game's own AI ([0x50254] = 1) and
+                      *     `vehicle` swapped into record 0 (the AI record that held it takes the
+                      *     fixture's player vehicle and its weapon block, the swap
+                      *     FUN_00058448's shuffled field produces for another shuffle order) */
 } slip_race_config;
 
 /* Writes the configuration into the open machine.  Must be called after

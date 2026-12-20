@@ -31,6 +31,14 @@ namespace Slipstream.Game
         /// <summary>The menu loop's clock: the display retrace the widget waits on is 70 Hz.</summary>
         public const float ScreenHz = 70f;
 
+        /// <summary>
+        /// The list widget's idle wait: [0x4D376] = 0x7530 (30 000 ms) at FUN_0004CF09's entry
+        /// (0x4CF0F), decremented by the frame delta at 0x4D224.  When the signed word underflows
+        /// the widget returns -1 (0x4D22C) and the menu tree hands -1 to FUN_000557B6, which falls
+        /// into the attract race (0x5581A).
+        /// </summary>
+        public const int IdleTimeoutMs = 0x7530;
+
         [Tooltip("The main menu: One Player / Two Players / Saved Game / Configuration / Best Drivers.")]
         [SerializeField] MenuScreen startMenu;
 
@@ -121,6 +129,10 @@ namespace Slipstream.Game
         int _to;
         int _step;
         float _clock;
+
+        /// <summary>The list widget's idle timer [0x4D376], armed to <see cref="IdleTimeoutMs"/> at each screen.</summary>
+        public int IdleTimerMs { get; private set; } = IdleTimeoutMs;
+        float _idleClock;
 
         /// <summary>The additive Configuration scene while it is up over the front end.</summary>
         bool _configurationOpen;
@@ -452,6 +464,11 @@ namespace Slipstream.Game
             }
 
             if (_current == null) return;
+
+            // 0x4D224..0x4D235: the frame delta is subtracted from the list widget's 30 s word; when
+            // the signed result underflows the widget returns -1 (0x4D430 = 0xFFFF) and the front
+            // end idles into the attract race (0x5581A).
+            if (AdvanceIdleTimeout(Time.unscaledDeltaTime)) return;
 
             // 0x4D1F1..0x4D218: the REFINERY word is matched against the key scancodes on every
             // list screen (FUN_0004CF09's loop); progress belongs to the screen and resets with it.
@@ -1766,6 +1783,80 @@ namespace Slipstream.Game
             CheatState.ResetInput();              // FUN_0004CF09 resets [0x4CD67] at 0x4CF25
             _cheatScreen = _current;
             _current.SetLevel(0);
+            ArmIdleTimeout();                     // 0x4CF0F: [0x4D376] = 0x7530 at the widget's entry
+        }
+
+        /// <summary>Arms the widget's idle word for a freshly entered list screen (0x4CF0F).</summary>
+        public void ArmIdleTimeout()
+        {
+            IdleTimerMs = IdleTimeoutMs;
+            _idleClock = 0f;
+        }
+
+        /// <summary>
+        /// 0x4D224..0x4D235: subtract FUN_00012F03's frame delta - whole milliseconds, the clock's
+        /// 0..1000 ms word from FUN_00012E7B (0x12E9F clamps it at 1000) - from [0x4D376], and
+        /// expire when the signed result goes below zero (JS).  The timer is not reset by the
+        /// pointer or the keys, only by a new screen.  On expiry the widget returns -1 and the
+        /// front end falls into the attract race (0x5581A); returns true then.
+        /// </summary>
+        public bool AdvanceIdleTimeout(float deltaTime)
+        {
+            if (_current == null || deltaTime <= 0f) return false;
+
+            _idleClock += deltaTime * 1000f;
+            int deltaMs = (int)_idleClock;
+            if (deltaMs <= 0) return false;
+            if (deltaMs > 1000)
+            {
+                deltaMs = 1000;
+                _idleClock = 0f;
+            }
+            else
+            {
+                _idleClock -= deltaMs;
+            }
+
+            IdleTimerMs -= deltaMs;
+            if (IdleTimerMs >= 0) return false;
+            EnterAttract();
+            return true;
+        }
+
+        /// <summary>
+        /// The list widget's return of -1 (the idle timeout) reaching FUN_000557B6: the menu
+        /// tree ends ([0x4CEF8]) and the front end's attract prologue (0x5581A..0x558CB) picks a
+        /// random track and vehicle and runs the one-lap Single Race: mode 0x12, one player, ten
+        /// driver records, [0x5440E] = 1, [0x54410] = [0x54414] = 1, [0x50254] = 1 (the race
+        /// config carries those words; the plugin writes them into the Single Race fixture).
+        /// </summary>
+        void EnterAttract()
+        {
+            if (_current != null)
+            {
+                _current.SetHover(-1);
+                _current.SetVisible(false);
+            }
+            _current = null;
+            _pending = null;
+            _pendingVehicle = false;
+            _pendingPlayer = 0;
+            _pinnedRow = -1;
+            _phase = Phase.Idle;
+            _stage = Stage.Menu;
+            _gamepadHoverOwner = null;
+
+            var bootstrap = Bootstrap();
+            if (bootstrap == null)
+            {
+                Debug.LogWarning("MenuController: the idle timeout expired but there is no GameBootstrap", this);
+                return;
+            }
+
+            var race = bootstrap.Attract.NextRace();
+            Debug.Log("MenuController: the idle timeout expired ([0x4D376] < 0) - attract race on track " +
+                      race.TrackId + ", vehicle " + race.Vehicle);
+            bootstrap.StartRace(RaceSceneName, race);
         }
 
         void BeginOut(int row)

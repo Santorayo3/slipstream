@@ -358,6 +358,46 @@ inactive; `RaceSession` switches them on when the race is two-player, and `RaceC
 view masks for the two views' scenery objects (the union - objects are scene-wide) and fills the
 per-panel shader data before each camera renders.
 
+## The attract race (decoded; implemented 2026-12-20)
+
+The front end's idle timeout (docs/formats/mainmenu.md, "The attract loop") runs a race nobody
+asked for: `FUN_000557B6`'s prologue (0x5581A..0x558CB) writes these words and calls
+`FUN_00058448` and `FUN_0005A7F8` directly - no showroom, track list, garage, countdown screen or
+results screen.  The words and the sites that write them in the original:
+
+| address | value | site | meaning |
+|---|---|---|---|
+| `0x543F0` | `0x12` | `0x5584C` | Single Race |
+| `0x543F4` | `0` | `0x55856` | one player |
+| `0x543FC` | random 1..10 | `0x55860..0x55874` | the track id (and `0x592D6`/AX, as any track) |
+| `0x543F8` | random 1..10 | `0x5587A..0x5588E` | the vehicle (record 0's `+0x00`) |
+| `0x543FA` | `0` | `0x55894` | no second player |
+| `0x54440`, `0x54444` | `10` | `0x5589D..0x558A7` | the ten-record field |
+| `0x5440E` | `1` | `0x55826` | **one lap** (`[0x55919]` saves the old limit, restored on exit) |
+| `0x54410` | `1` | `0x5582F` | `0x43EA3`: the 15 s TV Camera / External Camera view cycle |
+| `0x54414` | `1` | `0x55839` | quit keys ignored, pause exits the loop; the AI skips a control tweak |
+| `0x50254` | `1` | `0x55843` | player 1's craft on the game's own AI |
+
+The two random picks are `FUN_000242C0(9)` + 1 (1..10), repeated while the result equals the word
+it replaces; `FUN_000242C0` divides the 16-bit draw of `FUN_0002428D` by 10 (`(draw * 10) >> 16`).
+
+The records: `FUN_00058448` shuffles the ten-vehicle table at `0x586C9` and builds ten records
+with the picked vehicle in record 0 and the other nine in the AI records.  From the Single Race
+fixture (`race-0x12.slips32`) the port's native `slip_race_config.attract` (set by
+`RaceConfig.AttractRace(trackId, vehicle)`) writes the words above and swaps the picked vehicle into
+record 0: the AI record that held it takes the fixture's player vehicle and its weapon block is
+rebuilt from the vehicle tables at `0x58675`/`0x5869D` (`FUN_00058641`), the same swap
+`slip_championship_set`'s round-1 path makes.  Refused: a fixture whose mode is not 0x12 or has
+fewer than ten records.
+
+The loop (`FUN_000557B6` 0x558D9): `FUN_0005A7F8` returns the race loop's answer (`[0x592D4]`,
+0 = normal end, 1 = quit); 0 jumps back to 0x55843 (a new random pair and another race), 1 restores
+`[0x5440E]`, clears `[0x50254]`/`[0x54410]`/`[0x54414]` and returns to the menu.
+
+In Unity, `RaceConfig.Attract` marks the pending race, `RaceSession` repeats it on a 0 return (via
+`GameBootstrap.Attract.NextRace()`) and returns to the menu on a 1 (or on the pause key, which the
+original maps to the quit path at 0x58D69).
+
 ## The fixture this table is written into
 
 `state32.c`'s container (registers, x87, guest RAM, every device model, the virtual clock) captured

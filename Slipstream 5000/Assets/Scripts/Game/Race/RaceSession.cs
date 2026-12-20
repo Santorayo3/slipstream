@@ -130,6 +130,7 @@ namespace Slipstream.Game
         ChampionshipSeries _championship;          // the series this race is a round of, if any
         RaceConfig? _raceConfig;                   // the pending race the front end published, if any
         bool _splitScreen;                         // _raceConfig.TwoPlayer
+        bool _attract;                             // _raceConfig.Attract (the menu's idle-timeout race)
         bool _hostStarted;
         ulong _guestBaseMs;
         long _simBaseMs = -1;
@@ -248,6 +249,13 @@ namespace Slipstream.Game
         /// <summary>True when this race is the split-screen two-player race ([0x543F4] = 1).</summary>
         public bool IsSplitScreen => _splitScreen;
 
+        /// <summary>
+        /// True when this is the front end's attract race (RaceConfig.AttractRace): a one-lap Single
+        /// Race with the player's craft on the original's AI, repeated until the pause key returns
+        /// to the menu (FUN_000557B6, 0x55843..0x558E5).
+        /// </summary>
+        public bool IsAttract => _attract;
+
         /// <summary>The track graph (null when the content source could not be read).</summary>
         public TrackModel Track => _track;
 
@@ -320,6 +328,7 @@ namespace Slipstream.Game
                 _loadout = race.Value.Loadout;
             }
             _splitScreen = _raceConfig.HasValue && _raceConfig.Value.TwoPlayer;
+            _attract = _raceConfig.HasValue && _raceConfig.Value.Attract;
             _debugReplay = DebugReplay.TakePending();
             ApplySplitScreenObjects();
 
@@ -455,6 +464,16 @@ namespace Slipstream.Game
         /// </summary>
         void Update()
         {
+            if (_attract)
+            {
+                // 0x58D5E..0x58D70: while [0x54414] is set the pause button exits the race loop
+                // (0x591CE, [0x592D4] = 1) back to the front end instead of opening the pause
+                // popup; the attract race's quit keys (Enter/Space/mouse) are ignored (0x58D1F).
+                if (!_raceOver && State != null && !_configurationOpen && !_configurationClosing && PausePressed())
+                    GoToMenu(null);
+                return;
+            }
+
             // Debug cheat: Ctrl+W in a running Championship race completes the round as a
             // player win and returns to the menu's Championship review step.
             if (State != null && bootMode == RaceBootMode.Championship && !_raceOver &&
@@ -770,7 +789,10 @@ namespace Slipstream.Game
                 Debug.LogError("RaceSession: " + Status, this);
                 return false;
             }
-            if (!MachineHost.Start(exe, source, bootMode, aiPlayer, _loadout))
+            // The attract race has no fixture of its own: the walk is the fallback, and its poke
+            // puts the player's craft on the AI so the demo still drives itself (without the
+            // one-lap limit and the random craft the fixture path's words carry).
+            if (!MachineHost.Start(exe, source, bootMode, aiPlayer || _attract, _loadout))
             {
                 Status = "no SLIPSTRM.EXE in the content source - using the capture";
                 Debug.LogError("RaceSession: " + Status, this);
@@ -781,7 +803,7 @@ namespace Slipstream.Game
             // The measured walk clicks the first Choose Track row (Arizona, track 6) and has no
             // measured route to another row, so it cannot carry a choice - say so rather than
             // present a race on a track the player did not pick.
-            if (trackId != DefaultTrackId)
+            if (trackId != DefaultTrackId && !_attract)
                 Debug.LogWarning("RaceSession: no fixture for " + bootMode + " - the measured walk starts " +
                                  "track " + DefaultTrackId + ", not " + trackId, this);
             // The walk's showroom click is the measured craft too (the Practice fixture's 7); the
@@ -1245,6 +1267,22 @@ namespace Slipstream.Game
             if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
             _paused = false;
 
+            if (_attract)
+            {
+                // FUN_000557B6's attract loop (0x558D9..0x558E5): AX = FUN_0005A7F8's answer, i.e.
+                // the word [0x592D4] the race loop left (0 = normal end at 0x591EB, 1 = the quit
+                // path at 0x591CE).  A normal end repeats the attract race at 0x55843 - a new
+                // random track and vehicle, no results screen; the quit path restores the front
+                // end's flags (0x558EB..0x5590D) and goes back to the menu.
+                if (AttractResult() == 0)
+                {
+                    StartNextAttractRace();
+                    return;
+                }
+                GoToMenu(null);
+                return;
+            }
+
             if (bootMode == RaceBootMode.Practice)
             {
                 // the Practice branch of FUN_000559D8 has no results screen: the race loop returns
@@ -1261,6 +1299,35 @@ namespace Slipstream.Game
             }
 
             results.Show(trackId, State != null ? State.Drivers : null, !_splitScreen);
+        }
+
+        /// <summary>[0x592D4]: the race loop's answer to the front end - 0 normal end, 1 quit (0x591CE).</summary>
+        public const uint RaceResultAddress = 0x592D4u;
+
+        int AttractResult()
+        {
+            var raw = _machine != null ? _machine.Read(RaceResultAddress, 2) : null;
+            return raw != null && raw.Length == 2 ? raw[0] | (raw[1] << 8) : 1;
+        }
+
+        /// <summary>
+        /// The attract loop's repeat (0x558D9 -> 0x55843): the next random track and vehicle (each
+        /// different from the race just run, 0x55860/0x5587A) and the race scene loaded again with
+        /// that configuration.
+        /// </summary>
+        void StartNextAttractRace()
+        {
+            var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
+                                                           : FindFirstObjectByType<GameBootstrap>();
+            if (bootstrap == null)
+            {
+                Debug.LogWarning("RaceSession: the attract race ended and there is no GameBootstrap", this);
+                return;
+            }
+            var next = bootstrap.Attract.NextRace();
+            Debug.Log("RaceSession: attract race on track " + trackId + " ended - next attract race on track " +
+                      next.TrackId + ", vehicle " + next.Vehicle);
+            bootstrap.StartRace(MenuController.RaceSceneName, next);
         }
 
         void WireResults()

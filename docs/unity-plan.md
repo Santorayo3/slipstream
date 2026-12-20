@@ -2388,6 +2388,31 @@ development builds.
 * Tests: `DebugReplayPlayModeTests` (records its own race, starts the debug replay, checks the
   replay's flags, its end, the recorded final table and the screen's Replay over it).
 
+**Progress (2026-12-20): the attract screen.**  Leaving a list menu (the main menu, the race-type
+menu or either Two Players screen) untouched for 30 s now plays the original's attract race
+(`docs/formats/mainmenu.md`, "The attract loop"; `docs/formats/race-config.md`, "The attract
+race").  The list widget arms `[0x4D376]` = 0x7530 at each screen's entry (0x4CF0F) and subtracts
+the 0..1000 ms frame delta (0x4D224) in `MenuController.ArmIdleTimeout`/`AdvanceIdleTimeout`;
+below zero the widget ends and `MenuController.EnterAttract` publishes
+`RaceConfig.AttractRace(track, vehicle)`.  The random track and vehicle come from
+`AttractSequence` - the game's own 16-bit add-with-carry generator FUN_0002428D from the shipped
+seed scaled by FUN_000242C0 (0x55860/0x5587A), each draw repeated while it equals the word it
+replaces - kept on `GameBootstrap` across the race scene loads.
+
+* **Native** - `slip_race_config.attract` (plugin32.c): on the ten-record Single Race fixture it
+  writes the prologue's words (`[0x543F0] = 0x12`, `[0x543F4] = [0x543FA] = 0`, `[0x5440E] = 1`
+  lap, `[0x54410] = [0x54414] = 1`, `[0x50254] = 1` the player's craft on the AI, the ten-record
+  field) and swaps the picked vehicle into record 0, the AI record that held it taking the
+  fixture's player vehicle with its weapon block rebuilt from the vehicle tables (FUN_00058641).
+* **Unity** - `RaceSession` marks the session as attract: the pause key leaves for the menu (the
+  original's quit path), and when the race loop returns it reads `[0x592D4]` - 0 repeats the
+  attract race with the next `AttractSequence.NextRace()`, 1 returns to the menu.  The results
+  screen and the best-lap update do not run for an attract race.  On the walk fallback (no
+  fixture) the player's AI poke is set so the demo still drives itself.
+* Tests: `MenuTests` (the config and the generator), `AttractFlowPlayModeTests` (the menu's 30 s
+  countdown, its 1000 ms cap and the config it publishes, and the attract race's words and AI
+  driver on the machine).
+
 ### Step 6 â€” Presentation pass
 
 **Work.**

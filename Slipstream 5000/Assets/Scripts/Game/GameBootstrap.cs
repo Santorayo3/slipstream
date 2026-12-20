@@ -22,6 +22,13 @@ namespace Slipstream.Game
         /// <summary>The runtime music player on this object (it survives every scene load).</summary>
         public MusicPlayer Music { get; private set; }
 
+        /// <summary>
+        /// The attract race's random track and vehicle picks (docs/formats/mainmenu.md, "The
+        /// attract loop"): the menu's idle timeout and each repeated attract race draw from it,
+        /// and it survives the race scene loads so the next race differs from the one before.
+        /// </summary>
+        public AttractSequence Attract { get; private set; } = new AttractSequence();
+
         /// <summary>The Music group of Assets/Audio/MainMixer the music player routes into.</summary>
         [SerializeField] AudioMixerGroup musicGroup;
 

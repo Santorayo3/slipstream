@@ -18,7 +18,11 @@
 //     writable there (docs/formats/race-config.md, "Two players");
 //   * the Practice race (<see cref="Practice"/>): FUN_00058448 builds one record and its only
 //     vehicle-dependent word is FUN_0005854F's AX (record +0x00, plus [0x543F8] for the
-//     console), so the showroom's craft is written into that record.
+//     console), so the showroom's craft is written into that record;
+//   * the attract race (<see cref="AttractRace"/>): the front end's idle timeout runs a one-lap
+//     Single Race with the game's own AI at the player's controls and a random craft; its
+//     vehicle is swapped into record 0 (the AI record that held it takes the fixture's
+//     player vehicle and its weapon block) and its lap and attract words are written.
 using System;
 
 namespace Slipstream.Sim
@@ -78,7 +82,8 @@ namespace Slipstream.Sim
     public readonly struct RaceConfig
     {
         RaceConfig(RaceBootMode mode, int trackId, int trackRow, int vehicle, RaceLoadout loadout,
-                   bool twoPlayer, int secondVehicle, RaceLoadout secondLoadout, int field)
+                   bool twoPlayer, int secondVehicle, RaceLoadout secondLoadout, int field,
+                   bool attract = false)
         {
             Mode = mode;
             TrackId = trackId;
@@ -89,6 +94,7 @@ namespace Slipstream.Sim
             SecondVehicle = secondVehicle;
             SecondLoadout = secondLoadout;
             Field = field;
+            Attract = attract;
         }
 
         /// <summary>[0x543F0] as the fixture recorded it - the mode this race is.</summary>
@@ -118,6 +124,14 @@ namespace Slipstream.Sim
         /// <summary>[0x54440]/[0x54444] the number of driver records: 2 for Head to Head, 10 for
         /// a full field, 0 = the fixture's own.</summary>
         public int Field { get; }
+
+        /// <summary>
+        /// True for the front end's attract race (FUN_000557B6's prologue at 0x5581A..0x558CB):
+        /// Single Race, one lap, the player's craft on the game's own AI, the TV/external camera
+        /// cycle and the race loop's quit keys ignored.  The race scene repeats the race when its
+        /// loop returns normally and goes back to the menu on the quit path.
+        /// </summary>
+        public bool Attract { get; }
 
         /// <summary>The fixture's own race: nothing is written.</summary>
         public static RaceConfig Fixture(RaceBootMode mode) =>
@@ -154,6 +168,24 @@ namespace Slipstream.Sim
                 throw new ArgumentOutOfRangeException(nameof(vehicle), "a vehicle is 1..10");
             return new RaceConfig(RaceBootMode.Practice, trackId, 0, vehicle, RaceLoadout.None,
                                   false, 0, RaceLoadout.None, 0);
+        }
+
+        /// <summary>
+        /// The attract race the front end runs when a menu list sits idle for 30 s
+        /// (docs/formats/mainmenu.md, "The attract loop"; docs/formats/race-config.md "The
+        /// attract race"): mode 0x12, one player, ten driver records, the random track and
+        /// vehicle (1..10, neither the previous race's), one lap ([0x5440E] = 1), the player's
+        /// craft on the game's own AI ([0x50254] = 1) and [0x54410] = [0x54414] = 1.  The
+        /// plugin writes those words into the Single Race fixture (`race-0x12.slips32`).
+        /// </summary>
+        public static RaceConfig AttractRace(int trackId, int vehicle)
+        {
+            if (trackId < 1 || trackId > 10)
+                throw new ArgumentOutOfRangeException(nameof(trackId), "a track id is 1..10");
+            if (vehicle < 1 || vehicle > 10)
+                throw new ArgumentOutOfRangeException(nameof(vehicle), "a vehicle is 1..10");
+            return new RaceConfig(RaceBootMode.SingleRace, trackId, 0, vehicle, RaceLoadout.None,
+                                  false, 0, RaceLoadout.None, 10, true);
         }
 
         /// <summary>

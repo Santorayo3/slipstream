@@ -852,6 +852,92 @@ static int apply_practice_vehicle(unsigned vehicle, char *err, int err_len)
     return 1;
 }
 
+/* The attract race's vehicle (FUN_000557B6's prologue, 0x55860/0x5587A): the random craft is
+ * written into record 0 and the AI record that held it takes the fixture's player vehicle, its
+ * weapon block rebuilt from that vehicle's own table entries (FUN_00058641) - the same swap
+ * FUN_00058448's shuffled field produces for another shuffle order, as slip_championship_set's
+ * round-1 path does for the showroom's craft. */
+static int apply_attract_vehicle(unsigned vehicle, char *err, int err_len)
+{
+    uint32_t rec0 = 0x54446u;
+    unsigned count = guest_u16(0x54444u);
+    unsigned current, r;
+    (void)err; (void)err_len;
+    if (guest_u16(0x543f0u) != 0x12u) {
+        set_error("slip_race_config_set: the attract race needs a Single Race fixture (mode 0x12)");
+        return 0;
+    }
+    if (count < 10u) {
+        set_error("slip_race_config_set: the attract race needs the ten-record Single Race fixture");
+        return 0;
+    }
+    if (guest_u16(rec0 + 0x02u) != 0u) {
+        set_error("slip_race_config_set: record 0 is not player 1 (+0x02 = 0)");
+        return 0;
+    }
+    if (vehicle < 1u || vehicle > 10u) {
+        set_error("slip_race_config_set: the attract vehicle is 1..10");
+        return 0;
+    }
+    current = (unsigned)guest_u16(rec0 + 0x00u);
+    if (vehicle != current) {
+        for (r = 1u; r < count; r++) {
+            uint32_t other = rec0 + r * 0x4eu;
+            if ((unsigned)guest_u16(other + 0x00u) == vehicle) break;
+        }
+        if (r >= count) {
+            set_error("slip_race_config_set: the attract vehicle is not in the fixture's field");
+            return 0;
+        }
+        {
+            uint32_t other = rec0 + r * 0x4eu;
+            mem_write16(other + 0x00u, (uint16_t)current);
+            mem_write16(rec0 + 0x00u, (uint16_t)vehicle);
+            set_champ_ai_weapons(other, current);
+        }
+    }
+    mem_write16(0x543f8u, (uint16_t)vehicle);
+    return 1;
+}
+
+/* The attract race's words (FUN_000557B6's prologue, 0x5581A..0x558CB): Single Race with one
+ * player, one lap ([0x5440E] = 1), [0x54410] = [0x54414] = 1 (0x43EA3's TV/external camera
+ * cycle and the race loop's quit keys ignored) and the player's craft on the game's own AI
+ * ([0x50254] = 1). */
+static int apply_attract(unsigned mode, unsigned vehicle, char *err, int err_len)
+{
+    (void)err; (void)err_len;
+    if (mode != 0x12u) {
+        set_error("slip_race_config_set: the attract race needs a Single Race fixture (mode 0x12)");
+        return 0;
+    }
+    if (guest_u16(0x54444u) != 10u) {
+        set_error("slip_race_config_set: the attract race needs the ten-record Single Race fixture");
+        return 0;
+    }
+    if (vehicle < 1u || vehicle > 10u) {
+        set_error("slip_race_config_set: the attract vehicle is 1..10");
+        return 0;
+    }
+    if (guest_u16(0x54446u + 0x02u) != 0u) {
+        set_error("slip_race_config_set: record 0 is not player 1 (+0x02 = 0)");
+        return 0;
+    }
+    mem_write32(0x543f0u, 0x12u);                /* 0x5584C */
+    mem_write32(0x543f4u, 0u);                   /* 0x55856 */
+    mem_write16(0x543fau, 0u);                   /* 0x55894 */
+    mem_write16(0x5440eu, 1u);                   /* 0x55826 one lap */
+    mem_write32(0x54410u, 1u);                   /* 0x5582F */
+    mem_write32(0x54414u, 1u);                   /* 0x55839 */
+    mem_write16(0x50254u, 1u);                   /* 0x55843 player 1 is on AI */
+    mem_write32(0x54440u, 10u);                  /* 0x4CED6: the field the race-type menu writes */
+    mem_write16(0x54444u, 10u);                  /* 0x5589D..0x558A7 */
+    mem_write16(0x543f8u, (uint16_t)vehicle);    /* 0x5588E */
+    fprintf(stderr, "plugin: race config: attract race, track id %u, vehicle %u, one lap, player on AI\n",
+            (unsigned)guest_u16(0x543fcu), vehicle);
+    return 1;
+}
+
 /* The configuration the fixture cannot honour is refused, not silently ignored: the words
  * the setup has already consumed are checked so a caller learns at once that (say) the
  * car cannot change from this fixture (docs/formats/race-config.md, "What the fixture
@@ -881,12 +967,19 @@ int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
                   "count are already built); capture the fixture earlier to choose it");
         goto failed;
     }
+    if (cfg->two_player && cfg->attract) {
+        set_error("slip_race_config_set: attract and two_player are separate races");
+        goto failed;
+    }
     if (cfg->two_player) {
         if (!apply_two_player(cfg, mode, vehicle, err, err_len)) goto failed;
     } else {
         if (cfg->vehicle && (unsigned)cfg->vehicle != vehicle) {
             if (mode == 0x11u) {
                 if (!apply_practice_vehicle((unsigned)cfg->vehicle, err, err_len)) goto failed;
+                vehicle = (unsigned)cfg->vehicle;
+            } else if (cfg->attract) {
+                if (!apply_attract_vehicle((unsigned)cfg->vehicle, err, err_len)) goto failed;
                 vehicle = (unsigned)cfg->vehicle;
             } else {
                 fprintf(stderr, "plugin: race config refused: vehicle asked %d, the fixture is %u\n",
@@ -896,7 +989,7 @@ int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
                 goto failed;
             }
         }
-        if (cfg->second_vehicle || cfg->has_second_loadout || cfg->field) {
+        if (!cfg->attract && (cfg->second_vehicle || cfg->has_second_loadout || cfg->field)) {
             set_error("slip_race_config_set: second_vehicle, has_second_loadout and field are "
                       "two_player settings - set two_player = 1 to use them");
             goto failed;
@@ -936,6 +1029,7 @@ int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len)
         fprintf(stderr, "plugin: race config: row %u -> track id %u (mode 0x%x, vehicle %u, AX %u -> %u)\n",
                 row, id, mode, vehicle, (unsigned)before, (unsigned)id);
     }
+    if (cfg->attract && !apply_attract(mode, vehicle, err, err_len)) goto failed;
     if (cfg->two_player && cfg->has_second_loadout) {
         uint32_t second = player_record(1);
         if (!second) {

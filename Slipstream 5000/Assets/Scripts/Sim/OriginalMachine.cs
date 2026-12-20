@@ -64,6 +64,7 @@ namespace Slipstream.Sim
             public int TwoPlayer, SecondVehicle, HasSecondLoadout;
             public NativeLoadout SecondLoadout;
             public int Field;
+            public int Attract;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -400,6 +401,7 @@ namespace Slipstream.Sim
                 HasSecondLoadout = race.SecondLoadout.Supplied ? 1 : 0,
                 SecondLoadout = ToNative(race.SecondLoadout),
                 Field = race.Field,
+                Attract = race.Attract ? 1 : 0,
             };
             Array.Clear(_error, 0, _error.Length);
             if (RaceConfigSet(ref cfg, _error, _error.Length) == 0)

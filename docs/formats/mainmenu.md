@@ -142,8 +142,10 @@ The confirmed row keeps level `0xFFFF` while the others leave (`FUN_0004D2C5` fo
 * **Escape** is scancode `0x01`; `0x4D1A8` exits at once with `[0x4D430]`, i.e. `-1` unless a row was
   already chosen - the way out of the front end.
 * The widget also arms a **30 000 ms** idle timer (`[0x4D376] = 0x7530`, decremented by the frame
-  delta at `0x4D224`); when it underflows the menu returns `-1` and the front end idles into the
-  attract race.  That is the attract-mode path and is **not** implemented yet.
+  delta at `0x4D224`); when the signed word underflows (`0x4D22A`) the widget returns `-1`
+  (`0x4D430 = 0xFFFF`), the menu tree hands `-1` on (`0x4CEF8`) and `FUN_000557B6` falls into the
+  attract race (see "The attract loop" below).  Only the timer produces `-1`: Escape leaves
+  `[0x4D430]` at `0` (or the chosen row), so Escape walks back up the tree.
 * **The hidden REFINERY cheat (implemented 2026-12-19).**  Every menu-list loop (`FUN_0004CF09`)
   compares each key scancode against the dword sequence at `0x4CD43` (pointer `[0x4CD67]`, reset
   at `0x4CF25`): `0x13 0x12 0x21 0x17 0x31 0x12 0x13 0x15` = **R E F I N E R Y**, terminated by the
@@ -161,6 +163,68 @@ The confirmed row keeps level `0xFFFF` while the others leave (`FUN_0004D2C5` fo
   `Cheat Message` TMP labels on the four menu canvases (`MenuScreen.RefreshCheatMessage`),
   `TrackSelectScreen.IsRowAllowed` and `VehicleLoadoutScreen.CanPurchase` / `CashAfterPurchase`.
   `MenuTests`, `TrackSelectTests`, `VehicleLoadoutTests` and `CheatPlayModeTests` cover it.
+
+## The attract loop (decoded; implemented 2026-12-20)
+
+When a menu list returns `-1` - only the idle timeout does - `FUN_0004CD6B` returns `-1` (`0x4CEF8`)
+and `FUN_000557B6` falls through the menu call (`0x55805`) into the **attract prologue**
+(`0x5580B..0x558CB`):
+
+```
+0005580b  CALL 0x55e3c / 0x4ae4f / 0x20111   ; the front-end cleanup of the menu screens
+0005581a  [0x55919] = [0x5440e]              ; the lap limit is put back at the end
+00055826  word[0x5440e] = 1                  ; force ONE lap
+0005582f  dword[0x54410] = 1                 ; 0x43EA3: the 15 s TV <-> external view cycle
+00055839  dword[0x54414] = 1                 ; quit keys ignored; pause exits the loop
+00055843  word[0x50254] = 1                  ; player 1 is on the game's own AI
+0005584c  dword[0x543f0] = 0x12              ; Single Race
+00055856  dword[0x543f4] = 0                 ; one player
+00055860  call 0x242c0(9), +1, repeat while == [0x543fc]; [0x543fc] = AX  ; random track 1..10
+0005587a  call 0x242c0(9), +1, repeat while == [0x543f8]; [0x543f8] = AX  ; random vehicle 1..10
+00055894  word[0x543fa] = 0
+0005589d  word[0x54444] = word[0x54440]      ; the field (ten driver records)
+000558b7  CALL 0x58448                       ; build the driver records
+000558d1  CALL 0x5a7f8                       ; run the race ([0x543d9] = 0, FUN_000586f2)
+000558d9  if AX == 0 -> goto 0x55843         ; normal end: another random race, no results
+000558e5  [0x5440e] = [0x55919]; [0x50254] = 0; [0x54410] = [0x54414] = 0; CALL 0x20104
+0005590d  goto 0x557d1                       ; back to the front-end loop (the menu)
+```
+
+The race itself is the original's ordinary Single Race loop with those words (the words are in
+[race-config.md](./race-config.md), "The attract race"):
+
+* `[0x54410]` (read by `FUN_00043EA3` at `0x43FD7`): `[0x43239]` counts down from `0x4E20`, then
+  every `0x3A98` ms it toggles `[0x4323D]` and calls `FUN_00044054` with F4 (`0x3E`, TV Camera) or
+  F5 (`0x3F`, External Camera) - the race alternates the two views.
+* `[0x54414]` (read at `0x58D1F`, `0x58D69` and by the AI at `0x5154F`): the race loop skips the
+  Enter / Space / mouse quit tests, and the pause button (`[0x54424] & 8`) leaves the loop by the
+  quit path (`0x591CE`, `[0x592D4] = 1`) instead of opening the pause popup; the AI also skips
+  its random low-speed control tweak.
+* `[0x50254]`: `FUN_000512D9` hands the AI's control triple to the player's craft (`0x512E2`).
+* `[0x5440e] = 1`: all ten cars finish after one lap (`0x5A676`), `FUN_0005135E` stops steering a
+  finished record (`0x51549`) and the loop runs its normal end (`0x592D4 = 0`).
+
+The port implements it as:
+
+* `MenuController` (`Game/Menus/MenuController.cs`): `ArmIdleTimeout` at each list screen's entry
+  (`0x4CF0F`) and `AdvanceIdleTimeout` (`0x4D224`; the frame delta is the clock's 0..1000 ms word,
+  `FUN_00012E7B`); when the signed word goes below zero the widget ends and `EnterAttract` publishes
+  `RaceConfig.AttractRace(track, vehicle)` and loads the race scene - the prologue.
+* `AttractSequence` (`Game/Menus/AttractSequence.cs`, owned by `GameBootstrap` so it survives the
+  race scene loads) is `FUN_000242C0`/`FUN_0002428D`: the 16-bit add-with-carry generator from the
+  shipped seed (`0x5A4A`, `0x0248`, `0xB753`) scaled to 0..9, +1, repeated while equal to the word
+  it replaces.  The port's front end is C# and has no guest RNG, so the generator starts from the
+  image's seed; the original's state there is whatever its own menu path left.
+* `RaceConfig.AttractRace` + the native `slip_race_config.attract` (tools/recomp32/plugin32.c):
+  the words are written into the Single Race fixture `race-0x12.slips32` before the guest starts,
+  and the picked vehicle is swapped into record 0 (the AI record that held it keeps the field valid
+  and its weapon block is rebuilt from the vehicle tables).
+* `RaceSession`: in an attract race the pause key leaves for the menu; when the race loop returns it
+  reads `[0x592D4]` - 0 repeats the attract race with `AttractSequence.NextRace()`, 1 returns to the
+  menu.  No results screen and no best-lap update runs for the attract race.
+
+Tests: `MenuTests` (the config and the generator) and `AttractFlowPlayModeTests` (the menu's timeout
+and the attract race's words on the machine).
 
 ## What the port implements (2026-12-13)
 
@@ -227,7 +291,8 @@ publishes the split-screen `RaceConfig` and loads `20_Race` (2026-12-18: docs/fo
 "Two players", docs/race-screen.md §8.1).  Escape returns from each child list to
 its parent (`LNK1` → `OPT1`, `OP21` → `LNK1`, `OP11` → `OPT1`).
 
-Still owed: the driver profile and the attract timeout.  The original's Serial / Modem / Network
+Still owed: the driver profile.  The attract timeout is implemented (2026-12-20, "The attract
+loop" above).  The original's Serial / Modem / Network
 link screens will not be implemented, and their rows are removed from the port's `Two Players`
 menu.  Saved Game (`FUN_00053318`/`FUN_00053536`) is implemented
 as the scene-authored `Saved Game` canvas in `11_Menus.unity` ([save-game.md](./save-game.md)).
