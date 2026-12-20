@@ -305,14 +305,11 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   `LINK_*.SPR`, the serial/modem text-entry screen `FUN_0004DB5F`, the link session packet
   `FUN_00059AE3`, and the IPX LAN host/join in `multi.bat` (see
   [formats/mainmenu.md](./formats/mainmenu.md) and [formats/garage.md](./formats/garage.md)).
-* **The Software Refinery credits/studio-logo screen** (`FUN_00056766`) shown by the executable
-  before the main menu is not built; boot goes straight to `11_Menus`.  Its sample `REFINERY.SMP`
-  plays once when the front end first opens, and `SELECT.SMP` plays on every list-widget entry and
-  confirm (`FrontEndAudio`).
-* **Logo and intro cutscenes are not in the game flow.**  `SLIP.BAT` runs `LOGO.EXE`,
-  `PLAYGDV.EXE intro.gdv` and then `SLIPSTRM`.  `GdvVideoPlayer` works and both `.GDV` clips play
-  in the Editor, but it is only wired into `32_CutscenePreview.unity`; the launch flow does not
-  play `LOGO_S.GDV` or `INTRO.GDV` ([video.md](./video.md)).
+* **The `.bat`'s Gremlin cutscene (`LOGO.EXE`/`LOGO_S.GDV`) is deliberately not played.**  The
+  launch flow now runs `INTRO.GDV` (`GdvVideoPlayer`), the executable's static `GREMLOGO.SPR`
+  screen (`FUN_000565FE`), the Software Refinery credits/globe screen (`FUN_00056766`) and then
+  `11_Menus` ([video.md](./video.md)); `32_CutscenePreview.unity` still plays either clip for
+  inspection.
 * **The "Enter Code" screen.**  `CWL.ST0`, `CWLBOX.SPR`, `SLIPSTRM.CWL` and `FUN_0004E98C` (called
   from the menu widget at `0x4CFAB` when `[0x54300] != 0`) are not implemented.  No writer of
   `[0x54300]` was found in the image, so the trigger is probably dead or external, but the code
@@ -345,12 +342,6 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
 * **An ISO alone cannot run the machine**: content extraction accepts an ISO, but the machine
   looks for `SLIPSTRM.EXE` in a source folder
   ([RaceSession.cs](../Slipstream%205000/Assets/Scripts/Game/Race/RaceSession.cs)).
-* **Championship roster**: the original's `FUN_00058448` shuffle order for a non-default
-  showroom craft is unmeasured; the port keeps the round-1 fixture roster and swaps the chosen
-  craft into record 0 ([formats/race-config.md](./formats/race-config.md)).
-* **Save-game native limitation**: a saved Championship's per-record damage/weapon/turbo/system
-  words are kept in managed state and re-saved, but `slip_championship_set` does not pass them,
-  so the next race setup resets them ([formats/save-game.md](./formats/save-game.md)).
 * **Attract race HUD**: the original suppresses HUD text and gauges when `[0x43233]` bit 0 is
   set; no port code reads `[0x43233]`, so the attract race draws the full HUD
   ([race-screen.md](./race-screen.md)).
@@ -395,8 +386,8 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   while `+0x0c` is written and never read ([race-sounds.md](./race-sounds.md)).
 * **Front-end sounds**: `REFINERY.SMP` and `SELECT.SMP`, and the vehicle panel's own per-craft
   sample (`0x45842`/`0x460B3`), are played by `FrontEndAudio` (`SELECT` on the list widget's entry
-  and confirm; `REFINERY` once when the front end first opens, in place of the still-unbuilt logo
-  screen; the panel sample Speech-gated on a mouse click of the craft silhouette, while Enter/
+  and confirm; `REFINERY` once when the Software Refinery startup screen opens and stopped when it
+  leaves; the panel sample Speech-gated on a mouse click of the craft silhouette, while Enter/
   gamepad still accepts) ([formats/configuration.md](./formats/configuration.md),
   [formats/vehicle-select.md](./formats/vehicle-select.md)).
 * **Vehicle screen**: the 1000 ms idle timeout (`0x45A8A..0x45ACF`), the fan/jet-pod animation,
@@ -2338,10 +2329,12 @@ the original's Practice branch (`FUN_000557B6` at `0x55A16`) end to end.
   presents the scene-authored `Championship Positions` (`FUN_0005623e`) and `Final Positions`
   (`FUN_00056ff0`) canvases in `11_Menus.unity`; `MenuController` advances rounds after
   Continue, reopens the next round's intro (no showroom) and seeds the garage from the carried
-  cash/loadout.  Still owed from this branch: the measured field shuffle for a non-default
-  Championship craft (the round-1 fixture roster is kept with the chosen craft swapped into
-  record 0), and the walk fallback's craft/track are still the measured script's; the preview's
-  camera station hysteresis and effect audio remain as noted above.
+  cash/loadout.  The round-1 field is now rebuilt by `FUN_00058448`'s rule from the fixture's
+  own shuffled vehicle table at `0x586C9` (`slip_championship_set`, 2026-12-20), and the save's
+  per-record damage/weapon/turbo/system words reach the next race setup (`slip_champ_record`
+  carries them; the original `+0x201` reset then clears damage, as measured).  Still
+  owed from this branch: the walk fallback's craft/track are still the measured script's; the
+  preview's camera station hysteresis and effect audio remain as noted above.
 
 **Progress (2026-12-19): the Saved Game screen and `SLIPSTRM.SAV`.**  `docs/formats/save-game.md`
 records the decode of `FUN_00053318` (main-menu OPT3 load screen), `FUN_00053536` (Save Game from
@@ -2360,10 +2353,10 @@ labels) is in `11_Menus.unity`, and `MenuController` wires main menu OPT3 and Ch
 Positions Save Game/Escape: Cancel returns to the positions screen and a successful save
 continues to the next round.  `SaveGameFileTests` covers the bytes/append/checksum/corrupt slots/
 CP437 names/series bridge; `SaveGameScreenPlayModeTests` and `SaveGameFlowPlayModeTests` cover the
-authored screen, name entry, load/save and Championship resume.  Native plugin limitation:
-`slip_championship_set` still consumes only the vehicle/slot/cash/points/standing/grid/AI-class
-subset plus the player loadout, so the saved per-record damage/weapon/turbo/system words are
-restored in managed state and re-saved but reset by the next race's native setup.
+authored screen, name entry, load/save and Championship resume.  `slip_champ_record` carries the
+compact record's damage/weapon/turbo/system words too (2026-12-20), so `slip_championship_set`
+writes every loaded record word into the driver table; the original `+0x201` race-start reset
+clears the damage words while weapons/turbo/systems survive.
 
 **Progress (2026-12-19): the view keys and all nine cameras.**
 `docs/race-screen.md` Â§3 now carries the keys as the **scan codes** they are (`0x3B..0x3F` = F1..F5,
@@ -2565,8 +2558,10 @@ replaces - kept on `GameBootstrap` across the race scene loads.
 * **Native** - `slip_race_config.attract` (plugin32.c): on the ten-record Single Race fixture it
   writes the prologue's words (`[0x543F0] = 0x12`, `[0x543F4] = [0x543FA] = 0`, `[0x5440E] = 1`
   lap, `[0x54410] = [0x54414] = 1`, `[0x50254] = 1` the player's craft on the AI, the ten-record
-  field) and swaps the picked vehicle into record 0, the AI record that held it taking the
-  fixture's player vehicle with its weapon block rebuilt from the vehicle tables (FUN_00058641).
+  field) and rebuilds the field from the guest's own shuffled vehicle table at `0x586C9` with
+  the picked vehicle in record 0 and the remaining entries in the AI records - `FUN_00058448`'s
+  own rule for that craft, with each AI record's weapon block rebuilt from the vehicle tables
+  (FUN_00058641).
 * **Unity** - `RaceSession` marks the session as attract: the pause key leaves for the menu (the
   original's quit path), and when the race loop returns it reads `[0x592D4]` - 0 repeats the
   attract race with the next `AttractSequence.NextRace()`, 1 returns to the menu.  The results
@@ -2578,6 +2573,19 @@ replaces - kept on `GameBootstrap` across the race scene loads.
 * Tests: `MenuTests` (the config and the generator), `AttractFlowPlayModeTests` (the menu's 30 s
   countdown, its 1000 ms cap and the config it publishes, and the attract race's words and AI
   driver on the machine).
+
+**Progress (2026-12-20): the startup sequence.**  After `ContentBoot` extracts and opens the
+archive, `StartupSequence` in `00_Boot` now runs the original startup before loading `11_Menus`:
+`INTRO.GDV` through `GdvVideoPlayer` (any key/click skips, `Finished` advances), the executable's
+static `GREMLOGO.SPR` screen `FUN_000565FE` (V version line, `PATPHELAN` alternate-credit toggle,
+Enter/left mouse continues), and the Software Refinery screen `FUN_00056766` (`SOFTLOGO.SPR`
+backdrop, `GLOBE.SHP`+`SPDTEST.MAT` with the 200..16500/350-tick depth tween, the exact 16-bit
+fixed-point rotation steps and texture-row scroll, stepped on the original 70 Hz retrace clock,
+`SHADE1.FNT` two-line credits at 2000 ms per page, `REFINERY.SMP`).  The `.bat`
+`LOGO.EXE`/`LOGO_S.GDV` cutscene is skipped in favour of the static Gremlin logo.
+`RefineryScreen.cs`, `RefineryGlobeView.cs` and `StartupSequence.cs` hold the implementation;
+`docs/formats/mainmenu.md` records the code sites.  Tests: `RefineryScreenTests` and
+`StartupSequencePlayModeTests`.
 
 ### Step 6 â€” Presentation pass
 

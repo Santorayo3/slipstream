@@ -61,6 +61,10 @@ namespace Slipstream.PlayMode.Tests
             Assert.Fail("timed out waiting for " + what);
         }
 
+        static int U16At(byte[] b, int o) => b[o] | (b[o + 1] << 8);
+
+        static int I32At(byte[] b, int o) => System.BitConverter.ToInt32(b, o);
+
         static ChampionshipSeries SeriesWithStandings(int round = 1)
         {
             var table = new DriverRecordTable { Count = 10 };
@@ -77,6 +81,67 @@ namespace Slipstream.PlayMode.Tests
             series.ApplyRaceResult(table);
             series.Round = round;
             return series;
+        }
+
+        [UnityTest]
+        public IEnumerator TheNativeChampionshipSetWritesTheCompactRecordWords()
+        {
+            string fixture = MachineHost.FixturePath(RaceBootMode.Championship);
+            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture))
+                fixture = MachineHost.FixturePath(RaceBootMode.SingleRace);
+            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture))
+                Assert.Ignore("no race fixture at " + fixture);
+            using var machine = new OriginalMachine();
+            OriginalMachine.SetLog(Path.Combine(Path.GetTempPath(), "championship-native-words.log"));
+            Assert.IsTrue(machine.OpenState(Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "res", "game", "SLIPSTRM.EXE")),
+                                            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "res", "game")), fixture),
+                          "open: " + machine.Status);
+            var series = ChampionshipSeries.NewGame(5);
+            series.Round = 2;
+            series.RosterKnown = true;
+            for (int r = 0; r < 10; r++)
+            {
+                var e = series.Entries[r];
+                e.VehicleType = r + 1;
+                e.PlayerSlot = r == 0 ? 0 : 2;
+                e.AiClass = r % 4;
+                e.Cash = 1000 + r;
+                e.Points = 5 + r;
+                e.Standing = r + 1;
+                e.Grid = 10 - r;
+                e.EngineDamage = 1000 + r;
+                e.ControlDamage = 2000 + r;
+                e.LeftWeapon = r % 2 == 0 ? 2 : -1;
+                e.LeftAmmo = 3 + r;
+                e.RightWeapon = r % 2 == 0 ? -1 : 6;
+                e.RightAmmo = 7 + r;
+                e.Turbo = r % 5 - 1;
+                e.Systems = r % 8;
+            }
+            Assert.IsTrue(machine.SetChampionship(series), "SetChampionship: " + machine.Status + " / " + machine.NativeError);
+            for (int r = 0; r < 10; r++)
+            {
+                var e = series.Entries[r];
+                byte[] rec = machine.Read(0x54446u + (uint)(r * 0x4e), 0x4e);
+                Assert.IsNotNull(rec, "record " + r + " readable");
+                Assert.AreEqual(e.VehicleType, U16At(rec, 0x00), "vehicle at " + r);
+                Assert.AreEqual(e.PlayerSlot, U16At(rec, 0x02), "slot at " + r);
+                Assert.AreEqual(e.Cash, I32At(rec, 0x04), "cash at " + r);
+                Assert.AreEqual(e.Points, U16At(rec, 0x08), "points at " + r);
+                Assert.AreEqual(e.Standing, U16At(rec, 0x0a), "standing at " + r);
+                Assert.AreEqual(e.Grid, U16At(rec, 0x24), "grid at " + r);
+                Assert.AreEqual(e.Grid, U16At(rec, 0x26), "grid copy at " + r);
+                Assert.AreEqual(e.AiClass, I32At(rec, 0x4a), "AI class at " + r);
+                Assert.AreEqual(e.EngineDamage, I32At(rec, 0x2a), "engine damage at " + r);
+                Assert.AreEqual(e.ControlDamage, I32At(rec, 0x2e), "control damage at " + r);
+                Assert.AreEqual(e.LeftWeapon, I32At(rec, 0x32), "left weapon id at " + r);
+                Assert.AreEqual(e.RightWeapon, I32At(rec, 0x36), "right weapon id at " + r);
+                Assert.AreEqual(e.LeftAmmo, I32At(rec, 0x3a), "left weapon rounds at " + r);
+                Assert.AreEqual(e.RightAmmo, I32At(rec, 0x3e), "right weapon rounds at " + r);
+                Assert.AreEqual(e.Turbo, I32At(rec, 0x42), "turbo at " + r);
+                Assert.AreEqual(e.Systems, I32At(rec, 0x46), "systems at " + r);
+            }
+            yield return null;
         }
 
         [UnityTest]
@@ -110,6 +175,14 @@ namespace Slipstream.PlayMode.Tests
                 e.Points = 20 - r * 2;
                 e.Standing = r + 1;
                 e.Grid = 10 - r;
+                e.EngineDamage = 1000 + r;
+                e.ControlDamage = 2000 + r;
+                e.LeftWeapon = r % 2 == 0 ? 2 : -1;
+                e.LeftAmmo = 4;
+                e.RightWeapon = r % 2 == 0 ? -1 : 6;
+                e.RightAmmo = 7;
+                e.Turbo = r % 5 - 1;
+                e.Systems = r % 8;
             }
             bootstrap.SetChampionship(series);
 
@@ -163,12 +236,27 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(3, session.State.Drivers.TurboIndex(0), "the carried turbo");
             Assert.AreEqual(5u, session.State.Drivers.SystemsMask(0), "the carried systems mask");
             Assert.AreEqual(1234u, session.State.Drivers.Cash(0), "the carried cash");
+            // The original race loader sends message +0x201 to every car (0x58908); the handler
+            // in FUN_0005047C clears the record's race counters (0x50585/0x5058C), including
+            // engine and control damage, after slip_championship_set has written the carried
+            // record.  The inventory words are not touched by that reset.
+            Assert.AreEqual(0, session.State.Drivers.EngineDamage(0), "race-start reset clears engine damage");
+            Assert.AreEqual(0, session.State.Drivers.ControlDamage(0), "race-start reset clears control damage");
             for (int r = 1; r < 10; r++)
             {
+                var e = series.Entries[r];
                 Assert.AreEqual(vehicles[r], session.State.Drivers.VehicleType(r), "carried vehicle at " + r);
                 Assert.AreEqual(700 + r, (int)session.State.Drivers.Cash(r), "carried cash at " + r);
                 Assert.AreEqual((ushort)(20 - r * 2), session.State.Drivers.Points(r), "carried points at " + r);
                 Assert.AreEqual((ushort)(r % 4), (ushort)session.State.Drivers.AiClass(r), "AI class at " + r);
+                Assert.AreEqual(0, session.State.Drivers.EngineDamage(r), "race-start reset clears engine damage at " + r);
+                Assert.AreEqual(0, session.State.Drivers.ControlDamage(r), "race-start reset clears control damage at " + r);
+                Assert.AreEqual(e.LeftWeapon, session.State.Drivers.WeaponId(r, 1), "carried left weapon at " + r);
+                Assert.AreEqual(e.LeftAmmo, session.State.Drivers.WeaponLevel(r, 1), "carried left rounds at " + r);
+                Assert.AreEqual(e.RightWeapon, session.State.Drivers.WeaponId(r, 2), "carried right weapon at " + r);
+                Assert.AreEqual(e.RightAmmo, session.State.Drivers.WeaponLevel(r, 2), "carried right rounds at " + r);
+                Assert.AreEqual(e.Turbo, session.State.Drivers.TurboIndex(r), "carried turbo at " + r);
+                Assert.AreEqual((uint)e.Systems, session.State.Drivers.SystemsMask(r), "carried systems at " + r);
             }
 
             var roundBytes = session.Machine.Read(0x543FEu, 2);
@@ -189,7 +277,7 @@ namespace Slipstream.PlayMode.Tests
         }
 
         [UnityTest]
-        public IEnumerator TheFirstChampionshipRoundSwapsTheShowroomCraftIntoTheFixtureField()
+        public IEnumerator TheFirstChampionshipRoundBuildsTheFieldFromTheShuffledTable()
         {
             string fixture = MachineHost.FixturePath(RaceBootMode.Championship);
             if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture))
@@ -243,17 +331,45 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(10, session.State.Drivers.Count);
             Assert.AreEqual(0x13, (int)session.State.Phase);
             Assert.AreEqual(3, session.State.Drivers.VehicleType(0), "the showroom's craft is record 0");
+
+            // FUN_00058448's field: record 0 is the chosen craft and the AI records are the
+            // guest's shuffled vehicle table at 0x586C9 with the chosen craft skipped in order.
+            byte[] word = new byte[2];
+            var table = new int[10];
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.IsTrue(session.Machine.Read((uint)(0x586C9 + 2 * i), word, 2),
+                              "the shuffled vehicle table is readable at " + i);
+                table[i] = word[0] | (word[1] << 8);
+            }
+            var expected = new int[10];
+            expected[0] = 3;
+            int at = 0;
+            for (int r = 1; r < 10; r++)
+            {
+                while (at < 10 && table[at] == 3) at++;
+                Assert.Less(at, 10, "the shuffled table has an entry for AI record " + r);
+                expected[r] = table[at++];
+            }
             var seen = new bool[11];
             for (int r = 0; r < 10; r++)
             {
                 int v = session.State.Drivers.VehicleType(r);
+                Assert.AreEqual(expected[r], v, "FUN_00058448 shuffle order at record " + r);
                 Assert.GreaterOrEqual(v, 1);
                 Assert.LessOrEqual(v, 10);
                 Assert.IsFalse(seen[v], "vehicle " + v + " appears once in the field");
                 seen[v] = true;
+                if (r == 0) continue;
+                byte[] id = session.Machine.Read((uint)(0x58675 + 4 * v), 4);
+                byte[] rounds = session.Machine.Read((uint)(0x5869D + 4 * v), 4);
+                Assert.AreEqual(System.BitConverter.ToInt32(id, 0), session.State.Drivers.WeaponId(r, 1),
+                                "AI record " + r + "'s weapon is its vehicle's (FUN_00058641)");
+                Assert.AreEqual(System.BitConverter.ToInt32(rounds, 0), session.State.Drivers.WeaponLevel(r, 1),
+                                "AI record " + r + "'s rounds are its vehicle's");
             }
             Assert.IsTrue(seen[3], "the chosen craft is in the field");
-            Assert.IsTrue(seen[7], "the fixture's old player craft moved to an AI record");
+            Assert.IsTrue(seen[7], "the fixture's old player craft is in an AI record");
 
             // Ctrl+W debug cheat: the running Championship race finishes with the player first,
             // applies the points step and returns to the menu's review step without the results screen.

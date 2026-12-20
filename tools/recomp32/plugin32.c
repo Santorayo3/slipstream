@@ -642,11 +642,80 @@ static void set_champ_ai_weapons(uint32_t rec, unsigned vehicle)
     mem_write32(rec + 0x3au, guest_u32(0x5869du + 4u * vehicle));
 }
 
+/* FUN_00058448's ten-record field build for one player (0x58448..0x5854E), read from the
+ * guest's own shuffled vehicle table at 0x586C9 (the fixture's FUN_00058448 left the
+ * permutation there).  Record 0 is the player's craft (FUN_0005854F, CX = the record count
+ * 10); the AI records are the remaining table entries in order (0x58528 skips AX and BX),
+ * numbered 9..1 by the builder's count with the AI class table at 0x586DB and the vehicle
+ * weapon tables of FUN_00058641. */
+static int apply_built_field(unsigned chosen, unsigned second)
+{
+    unsigned table[10], seen[11], i, r, used = 0;
+    uint32_t rec;
+    if (chosen < 1u || chosen > 10u) {
+        set_error("the chosen vehicle is 1..10");
+        return 0;
+    }
+    memset(seen, 0, sizeof seen);
+    for (i = 0; i < 10u; i++) {
+        table[i] = (unsigned)guest_u16(0x586c9u + 2u * i);
+        if (table[i] < 1u || table[i] > 10u || seen[table[i]]) {
+            set_error("the fixture's shuffled vehicle table at 0x586C9 is not a permutation of 1..10");
+            return 0;
+        }
+        seen[table[i]] = 1u;
+    }
+
+    rec = 0x54446u;
+    mem_write16(rec + 0x00u, (uint16_t)chosen);
+    mem_write16(rec + 0x02u, 0u);
+    mem_write32(rec + 0x04u, 0x2eeu);
+    mem_write16(rec + 0x08u, 0u);
+    mem_write16(rec + 0x0au, 10u);
+    mem_write16(rec + 0x24u, 10u);
+    mem_write16(rec + 0x26u, 10u);
+    mem_write32(rec + 0x4au, 3u);
+    mem_write32(rec + 0x2au, 0u);
+    mem_write32(rec + 0x2eu, 0u);
+    mem_write32(rec + 0x32u, 0xffffffffu);
+    mem_write32(rec + 0x36u, 0xffffffffu);
+    mem_write32(rec + 0x3au, 0u);
+    mem_write32(rec + 0x3eu, 0u);
+    mem_write32(rec + 0x42u, 0u);
+    mem_write32(rec + 0x46u, 0u);
+
+    for (r = 1u; r < 10u; r++) {
+        unsigned field = 10u - r, vehicle;
+        for (;;) {
+            if (used >= 10u) {
+                set_error("the shuffled vehicle table has no entry left for the AI field");
+                return 0;
+            }
+            vehicle = table[used++];
+            if (vehicle != chosen && vehicle != second) break;
+        }
+        rec = 0x54446u + r * 0x4eu;
+        mem_write16(rec + 0x00u, (uint16_t)vehicle);
+        mem_write16(rec + 0x02u, 2u);
+        mem_write32(rec + 0x04u, 0x2eeu);
+        mem_write16(rec + 0x08u, 0u);
+        mem_write16(rec + 0x0au, (uint16_t)field);
+        mem_write16(rec + 0x24u, (uint16_t)field);
+        mem_write16(rec + 0x26u, (uint16_t)field);
+        mem_write32(rec + 0x4au, (uint32_t)g_ai_class[field]);
+        mem_write32(rec + 0x2au, 0u);
+        mem_write32(rec + 0x2eu, 0u);
+        set_champ_ai_weapons(rec, vehicle);
+    }
+    return 1;
+}
+
 /* The Championship state between races (docs/formats/results.md section 1.4).  The race-setup fixture
  * was captured after FUN_00058448 built ten records for one player; the series overwrites the
  * persistent words the game keeps across rounds and leaves the per-race fields fresh.  For
- * round 1 the roster is the fixture's own, with the showroom's craft swapped into record 0;
- * later rounds carry all ten records back verbatim. */
+ * round 1 the field is rebuilt by FUN_00058448's own rule from the fixture's shuffled table
+ * at 0x586C9, with the showroom's craft in record 0; later rounds carry all ten records back
+ * verbatim, including the save's damage/weapon/turbo/system words. */
 int slip_championship_set(const slip_champ_record *records, int count, int round,
                           int roster_known, char *err, int err_len)
 {
@@ -687,33 +756,13 @@ int slip_championship_set(const slip_champ_record *records, int count, int round
 
     if (!roster_known) {
         unsigned chosen = (unsigned)records[0].vehicle;
-        uint32_t rec0 = 0x54446u;
-        if (guest_u16(rec0 + 0x02u) != 0u) {
+        if (guest_u16(0x54446u + 0x02u) != 0u) {
             set_error("slip_championship_set: record 0 is not player 1 (+0x02 = 0)");
             goto failed;
         }
-        if (chosen >= 1u && chosen <= 10u) {
-            unsigned current = (unsigned)guest_u16(rec0 + 0x00u);
-            if (chosen != current) {
-                for (r = 1u; r < 10u; r++) {
-                    uint32_t other = 0x54446u + r * 0x4eu;
-                    if ((unsigned)guest_u16(other + 0x00u) == chosen) break;
-                }
-                if (r >= 10u) {
-                    set_error("slip_championship_set: the chosen vehicle is not in the fixture's field");
-                    goto failed;
-                }
-                {
-                    uint32_t other = 0x54446u + r * 0x4eu;
-                    mem_write16(other + 0x00u, (uint16_t)current);
-                    mem_write16(rec0 + 0x00u, (uint16_t)chosen);
-                    set_champ_ai_weapons(other, current);
-                }
-            }
+        if (chosen >= 1u) {
+            if (!apply_built_field(chosen, 0u)) goto failed;
             mem_write16(0x543f8u, (uint16_t)chosen);
-        } else if (chosen != 0) {
-            set_error("slip_championship_set: the chosen vehicle is 0..10");
-            goto failed;
         }
     } else {
         for (r = 0u; r < 10u; r++) {
@@ -733,13 +782,20 @@ int slip_championship_set(const slip_champ_record *records, int count, int round
             mem_write16(rec + 0x24u, (uint16_t)e->grid);
             mem_write16(rec + 0x26u, (uint16_t)e->grid);
             mem_write32(rec + 0x4au, (uint32_t)e->ai_class);
-            if (e->slot == 2) set_champ_ai_weapons(rec, (unsigned)e->vehicle);
+            mem_write32(rec + 0x2au, (uint32_t)e->engine_damage);
+            mem_write32(rec + 0x2eu, (uint32_t)e->control_damage);
+            mem_write32(rec + 0x32u, (uint32_t)e->left_weapon);
+            mem_write32(rec + 0x3au, (uint32_t)e->left_ammo);
+            mem_write32(rec + 0x36u, (uint32_t)e->right_weapon);
+            mem_write32(rec + 0x3eu, (uint32_t)e->right_ammo);
+            mem_write32(rec + 0x42u, (uint32_t)e->turbo);
+            mem_write32(rec + 0x46u, (uint32_t)e->systems);
         }
         mem_write16(0x543f8u, (uint16_t)records[0].vehicle);
     }
 
     fprintf(stderr, "plugin: championship: round %d, roster %s, vehicle %u\n",
-            round, roster_known ? "restored" : "fixture-from", (unsigned)guest_u16(0x543f8u));
+            round, roster_known ? "restored" : "built", (unsigned)guest_u16(0x543f8u));
     g_error[0] = 0;
     return 1;
 
@@ -877,15 +933,13 @@ static int apply_practice_vehicle(unsigned vehicle, char *err, int err_len)
 }
 
 /* The attract race's vehicle (FUN_000557B6's prologue, 0x55860/0x5587A): the random craft is
- * written into record 0 and the AI record that held it takes the fixture's player vehicle, its
- * weapon block rebuilt from that vehicle's own table entries (FUN_00058641) - the same swap
- * FUN_00058448's shuffled field produces for another shuffle order, as slip_championship_set's
- * round-1 path does for the showroom's craft. */
+ * record 0 and the AI records are the remaining entries of the guest's shuffled vehicle table
+ * at 0x586C9, exactly as FUN_00058448 builds the field for that craft (the same rule as
+ * slip_championship_set's round-1 path). */
 static int apply_attract_vehicle(unsigned vehicle, char *err, int err_len)
 {
     uint32_t rec0 = 0x54446u;
     unsigned count = guest_u16(0x54444u);
-    unsigned current, r;
     (void)err; (void)err_len;
     if (guest_u16(0x543f0u) != 0x12u) {
         set_error("slip_race_config_set: the attract race needs a Single Race fixture (mode 0x12)");
@@ -903,23 +957,7 @@ static int apply_attract_vehicle(unsigned vehicle, char *err, int err_len)
         set_error("slip_race_config_set: the attract vehicle is 1..10");
         return 0;
     }
-    current = (unsigned)guest_u16(rec0 + 0x00u);
-    if (vehicle != current) {
-        for (r = 1u; r < count; r++) {
-            uint32_t other = rec0 + r * 0x4eu;
-            if ((unsigned)guest_u16(other + 0x00u) == vehicle) break;
-        }
-        if (r >= count) {
-            set_error("slip_race_config_set: the attract vehicle is not in the fixture's field");
-            return 0;
-        }
-        {
-            uint32_t other = rec0 + r * 0x4eu;
-            mem_write16(other + 0x00u, (uint16_t)current);
-            mem_write16(rec0 + 0x00u, (uint16_t)vehicle);
-            set_champ_ai_weapons(other, current);
-        }
-    }
+    if (!apply_built_field(vehicle, 0u)) return 0;
     mem_write16(0x543f8u, (uint16_t)vehicle);
     return 1;
 }

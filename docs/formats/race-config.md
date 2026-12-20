@@ -308,19 +308,27 @@ whenever it shows a track (`docs/asset-pipeline.md` section 6).
 * **Championship state - implemented 2026-12-19.**  The series' carried state is in
   `Assets/Scripts/Sim/ChampionshipSeries.cs`: the round (`[0x543FE]`), the ten records'
   vehicle `+0x00`, slot `+0x02`, cash `+0x04`, points `+0x08`, standing `+0x0A`, grid
-  `+0x24`/`+0x26` and AI class `+0x4A`, plus the series length from `0x543E4` (`{6,8,10}`,
-  default difficulty 1 = 8 rounds) and the round track from `byte[0x54E0F+round]`
-  (`{6,1,7,8,4,9,5,2,3,10}`).  The plugin's `slip_championship_set(records, count=10, round,
-  roster_known)` writes `[0x543F0]=0x13`, `[0x543FE]`, `[0x54440]=10`, `[0x54444]=10` and
-  those record words; it is called from `MachineHost.Boot` **before** `slip_race_config_set`,
-  which then sees mode `0x13` and applies the round's track and the garage loadout.
-  For rounds after 1 (`roster_known=1`) all ten records are written and every AI record's
-  weapons are rebuilt for its vehicle from the guest's own `0x58675`/`0x5869D` tables.  For
-  round 1 (`roster_known=0`) the fixture's `FUN_00058448` roster is kept and the showroom's
-  craft is swapped into record 0 (the displaced vehicle goes to the AI record that held the
-  chosen craft, whose weapons are rebuilt).  The exact original shuffle order for a
-  non-default showroom craft has not been measured: the fixture's own shuffle is the baseline,
-  and the swap is the port's rule (`docs/formats/results.md` §1.4).
+  `+0x24`/`+0x26`, AI class `+0x4A` and the save format's per-record damage/weapon/turbo/system
+  words (`+0x2A`/`+0x2E`/`+0x32`/`+0x3A`/`+0x36`/`+0x3E`/`+0x42`/`+0x46`), plus the series length
+  from `0x543E4` (`{6,8,10}`, default difficulty 1 = 8 rounds) and the round track from
+  `byte[0x54E0F+round]` (`{6,1,7,8,4,9,5,2,3,10}`).  The plugin's
+  `slip_championship_set(records, count=10, round, roster_known)` writes `[0x543F0]=0x13`,
+  `[0x543FE]`, `[0x54440]=10`, `[0x54444]=10` and those record words; it is called from
+  `MachineHost.Boot` **before** `slip_race_config_set`, which then sees mode `0x13` and applies
+  the round's track and the garage loadout.
+  For rounds after 1 (`roster_known=1`) all ten records are written verbatim, including every
+  record's damage/weapon/turbo/system words from `slip_champ_record` (the save's compact record).
+  The original race load then sends message `+0x201` to every car (`FUN_000586F2` at `0x58908`);
+  `FUN_0005047C`'s handler zeroes the record's race counters at `0x50585`/`0x5058C`, so engine and
+  control damage are reset to 0 at race start just as in the original, while the weapon ids/rounds,
+  turbo and systems words survive the race setup (measured 2026-12-20).  For round 1
+  (`roster_known=0`) the field is rebuilt by `FUN_00058448`'s own rule from the guest's shuffled
+  vehicle table at `0x586C9` (the fixture's own FUN_00058448 shuffle order): record 0 is the
+  showroom's craft (FUN_0005854F), and the AI records take the remaining table entries in order
+  (0x58528 skips AX and BX), numbered 9..1 by the builder's count with the AI class table at
+  `0x586DB` and the weapons from the vehicle tables of `FUN_00058641`.  The shuffle's PRNG
+  sequence is the one the fixture was captured with, so a non-default showroom craft uses the
+  same permutation with the chosen craft skipped instead of the old swap.
   `RaceSession` boots Championship from `race-0x13.slips32`; when that file is missing the
   game first captures it with the measured `es_champr` route (mode `[0x543F0] = 0x13`, handler
   byte `[0x543EF] = 0x13`, round `[0x543FE] = 1`, Single Race clicks; see "Capture by the game"
@@ -404,11 +412,14 @@ it replaces; `FUN_000242C0` divides the 16-bit draw of `FUN_0002428D` by 10 (`(d
 The records: `FUN_00058448` shuffles the ten-vehicle table at `0x586C9` and builds ten records
 with the picked vehicle in record 0 and the other nine in the AI records.  From the Single Race
 fixture (`race-0x12.slips32`) the port's native `slip_race_config.attract` (set by
-`RaceConfig.AttractRace(trackId, vehicle)`) writes the words above and swaps the picked vehicle into
-record 0: the AI record that held it takes the fixture's player vehicle and its weapon block is
-rebuilt from the vehicle tables at `0x58675`/`0x5869D` (`FUN_00058641`), the same swap
-`slip_championship_set`'s round-1 path makes.  Refused: a fixture whose mode is not 0x12 or has
-fewer than ten records.
+`RaceConfig.AttractRace(trackId, vehicle)`) writes the words above and rebuilds the field from
+the guest's shuffled table at `0x586C9` (the fixture's own FUN_00058448 shuffle order) exactly as
+`FUN_00058448` does for that craft: record 0 is the picked vehicle, the remaining nine entries
+are the AI records in order, and each AI record's weapon block is rebuilt from the vehicle
+tables at `0x58675`/`0x5869D` (`FUN_00058641`) - the same rule `slip_championship_set`'s round-1
+path uses.  The attract prologue's own RNG state is the separate open item above
+(`Attract RNG`); the table at `0x586C9` is the shuffle the fixture carries.  Refused: a fixture
+whose mode is not 0x12 or has fewer than ten records.
 
 The loop (`FUN_000557B6` 0x558D9): `FUN_0005A7F8` returns the race loop's answer (`[0x592D4]`,
 0 = normal end, 1 = quit); 0 jumps back to 0x55843 (a new random pair and another race), 1 restores

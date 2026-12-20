@@ -323,7 +323,8 @@ FYL2X`), and `SLIP_VGA_MODE` for a program that inherits its display from the pr
 |---|---|---|
 | `GdvFile` | `Assets/Scripts/Content/GdvFile.cs` | parses the container (both record layouts, both codecs), measures the picture size from the payloads, and hands out the audio blocks (`CopyAudio`) |
 | `GdvVideoBuffer` | same file | the frame buffer a decode needs to survive between frames, and palette → RGB |
-| `GdvVideoPlayer` | `Assets/Scripts/Game/GdvVideoPlayer.cs` | a component: `GdvClip` pick in the inspector, picture on a `RawImage` (or a Renderer's material), sound on the object's own `AudioSource`, frame loop at the clip's fps |
+| `GdvVideoPlayer` | `Assets/Scripts/Game/GdvVideoPlayer.cs` | a component: `GdvClip` pick in the inspector, picture on a `RawImage` (or a Renderer's material), sound on the object's own `AudioSource`, frame loop at the clip's fps, `Finished` when the last frame has been shown |
+| `StartupSequence` | `Assets/Scripts/Game/Menus/StartupSequence.cs` | the launch flow after `ContentBoot`: plays `INTRO.GDV` with `GdvVideoPlayer` (any key/click skips, `Finished` advances), then the static Gremlin logo and the refinery screen |
 | `32_CutscenePreview.unity` | `Assets/Scenes/` | the scene that plays the intro when you press Play - a Canvas, a `RawImage`, an `AudioSource`, an `AudioListener` on the camera (a Camera from code has none, and without one the sound is silently dropped) and the player |
 
 Two details of the projection matter and are not in the container:

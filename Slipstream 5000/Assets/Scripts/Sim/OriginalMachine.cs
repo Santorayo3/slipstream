@@ -78,6 +78,9 @@ namespace Slipstream.Sim
         struct NativeChampRecord
         {
             public int Vehicle, Slot, Cash, Points, Standing, Grid, AiClass;
+            public int EngineDamage, ControlDamage;
+            public int LeftWeapon, LeftAmmo, RightWeapon, RightAmmo;
+            public int Turbo, Systems;
         }
 
         [DllImport(Dll, EntryPoint = "slip_championship_set", CallingConvention = CallingConvention.Cdecl)]
@@ -383,10 +386,12 @@ namespace Slipstream.Sim
         /// <summary>
         /// Installs a Championship state into a machine opened from a race-setup fixture
         /// (docs/formats/results.md section 1.4): the mode word, the round and the ten driver
-        /// records' persistent words.  Call before <see cref="SetRaceConfig(RaceConfig)"/> and
-        /// before the guest starts; that call then sees the Championship mode word and writes
-        /// the track and the garage loadout.  For a new series (no roster yet) the fixture's
-        /// own ten-record field is kept and the showroom's vehicle is swapped into record 0.
+        /// records' persistent words, including each record's damage, weapon, turbo and systems
+        /// words (docs/formats/save-game.md).  Call before <see cref="SetRaceConfig(RaceConfig)"/>
+        /// and before the guest starts; that call then sees the Championship mode word and writes
+        /// the track and the garage loadout.  For a new series (no roster yet) the native side
+        /// rebuilds the field from the fixture's FUN_00058448 shuffle order with the showroom's
+        /// craft in record 0.
         /// </summary>
         public bool SetChampionship(ChampionshipSeries series)
         {
@@ -408,6 +413,14 @@ namespace Slipstream.Sim
                         Standing = e.Standing,
                         Grid = e.Grid,
                         AiClass = e.AiClass,
+                        EngineDamage = e.EngineDamage,
+                        ControlDamage = e.ControlDamage,
+                        LeftWeapon = e.LeftWeapon,
+                        LeftAmmo = e.LeftAmmo,
+                        RightWeapon = e.RightWeapon,
+                        RightAmmo = e.RightAmmo,
+                        Turbo = e.Turbo,
+                        Systems = e.Systems,
                     };
                 }
             }

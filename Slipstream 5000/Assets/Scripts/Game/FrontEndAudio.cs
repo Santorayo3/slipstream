@@ -20,6 +20,7 @@ namespace Slipstream.Game
         readonly HashSet<string> _failed = new HashSet<string>();
         AudioSource _source;
         AudioSource _panelSample;
+        AudioSource _studioSource;
         bool _studioPlayed;
 
         /// <summary>The last sample this component actually started (a test and diagnosis hook).</summary>
@@ -31,6 +32,9 @@ namespace Slipstream.Game
         /// <summary>True once the studio-logo sample has been asked for (it is a boot-time cue).</summary>
         public bool StudioLogoPlayed => _studioPlayed;
 
+        /// <summary>True while the studio-logo sample is still playing.</summary>
+        public bool StudioLogoPlaying => _studioSource != null && _studioSource.isPlaying;
+
         /// <summary>The list widget's entry/confirm sound, gated by General > Sound Effects.</summary>
         public void PlaySelect()
         {
@@ -39,15 +43,33 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// REFINERY.SMP, the studio-logo screen's sample.  The screen itself is still unbuilt
-        /// (docs/formats/mainmenu.md), so the port plays the sample once when the front end first opens.
+        /// REFINERY.SMP, the Software Refinery logo screen's sample (FUN_00056766, 0x56AC9), played
+        /// once when that screen opens and stopped when the screen leaves (0x56A85..0x56A94).
         /// </summary>
         public void PlayStudioLogoOnce()
         {
             if (_studioPlayed) return;
             _studioPlayed = true;
             if (!ConfigurationSettings.EnsureLoaded().soundEffects) return;
-            PlayOneShot(StudioLogoId);
+            AudioClip clip = Clip(StudioLogoId);
+            if (clip == null) return;
+
+            if (_studioSource == null)
+            {
+                _studioSource = NewSource("Studio logo sample");
+                _studioSource.loop = false;
+            }
+            _studioSource.clip = clip;
+            _studioSource.volume = 1f;
+            _studioSource.Play();
+            LastPlayedId = StudioLogoId;
+            PlayCount++;
+        }
+
+        /// <summary>Stops REFINERY.SMP when the refinery screen is skipped or ends.</summary>
+        public void StopStudioLogo()
+        {
+            if (_studioSource != null) _studioSource.Stop();
         }
 
         /// <summary>

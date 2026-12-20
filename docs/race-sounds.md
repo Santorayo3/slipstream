@@ -205,8 +205,9 @@ same raw `.SMP` decode (`MenuArt.TryRead`/`SoundSample.Parse`/`SoundClip.Build`)
 
 * `SELECT.SMP` (`0x4ade1`, `FUN_0004adfa`/`FUN_0004ae8b`): Sound Effects-gated; `MenuController`
   plays it on every list-widget entry (`BeginIn`, `0x4d16b`) and confirmed row (`Confirm`, `0x4d1eb`).
-* `REFINERY.SMP` (`0x56ac9`, `FUN_00056766`): Sound Effects-gated; the studio-logo *screen* is still
-  not built, so the port plays the sample once when `MenuController` first opens the front end.
+* `REFINERY.SMP` (`0x56ac9`, `FUN_00056766`): Sound Effects-gated; `StartupSequence` plays it once
+  when the Software Refinery logo screen opens and `FrontEndAudio.StopStudioLogo` stops it when
+  the screen is skipped or ends.
 * the vehicle panel's per-craft sample (`0x45842`, zone 1..10: EM47, EM50, EM49, EF45, EM51, EM52,
   EM48, EF43, EF44, EM53): Speech-gated (it goes through `FUN_00011184` like the View voice line).
   `VehicleScreen` distinguishes the mouse button on the craft silhouette (`PointerOnCraft`, 0x460B3)

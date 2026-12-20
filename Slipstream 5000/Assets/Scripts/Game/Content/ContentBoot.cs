@@ -16,7 +16,6 @@ using Slipstream.Content;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace Slipstream.Game
@@ -25,7 +24,7 @@ namespace Slipstream.Game
     [DefaultExecutionOrder(-100)]
     public sealed class ContentBoot : MonoBehaviour
     {
-        /// <summary>The scene the front end starts on - the main menu.</summary>
+        /// <summary>The scene the front end starts on after the startup sequence - the main menu.</summary>
         public const string NextScene = "11_Menus";
 
         /// <summary>The overlay's design box: the same 320x240 the menus lay out in.</summary>
@@ -150,7 +149,11 @@ namespace Slipstream.Game
 
             _status.text = "Ready";
             Destroy(_canvas.gameObject);
-            SceneManager.LoadScene(NextScene);
+            // The extracted archive is now open: play the intro cutscene, the static Gremlin logo and
+            // the Software Refinery screen before loading the menu (FUN_000565FE -> FUN_00056766).
+            var startup = gameObject.GetComponent<StartupSequence>();
+            if (startup == null) startup = gameObject.AddComponent<StartupSequence>();
+            startup.Begin();
         }
 
         /// <summary>Waits for a key, a click or a gamepad face button, letting the message draw first.</summary>

@@ -53,6 +53,10 @@ namespace Slipstream.Game
             // BESTBACK.SPR's palette (RESULTS.FNT on that screen is drawn in solid ink 0xFF, so it
             // stays white here)
             { "bestdrv.fnt", "bestback.spr" },
+
+            // the Software Refinery credits screen (FUN_00056766): SHADE1.FNT is drawn after
+            // SOFTLOGO.SPR's palette is uploaded (0x56813) and its glyph indices resolve through it
+            { "shade1.fnt", "softlogo.spr" },
         };
 
         /// <summary>The `.SPR` whose palette this font's indices were authored against, or null.</summary>

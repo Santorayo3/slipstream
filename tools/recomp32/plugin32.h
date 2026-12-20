@@ -112,9 +112,9 @@ typedef struct {
                       *     Single Race (0x12) on the ten-record fixture, one lap ([0x5440E] = 1),
                       *     [0x54410] = [0x54414] = 1 (the 15 s view cycle and the quit keys
                       *     ignored), the player's craft on the game's own AI ([0x50254] = 1) and
-                      *     `vehicle` swapped into record 0 (the AI record that held it takes the
-                      *     fixture's player vehicle and its weapon block, the swap
-                      *     FUN_00058448's shuffled field produces for another shuffle order) */
+                      *     `vehicle` built into record 0 and the AI records from the guest's own
+                      *     shuffled vehicle table at 0x586C9, the way FUN_00058448 builds a field
+                      *     for another craft */
 } slip_race_config;
 
 /* Writes the configuration into the open machine.  Must be called after
@@ -122,10 +122,13 @@ typedef struct {
  * setup reads as soon as it runs).  Returns 1, or 0 with the reason in `err`. */
 SLIP_API int slip_race_config_set(const slip_race_config *cfg, char *err, int err_len);
 
-/* One driver record's persistent Championship words (docs/formats/results.md section 1.4): the
- * subset FUN_000557B6 carries from round to round.  `vehicle` is +0x00 (1..10), `slot` +0x02
- * (0 player 1, 1 player 2, 2 AI), `cash` +0x04, `points` +0x08, `standing` +0x0A,
- * `grid` +0x24 (the start-grid rank, written to +0x24 and +0x26) and `ai_class` +0x4A. */
+/* One driver record's persistent Championship words (docs/formats/results.md section 1.4 and
+ * docs/formats/save-game.md): the fields FUN_000557B6 carries from round to round and the save
+ * format's compact record.  `vehicle` is +0x00 (1..10), `slot` +0x02 (0 player 1, 1 player 2,
+ * 2 AI), `cash` +0x04, `points` +0x08, `standing` +0x0A, `grid` +0x24 (the start-grid rank,
+ * written to +0x24 and +0x26), `ai_class` +0x4A, `engine_damage` +0x2A, `control_damage`
+ * +0x2E, `left_weapon` +0x32, `left_ammo` +0x3A, `right_weapon` +0x36, `right_ammo` +0x3E,
+ * `turbo` +0x42 and `systems` +0x46. */
 typedef struct {
     int vehicle;
     int slot;
@@ -134,16 +137,25 @@ typedef struct {
     int standing;
     int grid;
     int ai_class;
+    int engine_damage;
+    int control_damage;
+    int left_weapon;
+    int left_ammo;
+    int right_weapon;
+    int right_ammo;
+    int turbo;
+    int systems;
 } slip_champ_record;
 
 /* Installs a Championship state into a machine opened from a race-setup fixture: sets the mode
  * word [0x543F0] to 0x13, the round [0x543FE], and the ten driver records' persistent words.
- * With roster_known = 0 (round 1) the fixture's own FUN_00058448 roster is kept and only
- * record 0's vehicle (and the AI weapon tables for the swapped record) comes from records[0];
- * with roster_known = 1 all ten records are written and every AI record's weapons are rebuilt
- * for its vehicle from the guest's own 0x58675/0x5869D tables.  Call before the guest starts
- * and before slip_race_config_set(), which then sees the Championship mode word and applies
- * the track and the garage loadout.  Returns 1, or 0 with the reason in `err`. */
+ * With roster_known = 0 (round 1) the field is rebuilt the way FUN_00058448 builds it for
+ * records[0].vehicle from the guest's own shuffled vehicle table at 0x586C9 (the fixture's
+ * FUN_00058448 shuffle order): the chosen craft is record 0 and the remaining nine table
+ * entries are the AI records.  With roster_known = 1 all ten records are written, including
+ * each record's damage, weapon, turbo and systems words.  Call before the guest starts and
+ * before slip_race_config_set(), which then sees the Championship mode word and applies the
+ * track and the garage loadout.  Returns 1, or 0 with the reason in `err`. */
 SLIP_API int slip_championship_set(const slip_champ_record *records, int count, int round,
                                    int roster_known, char *err, int err_len);
 

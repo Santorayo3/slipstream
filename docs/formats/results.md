@@ -288,6 +288,12 @@ runs the best-lap update and name entries first, then `ApplyRaceResult` and
 `Final Positions` when `IsFinalRound`), and its Continue advances the round and opens the next
 round's track introduction (no showroom).  The garage is seeded from the carried loadout and
 cash (`VehicleLoadoutScreen.SetProfile`); Start Race writes the loadout back into the series.
+`OriginalMachine.SetChampionship` passes every entry's compact fields (the save's damage,
+weapon, turbo and systems words included) to `slip_championship_set`, which writes them into
+the guest's driver table; the original's `+0x201` race-start reset then clears engine/control
+damage while the weapon, turbo and systems words survive the race setup.  A new series' round 1
+rebuilds the field from the fixture's `FUN_00058448` shuffle table at `0x586C9` with the
+showroom craft in record 0.
 Ok on Final Positions clears the series and returns to the main menu; Quit Race clears it too.
 
 The standings canvases in `11_Menus.unity` use the baked `RESULTSA.FNT` (positions) and

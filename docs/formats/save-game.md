@@ -299,10 +299,16 @@ The original has several unchecked/fatal paths.  The port keeps all observable v
   Enter key) and cancel it with East (the Escape key) without typing.  Typing, backspace and
   cursor movement keep the original's width/31-character rules from whatever the field holds.
 
-**Native plugin limitation.** The managed series restores every compact field; when the next
-Championship race boots, `OriginalMachine.SetChampionship`/`slip_championship_set` currently
-passes only vehicle, player slot, cash, points, standing, grid and AI class plus the player's
-`RaceLoadout` through `slip_race_config_set`; the per-record damage/weapon/turbo/system words
-of the loaded payload are stored in `ChampionshipSeries.Entry` and re-saved, but the native
-fixture's race setup resets the per-race words.  Extending `slip_championship_set` is still
-owed if those fields must survive the race setup itself.
+**Native plugin (implemented 2026-12-20).** `slip_champ_record` carries the compact record's
+engine/control damage, left/right weapon ids and rounds, turbo and systems words alongside the
+vehicle, slot, cash, points, standing, grid and AI class; `OriginalMachine.SetChampionship`
+passes every entry's fields to `slip_championship_set`, which writes them into all ten driver
+records when `roster_known` is 1 (round 1 rebuilds the field with `FUN_00058448`'s rule).  The
+loaded words therefore reach the guest's driver table.  The original race loader then sends
+message `+0x201` to each car (`FUN_000586F2` at `0x58908`); `FUN_0005047C`'s handler clears the
+record's race counters (`0x5054E..0x5058C`), engine/control damage included, so the race starts
+with zero damage exactly as the original.  The weapon ids/rounds, turbo and systems words are not
+touched by that reset and survive the race setup.  The player's `RaceLoadout` is still applied
+through `slip_race_config_set`, and its fields agree with the loaded player record.
+`ChampionshipSeriesPlayModeTests` verifies all fifteen words written by the native call and
+that the race-start reset leaves the inventory words intact.

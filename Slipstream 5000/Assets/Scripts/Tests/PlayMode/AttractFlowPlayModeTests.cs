@@ -179,12 +179,29 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(2, U16(word), "[0x592D6] is the setup's copy of the track id");
             Assert.AreEqual(4, session.PlayerConsoleIndexOf(1), "the console family follows [0x543F8] = 5");
 
-            // the ten-record field is still one of each vehicle: the swap moved the fixture's player
-            // vehicle to the AI record that held the picked one
+            // FUN_00058448's field: record 0 is the picked vehicle and the AI records are the
+            // guest's shuffled vehicle table at 0x586C9 with the picked vehicle skipped in order.
+            var table = new int[10];
+            for (int i = 0; i < 10; i++)
+            {
+                byte[] entry = machine.Read((uint)(0x586C9 + 2 * i), 2);
+                Assert.IsNotNull(entry, "the shuffled vehicle table is readable at " + i);
+                table[i] = U16(entry);
+            }
+            var expected = new int[10];
+            expected[0] = 5;
+            int at = 0;
             var seen = new bool[11];
             for (int r = 0; r < 10; r++)
             {
                 int v = session.State.Drivers.VehicleType(r);
+                if (r > 0)
+                {
+                    while (at < 10 && table[at] == 5) at++;
+                    Assert.Less(at, 10, "the shuffled table has an entry for AI record " + r);
+                    expected[r] = table[at++];
+                }
+                Assert.AreEqual(expected[r], v, "FUN_00058448 shuffle order at record " + r);
                 Assert.GreaterOrEqual(v, 1);
                 Assert.LessOrEqual(v, 10);
                 Assert.IsFalse(seen[v], "vehicle " + v + " appears once");

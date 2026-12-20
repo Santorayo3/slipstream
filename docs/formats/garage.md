@@ -403,7 +403,8 @@ systems mask at `+0x46` (bit 0 Charger, bit 1 Targetter, bit 2 Loader).  That re
 `0x54446` whose `+0x02` word is 0, the record `FUN_0004BAEF` selects for the garage.
 `slip_race_config_set` writes those fields on a fixture boot before the guest starts; the record
 builder `FUN_00058448` has already run by the fixture's entry, and `FUN_000586F2` does not reset the
-loadout words (the race's own `+0x201` reset only clears the record's race counters), so the original
+loadout words (the race's own `+0x201` reset only clears the record's race counters, including
+engine/control damage at `0x50585`/`0x5058C`), so the original
 race code sees the same inventory it would have seen after the garage: `FUN_00051248` cycles the
 selected weapon across slots 1..3 when `+0x32`/`+0x36`/`+0x42` are in use, `FUN_000521E4` names
 them, the fire body decrements `+0x3A`/`+0x3E`, the charger reads bit 0 of `+0x46`, and the turbo

@@ -5,6 +5,78 @@ Players → Split Screen flow are implemented in
 [`11_Menus.unity`](../../Slipstream%205000/Assets/Scenes/11_Menus.unity).  This is the first slice of
 Step 5 and it names what is built and what is still owed.
 
+## The startup screens (decoded and implemented 2026-12-20)
+
+`SLIP.BAT` ran `LOGO.EXE`, `PLAYGDV.EXE intro.gdv` and then `SLIPSTRM`; the executable itself
+first ran `FUN_000565FE` (static `GREMLOGO.SPR`) and `FUN_00056766` (Software Refinery logo and
+credits).  The port's startup flow in `00_Boot` is these stages in order, built from the user's
+archive by `StartupSequence` after `ContentBoot` opens it:
+
+* **`INTRO.GDV`** - the `PLAYGDV.EXE intro.gdv` cutscene.  `GdvVideoPlayer` plays it (320x180,
+  385 frames at 12 fps) with its own sound; any key or click is `PLAYGDV`'s `kbhit` skip, and
+  `GdvVideoPlayer.Finished` advances when the last frame ends.  `LOGO_S.GDV`/`LOGO.EXE` is
+  deliberately not played: the next stage is the executable's own static Gremlin logo.
+* **Static `GREMLOGO.SPR`** - `FUN_000565FE` (`0x565FE`..`0x56708`): loads `GREMLOGO.SPR` and its
+  palette (`0x5664C`), blits it full screen each frame (`0x5667E`), and holds `V` (scancode
+  `0x2F`) to print the hidden `Version ID: 24/04/95@14:36:40/CD` line at row `0xBE` (`0x56691`)
+  in `SMALL.FNT` solid ink `0xFF` centred across `0..0x13F` (`0x5662C`..`0x56638`).  The nine
+  scan codes at `0x5673A` (`0x19,0x1E,0x14,0x19,0x23,0x12,0x26,0x1E,0x31` = `PATPHELAN`)
+  toggle `[0x5400C]` (`0x566C5`), selecting the alternate credit table; a mismatch resets the
+  sequence (`0x566CC`).  Enter (`0x1C`) or the left mouse button (`0x80`) at `0x566DD` leaves for
+  the refinery screen.
+* **Software Refinery screen** - `FUN_00056766` (`0x56766`..`0x56A9A`): loads `SHADE1.FNT`
+  (`0x567C7`), `SOFTLOGO.SPR` and uploads its palette (`0x56808`/`0x56813`), sets the text box
+  centred in `0..0x13F` (`0x567E3`..`0x567FE`), loads `SPDTEST.MAT` (`0x56888`) and `GLOBE.SHP`
+  (`0x568B5`), sets the 3D window centre to `(0x104, 0x28)` (`0x568D1`/`0x568D9`) and plays
+  `REFINERY.SMP` once when Sound Effects is on (`0x566B4`..`0x567B1`, handle `[0x56AEC]`).
+  Each frame blits `SOFTLOGO.SPR` (`0x56962`), draws the globe at depth
+  `max([0x56AF0], 0x898)` where `0x29BA8(0xC8, 0x4074, 0x15E, 0)` ramps 200..16500 over 350 ticks
+  at 70 Hz (`0x568ED`..`0x568FE`, `0x569D5`), turns the 18-byte row-major 2.14 matrix (nine signed
+  words at `0x56AF4`, initially `0x4000` on the diagonal) with `FUN_00022EB1` then
+  `FUN_00022B40` by `(0x4000 * [0x12D70]) >> 14` followed by `FUN_00023003`
+  (`0x56934`..`0x56951`), and scrolls the picture by `[0x56AE8]` through
+  `FUN_0002D98A`/`FUN_0002D91A` (`0x56967`..`0x569C4`).  The rotation is exact fixed-point, not
+  an approximation: `[0x12D70]` is `((ms >> 2) * 65536) / 1000` (`FUN_00012F2C`); for a signed
+  angle in `-0x100..0x100` both steps use the linear `FUN_000233AD` sine
+  `(angle * 0x6488) >> 14` with cosine 1, and otherwise they call `FUN_00023270`/`FUN_0002329D`
+  for sine/cosine.  `FUN_00022EB1` mixes columns 0 and 2 of every row
+  (`c0' = (c0*cos + c2*sin) >> 14`, `c2' = (c2*cos - c0*sin) >> 14`), and `FUN_00022B40` mixes
+  rows 1 and 2 (`r1' = (r1*cos - r2*sin) >> 14`, `r2' = (r2*cos + r1*sin) >> 14`).
+  `FUN_00023003` then normalises **row C** (`FUN_00022734` floor-sqrt with truncating IDIV),
+  subtracts `(dot(A,C) * C) >> 14` from row A and normalises A (`FUN_00022460` dot), and sets
+  row B to the normalised `C x A` (`FUN_00022407`, arithmetic `SAR 14` per component).
+  The texture angle `[0x56AE8]` advances by `(0x5000 * [0x12D70]) >> 14` and is masked to
+  `0x3FFF`; `FUN_0002D91A` builds the row-pointer table starting at row
+  `scroll = ([0x2C420] * height) >> 14` (rows `scroll..height-1` followed by `0..scroll-1`), so
+  the displayed picture scrolls upward by `scroll` rows.  The loop is paced in original 70 Hz
+  retrace frames (`SimulationClock`, 14/15 ms per frame), not in rendered frames: `[0x12D70]` is
+  built from `delta >> 2`, so feeding sub-4 ms render deltas directly would make rotation and
+  texture scroll zero; the port accumulates display time and runs whole 70 Hz frames.  The credits at `0x56B06` (English) or
+  `0x56DB8` (alternate, `[0x5400C] != 0`) are 17 NUL-separated entries, each split by CR into two
+  lines; the pen starts at row `0xB4` (180) and each CR advances by the font height + 1
+  (`[0x29CB6]`; SHADE1 is 6x9 so the lines land on rows 180 and 190).  Each entry stays 2000 ms
+  (`[0x56AE4] = 0x7D0`, decremented at `0x5698C`); when the timer goes below zero the pointer
+  advances, and an empty next entry ends the screen (`0x569AF`).  Enter or the left mouse button
+  also leaves early (`0x56A13`..`0x56A2D`).
+
+The port implements the tables/timer/tween/matrix in
+[`RefineryScreen.cs`](../../Slipstream%205000/Assets/Scripts/Game/Menus/RefineryScreen.cs), the 3D
+pass in [`RefineryGlobeView.cs`](../../Slipstream%205000/Assets/Scripts/Game/Menus/RefineryGlobeView.cs)
+and the sequence in
+[`StartupSequence.cs`](../../Slipstream%205000/Assets/Scripts/Game/Menus/StartupSequence.cs) (the
+startup canvas is runtime-built in `00_Boot`, like the 3D builders, because it runs before
+`11_Menus` loads).  `REFINERY.SMP` is played and stopped by `FrontEndAudio` with the refinery
+screen.  The startup canvas uses the same centred 4:3 320x200 frame (`Screen`, scaled 1.2 in Y)
+as the front-end screens, with a full-screen black backdrop, so a 16:9 window shows black bars on
+both sides; `INTRO.GDV`'s 320x180 picture is placed at rows 10..189 of that frame (no AspectRatioFitter
+zoom).  The rotation is the exact 16-bit fixed-point transcription in `RefineryScreen.Rotation`
+(including the original trig tables and `FUN_00023003`'s row order); the globe's picture materials
+scroll vertically by `-scroll / height` with V repeating and U clamped, matching
+`FUN_0002D91A`'s row-table rotation.  Tests: `RefineryScreenTests` (tables, timer, PAT PHELAN,
+tween, exact first-frame matrix and texture scroll formula from the harness) and
+`StartupSequencePlayModeTests` (the live intro -> static logo -> refinery flow and the centred 4:3
+frame).
+
 ## The flow
 
 `FUN_000557B6` is the front-end loop.  When the "skip the menus" flag `[0x54004]` is clear it calls
@@ -223,8 +295,9 @@ The port implements it as:
   image's seed; the original's state there is whatever its own menu path left.
 * `RaceConfig.AttractRace` + the native `slip_race_config.attract` (tools/recomp32/plugin32.c):
   the words are written into the Single Race fixture `race-0x12.slips32` before the guest starts,
-  and the picked vehicle is swapped into record 0 (the AI record that held it keeps the field valid
-  and its weapon block is rebuilt from the vehicle tables).
+  and the field is rebuilt from the guest's own shuffled vehicle table at `0x586C9` with the
+  picked vehicle in record 0 and the remaining entries in the AI records (`FUN_00058448`'s
+  rule for that craft, each AI record's weapon block rebuilt from the vehicle tables).
 * `RaceSession`: in an attract race the pause key leaves for the menu; when the race loop returns it
   reads `[0x592D4]` - 0 repeats the attract race with `AttractSequence.NextRace()`, 1 returns to the
   menu.  No results screen and no best-lap update runs for the attract race, and no sight is drawn:
@@ -325,18 +398,19 @@ only places text in its measured box.  (The one run-time UI object is the gamepa
 text, over its button graphic; it is port chrome, not screen content, and is described in
 `docs/unity-plan.md` section 6.)  (`VehicleModelView` and `TrackGlobeView` remain 3D content
 builders: their cameras/globe/mesh children are assembled from the archive at run time, as the race's
-track hydrators are.)  `MenuScreen`, `VehicleScreen`, `TrackSelectScreen`, `TrackIntroScreen` and
+track hydrators are.  The startup screens in `00_Boot` are also built at run time by
+`StartupSequence`, because they run before `11_Menus` loads.)  `MenuScreen`, `VehicleScreen`,
+`TrackSelectScreen`, `TrackIntroScreen` and
 `VehicleLoadoutScreen` listen to `ConfigurationSettings.Changed` (subscribing/unsubscribing with
 their lifetime) and re-read the language table in place.
 
-**Not implemented (inventory 2026-12-20).**  The Software Refinery credits/studio-logo screen
-(`FUN_00056766`, `REFINERY.SMP`) shown by the executable before this menu is not built; the sample
-itself is now played once when the front end first opens (`FrontEndAudio.PlayStudioLogoOnce`).  The
-`LOGO.EXE`/
-`PLAYGDV.EXE` logo and intro cutscenes (only previewed in the Editor, see [../video.md](../video.md)),
-and the `FUN_0004E98C` "Enter Code" screen (`CWL.ST0`, `CWLBOX.SPR`, `SLIPSTRM.CWL`, called from
-the widget at `0x4CFAB` when `[0x54300] != 0`; the flag has no writer found in the image) are not
-built.  The `2PLAYER` (baud/port), `LINKSET` (address/IRQ/dial), `CONNECT` and `WAITING` tables
+**Not implemented (inventory 2026-12-20).**  The `FUN_0004E98C` "Enter Code" screen (`CWL.ST0`,
+`CWLBOX.SPR`, `SLIPSTRM.CWL`, called from the widget at `0x4CFAB` when `[0x54300] != 0`; the flag
+has no writer found in the image) is not built.  The `.bat`'s `LOGO.EXE`/`LOGO_S.GDV` Gremlin
+cutscene is deliberately skipped in the startup flow, which uses the executable's static
+`GREMLOGO.SPR` screen instead; `INTRO.GDV` does play (see "The startup screens" above and
+[../video.md](../video.md)).  The `2PLAYER` (baud/port), `LINKSET` (address/IRQ/dial), `CONNECT`
+and `WAITING` tables
 belong to the unimplemented link modes; `FUN_0004DB5F` is their text-entry screen, not a garage
 grid ([garage.md](./garage.md) section 1).  The attract race draws the HUD and gauges the
 original suppresses while `[0x43233]` bit 0 is set ([../race-screen.md](../race-screen.md)

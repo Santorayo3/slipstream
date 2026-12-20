@@ -14,11 +14,16 @@ accepted as verified by playback (the clip's own level is measured through the s
 the deeper SB16/DMA state comparison is documented as an optional check in
 [formats/gdv.md](./formats/gdv.md), not remaining work.
 
-**Port status (2026-12-20):** `GdvVideoPlayer` is wired into the Editor preview scene
-(`32_CutscenePreview.unity`) and the Editor menu only.  The game's launch flow (`00_Boot` ->
-`11_Menus`) does not play `LOGO_S.GDV` or `INTRO.GDV`; the original runs `LOGO.EXE` and
-`PLAYGDV.EXE intro.gdv` from `SLIP.BAT` before `SLIPSTRM`, and the Software Refinery credits
-screen the executable draws before its menu is also not built.
+**Port status (2026-12-20):** `GdvVideoPlayer` is also in the game's launch flow: after
+`ContentBoot` opens the archive in `00_Boot`, `StartupSequence` plays `INTRO.GDV` (the
+`PLAYGDV.EXE intro.gdv` stage), then the executable's static `GREMLOGO.SPR` screen
+(`FUN_000565FE`) and the Software Refinery credits/globe screen (`FUN_00056766`) before loading
+`11_Menus` ([formats/mainmenu.md](./formats/mainmenu.md)).  The `.bat`'s `LOGO.EXE`/`LOGO_S.GDV`
+Gremlin cutscene is deliberately skipped; the static sprite is the Gremlin logo stage.  The
+Editor preview scene (`32_CutscenePreview.unity`, `Slipstream/Play cutscene`) still plays either
+clip for inspection.  In the launch flow the cutscene lives in the same centred 4:3 320x200 frame
+as the logos and menus: `INTRO.GDV`'s 320x180 picture occupies rows 10..189 of that frame, so a
+16:9 window shows black bars on both sides instead of zooming the clip to fill the window.
 
 ## 1. A cutscene is an id, not a file
 

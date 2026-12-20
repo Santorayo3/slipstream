@@ -95,6 +95,8 @@ namespace Slipstream.Game
         public AudioSource Audio => _audio;
         /// <summary>True while the clip's sound is playing.</summary>
         public bool IsPlayingAudio => _audio != null && _audio.isPlaying;
+        /// <summary>True once the last frame has been shown and the clip is not looped.</summary>
+        public bool Finished { get; private set; }
         /// <summary>The last failure, or null.</summary>
         public string LastError { get; private set; }
 
@@ -167,6 +169,7 @@ namespace Slipstream.Game
             _loadedName = FileName;
             _frame = 0;
             _time = 0;
+            Finished = false;
             Show();
             if (playAudio && FindAnyObjectByType<AudioListener>() == null)
             {
@@ -183,6 +186,7 @@ namespace Slipstream.Game
             _video.Reset();
             _frame = 0;
             _time = 0;
+            Finished = false;
             Show();
             PlaySound();
         }
@@ -217,6 +221,10 @@ namespace Slipstream.Game
                 string resolved = settings.ResolveSourcePath();
                 if (!string.IsNullOrEmpty(resolved) && Directory.Exists(resolved)) return resolved;
             }
+
+            // In a player the settings are a runtime copy over the dropped `game` folder (ContentBoot).
+            string dropped = ContentPreview.ResolveSourcePath();
+            if (!string.IsNullOrEmpty(dropped) && Directory.Exists(dropped)) return dropped;
 
             /* In the Editor (and a Play Mode run from it) the user's copy is the repository's own
              * res/game, which is git-ignored - the same folder the content tests read.  A build has no
@@ -254,7 +262,12 @@ namespace Slipstream.Game
                 int next = _frame + 1;
                 if (next >= _file.FrameCount)
                 {
-                    if (!loop) { _time = 0; break; }
+                    if (!loop)
+                    {
+                        _time = 0;
+                        Finished = true;
+                        break;
+                    }
                     _video.Reset();
                     next = 0;
                     PlaySound();

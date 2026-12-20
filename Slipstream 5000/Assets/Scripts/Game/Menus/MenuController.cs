@@ -306,8 +306,6 @@ namespace Slipstream.Game
             var bootstrap = GameBootstrap.Instance;
             if (bootstrap != null && bootstrap.Music != null)
                 bootstrap.Music.Play(MusicTracks.Intro);
-            if (bootstrap != null && bootstrap.FrontEndAudio != null)
-                bootstrap.FrontEndAudio.PlayStudioLogoOnce();
 
             if (startMenu == null || raceTypeMenu == null)
             {
