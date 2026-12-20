@@ -125,6 +125,7 @@ namespace Slipstream.Game
         GarageArt _art;
         Stage _stage = Stage.Menu;
         GameObject _root;
+        UiHighlightBox _highlight;
 
         int _cash = StartCash;
         int _pod;
@@ -166,6 +167,9 @@ namespace Slipstream.Game
         }
         public int HoveredRow => _hoveredRow;
         public int HoveredTile => _hoveredTile;
+
+        /// <summary>The amber box behind the hovered row's or tile's label (built on demand).</summary>
+        public UiHighlightBox Highlight => _highlight;
 
         /// <summary>The craft zone whose pictures the garage shows (1..10).</summary>
         public int Vehicle { get; private set; } = 1;
@@ -381,6 +385,71 @@ namespace Slipstream.Game
 
         /// <summary>Which menu row a point is in (1-based), or 0.</summary>
         public static int RowAt(float x, float y, int rows) => RowAt(x, y, 1, rows);
+
+        /// <summary>
+        /// Gamepad navigation: the four menu rows, the pod chooser's three rows, or the open grid's
+        /// tiles by their cell geometry (right/left a column, down/up a row, both wrapping).
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready) return;
+            bool forward = dy > 0 || (dy == 0 && dx > 0);
+            bool backward = dy < 0 || (dy == 0 && dx < 0);
+            if (!forward && !backward) return;
+
+            if (_stage == Stage.Menu)
+            {
+                int count = GarageArt.RowCount;
+                int row = _hoveredRow;
+                int next = row < 1 || row > count
+                    ? (backward ? count : 1)
+                    : (forward ? (row % count) + 1 : ((row - 2 + count) % count) + 1);
+                if (next == _hoveredRow) return;
+                _hoveredRow = next;
+                _hoveredTile = -1;
+                Refresh();
+                return;
+            }
+
+            if (_stage == Stage.Pods)
+            {
+                int first = PodFirstRow;
+                int count = PodRows;
+                int row = _hoveredRow;
+                bool inside = row >= first && row < first + count;
+                int next = !inside
+                    ? (backward ? first + count - 1 : first)
+                    : first + (forward ? (row - first + 1) % count
+                                       : (row - first - 1 + count) % count);
+                if (next == _hoveredRow) return;
+                _hoveredRow = next;
+                _hoveredTile = -1;
+                Refresh();
+                return;
+            }
+
+            int columns = _stage == Stage.Turbos ? 3 : 4;
+            int tiles = _stage == Stage.Weapons ? Garage.Weapons.Length
+                      : _stage == Stage.Turbos ? Garage.Turbos.Length + 1
+                      : Systems.Length + 1;
+            int tile = _hoveredTile;
+            int nextTile;
+            if (tile < 0 || tile >= tiles)
+            {
+                nextTile = backward ? tiles - 1 : 0;
+            }
+            else
+            {
+                int rows = (tiles + columns - 1) / columns;
+                int row = tile / columns, column = tile % columns;
+                if (dx != 0) column = (column + dx + columns) % columns;
+                if (dy != 0) row = (row + dy + rows) % rows;
+                nextTile = row * columns + column;
+            }
+            if (nextTile == _hoveredTile || nextTile < 0 || nextTile >= tiles) return;
+            _hoveredTile = nextTile;
+            Refresh();
+        }
 
         /// <summary>
         /// One frame.  <paramref name="confirm"/> is the pointer's button: the row or tile under the
@@ -627,6 +696,91 @@ namespace Slipstream.Game
             RefreshPanelLines();
             RefreshGrid();
             RefreshRows();
+            RefreshHighlight();
+        }
+
+        /// <summary>
+        /// With a gamepad connected each stage starts on its first option - row 1 of the menu, the
+        /// Left Pod row, or tile 0 of the open grid - so the highlight is there without a press.
+        /// True when it selected an option.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready) return false;
+            if (_stage == Stage.Menu)
+            {
+                if (_hoveredRow >= 1 && _hoveredRow <= GarageArt.RowCount) return false;
+                _hoveredRow = 1;
+                _hoveredTile = -1;
+                Refresh();
+                return true;
+            }
+            if (_stage == Stage.Pods)
+            {
+                if (_hoveredRow >= PodFirstRow && _hoveredRow < PodFirstRow + PodRows) return false;
+                _hoveredRow = PodFirstRow;
+                _hoveredTile = -1;
+                Refresh();
+                return true;
+            }
+            if (_hoveredTile >= 0) return false;
+            int tiles = _stage == Stage.Weapons ? Garage.Weapons.Length
+                      : _stage == Stage.Turbos ? Garage.Turbos.Length + 1
+                      : Systems.Length + 1;
+            if (tiles <= 0) return false;
+            _hoveredTile = 0;
+            Refresh();
+            return true;
+        }
+
+        /// <summary>
+        /// The amber box over the hovered menu row (its band, under the row labels) or the hovered
+        /// grid tile (its cell, under the tile labels).
+        /// </summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (_art == null || !_art.Built)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            if (_stage == Stage.Menu || _stage == Stage.Pods)
+            {
+                if (labels == null || _hoveredRow < 1 || _hoveredRow > GarageArt.RowCount)
+                {
+                    _highlight.Hide();
+                    return;
+                }
+
+                var firstLabel = rowTexts != null && rowTexts.Length > 0 ? rowTexts[0] : null;
+                int top = RowStep * (_hoveredRow - 1);
+                _highlight.Show((RectTransform)labels.transform, 0, top, RowWidth, RowHeight,
+                                firstLabel != null ? firstLabel.transform : null);
+                return;
+            }
+
+            if (grid == null || _hoveredTile < 0)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            var kind = _stage == Stage.Weapons ? GarageGrid.Weapons
+                     : _stage == Stage.Turbos ? GarageGrid.Turbos
+                     : GarageGrid.Systems;
+            _art.TileCell(kind, _hoveredTile, out int x, out int y, out int width, out int height);
+            if (width <= 0 || height <= 0)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            var before = priceText != null ? priceText.transform
+                       : tileTexts != null && tileTexts.Length > 0 && tileTexts[0] != null
+                           ? tileTexts[0].transform : null;
+            _highlight.Show((RectTransform)grid.transform, x, y, width, height, before);
         }
 
         /// <summary>

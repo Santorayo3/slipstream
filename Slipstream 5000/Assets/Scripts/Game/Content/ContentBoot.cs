@@ -153,7 +153,7 @@ namespace Slipstream.Game
             SceneManager.LoadScene(NextScene);
         }
 
-        /// <summary>Waits for a key or a click, letting the message draw first.</summary>
+        /// <summary>Waits for a key, a click or a gamepad face button, letting the message draw first.</summary>
         static IEnumerator WaitForKey()
         {
             yield return null;
@@ -162,7 +162,8 @@ namespace Slipstream.Game
                 Keyboard keyboard = Keyboard.current;
                 Mouse mouse = Mouse.current;
                 if ((keyboard != null && keyboard.anyKey.wasPressedThisFrame) ||
-                    (mouse != null && mouse.leftButton.wasPressedThisFrame))
+                    (mouse != null && mouse.leftButton.wasPressedThisFrame) ||
+                    GamepadUi.ConfirmButtonPressed() || GamepadUi.BackButtonPressed())
                     yield break;
                 yield return null;
             }

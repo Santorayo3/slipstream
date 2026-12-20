@@ -177,7 +177,8 @@ picture and `Slipstream/TMP Bitmap Palette` on the text, with `MenuController` t
 the sequence's first values, the level's "draw when below" rule, and the label's box, measure and
 417 ink pixels (with the bitmap proved unmodified).
 
-One Player opens the race-type screen; Two Players opens `Split Screen / Serial / Modem / Network`,
+One Player opens the race-type screen; the Two Players link-type menu keeps **Split Screen** only
+(the original's Serial / Modem / Network rows are removed - not implemented),
 Split Screen opens `Head to Head / Single Race`, and both mode rows lead into the split-screen front
 end (below).  Saved Game shows the six-slot load screen (`FUN_00053318`, [save-game.md](./save-game.md));
 Best Drivers opens the fastest-laps screen (`BestDriversScreen`, `docs/formats/results.md`).  Confirming a race type records
@@ -216,7 +217,8 @@ are implemented too ([save-game.md](./save-game.md)).
 | garages | `0x55B72`, `0x55B85` | `FUN_0004BAEE(1)` then, for split screen, `FUN_0004BAEE(2)`: the same garage for each player's record; Start Race returns from it |
 
 The port's `MenuController` implements this with two additional menu canvases in `11_Menus.unity` -
-`Two Players` (`LNK1`..`LNK4`) and `Two Player Type` (`OP21`..`OP22`) - the existing `VehicleScreen`
+`Two Players` (`LNK1` only, Split Screen - the Serial / Modem / Network rows are removed from the
+scene, not implemented) and `Two Player Type` (`OP21`..`OP22`) - the existing `VehicleScreen`
 run twice with `[0x457F4]`'s reserved craft (`CAR<n>P1.SPR` at the `0x47128` table position, refused
 by the pointer) and the title's split-screen alternation (`TITL` ↔ `PLY1`/`PLY2`, gated on
 `[0x543F4] == 1`), the existing `TrackSelectScreen` once, and the existing `VehicleLoadoutScreen`
@@ -225,8 +227,9 @@ publishes the split-screen `RaceConfig` and loads `20_Race` (2026-12-18: docs/fo
 "Two players", docs/race-screen.md §8.1).  Escape returns from each child list to
 its parent (`LNK1` → `OPT1`, `OP21` → `LNK1`, `OP11` → `OPT1`).
 
-Still owed, in the order the original takes them: the Serial / Modem / Network link screens, the
-driver profile and the attract timeout.  Saved Game (`FUN_00053318`/`FUN_00053536`) is implemented
+Still owed: the driver profile and the attract timeout.  The original's Serial / Modem / Network
+link screens will not be implemented, and their rows are removed from the port's `Two Players`
+menu.  Saved Game (`FUN_00053318`/`FUN_00053536`) is implemented
 as the scene-authored `Saved Game` canvas in `11_Menus.unity` ([save-game.md](./save-game.md)).
 Configuration is now its own additive scene (`docs/formats/configuration.md`), and the
 language switch is implemented (`Localisation` reads `mainmenu.st0`/`.st1`/`.st2` through
@@ -240,7 +243,10 @@ title/portrait/model window/slot and View-description labels, the Track Select s
 ten rows and their TMP labels, the Track Introduce starfield/globe/title/reporter face and its nine
 caption line pairs, and the garage layers and labels are serialized references on their screen
 components.  No screen constructs a UI `Image`, `RawImage` or TMP label at run time; `ScreenText`
-only places text in its measured box.  (`VehicleModelView` and `TrackGlobeView` remain 3D content
+only places text in its measured box.  (The one run-time UI object is the gamepad highlight box of
+`UiHighlightBox` - one semi-transparent `#fea700` `Image` placed under the highlighted option's
+text, over its button graphic; it is port chrome, not screen content, and is described in
+`docs/unity-plan.md` section 6.)  (`VehicleModelView` and `TrackGlobeView` remain 3D content
 builders: their cameras/globe/mesh children are assembled from the archive at run time, as the race's
 track hydrators are.)  `MenuScreen`, `VehicleScreen`, `TrackSelectScreen`, `TrackIntroScreen` and
 `VehicleLoadoutScreen` listen to `ConfigurationSettings.Changed` (subscribing/unsubscribing with

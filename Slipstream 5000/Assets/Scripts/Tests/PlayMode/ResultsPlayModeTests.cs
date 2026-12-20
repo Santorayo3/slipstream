@@ -190,6 +190,26 @@ namespace Slipstream.PlayMode.Tests
             results.ConfirmHovered();
             Assert.IsNull(action, "a confirm with nothing hovered leaves the screen up");
 
+            // The gamepad walks Replay and Continue (wrapping), with the amber box over the hovered
+            // button's frame and under its label.
+            results.Navigate(1, 0);
+            Assert.AreEqual(1, results.HoveredButton, "right from nothing picks Replay");
+            Assert.IsTrue(results.Highlight.Visible);
+            Assert.AreSame(buttons[0].button.transform, results.Highlight.Image.transform.parent);
+            Assert.Less(results.Highlight.Image.transform.GetSiblingIndex(),
+                        buttons[0].label.transform.GetSiblingIndex(),
+                        "the box draws above the button body and below its label");
+            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)results.Highlight.Image.color);
+            var replayRect = RaceResultsModel.ButtonRects[0];
+            Assert.AreEqual(new Vector2(replayRect[2] - replayRect[0] + 1, replayRect[3] - replayRect[1] + 1),
+                            results.Highlight.Image.rectTransform.sizeDelta);
+            results.Navigate(1, 0);
+            Assert.AreEqual(2, results.HoveredButton);
+            results.Navigate(1, 0);
+            Assert.AreEqual(1, results.HoveredButton, "right wraps round to Replay");
+            results.Navigate(-1, 0);
+            Assert.AreEqual(2, results.HoveredButton, "left wraps back to Continue");
+
             results.Close();
             Assert.IsFalse(results.IsOpen);
             Assert.IsFalse(root.GetComponent<Canvas>().enabled);
@@ -390,6 +410,30 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual((float)BestDriversScreen.DissolveOpaque,
                             entries[0].icon.material.GetFloat("_Level"), "a clamped row is drawn whole");
 
+            // The gamepad walks the boxes in their on-screen order: "<" (2), "Ok" (4), ">" (3),
+            // wrapping; the amber box sits over the hovered frame under its label.
+            screenComponent.Navigate(1, 0);
+            Assert.AreEqual(2, screenComponent.Hovered, "right from nothing picks \"<\"");
+            Assert.IsTrue(screenComponent.Highlight.Visible);
+            Assert.AreSame(buttons[0].button.transform, screenComponent.Highlight.Image.transform.parent);
+            Assert.Less(screenComponent.Highlight.Image.transform.GetSiblingIndex(),
+                        buttons[0].label.transform.GetSiblingIndex(),
+                        "the box draws above the button body and below its label");
+            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)screenComponent.Highlight.Image.color);
+            var prevRect = BestDriversScreen.Rects[1];
+            Assert.AreEqual(new Vector2(prevRect[2] - prevRect[0] + 1, prevRect[3] - prevRect[1] + 1),
+                            screenComponent.Highlight.Image.rectTransform.sizeDelta);
+            screenComponent.Navigate(1, 0);
+            Assert.AreEqual(4, screenComponent.Hovered, "right moves to Ok, the middle box");
+            screenComponent.Navigate(1, 0);
+            Assert.AreEqual(3, screenComponent.Hovered, "right moves to \">\", the right box");
+            screenComponent.Navigate(1, 0);
+            Assert.AreEqual(2, screenComponent.Hovered, "right wraps round to \"<\"");
+            screenComponent.Navigate(-1, 0);
+            Assert.AreEqual(3, screenComponent.Hovered, "left wraps back to \">\"");
+            screenComponent.Navigate(1, 0);
+            Assert.AreEqual(2, screenComponent.Hovered);
+
             screenComponent.Point(100f, 185f);        // "<"
             Assert.AreEqual(2, screenComponent.Hovered);
             screenComponent.ConfirmHovered();
@@ -419,6 +463,9 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsTrue(screenComponent.CaretOn);
             Assert.IsFalse(buttons[2].button.gameObject.activeSelf, "the name entry draws the title only");
             Assert.IsTrue(entries[0].caret.gameObject.activeSelf, "the caret blinks in the new entry");
+            screenComponent.Navigate(1, 0);
+            Assert.AreEqual(0, screenComponent.Hovered, "the gamepad leaves the name entry alone");
+            Assert.IsFalse(screenComponent.Highlight.Visible, "and shows no box in the name entry");
 
             screenComponent.Insert('S');
             screenComponent.Insert('a');

@@ -1,4 +1,4 @@
-// The scene-authored Saved Game screen (FUN_00053318 load / FUN_00053536 save / FUN_000536e2
+﻿// The scene-authored Saved Game screen (FUN_00053318 load / FUN_00053536 save / FUN_000536e2
 // name entry) in 11_Menus.unity: its authored hierarchy, assets, palette/fonts, hover, the
 // animation and LOAD prompt, name entry with the width/31-character rules, Escape/Cancel and
 // the save file write (docs/formats/save-game.md).
@@ -11,6 +11,8 @@ using Slipstream.Game;
 using Slipstream.Sim;
 using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
@@ -21,6 +23,9 @@ namespace Slipstream.PlayMode.Tests
     {
         Scene _scene;
         string _path;
+        Gamepad _gamepad;
+        readonly System.Collections.Generic.List<InputDevice> _disabled =
+            new System.Collections.Generic.List<InputDevice>();
 
         static string Archive()
         {
@@ -65,6 +70,11 @@ namespace Slipstream.PlayMode.Tests
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            if (_gamepad != null && _gamepad.added) InputSystem.RemoveDevice(_gamepad);
+            _gamepad = null;
+            foreach (var device in _disabled)
+                if (device != null && device.added) InputSystem.EnableDevice(device);
+            _disabled.Clear();
             SaveGameFile.PathOverride = null;
             if (_scene.IsValid() && _scene.isLoaded)
             {
@@ -473,6 +483,145 @@ namespace Slipstream.PlayMode.Tests
             screen.Tick(0f, true, false);
             Assert.AreEqual(1, cancelled);
             Assert.IsFalse(screen.IsOpen);
+        }
+
+        static IEnumerator WaitUntil(System.Func<bool> condition, string what, float seconds = 4f)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                if (condition()) yield break;
+                yield return null;
+            }
+            Assert.Fail("timed out waiting for " + what);
+        }
+
+        [UnityTest]
+        public IEnumerator TheGamepadHighlightsAndSelectsSlotsAndLeavesNameEntryToTheKeyboard()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            OpenContent();
+            yield return LoadMenus();
+
+            var root = Root("Saved Game");
+            Assert.IsNotNull(root, "the Saved Game canvas is a root of 11_Menus");
+            var screen = root.GetComponent<SaveGameScreen>();
+            Assert.IsNotNull(screen);
+            var controller = UnityEngine.Object.FindFirstObjectByType<MenuController>();
+            if (controller != null) controller.enabled = false;
+            Assert.IsTrue(screen.Ready || screen.SetUp(), screen.Problem);
+            Assert.IsTrue(screen.PollInput, "the authored screen polls its own input");
+
+            foreach (var device in InputSystem.devices)
+                if ((device is Mouse || device is Gamepad) && device.enabled)
+                {
+                    InputSystem.DisableDevice(device);
+                    _disabled.Add(device);
+                }
+            _gamepad = InputSystem.AddDevice<Gamepad>();
+            yield return null;
+            var screenRect = (RectTransform)root.Find("Screen");
+            var prompt1 = root.Find("Screen/Prompt Line 1");
+            var cancel = root.Find("Screen/Cancel");
+
+            // The no-file load screen has only Cancel, which the connected gamepad pre-selects.
+            Assert.IsTrue(screen.ShowLoad());
+            yield return WaitUntil(() => screen.HoveredZone == SaveGameScreen.CancelZone,
+                                   "the empty load screen to pre-select Cancel");
+            Assert.IsTrue(screen.Highlight.Visible);
+            var emptyCancel = screen.Highlight.Image.rectTransform;
+            Assert.AreEqual(-SaveGameScreen.CancelTop, emptyCancel.anchoredPosition.y);
+            Assert.Greater(emptyCancel.sizeDelta.x, 0f);
+            bool cancelled = false;
+            screen.Cancelled += () => cancelled = true;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.East));
+            yield return WaitUntil(() => cancelled, "East (the Escape key) to cancel the empty load screen");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsFalse(screen.IsOpen);
+            cancelled = false;
+
+            // The Save screen pre-selects slot 1; the box sits over the slot picture, under the text.
+            Assert.IsTrue(screen.ShowSave(SeriesForSave()));
+            yield return WaitUntil(() => screen.HoveredZone == 1, "the gamepad to pre-select slot 1");
+
+            var box = screen.Highlight;
+            Assert.IsNotNull(box);
+            Assert.IsTrue(box.Visible);
+            Assert.AreSame(screenRect, box.Image.transform.parent, "the box is on the 320x200 screen");
+            Assert.Less(box.Image.transform.GetSiblingIndex(), prompt1.GetSiblingIndex(),
+                        "the box draws above the slot pictures and below the text");
+            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)box.Image.color);
+            Assert.AreEqual(new Vector2(SaveGameScreen.SlotRects[0][0], -SaveGameScreen.SlotRects[0][1]),
+                            box.Image.rectTransform.anchoredPosition);
+            Assert.AreEqual(new Vector2(SaveGameScreen.SlotRects[0][2], SaveGameScreen.SlotRects[0][3]),
+                            box.Image.rectTransform.sizeDelta);
+
+            // Down/Up walk the slots; Up from slot 1 wraps round to Cancel, whose box is centred
+            // behind the Cancel line.
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return WaitUntil(() => screen.HoveredZone == 2, "down to slot 2");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadUp));
+            yield return WaitUntil(() => screen.HoveredZone == 1, "up back to slot 1");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadUp));
+            yield return WaitUntil(() => screen.HoveredZone == SaveGameScreen.CancelZone,
+                                   "the gamepad highlight on Cancel");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsTrue(screen.Highlight.Visible);
+            var cancelBox = screen.Highlight.Image.rectTransform;
+            Assert.AreEqual(-SaveGameScreen.CancelTop, cancelBox.anchoredPosition.y);
+            Assert.Greater(cancelBox.sizeDelta.x, 0f);
+            Assert.Less(cancelBox.sizeDelta.x, SaveGameScreen.PictureWidth, "the box is the text's own width");
+            Assert.Greater(cancelBox.anchoredPosition.x, 0f, "centred across the screen");
+            Assert.Less(screen.Highlight.Image.transform.GetSiblingIndex(), cancel.GetSiblingIndex(),
+                        "the Cancel label draws over its box");
+
+            // Escape (key 1) is only tested by the load loop, not the save loop, so East leaves
+            // Save alone; the Cancel zone is closed with a select button instead.
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.East));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsFalse(cancelled, "Escape is not tested by the save loop, so East leaves Save alone");
+            Assert.IsTrue(screen.IsOpen);
+
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => cancelled, "a select button on Cancel closes the Save screen");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsFalse(screen.IsOpen);
+
+            // The Save screen: its pre-selected slot 1 + a face button opens the name entry...
+            Assert.IsTrue(screen.ShowSave(SeriesForSave()));
+            yield return WaitUntil(() => screen.HoveredZone == 1, "the gamepad to pre-select slot 1 again");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => screen.CurrentPhase == SaveGameScreen.Phase.NameEntry,
+                                   "the slot's face button to open the name entry");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsFalse(screen.Highlight.Visible, "name entry has no gamepad box");
+
+            // ...and there the gamepad is inert: text entry stays with the keyboard.
+            bool saved = false;
+            screen.Saved += () => saved = true;
+            InputSystem.QueueStateEvent(_gamepad,
+                new GamepadState().WithButton(GamepadButton.East).WithButton(GamepadButton.DpadDown));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.AreEqual(SaveGameScreen.Phase.NameEntry, screen.CurrentPhase);
+            Assert.IsTrue(screen.IsOpen);
+            Assert.IsFalse(saved, "a face button must not confirm the typed name");
+            Assert.AreEqual("", screen.NameText);
+            screen.Close();
         }
     }
 }

@@ -113,6 +113,9 @@ namespace Slipstream.Game
         /// <summary>The 1-based hovered button (1 Replay, 2 Continue), or 0 when none is hit.</summary>
         public int HoveredButton { get; private set; }
 
+        /// <summary>The amber box over the hovered button's frame and under its label.</summary>
+        public UiHighlightBox Highlight => _highlight;
+
         /// <summary>The rows currently shown, in finishing order.</summary>
         public IReadOnlyList<RaceResultsModel.Row> Rows { get; private set; } = new List<RaceResultsModel.Row>();
 
@@ -143,6 +146,7 @@ namespace Slipstream.Game
         Vector2 _lastMouse;
         bool _hasMouse;
         AudioClip _clip;
+        UiHighlightBox _highlight;
 
         // ---------------------------------------------------------------- set-up
 
@@ -534,17 +538,22 @@ namespace Slipstream.Game
             }
 
             var keyboard = Keyboard.current;
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero) Navigate(step.x, step.y);
+            if (GamepadUi.Connected) PreselectForGamepad();
+
             bool confirmKey = keyboard != null &&
                 (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame);
 
-            // key 1 (Escape) is consumed first and always means Continue (0x5AB28)
-            if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+            // key 1 (Escape) is consumed first and always means Continue (0x5AB28); East is that key
+            if (GamepadUi.BackButtonPressed() ||
+                (keyboard != null && keyboard.escapeKey.wasPressedThisFrame))
             {
                 ConfirmButton(2);
                 return;
             }
 
-            if (click || confirmKey) ConfirmHovered();
+            if (click || confirmKey || GamepadUi.ConfirmButtonPressed()) ConfirmHovered();
         }
 
         /// <summary>Maps a screen point to this screen's 320x200 pixels (origin top-left).</summary>
@@ -586,7 +595,71 @@ namespace Slipstream.Game
                 var sprite = hovered ? _bodyBright[i] : _bodyDim[i];
                 if (sprite != null) body.sprite = sprite;
             }
+            RefreshHighlight();
         }
+
+        /// <summary>
+        /// Gamepad navigation of Replay and Continue, wrapping round.  Right/down moves on, left/up
+        /// moves back.
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready) return;
+            bool forward = dy > 0 || (dy == 0 && dx > 0);
+            bool backward = dy < 0 || (dy == 0 && dx < 0);
+            if (!forward && !backward) return;
+
+            int count = 2;
+            int current = HoveredButton;
+            int next;
+            if (current < 1 || current > count) next = backward ? count : 1;
+            else next = forward ? (current % count) + 1 : ((current - 2 + count) % count) + 1;
+            if (next == HoveredButton) return;
+            HoveredButton = next;
+            RefreshHover();
+        }
+
+        /// <summary>
+        /// With a gamepad connected the screen starts on Replay, so the highlight is visible before
+        /// any button is pressed.  True when it selected a button.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready || !IsOpen || HoveredButton != 0) return false;
+            HoveredButton = 1;
+            RefreshHover();
+            return true;
+        }
+
+        /// <summary>The amber box over the hovered button's frame, under its label.</summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Ready || !IsOpen || HoveredButton < 1 || HoveredButton > 2 || buttons == null ||
+                HoveredButton > buttons.Length)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int index = HoveredButton - 1;
+            var frame = buttons[index];
+            var parent = FrameRoot(frame);
+            if (parent == null)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int[] rect = RaceResultsModel.ButtonRects[index];
+            _highlight.Show((RectTransform)parent, 0, 0, rect[2] - rect[0] + 1, rect[3] - rect[1] + 1,
+                            frame.label != null ? frame.label.transform : null);
+        }
+
+        static Transform FrameRoot(Frame frame) =>
+            frame == null ? null :
+            frame.button != null ? frame.button.transform :
+            frame.body != null ? frame.body.transform.parent : null;
 
         /// <summary>
         /// Enter or the left button with a hovered row (0x5AB41..0x5AB61): the row is confirmed and

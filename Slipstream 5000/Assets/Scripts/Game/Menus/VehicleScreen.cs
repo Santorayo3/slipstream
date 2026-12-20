@@ -89,6 +89,7 @@ namespace Slipstream.Game
         VehicleArt _art;
         VehiclePanelArt _panel;
         VehicleViewArt _view;
+        UiHighlightBox _highlight;
         AudioSource _voice;
         Material _grey;
         Material _titleGrey;
@@ -123,6 +124,9 @@ namespace Slipstream.Game
 
         /// <summary>True while CAR&lt;n-1&gt;P1.SPR is drawn for <see cref="ReservedZone"/> (0x470E7).</summary>
         public bool ReservedVisible => _reserved != null && _reserved.gameObject.activeSelf;
+
+        /// <summary>The amber box behind the hovered craft's or slot's label (built on demand).</summary>
+        public UiHighlightBox Highlight => _highlight;
 
         /// <summary>
         /// Set when Escape is pressed in the showroom (0x45A76): FUN_000458C8 returns 0, so the mode
@@ -397,6 +401,7 @@ namespace Slipstream.Game
             ReleasePanel();
             ApplyReserved();
             ApplyLevel();
+            RefreshHighlight();
         }
 
         /// <summary>
@@ -424,6 +429,11 @@ namespace Slipstream.Game
             if (_canvas == null) _canvas = GetComponent<Canvas>();
             if (_canvas != null) _canvas.enabled = visible;
             Visible = visible;
+            if (_highlight != null)
+            {
+                if (visible) RefreshHighlight();
+                else _highlight.Hide();
+            }
         }
 
         /// <summary>
@@ -696,16 +706,248 @@ namespace Slipstream.Game
         void SetHoverZone(int zone)
         {
             HoverZone = zone;
+            RefreshHighlight();
         }
 
         void SetHoverSlot(int slot)
         {
             HoverSlot = slot;
-            if (_portrait == null || _panel == null) return;
+            if (_portrait != null && _panel != null)
+            {
+                // 0x46032/0x46052: the panel is redrawn with the picture under the pointer blitted over it
+                int index = slot >= 0 && slot < _panel.Panels.Length - 1 ? slot + 1 : 0;
+                _portrait.sprite = _panel.Panels[index];
+            }
+            RefreshHighlight();
+        }
 
-            // 0x46032/0x46052: the panel is redrawn with the picture under the pointer blitted over it
-            int index = slot >= 0 && slot < _panel.Panels.Length - 1 ? slot + 1 : 0;
-            _portrait.sprite = _panel.Panels[index];
+        /// <summary>
+        /// The showroom's three horizontal rows, top to bottom, listed by the zones that sit on
+        /// each (CH_TEAM's own layout: three crafts in the back, four across the middle, three in
+        /// the front; the measured FR1 rectangles in docs/formats/vehicle-select.md put their
+        /// centres at y 58-61, 86-105 and 131-159).  The order within a row is taken from the
+        /// crafts' x positions (<see cref="SelectableRow"/>), not from this table.
+        /// </summary>
+        static readonly int[][] Rows =
+        {
+            new[] { 10, 9, 5 },
+            new[] { 7, 6, 8, 4 },
+            new[] { 2, 1, 3 },
+        };
+
+        /// <summary>
+        /// Gamepad navigation by where the options are drawn.  The showroom keeps its three rows
+        /// whole: left/right step to the craft beside the hovered one on the same row (a row's ends
+        /// hold, and the reserved craft is passed over); up/down move to the row above/below and
+        /// land on the craft of that row nearest in x.  The panel's Accept / Cancel / View are
+        /// stacked, so up/down walk them and left/right stay put.
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready || (dx == 0 && dy == 0)) return;
+
+            if (Phase == Stage.Showroom)
+            {
+                int next = NearestCraft(HoverZone, dx, dy);
+                if (next != 0) SetHoverZone(next);
+                return;
+            }
+
+            if (Phase == Stage.Panel)
+            {
+                int next = NearestSlot(HoverSlot, dx, dy);
+                if (next >= 0) SetHoverSlot(next);
+            }
+        }
+
+        /// <summary>
+        /// The craft one press toward (<paramref name="dx"/>, <paramref name="dy"/>) reaches from
+        /// <paramref name="from"/>, or 0 when there is nowhere to go.  With nothing hovered the
+        /// first selectable craft is returned.
+        /// </summary>
+        int NearestCraft(int from, int dx, int dy)
+        {
+            if (_art == null || _art.Crafts == null) return 0;
+            int row = RowOf(from);
+            if (row < 0) return FirstCraft();
+
+            int[] zones = SelectableRow(row);
+            int index = System.Array.IndexOf(zones, from);
+            if (index < 0) return FirstCraft();
+
+            if (dx != 0)
+            {
+                int beside = index + (dx > 0 ? 1 : -1);
+                return beside >= 0 && beside < zones.Length ? zones[beside] : 0;
+            }
+
+            int target = row + (dy > 0 ? 1 : -1);
+            if (target < 0 || target >= Rows.Length) return 0;
+
+            int[] others = SelectableRow(target);
+            if (others.Length == 0) return 0;
+
+            int px = CentreX(from);
+            int best = 0;
+            int bestDistance = int.MaxValue;
+            for (int i = 0; i < others.Length; i++)
+            {
+                int distance = Mathf.Abs(CentreX(others[i]) - px);
+                if (distance >= bestDistance) continue;
+                bestDistance = distance;
+                best = others[i];
+            }
+            return best;
+        }
+
+        static int RowOf(int zone)
+        {
+            for (int row = 0; row < Rows.Length; row++)
+                for (int i = 0; i < Rows[row].Length; i++)
+                    if (Rows[row][i] == zone) return row;
+            return -1;
+        }
+
+        /// <summary>The row's own crafts left to right (by FR1 centre x) that may be hovered.</summary>
+        int[] SelectableRow(int row)
+        {
+            var zones = new System.Collections.Generic.List<int>(Rows[row].Length);
+            foreach (int zone in Rows[row])
+            {
+                var craft = _art.Crafts[zone - 1];
+                if (zone != ReservedZone && craft.Width > 0 && craft.Height > 0) zones.Add(zone);
+            }
+            zones.Sort((a, b) => CentreX(a).CompareTo(CentreX(b)));
+            return zones.ToArray();
+        }
+
+        /// <summary>The craft's centre column: x + width / 2 (0x45ec6).</summary>
+        int CentreX(int zone) => _art.Crafts[zone - 1].X + _art.Crafts[zone - 1].Width / 2;
+
+        int FirstCraft()
+        {
+            for (int zone = 1; zone <= VehicleArt.CraftCount; zone++)
+            {
+                var craft = _art.Crafts[zone - 1];
+                if (zone != ReservedZone && craft.Width > 0 && craft.Height > 0) return zone;
+            }
+            return 0;
+        }
+
+        /// <summary>
+        /// The panel slot one press toward (<paramref name="dx"/>, <paramref name="dy"/>) reaches
+        /// from <paramref name="from"/>, or -1 when no slot lies that way.
+        /// </summary>
+        int NearestSlot(int from, int dx, int dy)
+        {
+            int count = VehicleArt.ButtonCount;
+            if (from < 0 || from >= count) return dy < 0 || (dy == 0 && dx < 0) ? count - 1 : 0;
+
+            var origin = VehicleArt.PanelSlots[from];
+            int px = origin.x + origin.width / 2, py = origin.y + origin.height / 2;
+            int best = -1;
+            float bestScore = float.MaxValue;
+            for (int i = 0; i < count; i++)
+            {
+                if (i == from) continue;
+                var slot = VehicleArt.PanelSlots[i];
+                int x = slot.x + slot.width / 2, y = slot.y + slot.height / 2;
+                if (!Direction(px, py, x, y, dx, dy, out float score) || score >= bestScore) continue;
+                bestScore = score;
+                best = i;
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// True (with the score) when the step from (<paramref name="px"/>, <paramref name="py"/>)
+        /// to (<paramref name="x"/>, <paramref name="y"/>) lies in the pressed direction: the
+        /// distance along the press plus three times the perpendicular offset.  A target behind the
+        /// press or outside its cone (sideways further than 1.5 times the step along) is rejected.
+        /// </summary>
+        static bool Direction(int px, int py, int x, int y, int dx, int dy, out float score)
+        {
+            score = 0f;
+            int vx = x - px, vy = y - py;
+            int along = vx * dx + vy * dy;
+            if (along <= 0) return false;
+            int across = Mathf.Abs(vx * dy - vy * dx);
+            if (across > DirectionCone * along) return false;
+            score = along + DirectionSidewaysWeight * across;
+            return true;
+        }
+
+        /// <summary>A press owns a ~56-degree cone: sideways offset up to 1.5 times the step along.</summary>
+        const float DirectionCone = 1.5f;
+
+        /// <summary>A sideways offset counts three times its length against a candidate.</summary>
+        const float DirectionSidewaysWeight = 3f;
+
+        /// <summary>
+        /// With a gamepad connected the showroom starts on the first selectable craft and the panel
+        /// on Accept, so the highlight is already there before any button is pressed.  True when it
+        /// selected an option.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready) return false;
+            if (Phase == Stage.Showroom)
+            {
+                if (HoverZone >= 1 && HoverZone <= VehicleArt.CraftCount) return false;
+                int zone = FirstCraft();
+                if (zone == 0) return false;
+                SetHoverZone(zone);
+                return true;
+            }
+            if (Phase == Stage.Panel && HoverSlot < 0)
+            {
+                SetHoverSlot(0);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The amber box over the hovered craft (showroom) or slot button (panel), under the
+        /// slot's label.
+        /// </summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Ready || _art == null || _crafts == null || _panelLabels == null)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            if (Phase == Stage.Showroom)
+            {
+                if (HoverZone < 1 || HoverZone > VehicleArt.CraftCount || _crafts[HoverZone - 1] == null)
+                {
+                    _highlight.Hide();
+                    return;
+                }
+                var craft = _art.Crafts[HoverZone - 1];
+                _highlight.Show((RectTransform)_crafts[HoverZone - 1].transform, 0, 0, craft.Width, craft.Height);
+                return;
+            }
+
+            if (Phase == Stage.Panel && HoverSlot >= 0 && HoverSlot < VehicleArt.ButtonCount &&
+                _portrait != null && _portrait.gameObject.activeSelf)
+            {
+                var label = _panelLabels[HoverSlot];
+                if (label == null || !label.gameObject.activeSelf)
+                {
+                    _highlight.Hide();
+                    return;
+                }
+                var slot = VehicleArt.PanelSlots[HoverSlot];
+                _highlight.Show((RectTransform)_portrait.transform, slot.x, slot.y, slot.width, slot.height,
+                                label.transform);
+                return;
+            }
+
+            _highlight.Hide();
         }
 
         void SetCraftFrame(int index, int frame)
@@ -742,7 +984,7 @@ namespace Slipstream.Game
             _portrait.sprite = _panel.Portrait;
             _portrait.gameObject.SetActive(true);
             BuildPanelLabels();
-            HoverSlot = -1;
+            SetHoverSlot(-1);
 
             ZoomLevel = 0;
             ApplyZoom();
@@ -756,7 +998,7 @@ namespace Slipstream.Game
             if (bootstrap != null && bootstrap.Music != null)
                 bootstrap.Music.ClearTheme();
 
-            HoverSlot = -1;
+            SetHoverSlot(-1);
             ZoomLevel = GreyTarget;
             ApplyZoom();
             Phase = Stage.ZoomingOut;
@@ -800,6 +1042,7 @@ namespace Slipstream.Game
 
             PlayVoice(_view.Model.Voice);
             Phase = Stage.View;
+            RefreshHighlight();
         }
 
         /// <summary>
@@ -821,6 +1064,7 @@ namespace Slipstream.Game
                 _portrait.sprite = _panel.Panels[0];
                 BuildPanelLabels();
             }
+            RefreshHighlight();
         }
 
         /// <summary>
@@ -928,6 +1172,7 @@ namespace Slipstream.Game
             if (_portrait != null) _portrait.gameObject.SetActive(false);
             _panel = null;
             HoverSlot = -1;
+            RefreshHighlight();
         }
         void ApplyLevel()
         {

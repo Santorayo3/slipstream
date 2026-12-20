@@ -133,5 +133,110 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(0, garage.Cash);
             garage.SetVisible(false);
         }
+
+        [UnityTest]
+        public IEnumerator TheGamepadNavigatesTheGarageRowsPodsAndWeaponTiles()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            _settings = ScriptableObject.CreateInstance<ContentSettings>();
+            _settings.SetPaths(Archive(), Path.Combine(Path.GetTempPath(), "slipstream-garage-gamepad-" +
+                                                              System.Guid.NewGuid().ToString("N").Substring(0, 8)));
+            var opened = ContentRuntime.Initialize(_settings);
+            Assert.IsTrue(opened.Ok, opened.Problem?.ToString());
+
+            var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
+            Assert.IsNotNull(loading);
+            while (!loading.isDone) yield return null;
+            yield return null;
+            _scene = SceneManager.GetSceneByName("11_Menus");
+
+            var controller = Object.FindFirstObjectByType<MenuController>();
+            Assert.IsNotNull(controller);
+            yield return WaitUntil(() => !controller.Transitioning && controller.CurrentMenu != null &&
+                                        controller.CurrentMenu.name == "Start Menu",
+                                   "the Start Menu");
+            controller.enabled = false;
+
+            var garage = FindInScene<VehicleLoadoutScreen>(_scene);
+            Assert.IsNotNull(garage);
+            Assert.IsTrue(garage.Ready, garage.Problem);
+            garage.Reset();
+            garage.SetVisible(true);
+
+            // With a gamepad connected the menu pre-selects its first row, Weapons (row 1); the box
+            // sits on its band over the row frames and under the row labels.
+            Assert.IsTrue(garage.PreselectForGamepad(), "the menu pre-selects Weapons");
+            Assert.AreEqual(1, garage.HoveredRow);
+            Assert.IsFalse(garage.PreselectForGamepad(), "a second call keeps the highlighted row");
+            var box = garage.Highlight;
+            Assert.IsNotNull(box);
+            Assert.IsTrue(box.Visible);
+            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)box.Image.color);
+            var labels = garage.transform.Find("Screen/Row labels");
+            Assert.AreSame(labels, box.Image.transform.parent);
+            Assert.Less(box.Image.transform.GetSiblingIndex(), labels.Find("Row 1").GetSiblingIndex(),
+                        "the box draws above the row frames and below the labels");
+            Assert.AreEqual(new Vector2(0f, 0f), box.Image.rectTransform.anchoredPosition);
+            Assert.AreEqual(new Vector2(VehicleLoadoutScreen.RowWidth, VehicleLoadoutScreen.RowHeight),
+                            box.Image.rectTransform.sizeDelta);
+
+            // Down steps through the four rows and wraps; up moves back and wraps from the first.
+            garage.Navigate(0, 1);
+            Assert.AreEqual(2, garage.HoveredRow);
+            Assert.AreEqual(-(float)VehicleLoadoutScreen.RowStep, box.Image.rectTransform.anchoredPosition.y);
+            garage.Navigate(0, -1);
+            Assert.AreEqual(1, garage.HoveredRow);
+            garage.Navigate(0, -1);
+            Assert.AreEqual(4, garage.HoveredRow, "up from the first row wraps to Start Race");
+            Assert.AreEqual(-(float)(VehicleLoadoutScreen.RowStep * 3), box.Image.rectTransform.anchoredPosition.y);
+            garage.Navigate(0, 1);
+            Assert.AreEqual(1, garage.HoveredRow, "down from Start Race wraps to Weapons");
+
+            garage.Tick(0f, true, false);                // Weapons opens the pod chooser
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Pods, garage.Phase);
+            Assert.AreEqual(0, garage.HoveredRow);
+            Assert.IsFalse(garage.Highlight.Visible, "the pod chooser starts with no highlight");
+
+            // The pod chooser pre-selects Left Pod (row 2); the box is on the second band, and
+            // down/up step between the pod rows.
+            Assert.IsTrue(garage.PreselectForGamepad(), "the pod chooser pre-selects Left Pod");
+            Assert.AreEqual(VehicleLoadoutScreen.PodFirstRow, garage.HoveredRow);
+            Assert.IsTrue(garage.Highlight.Visible);
+            Assert.AreEqual(-(float)VehicleLoadoutScreen.RowStep, garage.Highlight.Image.rectTransform.anchoredPosition.y);
+            garage.Navigate(0, 1);
+            Assert.AreEqual(VehicleLoadoutScreen.PodFirstRow + 1, garage.HoveredRow, "down steps to Right Pod");
+            garage.Navigate(0, -1);
+            Assert.AreEqual(VehicleLoadoutScreen.PodFirstRow, garage.HoveredRow);
+            garage.Tick(0.3f, true, false);              // Left Pod opens the weapons grid
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Weapons, garage.Phase);
+            Assert.AreEqual(-1, garage.HoveredTile);
+            Assert.IsFalse(garage.Highlight.Visible, "the grid starts with no highlight");
+
+            // The weapons grid pre-selects tile 0.  It is four columns by three rows: right 1,
+            // down 5 (a full row of four), up 1, left 0; the box covers the tile's cell under the labels.
+            Assert.IsTrue(garage.PreselectForGamepad(), "the weapons grid pre-selects tile 0");
+            Assert.AreEqual(0, garage.HoveredTile);
+            var grid = garage.transform.Find("Screen/Grid");
+            Assert.AreSame(grid, garage.Highlight.Image.transform.parent);
+            Assert.Less(garage.Highlight.Image.transform.GetSiblingIndex(), grid.Find("Price").GetSiblingIndex(),
+                        "the box draws above the grid picture and below the tile labels");
+            GarageArt.PanelOrigin(GarageGrid.Weapons, out int originX, out int originY);
+            var cell = GarageArt.Cells(GarageGrid.Weapons)[GarageArt.WeaponCellOfTile(0)];
+            int cellWidth = cell[2] - cell[0] + 1, cellHeight = cell[3] - cell[1] + 1;
+            Assert.AreEqual(new Vector2(cell[0] - originX, -(cell[1] - originY)),
+                            garage.Highlight.Image.rectTransform.anchoredPosition);
+            Assert.AreEqual(new Vector2(cellWidth, cellHeight), garage.Highlight.Image.rectTransform.sizeDelta);
+
+            garage.Navigate(1, 0);
+            Assert.AreEqual(1, garage.HoveredTile);
+            garage.Navigate(0, 1);
+            Assert.AreEqual(5, garage.HoveredTile, "down moves one grid row of four tiles");
+            garage.Navigate(0, -1);
+            Assert.AreEqual(1, garage.HoveredTile);
+            garage.Navigate(-1, 0);
+            Assert.AreEqual(0, garage.HoveredTile);
+            garage.SetVisible(false);
+        }
     }
 }

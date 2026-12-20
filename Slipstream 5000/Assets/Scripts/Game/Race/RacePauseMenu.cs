@@ -115,6 +115,7 @@ namespace Slipstream.Game
         int _openedFrame = -1;
         Vector2 _lastMouse;
         bool _hasMouse;
+        UiHighlightBox _highlight;
 
         public bool Ready { get; private set; }
         public string Problem { get; private set; }
@@ -122,6 +123,9 @@ namespace Slipstream.Game
 
         /// <summary>The 1-based hovered row, or 0 when none is hit (FUN_0005B84E's result).</summary>
         public int HoveredRow => _hoveredRow;
+
+        /// <summary>The amber box over the hovered row's button and under its label.</summary>
+        public UiHighlightBox Highlight => _highlight;
 
         public int ListIndex => _listIndex;
 
@@ -286,7 +290,37 @@ namespace Slipstream.Game
                 if (body == null) continue;
                 body.color = i + 1 == _hoveredRow ? _bodyHover : _body;
             }
+            RefreshHighlight();
         }
+
+        /// <summary>The amber box over the hovered row's button, under its label.</summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Ready || !IsOpen || rows == null || _hoveredRow < 1 || _hoveredRow > Rects.Length)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int index = _hoveredRow - 1;
+            var row = index < rows.Length ? rows[index] : null;
+            var parent = FrameRoot(row);
+            if (parent == null)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int[] rect = Rects[index];
+            _highlight.Show((RectTransform)parent, 0, 0, rect[2] - rect[0] + 1, rect[3] - rect[1] + 1,
+                            row.label != null ? row.label.transform : null);
+        }
+
+        static Transform FrameRoot(Row row) =>
+            row == null ? null :
+            row.button != null ? row.button.transform :
+            row.body != null ? row.body.transform.parent : null;
 
         /// <summary>Shows the popup and resets the hover/keyboard state.</summary>
         public void Open()
@@ -341,9 +375,59 @@ namespace Slipstream.Game
             var keyboard = Keyboard.current;
             if (keyboard != null) HandleArrows(keyboard);
 
-            bool confirm = click || (keyboard != null &&
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero) Navigate(step.x, step.y);
+            if (GamepadUi.Connected) PreselectForGamepad();
+
+            // East is the Escape key's job in the pause: Escape closes the popup (RaceSession's
+            // PausePressed), so East leaves it the same way - row 1, Continue Race.
+            if (GamepadUi.BackButtonPressed())
+            {
+                ContinueRequested?.Invoke();
+                return;
+            }
+
+            bool confirm = click || GamepadUi.ConfirmButtonPressed() || (keyboard != null &&
                 (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame));
             if (confirm) ConfirmHovered();
+        }
+
+        /// <summary>
+        /// With a gamepad connected the popup starts on Continue Race (row 1), so the highlight is
+        /// visible before any button is pressed.  True when it selected a row.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready || !IsOpen || _hoveredRow != 0) return false;
+            _hoveredRow = 1;
+            _listIndex = 0;
+            RefreshHover();
+            return true;
+        }
+
+        /// <summary>
+        /// Gamepad navigation of the four rows: right/down moves on and left/up moves back, wrapping
+        /// round the ends.  The left/right tables are empty, so horizontal presses stay put once a
+        /// row is lit.
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready || (dx == 0 && dy == 0)) return;
+            if (_hoveredRow <= 0)
+            {
+                int first = dy < 0 || (dy == 0 && dx < 0) ? Rects.Length - 1 : 0;
+                _hoveredRow = first + 1;
+                _listIndex = first;
+                RefreshHover();
+                return;
+            }
+
+            int next = NextItem(_hoveredRow - 1, dx, dy);
+            if (next < 0 && dy != 0) next = dy < 0 ? Rects.Length - 1 : 0;
+            if (next < 0) return;
+            _hoveredRow = next + 1;
+            _listIndex = next;
+            RefreshHover();
         }
 
         void HandleArrows(Keyboard keyboard)

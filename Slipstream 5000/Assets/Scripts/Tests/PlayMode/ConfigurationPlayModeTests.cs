@@ -9,6 +9,7 @@ using Slipstream.Game;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TestTools;
 
 namespace Slipstream.PlayMode.Tests
@@ -17,14 +18,33 @@ namespace Slipstream.PlayMode.Tests
     {
         string _savePath;
         Mouse _addedMouse;
+        Gamepad _addedGamepad;
+        readonly System.Collections.Generic.List<InputDevice> _disabled = new System.Collections.Generic.List<InputDevice>();
 
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            if (_addedGamepad != null && _addedGamepad.added)
+                InputSystem.RemoveDevice(_addedGamepad);
+            _addedGamepad = null;
             if (_addedMouse != null && _addedMouse.added)
                 InputSystem.RemoveDevice(_addedMouse);
             _addedMouse = null;
+            foreach (var device in _disabled)
+                if (device != null && device.added) InputSystem.EnableDevice(device);
+            _disabled.Clear();
             yield return null;
+        }
+
+        static IEnumerator WaitUntil(System.Func<bool> condition, string what, float seconds = 4f)
+        {
+            float deadline = Time.realtimeSinceStartup + seconds;
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                if (condition()) yield break;
+                yield return null;
+            }
+            Assert.Fail("timed out waiting for " + what);
         }
 
         static byte[] ColourBytes(Color colour) =>
@@ -521,6 +541,101 @@ namespace Slipstream.PlayMode.Tests
                 Assert.AreEqual(1, closed, "the close is raised once");
             }
             if (File.Exists(savePath)) File.Delete(savePath);
+        }
+
+        [UnityTest]
+        public IEnumerator TheGamepadNavigatesThePanelsAndConfirmsTheHighlightedRow()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            OpenContent();
+            if (Mouse.current == null)
+            {
+                _addedMouse = InputSystem.AddDevice<Mouse>();
+                yield return null;
+            }
+            foreach (var device in InputSystem.devices)
+                if (device is Gamepad && device.enabled)
+                {
+                    InputSystem.DisableDevice(device);
+                    _disabled.Add(device);
+                }
+            _addedGamepad = InputSystem.AddDevice<Gamepad>();
+            yield return null;
+
+            ConfigurationScreen screen = null;
+            var load = ConfigurationScene.Load(false, loaded => screen = loaded);
+            while (load.MoveNext()) yield return load.Current;
+            yield return null;
+            Assert.IsNotNull(screen, "the scene has a ConfigurationScreen");
+            Assert.IsTrue(screen.Ready, screen.Problem);
+            Assert.IsTrue(screen.PollInput, "the authored screen polls its own input");
+
+            string savePath = Path.Combine(Path.GetTempPath(), "slipstream-config-gamepad-" +
+                                                           System.Guid.NewGuid().ToString("N").Substring(0, 8) + ".json");
+            _savePath = savePath;
+            var settings = ConfigurationSettings.Defaults();
+            screen.UseSettings(settings, savePath);
+
+            // With the gamepad connected the root panel pre-selects its first option: General (row 2).
+            yield return WaitUntil(() => screen.HoveredRow == 2, "the gamepad to pre-select General");
+
+            Assert.AreEqual(ConfigurationScreen.Panel.Root, screen.CurrentPanel);
+            var box = screen.Highlight;
+            Assert.IsNotNull(box);
+            Assert.IsTrue(box.Visible, "the box marks the pre-selected option");
+            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)box.Image.color);
+            var generalRow = screen.transform.Find("Screen/Root/General");
+            Assert.AreSame(generalRow, box.Image.transform.parent,
+                           "the box is a child of the row, over its graphic and under the panel's labels");
+            Assert.AreEqual(new Vector2(0f, 0f), box.Image.rectTransform.anchoredPosition);
+            Assert.AreEqual(new Vector2(133f, 19f), box.Image.rectTransform.sizeDelta, "the General row's box");
+
+            // Any face button confirms the highlighted row: North opens General, which pre-selects
+            // Rear Monitor (its first row).
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState().WithButton(GamepadButton.North));
+            yield return WaitUntil(() => screen.CurrentPanel == ConfigurationScreen.Panel.General,
+                                   "the face button opens General");
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState());
+            yield return WaitUntil(() => screen.HoveredRow == 1,
+                                   "the General panel to pre-select Rear Monitor");
+            Assert.IsTrue(screen.Highlight.Visible, "the box marks the pre-selected row");
+            var row = screen.transform.Find("Screen/General/Row 1 Rear Monitor");
+            Assert.AreSame(row, screen.Highlight.Image.transform.parent);
+            Assert.AreEqual(new Vector2(257f, 17f), screen.Highlight.Image.rectTransform.sizeDelta,
+                            "the General panel's setting row spans 25..281");
+
+            // Down moves to Weapons Monitor (row 2) and Up comes back to Rear Monitor.
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return WaitUntil(() => screen.HoveredRow == 2, "down to Weapons Monitor");
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState());
+            yield return null;
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState().WithButton(GamepadButton.DpadUp));
+            yield return WaitUntil(() => screen.HoveredRow == 1, "up to Rear Monitor");
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState());
+            yield return null;
+
+            Assert.IsFalse(settings.rearMonitor);
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => settings.rearMonitor, "the face button toggles Rear Monitor");
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState());
+            yield return null;
+            Assert.IsTrue(screen.Highlight.Visible, "the box stays on the row after the toggle");
+
+            // East is the Escape key: it leaves General for the root panel, which pre-selects General again.
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState().WithButton(GamepadButton.East));
+            yield return WaitUntil(() => screen.CurrentPanel == ConfigurationScreen.Panel.Root,
+                                   "East to leave the General panel for the root");
+            InputSystem.QueueStateEvent(_addedGamepad, new GamepadState());
+            yield return null;
+            yield return WaitUntil(() => screen.HoveredRow == 2, "the root panel to pre-select General again");
+
+            if (ConfigurationScene.IsLoaded)
+            {
+                var unload = ConfigurationScene.Unload();
+                while (unload.MoveNext()) yield return unload.Current;
+            }
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
         }
 
         [UnityTearDown]

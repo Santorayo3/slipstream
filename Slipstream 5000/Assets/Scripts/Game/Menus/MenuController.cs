@@ -3,7 +3,8 @@
 // FUN_0004CD6B is the menu tree: it calls the list widget FUN_0004CF09 with a tag prefix and a row
 // count ("OPT1", 5) for the main menu, then with "OP11", 3 for Practice / Single Race / Championship
 // (0x4CEAC), "OP21", 2 for the two-player submenu (0x4CE42) and "LNK1", 4 for Split Screen / Serial /
-// Modem / Network (0x4CE06).  Picking a race-type row writes the mode word [0x543F0] from the table at
+// Modem / Network (0x4CE06).  The port's Two Players canvas keeps only Split Screen (LNK1): the
+// Serial / Modem / Network rows are removed, not implemented.  Picking a race-type row writes the mode word [0x543F0] from the table at
 // 0x4CEFD: Practice 0x11, Single Race 0x12, Championship 0x13, and [0x54440] = 10 driver records.
 //
 // The screen change is the widget's dissolve: every row is blitted through FUN_0003259e at level
@@ -36,7 +37,7 @@ namespace Slipstream.Game
         [Tooltip("The race-type menu: Practice / Single Race / Championship.")]
         [SerializeField] MenuScreen raceTypeMenu;
 
-        [Tooltip("The Two Players submenu: Split Screen / Serial / Modem / Network (LNK1..LNK4).")]
+        [Tooltip("The Two Players submenu: Split Screen (LNK1); the port omits Serial / Modem / Network.")]
         [SerializeField] MenuScreen twoPlayerMenu;
 
         [Tooltip("The two-player mode menu Split Screen opens: Head to Head / Single Race (OP21..OP22).")]
@@ -146,6 +147,16 @@ namespace Slipstream.Game
         /// Update runs later in that same frame, so the new screen must not consume it as a skip.
         /// </summary>
         int _stageOpenedFrame = -1;
+
+        /// <summary>
+        /// The screen whose hover the gamepad set: while it is the current screen the pointer only
+        /// takes the hover back when it moves or clicks, so a resting mouse cannot clear the pad's
+        /// highlight.  Any other screen leaves the pointer in charge, as the original has it.
+        /// </summary>
+        Component _gamepadHoverOwner;
+
+        /// <summary>The pointer position last seen (to tell a moving mouse from a resting one).</summary>
+        Vector2 _lastMouse;
 
         /// <summary>
         /// Which of the two kinds of screen is up: the list widget's menus (MenuScreen) or the vehicle
@@ -452,11 +463,24 @@ namespace Slipstream.Game
                 return;
             }
 
-            if (!TryCursor(out float x, out float y)) return;
+            var mouse = Mouse.current;
+            if (PointerTookOver(_current, mouse) && TryCursor(out float x, out float y))
+                _current.SetHover(_current.IndexAt(x, y));
 
-            int hovered = _current.IndexAt(x, y);
-            _current.SetHover(hovered);
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero)
+            {
+                ClaimGamepadHover(_current, mouse);
+                NavigateMenu(step);
+            }
 
+            if (GamepadUi.Connected && _current.Hovered < 0 && _current.RowCount > 0)
+            {
+                ClaimGamepadHover(_current, mouse);
+                _current.SetHover(0);
+            }
+
+            int hovered = _current.Hovered;
             if (hovered >= 0 && ConfirmPressed())
             {
                 Confirm(hovered);
@@ -466,14 +490,63 @@ namespace Slipstream.Game
             if (CancelPressed()) CancelCurrentMenu();
         }
 
+        /// <summary>
+        /// True when the pointer owns the hover this frame: always, unless the gamepad took the
+        /// current screen's hover and the mouse has neither moved nor clicked since.
+        /// </summary>
+        bool PointerTookOver(Component owner, Mouse mouse)
+        {
+            if (mouse == null) return false;
+            Vector2 position = mouse.position.ReadValue();
+            bool click = mouse.leftButton.wasPressedThisFrame;
+            bool moved = position != _lastMouse;
+            _lastMouse = position;
+            if (_gamepadHoverOwner != owner) return true;
+            if (!moved && !click) return false;
+            _gamepadHoverOwner = null;
+            return true;
+        }
+
+        void ClaimGamepadHover(Component owner, Mouse mouse)
+        {
+            _gamepadHoverOwner = owner;
+            if (mouse != null) _lastMouse = mouse.position.ReadValue();
+        }
+
+        /// <summary>Moves the list menu's highlight one row (gamepad d-pad / left stick).</summary>
+        void NavigateMenu(Vector2Int step)
+        {
+            int count = _current != null ? _current.RowCount : 0;
+            if (count <= 0) return;
+            bool forward = step.y > 0 || (step.y == 0 && step.x > 0);
+            bool backward = step.y < 0 || (step.y == 0 && step.x < 0);
+            if (!forward && !backward) return;
+
+            int current = _current.Hovered;
+            int next;
+            if (current < 0 || current >= count) next = backward ? count - 1 : 0;
+            else next = forward ? (current + 1) % count : (current + count - 1) % count;
+            _current.SetHover(next);
+        }
+
         void TickVehicle()
         {
             var vehicle = vehicleScreen;
             if (vehicle == null) return;
 
             var mouse = Mouse.current;
-            if (mouse != null && vehicle.TryPoint(mouse.position.ReadValue(), out float x, out float y))
+            if (PointerTookOver(vehicle, mouse) && mouse != null &&
+                vehicle.TryPoint(mouse.position.ReadValue(), out float x, out float y))
                 vehicle.Point(x, y);
+
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero)
+            {
+                ClaimGamepadHover(vehicle, mouse);
+                vehicle.Navigate(step.x, step.y);
+            }
+
+            if (GamepadUi.Connected && vehicle.PreselectForGamepad()) ClaimGamepadHover(vehicle, mouse);
 
             vehicle.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
 
@@ -615,8 +688,18 @@ namespace Slipstream.Game
             if (track == null) return;
 
             var mouse = Mouse.current;
-            if (mouse != null && track.TryPoint(mouse.position.ReadValue(), out float x, out float y))
+            if (PointerTookOver(track, mouse) && mouse != null &&
+                track.TryPoint(mouse.position.ReadValue(), out float x, out float y))
                 track.Point(x, y);
+
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero)
+            {
+                ClaimGamepadHover(track, mouse);
+                track.Navigate(step.x, step.y);
+            }
+
+            if (GamepadUi.Connected && track.PreselectForGamepad()) ClaimGamepadHover(track, mouse);
 
             track.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
 
@@ -853,6 +936,7 @@ namespace Slipstream.Game
             _pendingVehicle = false;
             _pendingPlayer = 0;
             _pinnedRow = -1;
+            _gamepadHoverOwner = null;
             _current = startMenu;
             _current.SetHover(-1);
             _current.SetVisible(true);
@@ -1073,6 +1157,7 @@ namespace Slipstream.Game
             _pendingVehicle = false;
             _pendingPlayer = 0;
             _pinnedRow = -1;
+            _gamepadHoverOwner = null;
             _current = startMenu;
             if (_current != null)
             {
@@ -1188,8 +1273,18 @@ namespace Slipstream.Game
             if (loadout == null) return;
 
             var mouse = Mouse.current;
-            if (mouse != null && loadout.TryPoint(mouse.position.ReadValue(), out float x, out float y))
+            if (PointerTookOver(loadout, mouse) && mouse != null &&
+                loadout.TryPoint(mouse.position.ReadValue(), out float x, out float y))
                 loadout.Point(x, y);
+
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero)
+            {
+                ClaimGamepadHover(loadout, mouse);
+                loadout.Navigate(step.x, step.y);
+            }
+
+            if (GamepadUi.Connected && loadout.PreselectForGamepad()) ClaimGamepadHover(loadout, mouse);
 
             loadout.Tick(Time.unscaledDeltaTime, ConfirmPressed(), CancelPressed());
         }
@@ -1458,9 +1553,13 @@ namespace Slipstream.Game
             BeginIn();
         }
 
-        /// <summary>Escape (scancode 0x01) leaves a screen; in the vehicle panel it is Cancel.</summary>
+        /// <summary>
+        /// Escape (scancode 0x01) leaves a screen; in the vehicle panel it is Cancel.  East on the
+        /// gamepad is that same key (<see cref="GamepadUi.BackButtonPressed"/>).
+        /// </summary>
         static bool CancelPressed()
         {
+            if (GamepadUi.BackButtonPressed()) return true;
             var keyboard = Keyboard.current;
             return keyboard != null && keyboard.escapeKey.wasPressedThisFrame;
         }
@@ -1525,6 +1624,8 @@ namespace Slipstream.Game
         /// </summary>
         static bool ConfirmPressed()
         {
+            if (GamepadUi.ConfirmButtonPressed()) return true;
+
             var mouse = Mouse.current;
             if (mouse != null && mouse.leftButton.wasPressedThisFrame) return true;
 
@@ -1559,7 +1660,8 @@ namespace Slipstream.Game
 
                 if (row == twoPlayersRow && twoPlayerMenu != null)
                 {
-                    // OPT2 opens the link-type menu (0x4CDDC -> 0x4CE06, LNK1..LNK4)
+                    // OPT2 opens the link-type menu (0x4CDDC -> 0x4CE06): the port's canvas holds
+                    // Split Screen alone (Serial / Modem / Network are not implemented)
                     _pending = twoPlayerMenu;
                     _pendingVehicle = false;
                     _pendingPlayer = 0;
@@ -1613,8 +1715,9 @@ namespace Slipstream.Game
             {
                 if (row == splitScreenRow && twoPlayerModeMenu != null)
                 {
-                    // 0x4CE22: [0x543F4] = the LNK1 row (1 Split Screen, 2 Serial, 3 Modem, 4 Network);
-                    // 0x4CDDC/d485 answers Split Screen with EAX = 0, EBX = 1, so 0x4CE42 runs OP21.
+                    // 0x4CE22: [0x543F4] = the LNK1 row (1 Split Screen; the port dropped Serial,
+                    // Modem and Network); 0x4CDDC/d485 answers Split Screen with EAX = 0, EBX = 1,
+                    // so 0x4CE42 runs OP21.
                     SelectedLink = 1;
                     SecondVehicle = 0;
                     SecondLoadout = RaceLoadout.None;
@@ -1626,8 +1729,9 @@ namespace Slipstream.Game
                     return;
                 }
 
-                // Serial / Modem / Network dispatch FUN_0004d485's link screens; not built yet
-                Debug.Log("MenuController: link row " + row + " has no screen yet - the row is inert");
+                // the port's Two Players menu holds only Split Screen; the original's Serial /
+                // Modem / Network rows dispatched FUN_0004d485's link screens and are gone
+                Debug.Log("MenuController: link row " + row + " has no screen - the row is inert");
                 return;
             }
 
@@ -1694,6 +1798,7 @@ namespace Slipstream.Game
                 _current.SetHover(-1);
                 _current.SetLevel(0);
                 _current.SetVisible(false);
+                _gamepadHoverOwner = null;
 
                 if (_pendingVehicle)
                 {

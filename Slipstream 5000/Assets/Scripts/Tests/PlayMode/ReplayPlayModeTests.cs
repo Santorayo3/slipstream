@@ -34,6 +34,24 @@ namespace Slipstream.PlayMode.Tests
         const uint RecordCopy = 0x54A68;
         const uint RaceReturn = 0x592D4;
 
+        Scene _scene;
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            if (GameBootstrap.Instance != null && GameBootstrap.Instance.Music != null)
+                GameBootstrap.Instance.Music.Stop();
+            if (_scene.IsValid() && _scene.isLoaded)
+            {
+                var unload = SceneManager.UnloadSceneAsync(_scene);
+                if (unload != null) while (!unload.isDone) yield return null;
+            }
+            yield return null;
+            MachineHost.Stop();
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+        }
+
         static string Archive()
         {
             string path = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "res", "game", "SLIPCD.RES"));
@@ -112,7 +130,8 @@ namespace Slipstream.PlayMode.Tests
             while (!loading.isDone) yield return null;
             yield return null;
 
-            var scene = SceneManager.GetSceneByName("20_Race");
+            _scene = SceneManager.GetSceneByName("20_Race");
+            var scene = _scene;
             Assert.IsTrue(scene.IsValid() && scene.isLoaded);
             RaceSession session = null;
             foreach (var root in scene.GetRootGameObjects())
@@ -216,16 +235,6 @@ namespace Slipstream.PlayMode.Tests
             CollectionAssert.AreEqual(firstState.Drivers.Raw, session.State.Drivers.Raw, "driver records");
             CollectionAssert.AreEqual(firstRows, Describe(session.Results.Rows),
                                       "the results table is the replayed race's, identical to the first");
-
-            if (GameBootstrap.Instance != null && GameBootstrap.Instance.Music != null)
-                GameBootstrap.Instance.Music.Stop();
-
-            var unload = SceneManager.UnloadSceneAsync(scene);
-            if (unload != null) while (!unload.isDone) yield return null;
-            yield return null;
-            MachineHost.Stop();
-            ContentRuntime.Shutdown();
-            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
         }
     }
 }

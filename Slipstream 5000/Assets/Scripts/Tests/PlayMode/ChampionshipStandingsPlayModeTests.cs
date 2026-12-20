@@ -172,6 +172,25 @@ namespace Slipstream.PlayMode.Tests
             var dim0 = rig.buttons[0].body.sprite;
             var dim1 = rig.buttons[1].body.sprite;
             Assert.IsNotNull(dim0);
+
+            // The gamepad walks Save Game and Continue (wrapping), with the amber box over the
+            // hovered button's frame and under its label.
+            rig.component.Navigate(1, 0);
+            Assert.AreEqual(1, rig.component.HoveredButton, "right from nothing picks Save Game");
+            Assert.IsTrue(rig.component.Highlight.Visible);
+            Assert.AreSame(rig.buttons[0].button.transform, rig.component.Highlight.Image.transform.parent);
+            Assert.Less(rig.component.Highlight.Image.transform.GetSiblingIndex(),
+                        rig.buttons[0].label.transform.GetSiblingIndex(),
+                        "the box draws above the button body and below its label");
+            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)rig.component.Highlight.Image.color);
+            var saveRect = ChampionshipStandingsScreen.PositionsButtonRects[0];
+            Assert.AreEqual(new Vector2(saveRect[2] - saveRect[0] + 1, saveRect[3] - saveRect[1] + 1),
+                            rig.component.Highlight.Image.rectTransform.sizeDelta);
+            rig.component.Navigate(1, 0);
+            Assert.AreEqual(2, rig.component.HoveredButton);
+            rig.component.Navigate(1, 0);
+            Assert.AreEqual(1, rig.component.HoveredButton, "right wraps round to Save Game");
+
             rig.component.Point(40f, 175f);
             Assert.AreEqual(1, rig.component.HoveredButton);
             Assert.AreNotSame(dim0, rig.buttons[0].body.sprite, "the hovered interior is the bright picture");

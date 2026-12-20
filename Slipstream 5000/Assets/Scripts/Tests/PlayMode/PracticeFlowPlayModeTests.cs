@@ -1,4 +1,4 @@
-// The One Player -> Practice flow in the authored 11_Menus scene: OPT1 -> OP11 row 0
+﻿// The One Player -> Practice flow in the authored 11_Menus scene: OPT1 -> OP11 row 0
 // (mode 0x11) opens the vehicle showroom (0x55A16 -> FUN_000458C8), Accept opens Choose
 // Track (0x55A33), and a confirmed row starts the race directly (0x55AD0) with one driver
 // record - the Practice branch has no garage (0x4BAEE) and no countdown (0x5BC8C).  The
@@ -11,6 +11,8 @@ using Slipstream.Content;
 using Slipstream.Game;
 using Slipstream.Sim;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
@@ -18,6 +20,27 @@ namespace Slipstream.PlayMode.Tests
 {
     public class PracticeFlowPlayModeTests
     {
+        readonly System.Collections.Generic.List<InputDevice> _disabledGamepads =
+            new System.Collections.Generic.List<InputDevice>();
+        readonly System.Collections.Generic.List<InputDevice> _addedGamepads =
+            new System.Collections.Generic.List<InputDevice>();
+
+        /// <summary>
+        /// The tests put the machine's own gamepads aside and add virtual ones; the disabled state
+        /// outlives play mode in the Editor, so the devices are restored whatever the test did.
+        /// </summary>
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            foreach (var gamepad in _addedGamepads)
+                if (gamepad != null && gamepad.added) InputSystem.RemoveDevice(gamepad);
+            _addedGamepads.Clear();
+            foreach (var device in _disabledGamepads)
+                if (device != null && device.added) InputSystem.EnableDevice(device);
+            _disabledGamepads.Clear();
+            yield return null;
+        }
+
         static string Archive()
         {
             string path = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "res", "game", "SLIPCD.RES"));
@@ -80,6 +103,13 @@ namespace Slipstream.PlayMode.Tests
                                               System.Guid.NewGuid().ToString("N").Substring(0, 8) + ".json");
             FastLapBook.PathOverride = recordsPath;
             FastLapBook.Use(new FastLapBook());
+            var disabledGamepads = _disabledGamepads;
+            foreach (var device in InputSystem.devices)
+                if (device is Gamepad && device.enabled)
+                {
+                    InputSystem.DisableDevice(device);
+                    disabledGamepads.Add(device);
+                }
 
             var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
             Assert.IsNotNull(loading, "11_Menus is in the build settings");
@@ -124,6 +154,25 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(1, track.AllowedRow, "the single-player gate is [0x493E6] via FUN_0005b339");
             Assert.AreSame(track.Art.Rows[0].Normal, track.RowPicture(1), "row 1 is not stamped");
 
+            // The gamepad walks the rows with the amber box over the row bitmap and under its text:
+            // down picks row 1, up wraps round to row 10.
+            track.Navigate(0, 1);
+            Assert.AreEqual(1, track.HoveredRow, "down picks row 1");
+            Assert.IsTrue(track.Highlight.Visible);
+            var rowOne = track.transform.Find("Screen/Row 1");
+            Assert.AreSame(rowOne, track.Highlight.Image.transform.parent);
+            Assert.Less(track.Highlight.Image.transform.GetSiblingIndex(),
+                        rowOne.Find("Row text").GetSiblingIndex(),
+                        "the box draws above the row bitmap and below its label");
+            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)track.Highlight.Image.color);
+            var rowArt = track.Art.Rows[0];
+            Assert.AreEqual(new Vector2(rowArt.Width, rowArt.Height),
+                            track.Highlight.Image.rectTransform.sizeDelta);
+            track.Navigate(0, -1);
+            Assert.AreEqual(10, track.HoveredRow, "up from row 1 wraps to row 10");
+            track.Navigate(0, 1);
+            Assert.AreEqual(1, track.HoveredRow);
+
             // FUN_0005b339 answers 1, so the setup pass stamps CHTRACKB.SPR over rows 2..10 and the
             // confirm at 0x5b1b6 refuses row 2.
             track.Point(230f, 49f);
@@ -167,6 +216,169 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsFalse(race.Loadout.Supplied, "no garage on the Practice branch");
             Assert.AreEqual(0, race.Field, "the practice branch sets [0x54444] = 1 itself");
             launch.TakePendingRace();
+
+            var unload = SceneManager.UnloadSceneAsync(scene);
+            if (unload != null) while (!unload.isDone) yield return null;
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            FastLapBook.PathOverride = null;
+            FastLapBook.Use(null);
+            try { if (File.Exists(recordsPath)) File.Delete(recordsPath); } catch (IOException) { }
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator GamepadNavigatesTheMainMenuAndConfirmsTheHighlightedRow()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            OpenContent();
+            string recordsPath = Path.Combine(Path.GetTempPath(), "slipstream-gamepad-records-" +
+                                              System.Guid.NewGuid().ToString("N").Substring(0, 8) + ".json");
+            FastLapBook.PathOverride = recordsPath;
+            FastLapBook.Use(new FastLapBook());
+
+            var disabledGamepads = _disabledGamepads;
+            foreach (var device in InputSystem.devices)
+                if (device is Gamepad && device.enabled)
+                {
+                    InputSystem.DisableDevice(device);
+                    disabledGamepads.Add(device);
+                }
+            var gamepad = InputSystem.AddDevice<Gamepad>();
+            _addedGamepads.Add(gamepad);
+            yield return null;
+
+            var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
+            Assert.IsNotNull(loading, "11_Menus is in the build settings");
+            while (!loading.isDone) yield return null;
+            yield return null;
+
+            var scene = SceneManager.GetSceneByName("11_Menus");
+            Assert.IsTrue(scene.IsValid() && scene.isLoaded);
+            var controller = Object.FindFirstObjectByType<MenuController>();
+            Assert.IsNotNull(controller);
+            yield return WaitMenu(controller, "Start Menu");
+
+            var startMenu = controller.CurrentMenu;
+            yield return WaitUntil(() => startMenu.Hovered == 0, "the gamepad to pre-select the first row");
+            Assert.IsTrue(startMenu.Highlight.Visible, "the connected gamepad pre-selects the first row");
+
+            var row = startMenu.transform.Find("Screen/Row 1");
+            var label = row.Find("Label");
+            var box = startMenu.Highlight;
+            Assert.IsNotNull(box, "the highlight box is built on demand");
+            Assert.IsTrue(box.Visible, "the box marks the pre-selected row");
+            Assert.AreSame(row, box.Image.transform.parent,
+                           "the box is a child of the row, so it draws over the row's own bitmap");
+            Assert.Less(box.Image.transform.GetSiblingIndex(), label.GetSiblingIndex(),
+                        "the box draws below the row's label");
+            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)box.Image.color,
+                            "#fea700 at half alpha");
+            var rect = box.Image.rectTransform;
+            Assert.AreEqual(new Vector2(0f, 0f), rect.anchoredPosition);
+            Assert.AreEqual(new Vector2(120f, 15f), rect.sizeDelta, "the box covers the button bitmap");
+
+            // Down moves to the second row and Up comes back.
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return WaitUntil(() => startMenu.Hovered == 1, "down to move the highlight to row 2");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return null;
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.DpadUp));
+            yield return WaitUntil(() => startMenu.Hovered == 0, "up to move it back to row 1");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return null;
+
+            // North confirms the highlighted row: Race Type opens.
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.North));
+            yield return WaitMenu(controller, "Race Type");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return null;
+
+            Assert.AreEqual("Race Type", controller.CurrentMenu.name);
+            Assert.AreEqual(-1, startMenu.Hovered, "the confirmed row is cleared on the way out");
+            Assert.IsFalse(startMenu.Highlight.Visible, "the box hides with the highlight");
+            yield return WaitUntil(() => controller.CurrentMenu.Hovered == 0,
+                                   "the new menu to pre-select its first row");
+            Assert.IsTrue(controller.CurrentMenu.Highlight.Visible,
+                          "the first row of the new menu is highlighted without a press");
+
+            // East is the menus' Escape: it leaves Race Type for the Start Menu.
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.East));
+            yield return WaitMenu(controller, "Start Menu");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return null;
+            Assert.AreEqual("Start Menu", controller.CurrentMenu.name, "East goes back to the parent menu");
+            yield return WaitUntil(() => startMenu.Hovered == 0, "the Start Menu to pre-select row 1 again");
+
+            // South opens Race Type again; South on Practice opens the showroom, pre-selecting craft 1.
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitMenu(controller, "Race Type");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return null;
+            yield return WaitUntil(() => controller.CurrentMenu.Hovered == 0, "Race Type to pre-select Practice");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => controller.CurrentStage == MenuController.Stage.Vehicle &&
+                                        controller.CurrentVehicle != null &&
+                                        controller.CurrentVehicle.Visible &&
+                                        !controller.Transitioning,
+                                   "the Practice showroom");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            var vehicle = controller.CurrentVehicle;
+            yield return WaitUntil(() => vehicle.HoverZone == 1, "the showroom to pre-select craft 1");
+            Assert.IsTrue(vehicle.Highlight.Visible, "the first craft is highlighted without a press");
+            Assert.AreSame(vehicle.transform.Find("Screen/Craft 1"), vehicle.Highlight.Image.transform.parent);
+
+            // East in the showroom is the Escape cancel: back to the Start Menu, then back in.
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.East));
+            yield return WaitMenu(controller, "Start Menu");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return null;
+            yield return WaitUntil(() => startMenu.Hovered == 0, "the Start Menu to pre-select row 1");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitMenu(controller, "Race Type");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return null;
+            yield return WaitUntil(() => controller.CurrentMenu.Hovered == 0, "Race Type to pre-select Practice");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => controller.CurrentStage == MenuController.Stage.Vehicle &&
+                                        controller.CurrentVehicle != null &&
+                                        controller.CurrentVehicle.Visible &&
+                                        !controller.Transitioning,
+                                   "the Practice showroom again");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            vehicle = controller.CurrentVehicle;
+            yield return WaitUntil(() => vehicle.HoverZone == 1, "the showroom to pre-select craft 1 again");
+
+            // West confirms the craft: the panel opens and pre-selects Accept.
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.West));
+            yield return WaitUntil(() => vehicle.Phase == VehicleScreen.Stage.Panel, "the vehicle panel");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return WaitUntil(() => vehicle.HoverSlot == 0, "the panel to pre-select Accept");
+            Assert.IsTrue(vehicle.Highlight.Visible, "Accept is highlighted without a press");
+
+            // East in the panel is the Escape cancel: back to the showroom, craft 1 hovering again.
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.East));
+            yield return WaitUntil(() => vehicle.Phase == VehicleScreen.Stage.Showroom, "East to cancel the panel");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return null;
+            yield return WaitUntil(() => vehicle.HoverZone == 1, "the showroom craft to be pre-selected again");
+
+            // North confirms the craft again, then Accept: Choose Track opens and pre-selects row 1.
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.North));
+            yield return WaitUntil(() => vehicle.Phase == VehicleScreen.Stage.Panel, "the vehicle panel again");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            yield return WaitUntil(() => vehicle.HoverSlot == 0, "the panel to pre-select Accept again");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.North));
+            yield return WaitUntil(() => controller.CurrentStage == MenuController.Stage.Track &&
+                                        controller.CurrentTrack != null && controller.CurrentTrack.Visible,
+                                   "Choose Track after the practice showroom");
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            var track = controller.CurrentTrack;
+            yield return WaitUntil(() => track.Phase == TrackSelectScreen.Stage.Choosing, "the track list to choose");
+            yield return WaitUntil(() => track.HoveredRow == 1, "the track list to pre-select row 1");
+            Assert.IsTrue(track.Highlight.Visible, "row 1 is highlighted without a press");
+            Assert.AreSame(track.transform.Find("Screen/Row 1"), track.Highlight.Image.transform.parent);
 
             var unload = SceneManager.UnloadSceneAsync(scene);
             if (unload != null) while (!unload.isDone) yield return null;

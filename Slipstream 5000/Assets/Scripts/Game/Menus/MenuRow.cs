@@ -44,6 +44,9 @@ namespace Slipstream.Game
 
         /// <summary>The line the row currently shows, for tests and probes.</summary>
         public string LabelText => _label != null ? _label.text : null;
+
+        /// <summary>The row's TMP label (the gamepad highlight box goes under it).</summary>
+        public TMP_Text Label => _label != null ? _label : previewLabel;
         public int X { get { return _art.IsValid ? _art.X : 0; } }
         public int Y { get { return _art.IsValid ? _art.Y : 0; } }
         public int Width { get { return _art.IsValid ? _art.Width : 120; } }

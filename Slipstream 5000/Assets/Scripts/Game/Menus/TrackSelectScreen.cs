@@ -70,6 +70,7 @@ namespace Slipstream.Game
         TrackSelectArt _art;
         Material[] _rowMaterials;
         Texture2D _pattern;
+        UiHighlightBox _highlight;
 
         float _dissolveClock;
         int _dissolveStep;
@@ -122,6 +123,9 @@ namespace Slipstream.Game
 
         /// <summary>True when the row carries the CHTRACKB.SPR lock overlay.</summary>
         public bool IsRowLocked(int row) => TrackSelect.IsRowLocked(row, AllowedRow);
+
+        /// <summary>The amber box behind the hovered row's label (built on demand).</summary>
+        public UiHighlightBox Highlight => _highlight;
 
         public bool Ready { get; private set; }
         public bool Visible { get; private set; }
@@ -337,6 +341,11 @@ namespace Slipstream.Game
             if (_canvas != null) _canvas.enabled = visible;
             if (_globe != null) _globe.SetVisible(visible);
             Visible = visible;
+            if (_highlight != null)
+            {
+                if (visible) RefreshHighlight();
+                else _highlight.Hide();
+            }
         }
 
         /// <summary>The pointer, mapped into the screen rect's own 320x200 pixels.</summary>
@@ -345,13 +354,48 @@ namespace Slipstream.Game
             if (Phase != Stage.Choosing) return;
             if (ChosenRow != 0) return;                     // 0x5b100: the list stops once a row is taken
 
-            int row = TrackSelect.RowAt((int)x, (int)y);
+            SetHoveredRow(TrackSelect.RowAt((int)x, (int)y));
+        }
+
+        /// <summary>
+        /// Gamepad navigation: the ten rows in order, wrapping round.  Right/down moves on,
+        /// left/up moves back; a locked row can be highlighted, the confirm gate still refuses it.
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready || Phase != Stage.Choosing || ChosenRow != 0) return;
+            bool forward = dy > 0 || (dy == 0 && dx > 0);
+            bool backward = dy < 0 || (dy == 0 && dx < 0);
+            if (!forward && !backward) return;
+
+            int count = TrackSelect.RowCount;
+            int current = HoveredRow;
+            int next;
+            if (current < 1 || current > count) next = backward ? count : 1;
+            else next = forward ? (current % count) + 1 : ((current - 2 + count) % count) + 1;
+            SetHoveredRow(next);
+        }
+
+        void SetHoveredRow(int row)
+        {
             if (row == HoveredRow) return;
 
             HoveredRow = row;
             Level = 0;                                      // 0x5b128
             _globe?.BeginTurn();
             SetHoverPictures();
+        }
+
+        /// <summary>
+        /// With a gamepad connected the list starts on row 1 once the rows are choosing, so the
+        /// highlight is visible before any button is pressed.  True when it selected a row.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready || Phase != Stage.Choosing || ChosenRow != 0) return false;
+            if (HoveredRow >= 1 && HoveredRow <= TrackSelect.RowCount) return false;
+            SetHoveredRow(1);
+            return true;
         }
 
         /// <summary>
@@ -495,6 +539,25 @@ namespace Slipstream.Game
                     ? (locked ? row.LockedHighlight : row.Highlight)
                     : (locked ? row.LockedNormal : row.Normal);
             }
+            RefreshHighlight();
+        }
+
+        /// <summary>The amber box over the hovered row's bitmap, under the row's text.</summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Ready || _art == null || _rows == null || HoveredRow < 1 ||
+                HoveredRow > TrackSelect.RowCount || _rows[HoveredRow - 1] == null)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int index = HoveredRow - 1;
+            var row = _art.Rows[index];
+            var text = rowTexts != null && index < rowTexts.Length ? rowTexts[index] : null;
+            _highlight.Show((RectTransform)_rows[index].transform, 0, 0, row.Width, row.Height,
+                            text != null ? text.transform : null);
         }
 
         /// <summary>Maps a screen point into the 320x200 rect's top-left coordinates.</summary>

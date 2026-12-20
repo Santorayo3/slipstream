@@ -492,6 +492,7 @@ namespace Slipstream.Game
                  _conflictNormal, _conflictHover;
         int _playerControlPlayer = 1;
         int _captureOffset = -1;
+        UiHighlightBox _highlight;
         int _calibrationJoystick;
         bool _calibrationPresent;
         bool _calibrationTracking;
@@ -532,6 +533,9 @@ namespace Slipstream.Game
 
         public bool CapturingControl => _captureOffset >= 0;
         public int CaptureOffset => _captureOffset;
+
+        /// <summary>The amber box behind the hovered row's label (built on demand).</summary>
+        public UiHighlightBox Highlight => _highlight;
         public int PlayerControlPlayer => _playerControlPlayer;
         public int CalibrationJoystick => _calibrationJoystick;
         public bool CalibrationPresent => _calibrationPresent;
@@ -1194,6 +1198,7 @@ namespace Slipstream.Game
         void RefreshHover()
         {
             if (!Ready) return;
+            RefreshHighlight();
             if (_panel == Panel.PlayerControls)
             {
                 RefreshPlayerControlsHighlight();
@@ -1525,11 +1530,16 @@ namespace Slipstream.Game
 
             if (keyboard != null) HandleArrows(keyboard);
 
-            bool confirm = click || (keyboard != null &&
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero) Navigate(step.x, step.y);
+            if (GamepadUi.Connected) PreselectForGamepad();
+
+            bool confirm = click || GamepadUi.ConfirmButtonPressed() || (keyboard != null &&
                 (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame));
             if (confirm) ConfirmHovered();
 
-            if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame) Cancel();
+            if (GamepadUi.BackButtonPressed() ||
+                (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)) Cancel();
         }
 
         void UpdateCalibrationTracking()
@@ -1610,6 +1620,125 @@ namespace Slipstream.Game
             _listIndex = next;
             _hoveredRow = RowForItem(_panel, next);
             RefreshHover();
+        }
+
+        /// <summary>
+        /// With a gamepad connected every panel starts on its first option (the calibration and
+        /// conflict dialogs on Ok), so the highlight is visible before any button is pressed.  True
+        /// when it selected an option.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready || _captureOffset >= 0 || _hoveredRow > 0) return false;
+            if (_panel == Panel.JoystickCalibration || _panel == Panel.ControlConflict)
+            {
+                _hoveredRow = 1;
+                _listIndex = 0;
+                RefreshHover();
+                return true;
+            }
+
+            int count = OptionCount(_panel);
+            if (count <= 0) return false;
+            _listIndex = 0;
+            _hoveredRow = RowForItem(_panel, 0);
+            RefreshHover();
+            return true;
+        }
+
+        /// <summary>
+        /// Gamepad navigation of the current panel's option list: right/down moves on, left/up moves
+        /// back, and with nothing highlighted yet it picks the first option (right/down) or the last
+        /// (left/up).  The calibration and conflict dialogs have a single option, Ok.
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready || _captureOffset >= 0) return;
+            if (dx == 0 && dy == 0) return;
+
+            if (_panel == Panel.JoystickCalibration || _panel == Panel.ControlConflict)
+            {
+                if (_hoveredRow == 1) return;
+                _hoveredRow = 1;
+                _listIndex = 0;
+                RefreshHover();
+                return;
+            }
+
+            bool forward = dy > 0 || (dy == 0 && dx > 0);
+            bool backward = dy < 0 || (dy == 0 && dx < 0);
+            if (!forward && !backward) return;
+
+            int next;
+            if (_hoveredRow <= 0 || _listIndex < 0)
+                next = backward ? OptionCount(_panel) - 1 : 0;
+            else
+                next = NextItem(_panel, _listIndex, dx, dy);
+            if (next < 0) return;
+
+            _listIndex = next;
+            _hoveredRow = RowForItem(_panel, next);
+            RefreshHover();
+        }
+
+        /// <summary>
+        /// Shows the amber box over the hovered row's button (child of the row, so above its body
+        /// and edges) and under the panel's label for that row.
+        /// </summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Ready || _hoveredRow <= 0)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            Row[] rows;
+            int[][] rects;
+            int title;
+            switch (_panel)
+            {
+                case Panel.General:
+                    rows = generalRows; rects = GeneralRects; title = GeneralTitleRow; break;
+                case Panel.Detail:
+                    rows = detailRows; rects = DetailRects; title = DetailTitleRow; break;
+                case Panel.Difficulty:
+                    rows = difficultyRows; rects = DifficultyRects; title = DifficultyTitleRow; break;
+                case Panel.Sound:
+                    rows = soundRows; rects = SoundRects; title = SoundTitleRow; break;
+                case Panel.Controls:
+                    rows = controlsRows; rects = ControlsRects; title = ControlsTitleRow; break;
+                case Panel.PlayerControls:
+                    rows = playerControlRows; rects = PlayerControlRects; title = PlayerControlsTitleRow; break;
+                case Panel.JoystickCalibration:
+                    rows = calibrationRows; rects = CalibrationRects; title = JoystickCalibrationTitleRow; break;
+                case Panel.ControlConflict:
+                    rows = conflictRows; rects = ControlConflictRects; title = ControlConflictTitleRow; break;
+                default:
+                    rows = rootRows; rects = RootRects; title = RootTitleRow; break;
+            }
+
+            int index = _hoveredRow - 1;
+            if (rows == null || rects == null || _hoveredRow == title || index < 0 ||
+                index >= rows.Length || index >= rects.Length)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            var row = rows[index];
+            Transform parent = row != null && row.button != null ? row.button.transform
+                             : row != null && row.body != null ? row.body.transform.parent : null;
+            var parentRect = parent as RectTransform;
+            if (parentRect == null)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int[] rect = rects[index];
+            _highlight.Show(parentRect, 0, 0, rect[2] - rect[0] + 1, rect[3] - rect[1] + 1);
         }
 
         /// <summary>Maps a screen point to this screen's 320x200 pixels (origin top-left).</summary>
@@ -2115,6 +2244,23 @@ namespace Slipstream.Game
         /// <summary>The hit row an option-list item points at.</summary>
         public static int RowForItem(Panel panel, int item) =>
             panel == Panel.Root ? item + 2 : item + 1;
+
+        /// <summary>The number of options in a panel's list (the title row is not one).</summary>
+        public static int OptionCount(Panel panel)
+        {
+            switch (panel)
+            {
+                case Panel.Root: return 6;
+                case Panel.Detail: return 2;
+                case Panel.Difficulty: return 3;
+                case Panel.Sound: return 5;
+                case Panel.Controls: return 4;
+                case Panel.PlayerControls: return 10;
+                case Panel.JoystickCalibration:
+                case Panel.ControlConflict: return 1;
+                default: return 6;      // General: five settings and Ok
+            }
+        }
 
         /// <summary>Applies one arrow move to the option list: the four direction arrays, -1 = no move.</summary>
         public static int NextItem(Panel panel, int item, int dx, int dy)

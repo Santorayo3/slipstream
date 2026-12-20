@@ -38,6 +38,7 @@ namespace Slipstream.Game
         [SerializeField] TMP_Text cheatMessage;
 
         MenuRow[] _rows;
+        UiHighlightBox _highlight;
         int _hovered = -1;
         Canvas _canvas;
         int _language;
@@ -46,6 +47,9 @@ namespace Slipstream.Game
         public RectTransform Screen => screen;
         public int Hovered => _hovered;
         public int Language => _language;
+
+        /// <summary>The amber box behind the hovered row's label (built on demand).</summary>
+        public UiHighlightBox Highlight => _highlight;
 
         /// <summary>The text a row's TMP label currently shows, for tests and probes.</summary>
         public string RowLabelText(int index) =>
@@ -75,6 +79,7 @@ namespace Slipstream.Game
             RefreshCheatMessage();
             if (_canvas != null) _canvas.enabled = visible;
             Visible = visible;
+            RefreshHighlight();
         }
 
         /// <summary>For the scene builder and the tests.</summary>
@@ -136,6 +141,7 @@ namespace Slipstream.Game
             ConfigurationSettings.Changed -= OnConfigurationChanged;
             ConfigurationSettings.Changed += OnConfigurationChanged;
             RefreshCheatMessage();
+            RefreshHighlight();
         }
 
         void OnDestroy()
@@ -181,8 +187,28 @@ namespace Slipstream.Game
         public void SetHover(int index)
         {
             _hovered = index;
-            if (_rows == null) return;
-            for (int i = 0; i < _rows.Length; i++) _rows[i].SetHovered(i == index);
+            if (_rows != null)
+                for (int i = 0; i < _rows.Length; i++) _rows[i].SetHovered(i == index);
+            RefreshHighlight();
+        }
+
+        /// <summary>
+        /// Shows the amber box over the hovered row's bitmap and under its label, or hides it when
+        /// no row is hovered or the canvas is off.
+        /// </summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Visible || _rows == null || _hovered < 0 || _hovered >= _rows.Length || _rows[_hovered] == null)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            var row = _rows[_hovered];
+            var label = row.Label;
+            _highlight.Show((RectTransform)row.transform, 0, 0, row.Width, row.Height,
+                            label != null ? label.transform : null);
         }
 
         /// <summary>

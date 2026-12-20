@@ -163,6 +163,9 @@ namespace Slipstream.Game
         /// <summary>The 1-based hovered button (positions 1 Save Game / 2 Continue, final 1 Ok), 0 none.</summary>
         public int HoveredButton { get; private set; }
 
+        /// <summary>The amber box over the hovered button's frame and under its label.</summary>
+        public UiHighlightBox Highlight => _highlight;
+
         /// <summary>The rows currently shown, in standing order.</summary>
         public IReadOnlyList<ChampionshipSeries.StandingRow> Rows { get; private set; } =
             new List<ChampionshipSeries.StandingRow>();
@@ -186,6 +189,7 @@ namespace Slipstream.Game
         int _openedFrame = -1;
         Vector2 _lastMouse;
         bool _hasMouse;
+        UiHighlightBox _highlight;
 
         int ButtonCount => finalPositions ? 1 : 2;
         string TableStem => finalPositions ? FinalTableStem : PositionsTableStem;
@@ -515,17 +519,22 @@ namespace Slipstream.Game
             }
 
             var keyboard = Keyboard.current;
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero) Navigate(step.x, step.y);
+            if (GamepadUi.Connected) PreselectForGamepad();
+
             bool confirmKey = keyboard != null &&
                 (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame);
 
-            if (!finalPositions && keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+            if (!finalPositions && (GamepadUi.BackButtonPressed() ||
+                                    (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)))
             {
                 // FUN_0005623e checks key 1 first and returns 1 (Save Game) whatever is hovered.
                 ConfirmButton(1);
                 return;
             }
 
-            if (click || confirmKey) ConfirmHovered();
+            if (click || confirmKey || GamepadUi.ConfirmButtonPressed()) ConfirmHovered();
         }
 
         /// <summary>Maps a screen point to this screen's 320x200 pixels (origin top-left).</summary>
@@ -567,7 +576,71 @@ namespace Slipstream.Game
                 var sprite = hovered ? _bodyBright[i] : _bodyDim[i];
                 if (sprite != null) body.sprite = sprite;
             }
+            RefreshHighlight();
         }
+
+        /// <summary>
+        /// Gamepad navigation of the screen's buttons (Save Game and Continue, or the final
+        /// screen's Ok), wrapping round.  Right/down moves on, left/up moves back.
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready) return;
+            bool forward = dy > 0 || (dy == 0 && dx > 0);
+            bool backward = dy < 0 || (dy == 0 && dx < 0);
+            if (!forward && !backward) return;
+
+            int count = ButtonCount;
+            int current = HoveredButton;
+            int next;
+            if (current < 1 || current > count) next = backward ? count : 1;
+            else next = forward ? (current % count) + 1 : ((current - 2 + count) % count) + 1;
+            if (next == HoveredButton) return;
+            HoveredButton = next;
+            RefreshHover();
+        }
+
+        /// <summary>
+        /// With a gamepad connected the screen starts on the first button (Save Game, or the final
+        /// screen's Ok), so the highlight is visible before any button is pressed.  True when it
+        /// selected a button.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready || !IsOpen || HoveredButton != 0) return false;
+            HoveredButton = 1;
+            RefreshHover();
+            return true;
+        }
+
+        /// <summary>The amber box over the hovered button's frame, under its label.</summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Ready || !IsOpen || HoveredButton < 1 || HoveredButton > ButtonCount)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int index = HoveredButton - 1;
+            var frame = buttons != null && index < buttons.Length ? buttons[index] : null;
+            var parent = FrameRoot(frame);
+            if (parent == null)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int[] rect = ButtonRects[index];
+            _highlight.Show((RectTransform)parent, 0, 0, rect[2] - rect[0] + 1, rect[3] - rect[1] + 1,
+                            frame.label != null ? frame.label.transform : null);
+        }
+
+        static Transform FrameRoot(Frame frame) =>
+            frame == null ? null :
+            frame.button != null ? frame.button.transform :
+            frame.body != null ? frame.body.transform.parent : null;
 
         /// <summary>Enter or the left button with a hovered button confirms it; nothing hovered loops.</summary>
         public void ConfirmHovered()

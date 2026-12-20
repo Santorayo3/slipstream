@@ -187,6 +187,9 @@ namespace Slipstream.Game
         /// <summary>The 1-based hovered box (1 title, 2 "&lt;", 3 "&gt;", 4 "Ok"), or 0 for none.</summary>
         public int Hovered { get; private set; }
 
+        /// <summary>The amber box over the hovered button's frame and under its label.</summary>
+        public UiHighlightBox Highlight => _highlight;
+
         /// <summary>True while the screen is reading a name for a new entry (FUN_00042389).</summary>
         public bool Naming { get; private set; }
 
@@ -225,6 +228,7 @@ namespace Slipstream.Game
         bool _hasMouse;
         float _blinkClock;
         float _idleClock;
+        UiHighlightBox _highlight;
 
         // the three rows' dissolve: their levels ([0x42000], [0x42004], [0x42008]), the 256x46
         // pattern FUN_0003259E walks, and the per-graphic materials that read it in row space
@@ -600,9 +604,9 @@ namespace Slipstream.Game
             Dress();
             IsOpen = true;
             RefreshRows();
+            Hovered = 0;
             RefreshHover();
             ResetDissolve();
-            Hovered = 0;
             _hasMouse = false;
             for (int i = 0; i < 3 && buttons != null && i < buttons.Length; i++)
                 ShowFrame(buttons[i], !Naming);            // the name entry draws the title only
@@ -1102,14 +1106,20 @@ namespace Slipstream.Game
             }
 
             var keyboard = Keyboard.current;
-            if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+            if (GamepadUi.BackButtonPressed() ||
+                (keyboard != null && keyboard.escapeKey.wasPressedThisFrame))
             {
                 Exit();
                 return;
             }
 
-            bool confirm = click || (keyboard != null &&
-                (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame));
+            Vector2Int step = GamepadUi.Navigate();
+            if (step != Vector2Int.zero) Navigate(step.x, step.y);
+            if (GamepadUi.Connected) PreselectForGamepad();
+
+            bool confirm = click || GamepadUi.ConfirmButtonPressed() ||
+                (keyboard != null &&
+                 (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame));
             if (confirm) ConfirmHovered();
         }
 
@@ -1152,7 +1162,79 @@ namespace Slipstream.Game
                 var sprite = Hovered == i + 2 ? _bodyBright[i] : _bodyDim[i];
                 if (sprite != null) body.sprite = sprite;
             }
+            RefreshHighlight();
         }
+
+        /// <summary>
+        /// The three boxes left to right: "&lt;" (hit 2), "Ok" (hit 4) and "&gt;" (hit 3).  The hit
+        /// table's order is not the visual order - Ok sits between the two arrows - so navigation
+        /// follows the screen's layout.
+        /// </summary>
+        static readonly int[] NavOrder = { 2, 4, 3 };
+
+        /// <summary>
+        /// Gamepad navigation of the three boxes "&lt;", "Ok" and "&gt;" in their on-screen order,
+        /// wrapping round.  Right/down moves on, left/up moves back.
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready || Naming) return;
+            bool forward = dy > 0 || (dy == 0 && dx > 0);
+            bool backward = dy < 0 || (dy == 0 && dx < 0);
+            if (!forward && !backward) return;
+
+            int index = Array.IndexOf(NavOrder, Hovered);
+            int next;
+            if (index < 0)
+                next = backward ? NavOrder[NavOrder.Length - 1] : NavOrder[0];
+            else
+                next = forward ? NavOrder[(index + 1) % NavOrder.Length]
+                               : NavOrder[(index + NavOrder.Length - 1) % NavOrder.Length];
+            if (next == Hovered) return;
+            Hovered = next;
+            RefreshHover();
+        }
+
+        /// <summary>
+        /// With a gamepad connected the browse screen starts on the first option, "&lt;", so the
+        /// highlight is visible before any button is pressed.  True when it selected an option.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready || !IsOpen || Naming || Hovered != 0) return false;
+            Hovered = NavOrder[0];
+            RefreshHover();
+            return true;
+        }
+
+        /// <summary>The amber box over the hovered button's frame, under its label.</summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Ready || !IsOpen || Naming || Hovered < 2 || Hovered > 4)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int index = Hovered - 2;
+            var frame = buttons != null && index < buttons.Length ? buttons[index] : null;
+            var parent = FrameRoot(frame);
+            if (parent == null)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            int[] rect = Rects[Hovered - 1];
+            _highlight.Show((RectTransform)parent, 0, 0, rect[2] - rect[0] + 1, rect[3] - rect[1] + 1,
+                            frame.label != null ? frame.label.transform : null);
+        }
+
+        static Transform FrameRoot(Frame frame) =>
+            frame == null ? null :
+            frame.button != null ? frame.button.transform :
+            frame.body != null ? frame.body.transform.parent : null;
 
         /// <summary>Enter or the left button on the hovered box (0x4211E).</summary>
         public void ConfirmHovered()

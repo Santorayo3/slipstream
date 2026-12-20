@@ -147,6 +147,9 @@ namespace Slipstream.Game
             set => pollInput = value;
         }
 
+        /// <summary>The amber box over the hovered slot or Cancel (built on demand).</summary>
+        public UiHighlightBox Highlight => _highlight;
+
         public string SlotNameText(int slot) =>
             slot >= 0 && slot < SlotCount && _slotNames != null && slot < _slotNames.Length
                 ? _slotNames[slot] : SaveGameFile.UnusedSlotText;
@@ -181,6 +184,9 @@ namespace Slipstream.Game
         string _typedName = "";
         int _hoveredZone;
         int _openedFrame = -1;
+        UiHighlightBox _highlight;
+        bool _hasMouse;
+        Vector2 _lastMouse;
 
         SaveGameFile _file;
         string[] _slotNames = new string[SlotCount];
@@ -454,6 +460,7 @@ namespace Slipstream.Game
             UnhookText();
             ResetAnimation();
             _openedFrame = Time.frameCount;
+            _hasMouse = false;
             IsOpen = true;
             SetCanvasVisible(true);
             RefreshStrings();
@@ -470,6 +477,7 @@ namespace Slipstream.Game
             _caretOn = false;
             _pendingPayload = null;
             if (caret != null) caret.enabled = false;
+            if (_highlight != null) _highlight.Hide();
             SetCanvasVisible(false);
         }
 
@@ -632,6 +640,40 @@ namespace Slipstream.Game
 
             RefreshCaretState();
             RefreshSlots();
+            RefreshHighlight();
+        }
+
+        /// <summary>
+        /// The amber box over the hovered slot's picture, or centred under the Cancel line.
+        /// </summary>
+        void RefreshHighlight()
+        {
+            if (_highlight == null) _highlight = new UiHighlightBox();
+            if (!Ready || !IsOpen || screen == null || _phase != Phase.Idle)
+            {
+                _highlight.Hide();
+                return;
+            }
+
+            var before = promptLines != null && promptLines.Length > 0 && promptLines[0] != null
+                ? promptLines[0].transform : null;
+
+            if (_hoveredZone >= 1 && _hoveredZone <= SlotCount)
+            {
+                var rect = SlotRects[_hoveredZone - 1];
+                _highlight.Show(screen, rect[0], rect[1], rect[2], rect[3], before);
+                return;
+            }
+
+            if (_hoveredZone == CancelZone && cancelLabel != null)
+            {
+                int textWidth = Mathf.Max(1, MeasureName(cancelLabel.text));
+                int glyph = _font != null ? _font.Height : 8;
+                _highlight.Show(screen, (PictureWidth - textWidth) / 2, CancelTop, textWidth, glyph, before);
+                return;
+            }
+
+            _highlight.Hide();
         }
 
         void ShowSlotName(int slot)
@@ -985,10 +1027,51 @@ namespace Slipstream.Game
         public void Point(float x, float y)
         {
             if (!Ready || !IsOpen || _phase != Phase.Idle) return;
-            int zone = ZoneAt(x, y);
+            SetHoveredZone(ZoneAt(x, y));
+        }
+
+        /// <summary>
+        /// Gamepad navigation: the six slots followed by Cancel, wrapping round.  With no save file
+        /// to load, Cancel is the only option.
+        /// </summary>
+        public void Navigate(int dx, int dy)
+        {
+            if (!Ready || !IsOpen || _phase != Phase.Idle) return;
+            bool forward = dy > 0 || (dy == 0 && dx > 0);
+            bool backward = dy < 0 || (dy == 0 && dx < 0);
+            if (!forward && !backward) return;
+
+            if (_mode == Mode.Load && !HasSaveFile)
+            {
+                SetHoveredZone(CancelZone);
+                return;
+            }
+
+            int zone = _hoveredZone;
+            int next;
+            if (zone < 1 || zone > CancelZone) next = backward ? CancelZone : 1;
+            else if (forward) next = zone == CancelZone ? 1 : zone + 1;
+            else next = zone == 1 ? CancelZone : zone - 1;
+            SetHoveredZone(next);
+        }
+
+        void SetHoveredZone(int zone)
+        {
             if (zone == _hoveredZone) return;
             _hoveredZone = zone;
             Refresh();
+        }
+
+        /// <summary>
+        /// With a gamepad connected the screen starts on slot 1 - or on Cancel when there is no save
+        /// file to load - so the highlight is visible before any button is pressed.  True when it
+        /// selected an option.
+        /// </summary>
+        public bool PreselectForGamepad()
+        {
+            if (!Ready || !IsOpen || _phase != Phase.Idle || _hoveredZone != 0) return false;
+            SetHoveredZone(_mode == Mode.Load && !HasSaveFile ? CancelZone : 1);
+            return true;
         }
 
         void Update()
@@ -1007,14 +1090,30 @@ namespace Slipstream.Game
             bool click = false;
             if (_phase == Phase.Idle && mouse != null)
             {
+                Vector2 position = mouse.position.ReadValue();
                 click = mouse.leftButton.wasPressedThisFrame;
-                if (TryPoint(mouse.position.ReadValue(), out float x, out float y)) Point(x, y);
+                if (!_hasMouse || position != _lastMouse || click)
+                {
+                    _hasMouse = true;
+                    _lastMouse = position;
+                    if (TryPoint(position, out float x, out float y)) Point(x, y);
+                }
+            }
+
+            if (_phase == Phase.Idle)
+            {
+                Vector2Int step = GamepadUi.Navigate();
+                if (step != Vector2Int.zero) Navigate(step.x, step.y);
+                if (GamepadUi.Connected) PreselectForGamepad();
             }
 
             var keyboard = Keyboard.current;
-            bool confirm = click || (keyboard != null &&
-                (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame));
-            bool cancel = keyboard != null && keyboard.escapeKey.wasPressedThisFrame;
+            bool confirm = click || (_phase == Phase.Idle && GamepadUi.ConfirmButtonPressed()) ||
+                (keyboard != null &&
+                 (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame));
+            // East is Escape in the screen's own loop; the name entry stays keyboard-only for now.
+            bool cancel = (_phase != Phase.NameEntry && GamepadUi.BackButtonPressed()) ||
+                (keyboard != null && keyboard.escapeKey.wasPressedThisFrame);
 
             Tick(deltaTime, confirm, cancel);
 

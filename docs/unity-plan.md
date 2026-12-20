@@ -606,7 +606,8 @@ The Unity side:
   | `Point` / `Click` / `MouseDelta` | the mouse | the menus' cursor and buttons |
   | `ViewCockpit`..`ViewExternal`, `P2ViewCockpit`..`P2ViewExternal` | F1..F5 and F6..F10 | the view table's own key columns (`0x42CAB`, scan codes `0x3B..0x3F` and `0x40..0x44`): `0x43EA3` polls them out of the guest's key table, so a press is a key tap (`slip_tap_key`) and the machine selects the view |
 
-  The template's `UI` map stays in the same asset for menu widgets.
+  The template's `UI` map stays in the same asset (`InputTests` checks it); the screens poll the
+  devices directly rather than using it.
 * `InputRouter` loads the asset (`Resources.Load`, so it needs no scene wiring and ships in the
   build) and looks every action up **by name**; `InputRouter.ActionNames` lists them and
   `InputTests` fails if the asset loses one, so a rename cannot silently unbind a control.  The
@@ -625,8 +626,50 @@ The Unity side:
   original key-code table and records into `slipstream-config.json`; `InputRouter.Rebind` /
   `SaveOverrides` / `ResetOverrides` / `Describe` remain available for the Input System action
   asset's own overrides;
-* menus use the Input System UI module + EventSystem; the cursor is the original sprite if
-  available, with a fallback.
+* menus and dialogs poll the Input System devices directly - `Mouse.current`, `Keyboard.current`
+  and `Gamepad.current` (see the gamepad front end below) - because the original's screens
+  hit-test a 320x200 pointer rather than EventSystem widgets; the template's `UI` map stays in the
+  asset unused.
+* **gamepad front end**: the whole UI can be driven with a gamepad.  `GamepadUi`
+  (`Assets/Scripts/Game/GamepadUi.cs`) takes one navigation step from the d-pad or the left
+  stick (a press is one step; a held direction repeats after 0.4 s every 0.12 s); South, West
+  or North are the confirm press (`ConfirmButtonPressed` - the same select the mouse click or
+  Enter is) and **East is the Escape key** (`BackButtonPressed`): it does on every screen what
+  key 1 (0x01) does there - back from Race Type / Two Players to the parent menu, cancel the
+  showroom / vehicle panel / track list / garage, leave a configuration sub-panel or dialog
+  (`ConfigurationScreen.Cancel`), Cancel on the Saved Game load screen, Skip the track
+  introduction / preview, Close the race pause popup (row 1, Continue Race), Continue on the
+  race results (0x5AB28's key 1), Save Game on the Championship positions (0x5623E's key 1),
+  and dismiss the content boot message.  Only added, enabled `Gamepad` devices are read
+  (`Gamepad.all`), so a stale disabled device cannot shadow the working pad.  `MenuController`,
+  `ConfigurationScreen`, `SaveGameScreen`, `BestDriversScreen`, `ChampionshipStandingsScreen`,
+  `RacePauseMenu`, `RaceResults`, `VehicleScreen`, `TrackSelectScreen`, `VehicleLoadoutScreen`
+  and `ContentBoot` read it and move their existing highlight state (`MenuScreen.SetHover`,
+  `VehicleScreen.HoverZone`/`HoverSlot`, `TrackSelectScreen.HoveredRow`,
+  `VehicleLoadoutScreen.HoveredRow`/`HoveredTile`, the configuration option list, the Saved
+  Game zone, the Best Drivers box, the standings/results button, the pause row).
+  `GamepadUi.Navigate` follows the on-screen order where it differs from the hit table (Best
+  Drivers walks `<`, `Ok`, `>`).  The vehicle showroom keeps its three horizontal rows
+  (CH_TEAM's layout, the measured `CAR<n>_FR1` rectangles in docs/formats/vehicle-select.md:
+  top 10-9-5, middle 7-6-8-4, bottom 2-1-3, left to right by their x positions):
+  left/right step to the craft beside the hovered one on the same row (a row's ends hold, and
+  the reserved craft is passed over); up/down move to the row above/below and land on the
+  craft of that row nearest in x.  The panel's Accept / Cancel / View are stacked, so Up/Down
+  walk them and left/right stay put.  While
+  `GamepadUi.Connected` is true every screen pre-selects its first option as it opens or
+  changes panel/stage (the first list row, the first selectable craft and the panel's Accept,
+  track row 1, the first garage row / pod row / grid tile, the first option of each
+  configuration panel, slot 1 or Cancel when there is nothing to load, `<` in Best Drivers,
+  Save Game / Replay, Continue Race), so the highlight is visible before any button is pressed.
+  `UiHighlightBox` (`Assets/Scripts/Game/UiHighlightBox.cs`) marks the
+  highlighted option with one semi-transparent `#fea700` box (`GamepadUi.HighlightColour`, alpha
+  `0x80`), built on demand as a child of the option's own rect and inserted just before its label,
+  so it draws above the button graphic and below the text (the row bitmap, the frame's body and
+  edges, the slot pictures, the garage's row frames or tile cell, the track row, the portrait).
+  A pointer that is resting does not clear the pad's highlight; moving or clicking the mouse takes
+  the hover back.  The two text inputs (the Saved Game and Best Drivers name entry) are left to the
+  keyboard for now: the gamepad neither confirms, navigates nor backs out there, and no box is
+  drawn.
 
 ---
 
@@ -2032,8 +2075,10 @@ implemented (`docs/formats/configuration.md`); the race monitor and track-map op
 **Progress (2026-12-17, second pass): the Two Players → Split Screen menu flow.**
 The list tree (`FUN_0004CD6B`), the link dispatcher (`FUN_0004D485`) and the mode branch
 (`FUN_000557B6` at `0x55ADF..0x55B85`) are read and transcribed into `MenuController`
-(`docs/formats/mainmenu.md`, `docs/formats/vehicle-select.md`): `OPT2` opens **LNK1..LNK4**
-(Split Screen / Serial / Modem / Network), LNK1 writes `[0x543F4] = 1` and opens **OP21..OP22**
+(`docs/formats/mainmenu.md`, `docs/formats/vehicle-select.md`): `OPT2` opens the link-type menu
+(**LNK1..LNK4** in the original; the port's `Two Players` canvas keeps only **LNK1**, Split
+Screen - the Serial / Modem / Network rows are removed, not implemented), LNK1 writes `[0x543F4] = 1`
+and opens **OP21..OP22**
 (Head to Head / Single Race), whose rows write `[0x54440]` = 2 or 10 and mode `0x12`.  The mode
 branch then runs the existing `VehicleScreen` for player 1 and, with `[0x543F4] == 1`, again for
 player 2 (entered with player 1's vehicle in `[0x457F4]`, so the pointer refuses it and

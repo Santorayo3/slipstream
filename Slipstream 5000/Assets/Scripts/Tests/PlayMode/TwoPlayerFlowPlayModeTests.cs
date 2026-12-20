@@ -1,4 +1,5 @@
-// The Two Players -> Split Screen menu flow in the authored 11_Menus scene: OPT2 opens LNK1..4,
+// The Two Players -> Split Screen menu flow in the authored 11_Menus scene: OPT2 opens the
+// link-type menu (Split Screen alone in the port: Serial / Modem / Network are removed),
 // Split Screen opens OP21..22, the mode row writes 0x12 / 2-or-10, both showrooms choose a craft
 // (player 2's refuses player 1's), the track list chooses once and both garages take a turn.
 // Player 2's Start Race publishes the split-screen RaceConfig and asks for 20_Race.
@@ -87,9 +88,13 @@ namespace Slipstream.PlayMode.Tests
             var controller = Object.FindFirstObjectByType<MenuController>();
             Assert.IsNotNull(controller);
 
-            // OPT2 (row 1) opens the link-type menu (LNK1..4)
+            // OPT2 (row 1) opens the link-type menu: the port keeps Split Screen alone (Serial,
+            // Modem and Network are removed from the scene, not implemented)
             controller.ConfirmRow(1);
             yield return WaitMenu(controller, "Two Players");
+            Assert.AreEqual(1, controller.CurrentMenu.RowCount, "the Two Players menu holds one row");
+            Assert.AreEqual("Split Screen", controller.CurrentMenu.RowLabelText(0),
+                            "the only row left is Split Screen");
 
             // LNK1 (row 0) is Split Screen -> OP21..22
             controller.ConfirmRow(0);
