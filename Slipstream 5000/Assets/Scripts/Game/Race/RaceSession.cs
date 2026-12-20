@@ -933,7 +933,12 @@ namespace Slipstream.Game
 
             State = state;
             _source = RaceSource.Transcribed;
-            _race = new RaceSimulation(_track, state);
+            var settings = ConfigurationSettings.EnsureLoaded();
+            _race = new RaceSimulation(_track, state)
+            {
+                Difficulty = settings.difficulty,
+                DamageEnabled = settings.damage,
+            };
         }
 
         /// <summary>The direction a craft in this slot faces: towards the first slot it can reach.</summary>
@@ -1129,7 +1134,7 @@ namespace Slipstream.Game
                 return;
             }
 
-            var sample = _input != null ? _input.Sample() : default;
+            var sample = _input != null ? _input.Sample(frame.DeltaScale) : default;
             _race.Step(new RaceInput(sample.Yaw, sample.Pitch, sample.Roll, sample.Buttons), frame);
             if (!ReferenceEquals(_race.State, _current)) _race.State.CopyTo(_current);
             State = _current;
@@ -1151,13 +1156,13 @@ namespace Slipstream.Game
         /// </summary>
         void StepOriginal(in SimFrame frame)
         {
-            var sample = _input != null ? _input.Sample() : default;
+            var sample = _input != null ? _input.Sample(frame.DeltaScale) : default;
             _machine.SetControls(ControlsOf(sample));
             if (_splitScreen)
             {
                 // FUN_00059869 reads the second binding record (0x492CA) into [0x5442C..0x54430]
                 // whenever [0x543DF] names a second player (docs/formats/records.md)
-                var second = _input != null ? _input.SampleSecond() : default;
+                var second = _input != null ? _input.SampleSecond(frame.DeltaScale) : default;
                 _machine.SetControls2(ControlsOf(second));
             }
 
@@ -1651,11 +1656,12 @@ namespace Slipstream.Game
             if (sample.IsDown(GameplayConstants.ButtonThrottle)) c |= MachineControls.Throttle;
             if (sample.IsDown(GameplayConstants.ButtonFire)) c |= MachineControls.Fire;
             if (sample.IsDown(GameplayConstants.ButtonSelectWeapon)) c |= MachineControls.Select;
-            const int dead = 0x400;
-            if (sample.Yaw > dead) c |= MachineControls.Right;
-            else if (sample.Yaw < -dead) c |= MachineControls.Left;
-            if (sample.Pitch > dead) c |= MachineControls.Up;
-            else if (sample.Pitch < -dead) c |= MachineControls.Down;
+            // The machine's guest runs its own FUN_00059A05 ramp from the keys, so hand it the
+            // held directions rather than the already-ramped axis values.
+            if (sample.Right) c |= MachineControls.Right;
+            if (sample.Left) c |= MachineControls.Left;
+            if (sample.Up) c |= MachineControls.Up;
+            if (sample.Down) c |= MachineControls.Down;
             return c;
         }
 

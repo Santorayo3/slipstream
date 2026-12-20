@@ -35,6 +35,8 @@ namespace Slipstream.Game
         static RaceBootMode _mode;
         static bool _aiPlayer;
         static string _replay = "";
+        static int _difficulty = ConfigurationSettings.DefaultDifficulty;
+        static bool _damage = ConfigurationSettings.DefaultDamage;
 
         static OriginalMachine _preview;
         static Thread _previewThread;
@@ -59,6 +61,17 @@ namespace Slipstream.Game
         /// <summary>The program's own AI switch: with it set, FUN_000512d9 hands FUN_0005135e's control
         /// triple to the vehicle update instead of reading the keyboard (0x512E2).</summary>
         public const uint AiPlayerAddress = 0x50254;
+
+        /// <summary>[0x492EA]: Difficulty, 0 Easy, 1 Normal, 2 Hard (FUN_00049f04, FUN_00051b0a).</summary>
+        public const uint DifficultyGlobal = 0x492EA;
+        /// <summary>[0x492EE]: Damage, 0 Off, 1 On (FUN_00049dc7, FUN_00052035).</summary>
+        public const uint DamageGlobal = 0x492EE;
+        /// <summary>[0x47234]: Difficulty override; -1 reads <see cref="DifficultyGlobal"/>.</summary>
+        public const uint DifficultyOverride = 0x47234;
+        /// <summary>[0x47238]: Damage override; -1 reads <see cref="DamageGlobal"/>.</summary>
+        public const uint DamageOverride = 0x47238;
+
+        static readonly byte[] MinusOne = { 0xff, 0xff, 0xff, 0xff };
 
         /// <summary>The machine once a race is loaded, or null.</summary>
         public static OriginalMachine Current
@@ -181,6 +194,7 @@ namespace Slipstream.Game
             Stop();
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
 
+            var settings = ConfigurationSettings.EnsureLoaded();
             lock (Gate)
             {
                 _abort = false;
@@ -195,6 +209,8 @@ namespace Slipstream.Game
                 _mode = mode;
                 _aiPlayer = aiPlayer;
                 _replay = replayPath ?? "";
+                _difficulty = settings.difficulty;
+                _damage = settings.damage;
                 _log = LogPath();
                 _plugin = PluginPath();
                 var thread = new Thread(Boot) { IsBackground = true, Name = "slipstream machine" };
@@ -280,6 +296,22 @@ namespace Slipstream.Game
             }
         }
 
+        static bool ApplyConfigurationWords(OriginalMachine machine, out string error)
+        {
+            error = "";
+            int difficulty = _difficulty < 0 ? 0 : _difficulty > 2 ? 2 : _difficulty;
+            bool written = machine.WriteWord(DifficultyGlobal, (ushort)difficulty) &&
+                           machine.WriteWord(DamageGlobal, (ushort)(_damage ? 1 : 0)) &&
+                           machine.Write(DifficultyOverride, MinusOne, 4) &&
+                           machine.Write(DamageOverride, MinusOne, 4);
+            if (!written)
+            {
+                error = "machine: cannot write Difficulty/Damage into guest RAM";
+                return false;
+            }
+            return true;
+        }
+
         static void Boot()
         {
             OriginalMachine machine = null;
@@ -320,6 +352,11 @@ namespace Slipstream.Game
                         lock (Gate) _error = "machine: replay: " + why;
                         return;
                     }
+                    if (!ApplyConfigurationWords(machine, out string wordError))
+                    {
+                        lock (Gate) _error = wordError;
+                        return;
+                    }
                 }
                 else
                 {
@@ -329,6 +366,11 @@ namespace Slipstream.Game
                         return;
                     }
                     OriginalRaceScript.Enqueue(machine, _mode);
+                    if (!ApplyConfigurationWords(machine, out string wordError))
+                    {
+                        lock (Gate) _error = wordError;
+                        return;
+                    }
                 }
                 // A boot that takes seconds should say which part is the machine: the open
                 // (image + fixture + devices) and the run to the race are separate costs, and
@@ -356,6 +398,11 @@ namespace Slipstream.Game
                 }
                 if (!_abort && machine != null && machine.IsRace)
                 {
+                    if (!ApplyConfigurationWords(machine, out string wordError))
+                    {
+                        lock (Gate) _error = wordError;
+                        return;
+                    }
                     // A fixture boot already wrote the loadout before the guest started; the
                     // front-end walk has no fixture, so its player record exists only now (and
                     // the guest is parked before the spawn pass, so the record is still the

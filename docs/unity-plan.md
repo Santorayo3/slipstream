@@ -322,16 +322,14 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
 
 ### Gameplay and simulation
 
-* **Configuration Difficulty and Damage never reach the original machine.**  The guest reads
-  `[0x492EA]` (AI class table `0x5409C`, `FUN_00051B0A`) and `[0x492EE]` (contact damage gate
-  `FUN_00052035`), but the port only uses `ConfigurationSettings.difficulty`/`damage` in C# for
-  the Championship length and garage prices; nothing writes either word into guest RAM, so the
-  machine-driven race always sees the fixture defaults and Damage Off has no effect there.  In
-  the C# fallback `RaceRules.ApplyContact` still has no vehicle-update caller
-  ([formats/configuration.md](./formats/configuration.md)).
-* **The keyboard axis ramp and the DOS raw joystick calibration** (`FUN_00059A05`) are not
-  ported; `InputRouter` sends full-scale keyboard directions and normalized joystick ranges
-  ([formats/configuration.md](./formats/configuration.md)).
+* **Configuration Difficulty and Damage reach the original machine, but the C# fallback's
+  vehicle update still cannot issue a contact.**  `MachineHost` writes `[0x492EA]` and
+  `[0x492EE]` (and clears the `[0x47234]`/`[0x47238]` overrides to `-1`) before the guest starts
+  or when the front-end walk reaches the race, so machine-driven AI difficulty and Damage Off
+  reach `FUN_00051B0A` and `FUN_00052035`.  The C# fallback's `RaceSimulation` carries the
+  configured `Difficulty`/`DamageEnabled` and `RaceSimulation.ApplyContact` calls
+  `RaceRules.ApplyContact`, but no vehicle update (`IRaceVehicleModel`) detects contacts and
+  calls it yet ([formats/configuration.md](./formats/configuration.md)).
 * **Race and preview fixtures are not produced by the game.**  `race-0x11.slips32`,
   `race-0x12.slips32`, `race-0x13.slips32` and `preview.slips32` must be placed in
   `Application.persistentDataPath` (or named by `SLIP_RACE_FIXTURE`/`SLIP_PREVIEW_FIXTURE`); they
@@ -757,11 +755,13 @@ The Unity side:
   the mouse pointer/delta and the view keys.
 * `InputRouter` latches the action state **once per simulation tick** (not per render frame) and
   writes the same bit values and axis targets the original reads; a render frame that runs two
-  ticks applies the same latch to both.  `RaceSession.ControlsOf` turns the sample into the seven
-  `MachineControls` bits the original's key table is sampled into;
-* gamepad sticks are mapped to the two original joystick ports (the first two `Gamepad`/`Joystick`
-  devices, with `JoystickCalibration` normalizing observed ranges); the DOS analogue ramp
-  (`FUN_00059a05`) is still direct full-scale for keyboard directions;
+  ticks applies the same latch to both.  `RaceSession.ControlsOf` turns the sample's held
+  directions into the seven `MachineControls` bits the original's key table is sampled into;
+* `InputRouter` applies the original's `FUN_00059A05` keyboard-axis ramp (step
+  `min(delta_scale << 2, 0x4000)` toward ±0x4000, decay to 0 on release) with the step's
+  `DeltaScale`; gamepad sticks are mapped to the two original joystick ports (the first two
+  `Gamepad`/`Joystick` devices, with `JoystickCalibration` normalizing observed ranges, as modern
+  devices are calibrated by the OS);
 * **rebinding**: the Configuration screen's Controls / Player Controls dialogs transcribe the
   original key-code table and records into `slipstream-config.json`; `InputRouter.Rebind` /
   `SaveOverrides` / `ResetOverrides` / `Describe` remain available for the Input System action

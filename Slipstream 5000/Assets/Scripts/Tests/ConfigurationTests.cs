@@ -312,6 +312,35 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheTranscribedRaceContactHonoursDamageOffForHumansOnly()
+        {
+            var state = new RaceState();
+            state.Drivers.Count = 2;
+            state.Drivers.SetPlayerSlot(0, 0);
+            state.Drivers.SetPlayerSlot(1, 2);
+            var race = new RaceSimulation(null, state);
+
+            Assert.IsTrue(race.DamageEnabled);
+            race.DamageEnabled = false;
+            race.ApplyContact(0, GameplayConstants.DamageEnginePerContact,
+                              GameplayConstants.DamageControlPerContact);
+            Assert.AreEqual(0, state.Drivers.EngineDamage(0), "player 1 is spared when Damage is Off");
+            Assert.AreEqual(0, state.Drivers.ControlDamage(0));
+
+            race.ApplyContact(1, GameplayConstants.DamageEnginePerContact,
+                              GameplayConstants.DamageControlPerContact);
+            Assert.AreEqual(GameplayConstants.DamageEnginePerContact, state.Drivers.EngineDamage(1),
+                            "an AI driver still takes damage");
+            Assert.AreEqual(GameplayConstants.DamageControlPerContact, state.Drivers.ControlDamage(1));
+
+            race.DamageEnabled = true;
+            race.ApplyContact(0, GameplayConstants.DamageEnginePerContact,
+                              GameplayConstants.DamageControlPerContact);
+            Assert.AreEqual(GameplayConstants.DamageEnginePerContact, state.Drivers.EngineDamage(0));
+            Assert.AreEqual(GameplayConstants.DamageControlPerContact, state.Drivers.ControlDamage(0));
+        }
+
+        [Test]
         public void TheSettingsAreSavedToThePortableJsonFile()
         {
             string path = Path.Combine(Path.GetTempPath(), "slipstream-config-" +

@@ -445,5 +445,76 @@ namespace Slipstream.PlayMode.Tests
             yield return null;
             MachineHost.Stop();
         }
+
+        [UnityTest]
+        public IEnumerator TheMachineRaceReceivesTheConfiguredDifficultyAndDamage()
+        {
+            string fixture = MachineHost.FixturePath(RaceBootMode.Practice);
+            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture))
+                Assert.Ignore("no Practice fixture at " + fixture);
+
+            var settings = ConfigurationSettings.Defaults();
+            settings.difficulty = 2;
+            settings.damage = false;
+            ConfigurationSettings.Use(settings);
+            OpenContent();
+
+            var bootstrap = GameBootstrap.Instance;
+            Assert.IsNotNull(bootstrap, "the bootstrap that carries the race across the scene load");
+            GameBootstrap.DeferSceneLoad = true;
+            try
+            {
+                bootstrap.StartRace("20_Race", RaceConfig.Practice(RaceSession.DefaultTrackId, 3));
+            }
+            finally
+            {
+                GameBootstrap.DeferSceneLoad = false;
+            }
+            Assert.IsTrue(bootstrap.PendingRace.HasValue, "the front end's race is waiting for the scene");
+
+            var go = new GameObject("configuration machine test");
+            go.SetActive(false);
+            var session = go.AddComponent<RaceSession>();
+            session.Configure(RaceSession.DefaultTrackId, "", "racer0.art", "cars.mat", true);
+            session.ConfigureSource(RaceBootMode.SingleRace, true);
+            go.SetActive(true);
+
+            var runner = session.Runner;
+            Assert.IsNotNull(runner);
+            float until = Time.realtimeSinceStartup + 300f;
+            while (!session.PlayerAtStart && Time.realtimeSinceStartup < until)
+            {
+                runner.StepOnce();
+                yield return null;
+            }
+            if (!session.PlayerAtStart)
+            {
+                string status = session.Status;
+                Object.Destroy(go);
+                yield return null;
+                MachineHost.Stop();
+                ContentRuntime.Shutdown();
+                ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+                Assert.Ignore("the machine did not reach the practice race: " + status);
+            }
+
+            Assert.AreEqual(RaceSource.Original, session.Source);
+            byte[] difficulty = session.Machine.Read(MachineHost.DifficultyGlobal, 2);
+            Assert.IsNotNull(difficulty);
+            Assert.AreEqual(2, difficulty[0] | (difficulty[1] << 8), "[0x492EA] is the configured Hard");
+            byte[] damage = session.Machine.Read(MachineHost.DamageGlobal, 2);
+            Assert.IsNotNull(damage);
+            Assert.AreEqual(0, damage[0] | (damage[1] << 8), "[0x492EE] is the configured Damage Off");
+            byte[] overrides = session.Machine.Read(MachineHost.DifficultyOverride, 8);
+            Assert.IsNotNull(overrides);
+            for (int i = 0; i < 8; i++)
+                Assert.AreEqual(0xff, overrides[i], "both override words are -1 so the getters read the globals");
+
+            Object.Destroy(go);
+            yield return null;
+            MachineHost.Stop();
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+        }
     }
 }

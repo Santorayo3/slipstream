@@ -4,6 +4,7 @@
 using System.IO;
 using NUnit.Framework;
 using Slipstream.Game;
+using Slipstream.Sim;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -76,6 +77,46 @@ namespace Slipstream.Tests
                             "the map carries exactly the actions the router reads");
             foreach (string name in InputRouter.ActionNames)
                 Assert.IsNotNull(race.FindAction(name, false), "the asset carries \"" + name + "\"");
+        }
+
+        [Test]
+        public void TheKeyboardAxisRamperMatchesFun00059a05()
+        {
+            // FUN_00059A05: one step of [0x12D70] << 2 per call toward ±0x4000, back to 0
+            // when released, clamped at both ends; the negative block runs before the positive.
+            uint scale = SimulationClock.DeltaScaleOf(28);   // measured [0x12D70] = 458
+            int step = InputAxisRamp.Step(scale);
+            Assert.AreEqual(4 * 458, step);
+            Assert.AreEqual(0x4000, InputAxisRamp.Step(SimulationClock.DeltaScaleOf(1000)),
+                            "the step is capped at the axis full scale");
+
+            int axis = 0;
+            InputAxisRamp.Apply(ref axis, step, true, false);
+            Assert.AreEqual(-step, axis);
+            axis = 1;
+            InputAxisRamp.Apply(ref axis, step, true, false);
+            Assert.AreEqual(-step, axis, "a positive axis crosses to zero before subtracting the step");
+            axis = -0x4000 + 10;
+            InputAxisRamp.Apply(ref axis, step, true, false);
+            Assert.AreEqual(-0x4000, axis, "the negative extreme clamps");
+
+            axis = 0x4000 - 10;
+            InputAxisRamp.Apply(ref axis, step, false, true);
+            Assert.AreEqual(0x4000, axis, "the positive extreme clamps");
+            axis = -1;
+            InputAxisRamp.Apply(ref axis, step, false, true);
+            Assert.AreEqual(step, axis, "a negative axis crosses to zero before adding the step");
+
+            axis = -step / 2;
+            InputAxisRamp.Apply(ref axis, step, false, false);
+            Assert.AreEqual(0, axis, "released: decays toward zero and stops there");
+            axis = 0x4000 - 10;
+            InputAxisRamp.Apply(ref axis, step, false, false);
+            Assert.AreEqual(0x4000 - 10 - step, axis);
+
+            axis = 0;
+            InputAxisRamp.Apply(ref axis, step, true, true);
+            Assert.AreEqual(step, axis, "both bits: the positive block runs last");
         }
 
         [Test]

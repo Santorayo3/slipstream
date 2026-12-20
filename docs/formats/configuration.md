@@ -363,9 +363,12 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
   configured values: `MenuController` and `RaceSession` pass `difficulty` into
   `ChampionshipSeries.NewGame` (and `SaveGameBridge.FromPayload` on load), giving the 6 / 8 / 10
   round series; `VehicleLoadoutScreen.HoveredPrice`/`BuyWeapon` index the weapon record's
-  `+0x10 + difficulty*4` slot price (the 500/550/600 example); the contact handler
-  (`RaceRules.ApplyContact`) is the seam for Damage Off once the vehicle update calls it (the gate
-  is `FUN_00052035`'s human-slot check).  The panel's scene objects (`Row 1 Level`, `Row 2 Damage`,
+  `+0x10 + difficulty*4` slot price (the 500/550/600 example); `MachineHost` writes both words
+  into guest RAM (`[0x492EA]`/`[0x492EE]`) with both override words cleared to `-1` (see the gap
+  note below); and the C# fallback's `RaceSimulation` carries `Difficulty` and `DamageEnabled` and
+  routes contacts through `RaceSimulation.ApplyContact` (`RaceRules.ApplyContact`), whose
+  vehicle-update caller is not transcribed yet (the gate is `FUN_00052035`'s human-slot check).
+  The panel's scene objects (`Row 1 Level`, `Row 2 Damage`,
   `Ok`, `Title` and their six TMP labels) are authored in `12_Configuration.unity` and referenced
   by `ConfigurationScreen.difficultyRows` / `difficultyPanel`; `DIFF.ST0/1/2` localise every label
   and the `LEV`/`OFF` values.
@@ -393,8 +396,9 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     Speech is Off).
 * **Controls panel, Player Controls, calibration and conflict (2026-12-20)**: the original
   `FUN_0004827e` loop and `FUN_000483b3` draw are transcribed into
-  `ConfigurationScreen.Panel.Controls`; the port omits the two Calibrate Joystick buttons (this
-  port does no calibration) and moves Reverse Accelerator up into the third slot.  The port's
+  `ConfigurationScreen.Panel.Controls`; the port omits the two Calibrate Joystick buttons (joystick
+  axes use the port's normalized-range calibration - modern devices are calibrated by the OS) and
+  moves Reverse Accelerator up into the third slot.  The port's
   hit table `ControlsRects` therefore has five rows: Player 1 Controls `(25,43)-(281,61)`,
   Player 2 Controls `(25,65)-(281,83)`, Reverse Accelerator `(25,87)-(281,105)`, Ok
   `(100,169)-(195,187)` and title `(100,10)-(220,28)`.  The option list has four items
@@ -458,11 +462,15 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     (`InputRouter.JoystickDevice(0/1)`, `buttonSouth`/`buttonEast`/`buttonWest`/`buttonNorth`
     as JnB1/JnB2/JnB3/JnB4, `leftShoulder`/`rightShoulder` as JnLB/JnRB,
     `leftTrigger`/`rightTrigger` as JnLT/JnRT), Mouse-scheme relative axes, and Reverse
-    Accelerator XORing button bit 0 on each player's mask.  The existing `InputSystem_Actions` map still supplies Roll, Pause, mouse
-    pointer/delta and the view keys.  Port adaptation documented rather than hidden: the DOS
-    keyboard ramp (`FUN_00059a05`) is still direct full-scale in the sampler, and DOS
-    joystick-driver raw calibration is represented by normalized device range capture
-    (    `JoystickCalibration`); modern gamepads map all four face buttons
+    Accelerator XORing button bit 0 on each player's mask.  The existing `InputSystem_Actions`
+    map still supplies Roll, Pause, mouse pointer/delta and the view keys.  The keyboard scheme
+    runs the original's sticky-axis ramp (`FUN_00059A05`, `InputAxisRamp`): both axes advance by
+    `min([0x12D70] << 2, 0x4000)` per sample toward ±0x4000 while the direction key is held and
+    decay by the same step to 0 when released, with the frame's `DeltaScale` passed by
+    `RaceSession` (`Sample(frame.DeltaScale)`).  Joystick axes deliberately stay on the port's
+    normalized-range calibration (`JoystickCalibration`): the DOS raw gameport calibration is not
+    ported (modern devices are calibrated by the OS), which is why the two Calibrate Joystick
+    buttons are omitted from the Controls panel.  Modern gamepads map all four face buttons
     (`buttonSouth/East/West/North` as B1/B2/B3/B4) and their four shoulder/trigger controls to the
     extra binding codes.
 * **Language everywhere (2026-12-17)**: the saved language word is global through `Localisation`.
@@ -476,19 +484,14 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
 
 * `Detail` (`FUN_000475d2`) is built as the port's single-option Resolution panel above; the
   original's six graphics settings are not transcribed.
-* The original keyboard-axis ramp (`FUN_00059a05`) is not ported yet: `InputRouter` reports the
-  keyboard directions at full scale, and the DOS joystick driver's raw calibration arithmetic is
-  replaced by normalized stick-range calibration (`JoystickCalibration`).
 * The front-end studio-logo voice (`FUN_00056766`'s `REFINERY.SMP`) and `SELECT.SMP` are not
   played by the port yet; when they are added they take the Sound Effects gate.
-* **Difficulty and Damage do not reach the original machine.**  The original reads `[0x492EA]`
-  (difficulty, for the per-track AI class table `0x5409c` in `FUN_00051b0a`) and `[0x492EE]`
-  (damage, the contact-damage gate in `FUN_00052035`).  `ConfigurationSettings` stores both and
-  the port uses them in C# for the Championship series length and the garage weapon prices, but
-  nothing writes either word into guest RAM (`MachineHost` only writes the race config and, for a
-  debug replay, the AI switch), so the machine-driven race always sees the fixture's defaults and
-  Damage Off has no effect there.  In the C# fallback, `RaceRules.ApplyContact` still has no
-  vehicle-update caller.
-* The port omits the Controls panel's two Calibrate Joystick buttons, and its joystick calibration
-  is the normalized stick-range version rather than the DOS raw calibration arithmetic (see the
-  keyboard/joystick bullet above).
+* **Difficulty and Damage reach the original machine; the C# fallback's contact caller is still
+  owed.**  `MachineHost` captures `ConfigurationSettings.difficulty`/`damage` on the main thread
+  and writes `[0x492EA]`, `[0x492EE]` and both override words (`[0x47234]`/`[0x47238] = -1)
+  before the guest starts for a fixture boot and again when the race is reached for the front-end
+  walk, so `FUN_00051b0a`'s AI class table and `FUN_00052035`'s Damage gate read the configured
+  values; a failed write aborts the boot.  The C# fallback's `RaceSimulation` carries the same
+  `Difficulty` and `DamageEnabled` settings and applies contacts through
+  `RaceSimulation.ApplyContact` -> `RaceRules.ApplyContact`, but the vehicle update that would
+  detect a contact and call it (`IRaceVehicleModel`) is still not transcribed.

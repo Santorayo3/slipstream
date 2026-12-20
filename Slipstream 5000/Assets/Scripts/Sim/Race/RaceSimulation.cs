@@ -58,6 +58,20 @@ namespace Slipstream.Sim
         /// <summary>[0x5440A], the countdown's millisecond remainder.  Input of the rule, not state.</summary>
         public CountdownState Countdown;
 
+        /// <summary>[0x492EA]: configured Difficulty (0 Easy, 1 Normal, 2 Hard) for the AI class table.</summary>
+        public int Difficulty { get; set; } = 1;
+
+        /// <summary>[0x492EE]: configured contact Damage (false = Off; AI drivers still take damage).</summary>
+        public bool DamageEnabled { get; set; } = true;
+
+        /// <summary>
+        /// FUN_00052035's damage step for one contact.  The vehicle update that detects contacts and
+        /// supplies the amounts is not transcribed yet; this seam keeps the configured Damage word
+        /// on the same path as the rest of the transcribed rules.
+        /// </summary>
+        public void ApplyContact(int record, int engine, int control) =>
+            RaceRules.ApplyContact(State.Drivers, record, engine, control, DamageEnabled);
+
         /// <summary>The slot crossing the last step produced for the player (diagnostics and HUD).</summary>
         public LapCrossing LastCrossing { get; private set; }
 

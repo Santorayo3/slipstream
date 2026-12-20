@@ -236,20 +236,30 @@ namespace Slipstream.PlayMode.Tests
             InputSystem.QueueStateEvent(keyboard,
                 new KeyboardState(Key.F, Key.A, Key.LeftArrow));
             yield return null;
-            var p1 = router.Sample();
-            Assert.AreEqual(-GameplayConstants.AxisFullScale, p1.Yaw);
+            uint deltaScale = SimulationClock.DeltaScaleOf(100);
+            int step = InputAxisRamp.Step(deltaScale);
+            var p1 = router.Sample(deltaScale);
+            Assert.AreEqual(-step, p1.Yaw, "FUN_00059A05 ramps the keyboard axis from zero");
             Assert.AreEqual(0, p1.Pitch);
             Assert.IsTrue(p1.IsDown(GameplayConstants.ButtonThrottle));
             Assert.IsTrue(p1.IsDown(GameplayConstants.ButtonFire));
             Assert.IsFalse(p1.IsDown(GameplayConstants.ButtonSelectWeapon));
             Assert.IsFalse(router.SampleSecond().IsDown(GameplayConstants.ButtonThrottle));
 
+            router.Sample(deltaScale);
+            p1 = router.Sample(deltaScale);
+            Assert.AreEqual(-GameplayConstants.AxisFullScale, p1.Yaw);
+
             InputSystem.QueueStateEvent(keyboard,
                 new KeyboardState(Key.P, Key.Q, Key.M, Key.X, Key.Z));
             yield return null;
-            var p2 = router.SampleSecond();
+            var p2 = router.SampleSecond(deltaScale);
+            Assert.AreEqual(step, p2.Yaw, "P is player 2's right and ramps from zero");
+            Assert.AreEqual(-step, p2.Pitch, "Q is player 2's up (+0x54422 negative)");
+            router.SampleSecond(deltaScale);
+            p2 = router.SampleSecond(deltaScale);
             Assert.AreEqual(GameplayConstants.AxisFullScale, p2.Yaw, "P is player 2's right");
-            Assert.AreEqual(GameplayConstants.AxisFullScale, p2.Pitch, "Q is player 2's up");
+            Assert.AreEqual(-GameplayConstants.AxisFullScale, p2.Pitch, "Q is player 2's up");
             Assert.IsTrue(p2.IsDown(GameplayConstants.ButtonThrottle), "M");
             Assert.IsTrue(p2.IsDown(GameplayConstants.ButtonFire), "X");
             Assert.IsTrue(p2.IsDown(GameplayConstants.ButtonSelectWeapon), "Z");

@@ -5,10 +5,76 @@ using UnityEngine.InputSystem.Controls;
 
 namespace Slipstream.Game
 {
+    /// <summary>
+    /// FUN_00059A05: the keyboard's sticky axis ramp.  Each call moves the axis one step of
+    /// <c>delta_scale &lt;&lt; 2</c> (clamped at 0x4000) toward the held direction's extreme
+    /// ±0x4000, or back to 0 when neither direction is held (docs/formats/constants.md).
+    /// </summary>
+    public static class InputAxisRamp
+    {
+        public const int FullScale = GameplayConstants.AxisFullScale;
+
+        /// <summary>
+        /// <c>min([0x12D70] &lt;&lt; 2, 0x4000)</c>: the step FUN_00059A05 takes per frame.
+        /// </summary>
+        public static int Step(uint deltaScale)
+        {
+            uint step = unchecked(deltaScale << GameplayConstants.AxisRampShift);
+            return step > (uint)FullScale ? FullScale : (int)step;
+        }
+
+        /// <summary>
+        /// One axis's ramp from FUN_00059A05.  <paramref name="negative"/> and
+        /// <paramref name="positive"/> are the two direction bits of that axis (bits 0/1 for
+        /// axis 1, 4/8 for axis 2 in the original's mask).  The original applies the negative
+        /// block first and the positive block second, and decays to zero when neither bit is set.
+        /// </summary>
+        public static void Apply(ref int axis, int step, bool negative, bool positive)
+        {
+            int value = (short)axis;
+            if (negative)
+            {
+                if (value >= 0) value = 0;
+                value -= step;
+                if (value < -FullScale) value = -FullScale;
+            }
+            if (positive)
+            {
+                if (value < 0) value = 0;
+                value += step;
+                if (value > FullScale) value = FullScale;
+            }
+            if (!negative && !positive)
+            {
+                if (value < 0)
+                {
+                    value += step;
+                    if (value >= 0) value = 0;
+                }
+                else
+                {
+                    value -= step;
+                    if (value < 0) value = 0;
+                }
+            }
+            axis = (short)value;
+        }
+    }
+
     /// <summary>One tick's input, in the game's own units (see GameplayConstants).</summary>
     public readonly struct InputSample
     {
+        public const int DirectionDeadzone = 0x400;
+
         public InputSample(int yaw, int pitch, int roll, int buttons, int mouseX, int mouseY)
+            : this(yaw, pitch, roll, buttons, mouseX, mouseY,
+                   yaw < -DirectionDeadzone, yaw > DirectionDeadzone,
+                   pitch > DirectionDeadzone, pitch < -DirectionDeadzone)
+        {
+        }
+
+        public InputSample(int yaw, int pitch, int roll, int buttons, int mouseX, int mouseY,
+                           bool left, bool right, bool up, bool down)
         {
             Yaw = yaw;
             Pitch = pitch;
@@ -16,14 +82,23 @@ namespace Slipstream.Game
             Buttons = buttons;
             MouseX = mouseX;
             MouseY = mouseY;
+            Left = left;
+            Right = right;
+            Up = up;
+            Down = down;
         }
 
-        public int Yaw { get; }        // ±AxisFullScale
-        public int Pitch { get; }
+        public int Yaw { get; }        // ±AxisFullScale, the live/sticky axis [0x54420]
+        public int Pitch { get; }      // ±AxisFullScale, the live/sticky axis [0x54422]
         public int Roll { get; }
         public int Buttons { get; }    // ButtonThrottle | ButtonFire | ButtonSelectWeapon | ButtonPause
         public int MouseX { get; }
         public int MouseY { get; }
+        // The direction keys/axes before the keyboard ramp: what the machine's key table sees.
+        public bool Left { get; }
+        public bool Right { get; }
+        public bool Up { get; }
+        public bool Down { get; }
 
         public bool IsDown(int mask) => (Buttons & mask) != 0;
 
@@ -123,6 +198,23 @@ namespace Slipstream.Game
         bool _warned;
         readonly int[] _mouseYaw = new int[2];
         readonly int[] _mousePitch = new int[2];
+        readonly int[] _axisYaw = new int[2];
+        readonly int[] _axisPitch = new int[2];
+
+        /// <summary>The frame's <c>[0x12D70]</c> used by the sticky axes; defaults to one retrace.</summary>
+        public uint DeltaScale { get; set; } = SimulationClock.DeltaScaleOf(SimulationClock.MinDelta);
+
+        /// <summary>Zeros the sticky axes (FUN_00059A05's state block 0x54438 / 0x5443C).</summary>
+        public void ResetAxes()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                _axisYaw[i] = 0;
+                _axisPitch[i] = 0;
+                _mouseYaw[i] = 0;
+                _mousePitch[i] = 0;
+            }
+        }
 
         public InputSample Current { get; private set; }
 
@@ -432,18 +524,24 @@ namespace Slipstream.Game
             return -1;
         }
 
-        /// <summary>Take the one sample a step is allowed to see.</summary>
-        public InputSample Sample()
+        /// <summary>Take the one sample a step is allowed to see (uses the last delta scale).</summary>
+        public InputSample Sample() => Sample(DeltaScale);
+
+        /// <summary>One tick with the frame's own <c>[0x12D70]</c> (FUN_00012F15).</summary>
+        public InputSample Sample(uint deltaScale)
         {
+            DeltaScale = deltaScale;
             EnsureActions();
             var settings = ConfigurationSettings.EnsureLoaded();
             Vector2 mouse = ReadPointerDelta();
-            Current = SampleBinding(settings.controls1, 0, true, Axis(Find(ActionRoll)), mouse, settings);
+            Current = SampleBinding(settings.controls1, 0, true, Axis(Find(ActionRoll)), mouse, settings, deltaScale);
             return Current;
         }
 
+        public InputSample Sample(in SimFrame frame) => Sample(frame.DeltaScale);
+
         InputSample SampleBinding(ControlBinding configured, int player, bool includePause, int roll,
-                                  Vector2 pointerDelta, ConfigurationSettings settings)
+                                  Vector2 pointerDelta, ConfigurationSettings settings, uint deltaScale)
         {
             var joystick1 = JoystickPresent(0);
             var joystick2 = JoystickPresent(1);
@@ -454,14 +552,20 @@ namespace Slipstream.Game
 
             int yaw = 0;
             int pitch = 0;
+            bool keyLeft = false, keyRight = false, keyUp = false, keyDown = false;
             switch (binding.scheme)
             {
                 case ControlBinding.SchemeKeyboard:
                 {
-                    int horizontal = (HeldCode(binding.right) ? 1 : 0) - (HeldCode(binding.left) ? 1 : 0);
-                    int vertical = (HeldCode(binding.up) ? 1 : 0) - (HeldCode(binding.down) ? 1 : 0);
-                    yaw = horizontal * GameplayConstants.AxisFullScale;
-                    pitch = vertical * GameplayConstants.AxisFullScale;
+                    keyLeft = HeldCode(binding.left);
+                    keyRight = HeldCode(binding.right);
+                    keyUp = HeldCode(binding.up);
+                    keyDown = HeldCode(binding.down);
+                    int step = InputAxisRamp.Step(deltaScale);
+                    InputAxisRamp.Apply(ref _axisYaw[player], step, keyLeft, keyRight);
+                    InputAxisRamp.Apply(ref _axisPitch[player], step, keyUp, keyDown);
+                    yaw = _axisYaw[player];
+                    pitch = _axisPitch[player];
                     break;
                 }
                 case ControlBinding.SchemeJoystick1:
@@ -476,6 +580,10 @@ namespace Slipstream.Game
                         if (calibration != null) calibration.TryNormalize(rawX, rawY, out x, out y);
                         yaw = Mathf.RoundToInt(Mathf.Clamp(x, -1f, 1f) * GameplayConstants.AxisFullScale);
                         pitch = Mathf.RoundToInt(Mathf.Clamp(y, -1f, 1f) * GameplayConstants.AxisFullScale);
+                        keyLeft = yaw < -InputSample.DirectionDeadzone;
+                        keyRight = yaw > InputSample.DirectionDeadzone;
+                        keyUp = pitch > InputSample.DirectionDeadzone;
+                        keyDown = pitch < -InputSample.DirectionDeadzone;
                     }
                     break;
                 }
@@ -490,6 +598,10 @@ namespace Slipstream.Game
                         -GameplayConstants.AxisFullScale, GameplayConstants.AxisFullScale);
                     yaw = _mouseYaw[player];
                     pitch = _mousePitch[player];
+                    keyLeft = yaw < -InputSample.DirectionDeadzone;
+                    keyRight = yaw > InputSample.DirectionDeadzone;
+                    keyUp = pitch > InputSample.DirectionDeadzone;
+                    keyDown = pitch < -InputSample.DirectionDeadzone;
                     break;
                 }
             }
@@ -502,7 +614,8 @@ namespace Slipstream.Game
             if (includePause && PauseHeld()) buttons |= GameplayConstants.ButtonPause;
 
             return new InputSample(yaw, pitch, roll, buttons,
-                                   Mathf.RoundToInt(pointerDelta.x), Mathf.RoundToInt(pointerDelta.y));
+                                   Mathf.RoundToInt(pointerDelta.x), Mathf.RoundToInt(pointerDelta.y),
+                                   keyLeft, keyRight, keyUp, keyDown);
         }
 
         Vector2 ReadPointerDelta()
@@ -555,13 +668,18 @@ namespace Slipstream.Game
         /// second stick pair (0x5442C yaw, 0x5442E pitch, 0x54430 buttons - FUN_00059869), with
         /// no pause: the pause key is player 1's.
         /// </summary>
-        public InputSample SampleSecond()
+        public InputSample SampleSecond() => SampleSecond(DeltaScale);
+
+        public InputSample SampleSecond(uint deltaScale)
         {
+            DeltaScale = deltaScale;
             EnsureActions();
             var settings = ConfigurationSettings.EnsureLoaded();
-            Second = SampleBinding(settings.controls2, 1, false, 0, Vector2.zero, settings);
+            Second = SampleBinding(settings.controls2, 1, false, 0, Vector2.zero, settings, deltaScale);
             return Second;
         }
+
+        public InputSample SampleSecond(in SimFrame frame) => SampleSecond(frame.DeltaScale);
 
         /// <summary>What the player has bound to an action, for a settings list ("Space", "Left Alt").</summary>
         public string Describe(string actionName, int bindingIndex = 0)
