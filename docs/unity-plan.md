@@ -667,9 +667,12 @@ The Unity side:
   so it draws above the button graphic and below the text (the row bitmap, the frame's body and
   edges, the slot pictures, the garage's row frames or tile cell, the track row, the portrait).
   A pointer that is resting does not clear the pad's highlight; moving or clicking the mouse takes
-  the hover back.  The two text inputs (the Saved Game and Best Drivers name entry) are left to the
-  keyboard for now: the gamepad neither confirms, navigates nor backs out there, and no box is
-  drawn.
+  the hover back.  The Saved Game name entry is fully gamepad-driven: it opens pre-filled with
+  `SaveGameScreen.DefaultNamePrefix` + the slot number ("Save1".."Save6") instead of the
+  original's empty field (so a save needs no typing), a select button confirms it like Enter and
+  East cancels it like Escape; typing and backspace stay on the keyboard.  The Best Drivers name
+  entry is left to the keyboard for now: the gamepad neither confirms, navigates nor backs out
+  there, and no box is drawn.
 
 ---
 

@@ -372,17 +372,25 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(-57f, entryPrompt1.rectTransform.anchoredPosition.y, "ENTR at 0x39");
             Assert.IsFalse(prompt1.gameObject.activeSelf);
             Assert.IsTrue(entryName.gameObject.activeSelf);
-            Assert.AreEqual("", entryName.text);
+            Assert.AreEqual("Save3", entryName.text,
+                            "the entry opens with Save + the slot number (slot 3 here)");
+            Assert.AreEqual(5, screen.Cursor, "the caret sits after the default name");
             Assert.AreEqual(106f, entryName.rectTransform.anchoredPosition.x,
                             "typed text starts at 0x6A inside the 99..216 box");
             Assert.AreEqual(-68f, entryName.rectTransform.anchoredPosition.y, "typed text at 0x44");
             Assert.AreEqual(111f, entryName.rectTransform.sizeDelta.x);
             Assert.IsTrue(caret.enabled);
             Assert.IsTrue(screen.CaretOn);
-            Assert.AreEqual(106f, caret.rectTransform.anchoredPosition.x);
+            Assert.AreEqual(106f + screen.MeasureName("Save3"), caret.rectTransform.anchoredPosition.x);
             Assert.AreEqual(-68f, caret.rectTransform.anchoredPosition.y);
             Assert.AreEqual(new Vector2(1f, 9f), caret.rectTransform.sizeDelta);
             Assert.IsTrue(highlights[2].enabled, "name entry still draws the highlight (0x539d6 with SI=0)");
+
+            // Clear the default name so the typing rules below start from an empty field.
+            for (int i = 0; i < "Save3".Length; i++) screen.Backspace();
+            Assert.AreEqual("", entryName.text);
+            Assert.AreEqual(0, screen.Cursor);
+            Assert.AreEqual(106f, caret.rectTransform.anchoredPosition.x);
 
             foreach (char c in "Rocket") screen.Type(c);
             Assert.AreEqual("Rocket", screen.NameText);
@@ -430,9 +438,11 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsTrue(caret.enabled);
 
             // The 0x537ae width gate and 0x283f4's 31-character cap.
-            screen.Tick(0f, false, true);               // restart with an empty name
+            screen.Tick(0f, false, true);               // restart with the default name
             Assert.AreEqual(SaveGameScreen.Phase.Idle, screen.CurrentPhase);
             screen.Tick(0f, true, false);
+            Assert.AreEqual("Save3", screen.NameText, "a new entry opens with the default again");
+            for (int i = 0; i < "Save3".Length; i++) screen.Backspace();
             int advance = screen.MeasureName("A");
             Assert.Greater(advance, 0, "small.fnt has 'A'");
             int expected = Math.Min(SaveGameScreen.EntryMaxChars,
@@ -451,6 +461,7 @@ namespace Slipstream.PlayMode.Tests
             // A clean save: the name and payload go into the slot file and the screen closes.
             screen.Tick(0f, false, true);
             screen.Tick(0f, true, false);
+            for (int i = 0; i < "Save3".Length; i++) screen.Backspace();
             foreach (char c in "Alpha") screen.Type(c);
             screen.Tick(0f, true, false);
             Assert.AreEqual(1, savedCount);
@@ -497,7 +508,7 @@ namespace Slipstream.PlayMode.Tests
         }
 
         [UnityTest]
-        public IEnumerator TheGamepadHighlightsAndSelectsSlotsAndLeavesNameEntryToTheKeyboard()
+        public IEnumerator TheGamepadHighlightsSelectsSlotsAndSavesTheDefaultName()
         {
             if (Archive() == null) Assert.Ignore("no res/game copy here");
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
@@ -598,7 +609,8 @@ namespace Slipstream.PlayMode.Tests
             yield return null;
             Assert.IsFalse(screen.IsOpen);
 
-            // The Save screen: its pre-selected slot 1 + a face button opens the name entry...
+            // The Save screen: its pre-selected slot 1 + a select button opens the name entry,
+            // which comes up with the default name: "Save" + the slot number...
             Assert.IsTrue(screen.ShowSave(SeriesForSave()));
             yield return WaitUntil(() => screen.HoveredZone == 1, "the gamepad to pre-select slot 1 again");
             InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.South));
@@ -607,21 +619,57 @@ namespace Slipstream.PlayMode.Tests
             InputSystem.QueueStateEvent(_gamepad, new GamepadState());
             yield return null;
             Assert.IsFalse(screen.Highlight.Visible, "name entry has no gamepad box");
+            Assert.AreEqual("Save1", screen.NameText, "the entry is pre-filled with Save + the slot number");
+            Assert.AreEqual(5, screen.Cursor, "the caret sits after the default name");
 
-            // ...and there the gamepad is inert: text entry stays with the keyboard.
-            bool saved = false;
-            screen.Saved += () => saved = true;
-            InputSystem.QueueStateEvent(_gamepad,
-                new GamepadState().WithButton(GamepadButton.East).WithButton(GamepadButton.DpadDown));
-            yield return null;
-            yield return null;
+            // ...the number is the slot's own: slot 3 opens "Save3"...
+            screen.Close();
+            Assert.IsTrue(screen.ShowSave(SeriesForSave()));
+            yield return WaitUntil(() => screen.HoveredZone == 1, "the gamepad to pre-select slot 1");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return WaitUntil(() => screen.HoveredZone == 2, "down to slot 2");
             InputSystem.QueueStateEvent(_gamepad, new GamepadState());
             yield return null;
-            Assert.AreEqual(SaveGameScreen.Phase.NameEntry, screen.CurrentPhase);
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return WaitUntil(() => screen.HoveredZone == 3, "down to slot 3");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => screen.CurrentPhase == SaveGameScreen.Phase.NameEntry,
+                                   "slot 3's face button to open the name entry");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.AreEqual("Save3", screen.NameText, "the entry is pre-filled with Save3");
+
+            // East cancels the name entry (the Escape key) and leaves the screen open on slot 3.
+            bool saved = false;
+            screen.Saved += () => saved = true;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.East));
+            yield return WaitUntil(() => screen.CurrentPhase == SaveGameScreen.Phase.Idle,
+                                   "East to cancel the name entry");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsFalse(saved, "East cancels the name entry instead of saving");
             Assert.IsTrue(screen.IsOpen);
-            Assert.IsFalse(saved, "a face button must not confirm the typed name");
-            Assert.AreEqual("", screen.NameText);
-            screen.Close();
+            Assert.AreEqual(3, screen.HoveredZone, "the slot stays hovered");
+
+            // South reopens the entry and South in it confirms the default name: no typing needed.
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => screen.CurrentPhase == SaveGameScreen.Phase.NameEntry,
+                                   "the slot's face button to reopen the name entry");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.AreEqual("Save3", screen.NameText);
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => saved, "South in the name entry to confirm the save");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsFalse(screen.IsOpen, "the screen closes on the save");
+            Assert.IsTrue(screen.LastSaveOk);
+            var file = SaveGameFile.Load();
+            Assert.IsTrue(file.Valid);
+            Assert.AreEqual("Save3", file.Slots[2].Name, "the default name is what was saved");
+            Assert.IsTrue(file.TryReadPayload(2, out _), "slot 3 holds the series payload");
         }
     }
 }

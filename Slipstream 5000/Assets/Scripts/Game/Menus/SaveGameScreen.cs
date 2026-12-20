@@ -110,6 +110,12 @@ namespace Slipstream.Game
             Loading,
         }
 
+        /// <summary>
+        /// The name a slot's entry opens with: "Save" + the slot number (1..6).  The original's
+        /// entry starts empty; this default lets the gamepad save with one select press.
+        /// </summary>
+        public const string DefaultNamePrefix = "Save";
+
         [SerializeField] RectTransform screen;
         [SerializeField] Canvas canvas;
         [SerializeField] Image background;
@@ -797,8 +803,10 @@ namespace Slipstream.Game
         {
             _slotIndex = slot;
             _target[slot] ^= 8;
-            _typedName = "";
-            _cursor = 0;
+            // The port opens the entry with "Save" + the slot number (1..6) instead of the
+            // original's empty field, so a gamepad save needs no typing: South confirms it.
+            _typedName = DefaultNamePrefix + (slot + 1);
+            _cursor = _typedName.Length;
             _caretOn = true;
             _blinkTimerMs = BlinkMs;
             _phase = Phase.NameEntry;
@@ -894,9 +902,10 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// One frame of the screen's loop.  <paramref name="confirm"/> is Enter or the left mouse
-        /// button; <paramref name="cancel"/> is Escape (key 1 at 0x5340d; the save main loop does
-        /// not test it, only name entry's loop checks it at 0x53849).
+        /// One frame of the screen's loop.  <paramref name="confirm"/> is Enter, the left mouse
+        /// button or a gamepad select button; <paramref name="cancel"/> is Escape or the gamepad's
+        /// East button (key 1 at 0x5340d; the save main loop does not test it, only name entry's
+        /// loop checks it at 0x53849).
         /// </summary>
         public void Tick(float deltaTime, bool confirm = false, bool cancel = false)
         {
@@ -1108,11 +1117,12 @@ namespace Slipstream.Game
             }
 
             var keyboard = Keyboard.current;
-            bool confirm = click || (_phase == Phase.Idle && GamepadUi.ConfirmButtonPressed()) ||
+            bool confirm = click || GamepadUi.ConfirmButtonPressed() ||
                 (keyboard != null &&
                  (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame));
-            // East is Escape in the screen's own loop; the name entry stays keyboard-only for now.
-            bool cancel = (_phase != Phase.NameEntry && GamepadUi.BackButtonPressed()) ||
+            // East is Escape in the screen's own loop: it cancels the name entry and the load
+            // screen (the save main loop does not test key 1).
+            bool cancel = GamepadUi.BackButtonPressed() ||
                 (keyboard != null && keyboard.escapeKey.wasPressedThisFrame);
 
             Tick(deltaTime, confirm, cancel);

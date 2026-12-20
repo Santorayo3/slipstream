@@ -352,6 +352,8 @@ namespace Slipstream.PlayMode.Tests
             savedGame.Point(241f, 95f);                 // zone 1
             savedGame.Tick(0f, true, false);
             Assert.AreEqual(SaveGameScreen.Phase.NameEntry, savedGame.CurrentPhase);
+            Assert.AreEqual("Save1", savedGame.NameText, "the entry opens with Save + the slot number");
+            for (int i = 0; i < "Save1".Length; i++) savedGame.Backspace();
             foreach (char c in "Mid Season") savedGame.Type(c);
             savedGame.Tick(0f, true, false);
             Assert.IsFalse(savedGame.IsOpen);

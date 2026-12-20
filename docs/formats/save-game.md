@@ -293,6 +293,11 @@ The original has several unchecked/fatal paths.  The port keeps all observable v
 * `SaveGameScreen` uses the same scene-authored canvas and original event order; its
   `[0x4a986]` fatal resource errors are returned as `SetUp` false/`Problem` logs instead of
   terminating the process.
+* the name entry opens with the default name `SaveGameScreen.DefaultNamePrefix` + the slot
+  number (`Save1`..`Save6`, caret at its end) instead of the original's empty field (`0x538ac`
+  cleared): the gamepad can then confirm the entry with a select button (South/West/North, the
+  Enter key) and cancel it with East (the Escape key) without typing.  Typing, backspace and
+  cursor movement keep the original's width/31-character rules from whatever the field holds.
 
 **Native plugin limitation.** The managed series restores every compact field; when the next
 Championship race boots, `OriginalMachine.SetChampionship`/`slip_championship_set` currently
