@@ -2,6 +2,7 @@
 // from the user's archive (the shipped RACERES/BESTBACK pictures, the fonts and the string
 // tables), the table is filled from driver records and the two buttons raise their actions.
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using Slipstream.Content;
@@ -9,6 +10,8 @@ using Slipstream.Game;
 using Slipstream.Sim;
 using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 using DriverRecordTable = Slipstream.Sim.DriverRecordTable;
@@ -17,6 +20,30 @@ namespace Slipstream.PlayMode.Tests
 {
     public class ResultsPlayModeTests
     {
+        Gamepad _gamepad;
+        readonly List<InputDevice> _disabled = new List<InputDevice>();
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            if (_gamepad != null && _gamepad.added) InputSystem.RemoveDevice(_gamepad);
+            _gamepad = null;
+            foreach (var device in _disabled)
+                if (device != null && device.added) InputSystem.EnableDevice(device);
+            _disabled.Clear();
+            yield return null;
+        }
+
+        static IEnumerator WaitUntil(System.Func<bool> condition, string what)
+        {
+            float deadline = Time.realtimeSinceStartup + 5f;
+            while (!condition())
+            {
+                if (Time.realtimeSinceStartup > deadline) Assert.Fail("timed out waiting for " + what);
+                yield return null;
+            }
+        }
+
         static DriverRecordTable Drivers()
         {
             var table = new DriverRecordTable { Count = 3 };
@@ -464,7 +491,7 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsFalse(buttons[2].button.gameObject.activeSelf, "the name entry draws the title only");
             Assert.IsTrue(entries[0].caret.gameObject.activeSelf, "the caret blinks in the new entry");
             screenComponent.Navigate(1, 0);
-            Assert.AreEqual(0, screenComponent.Hovered, "the gamepad leaves the name entry alone");
+            Assert.AreEqual(0, screenComponent.Hovered, "the browse navigation stays out of the name entry");
             Assert.IsFalse(screenComponent.Highlight.Visible, "and shows no box in the name entry");
 
             screenComponent.Insert('S');
@@ -487,6 +514,114 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsFalse(screenComponent.Naming);
             Assert.IsFalse(entry.isNew, "the caret flag is cleared");
             Assert.AreEqual("San", entry.name);
+
+            // the gamepad name entry: left/right move the caret, up/down step the character at it
+            // through empty and A..Z, with the first slot capitalised and the others lower case
+            book.Track(6).entries[0] = new FastLapEntry(6, "", 44000) { isNew = true };
+            entry = book.Track(6).entries[0];
+            screenComponent.ShowNameEntry(5, entry);
+            Assert.IsTrue(screenComponent.Naming);
+            Assert.AreEqual(0, screenComponent.Cursor);
+            Assert.AreEqual("", entry.name);
+
+            screenComponent.NameEntryNavigate(0, 1);  // empty -> A
+            Assert.AreEqual("A", entry.name);
+            Assert.AreEqual(0, screenComponent.Cursor);
+            screenComponent.NameEntryNavigate(1, 0);  // caret after it
+            Assert.AreEqual(1, screenComponent.Cursor);
+            screenComponent.NameEntryNavigate(0, 1);  // lower case after the first slot
+            Assert.AreEqual("Aa", entry.name);
+            screenComponent.NameEntryNavigate(0, 1);
+            Assert.AreEqual("Ab", entry.name);
+            screenComponent.NameEntryNavigate(0, -1);
+            Assert.AreEqual("Aa", entry.name);
+            screenComponent.NameEntryNavigate(0, -1);  // empty removes it
+            Assert.AreEqual("A", entry.name);
+            Assert.AreEqual(1, screenComponent.Cursor);
+
+            screenComponent.NameEntryNavigate(-1, 0);
+            Assert.AreEqual(0, screenComponent.Cursor);
+            screenComponent.NameEntryNavigate(0, 1);
+            Assert.AreEqual("B", entry.name, "the first slot is upper case again");
+            screenComponent.NameEntryNavigate(0, -1);
+            Assert.AreEqual("A", entry.name);
+            screenComponent.NameEntryNavigate(0, -1);
+            Assert.AreEqual("", entry.name, "empty removes the first character too");
+            Assert.AreEqual(0, screenComponent.Cursor);
+            screenComponent.NameEntryNavigate(0, -1);
+            Assert.AreEqual("Z", entry.name, "empty wraps backwards to the capital Z");
+
+            // the 31-character limit still holds and the first slot keeps its capital
+            var capped = new FastLapEntry(6, "", 44000) { isNew = true };
+            book.Track(6).entries[0] = capped;
+            screenComponent.ShowNameEntry(5, capped);
+            for (int i = 0; i < FastLapBook.MaxNameLength + 2; i++)
+            {
+                screenComponent.NameEntryNavigate(0, 1);
+                screenComponent.NameEntryNavigate(1, 0);
+            }
+            Assert.AreEqual(FastLapBook.MaxNameLength, capped.name.Length);
+            Assert.AreEqual('A', capped.name[0]);
+            Assert.AreEqual('a', capped.name[1]);
+            Assert.AreEqual('a', capped.name[FastLapBook.MaxNameLength - 1]);
+
+            // the authored loop reads the pad: d-pad edits, South ends like Enter, East exits like Escape
+            foreach (var device in InputSystem.devices)
+                if (device is Gamepad && device.enabled)
+                {
+                    InputSystem.DisableDevice(device);
+                    _disabled.Add(device);
+                }
+            _gamepad = InputSystem.AddDevice<Gamepad>();
+            screenComponent.PollInput = true;
+
+            var padEntry = new FastLapEntry(6, "", 44000) { isNew = true };
+            book.Track(6).entries[0] = padEntry;
+            screenComponent.ShowNameEntry(5, padEntry);
+            yield return null;
+            yield return null;
+
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return WaitUntil(() => padEntry.name == "A", "d-pad down to insert the first capital letter");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadRight));
+            yield return WaitUntil(() => screenComponent.Cursor == 1, "d-pad right to move the caret");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return WaitUntil(() => padEntry.name == "Aa", "d-pad down to add a lower-case letter");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+
+            closed = null;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.South));
+            yield return WaitUntil(() => closed == "closed", "South to end the name entry like Enter");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsFalse(screenComponent.Naming);
+            Assert.IsFalse(padEntry.isNew, "the caret flag is cleared");
+            Assert.AreEqual("Aa", padEntry.name);
+
+            closed = null;
+            var cancelEntry = new FastLapEntry(6, "", 44000) { isNew = true };
+            book.Track(6).entries[0] = cancelEntry;
+            screenComponent.ShowNameEntry(5, cancelEntry);
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.DpadDown));
+            yield return WaitUntil(() => cancelEntry.name == "A", "the pad to type before East");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState().WithButton(GamepadButton.East));
+            yield return WaitUntil(() => closed == "closed", "East to leave the name entry like Escape");
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState());
+            yield return null;
+            Assert.IsFalse(screenComponent.Naming);
+            Assert.AreEqual("A", cancelEntry.name, "Escape keeps the typed name as the original does");
+            screenComponent.PollInput = false;
 
             Object.Destroy(root);
             FastLapBook.PathOverride = null;

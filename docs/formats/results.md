@@ -466,9 +466,18 @@ and `allowedTrack`, with the shipped table as its defaults, and saves to
 game data in this repository).  `Record(trackId, drivers)` is `FUN_000422EC` (returning the
 entries it filled, in the order the original prompts for them) and `TryUnlock` is the
 `0x5A82F` unlock step.  The port takes the player's vehicle from the player's own record
-(`+0x00`), which is the word `[0x543F8]` the original compares with.  Its name entry is
-keyboard-only: the gamepad cannot confirm, navigate or cancel it, and no gamepad highlight box is
-drawn.
+(`+0x00`), which is the word `[0x543F8]` the original compares with.  Its name entry is typed on
+the keyboard as in the original and can also be edited with a gamepad (a port addition):
+left/right move the caret and up/down step the character at it through empty and A..Z - the
+first slot upper case, the others lower case - with a select button ending the entry like Enter
+and East exiting like Escape.
+
+**Debug key (2026-12-20).**  Pressing **Ctrl+F8** on the main menu calls
+`MenuController.OpenDebugBestDriversNameEntry` (Editor and development builds only): track 0's
+first row is replaced in memory by a fresh empty entry with `isNew` set and the screen opens in
+name-entry mode (`ShowNameEntry(0, entry)`), so the keyboard and gamepad name entry can be tried
+without driving a race.  Leaving the entry puts the row's original record back and saves the
+book.
 
 ## 4. The Best Drivers screen - `FUN_0004208E`
 

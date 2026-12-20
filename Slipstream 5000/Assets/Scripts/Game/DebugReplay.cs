@@ -227,7 +227,7 @@ namespace Slipstream.Game
     /// <summary>
     /// The debug replay key on the persistent bootstrap: F9 starts the recorded race
     /// (<see cref="DebugReplay.Begin"/>).  Editor and development builds only - a player build
-    /// never reacts to the key, and the game itself has no other debug keys.
+    /// never reacts to the key.
     /// </summary>
     [AddComponentMenu("")]
     [DefaultExecutionOrder(-150)]

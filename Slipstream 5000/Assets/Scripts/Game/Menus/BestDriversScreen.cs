@@ -19,7 +19,10 @@
 // steps to the previous track, ">" to the next (both wrap round the ten), "Ok" closes the screen,
 // and Escape closes it too.  In the name entry the same screen is drawn, with a caret after the
 // character under the cursor, blinking every 600 ms while the entry's new-entry flag is set: the
-// player types the name (31 characters at most) into the entry FUN_000422EC just filled.
+// player types the name (31 characters at most) into the entry FUN_000422EC just filled.  The
+// gamepad edits the same caret: left/right move it and up/down cycle the character there through
+// empty and A..Z (the first slot capitalised, the others lower case); a select button ends the
+// entry like Enter and East exits like Escape.
 //
 // The screen is scene-authored in 11_Menus.unity; this component fills in the pictures, the
 // palette, the strings, the fonts, the hover state, the caret and the row dissolve.
@@ -1068,13 +1071,22 @@ namespace Slipstream.Game
             if (Naming)
             {
                 // the name entry's own loop (0x42389): the clock, the blink and the typed
-                // character - the pointer is not read and the buttons are not drawn
+                // character - the pointer is not read and the buttons are not drawn.  The gamepad
+                // edits in place: left/right move the caret, up/down cycle the character there.
                 _blinkClock -= Time.unscaledDeltaTime * 1000f;
                 if (_blinkClock <= 0f)
                 {
                     _blinkClock += CaretBlinkMs;
                     CaretOn = !CaretOn;
                     RefreshRows();
+                }
+
+                Vector2Int padStep = GamepadUi.Navigate();
+                if (padStep != Vector2Int.zero) NameEntryNavigate(padStep.x, padStep.y);
+                if (GamepadUi.BackButtonPressed() || GamepadUi.ConfirmButtonPressed())
+                {
+                    Exit();
+                    return;
                 }
 
                 var typing = Keyboard.current;
@@ -1343,6 +1355,75 @@ namespace Slipstream.Game
             if (NamingEntry == null) return;
             int length = (NamingEntry.name ?? "").Length;
             Cursor = Mathf.Clamp(Cursor + delta, 0, length);
+            CaretOn = true;
+            _blinkClock = CaretBlinkMs;
+            RefreshRows();
+        }
+
+        /// <summary>The gamepad's name-entry alphabet: 0 is empty, 1..26 are A..Z.</summary>
+        public const int NameChoices = 27;
+
+        /// <summary>
+        /// The character for gamepad name-entry choice <paramref name="choice"/> at position
+        /// <paramref name="slot"/>: 0 is empty (NUL), 1..26 are A..Z - the first slot upper case
+        /// and the others lower case.  The choice wraps round.
+        /// </summary>
+        public static char NameChoice(int slot, int choice)
+        {
+            choice = (choice % NameChoices + NameChoices) % NameChoices;
+            if (choice == 0) return '\0';
+            return (char)((slot == 0 ? 'A' : 'a') + choice - 1);
+        }
+
+        /// <summary>
+        /// The gamepad name entry: left/right move the caret, up/down step the character at it
+        /// through empty and A..Z (the first slot capitalised, the others lower case).
+        /// </summary>
+        public void NameEntryNavigate(int dx, int dy)
+        {
+            if (!Naming || NamingEntry == null) return;
+            if (dx != 0) MoveCursor(dx > 0 ? 1 : -1);
+            if (dy != 0) CycleNameCharacter(dy > 0 ? 1 : -1);
+        }
+
+        /// <summary>
+        /// Steps the character at the caret one place through the gamepad alphabet (empty, then
+        /// A..Z, wrapping; a negative direction walks it backwards).  Empty removes the character,
+        /// and a letter at the end of the name appends it (up to the 31-character limit).
+        /// </summary>
+        public void CycleNameCharacter(int direction)
+        {
+            if (!Naming || NamingEntry == null || direction == 0) return;
+            string name = NamingEntry.name ?? "";
+            int cursor = Mathf.Clamp(Cursor, 0, name.Length);
+            int choice = 0;
+            if (cursor < name.Length)
+            {
+                char c = char.ToUpperInvariant(name[cursor]);
+                if (c >= 'A' && c <= 'Z') choice = c - 'A' + 1;
+            }
+            int next = (choice + direction) % NameChoices;
+            if (next < 0) next += NameChoices;
+
+            if (next == 0)
+            {
+                if (cursor < name.Length) name = name.Remove(cursor, 1);
+            }
+            else if (cursor < name.Length)
+            {
+                name = name.Remove(cursor, 1).Insert(cursor, NameChoice(cursor, next).ToString());
+            }
+            else if (name.Length < FastLapBook.MaxNameLength)
+            {
+                name = name.Insert(cursor, NameChoice(cursor, next).ToString());
+            }
+            else
+            {
+                return;
+            }
+
+            NamingEntry.name = name;
+            Cursor = Mathf.Clamp(cursor, 0, name.Length);
             CaretOn = true;
             _blinkClock = CaretBlinkMs;
             RefreshRows();

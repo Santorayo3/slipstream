@@ -179,3 +179,5 @@ crashlytics-build.properties
 Slipstream 5000/slipstream-config.json
 # The Saved Game file (docs/formats/save-game.md): the Editor path is the project folder
 Slipstream 5000/SLIPSTRM.SAV
+# The Best Drivers best-lap book (docs/formats/results.md), saved beside the config
+Slipstream 5000/slipstream-records.json

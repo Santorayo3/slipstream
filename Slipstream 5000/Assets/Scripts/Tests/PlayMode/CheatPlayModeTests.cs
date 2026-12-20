@@ -1,6 +1,7 @@
-// The REFINERY cheat on the authored 11_Menus scene: typing the word at a menu list toggles
-// [0x53FC8], reveals the 0x4D463 confirmation line, bypasses the Choose Track gate (0x5B1A4)
-// and makes the garage's purchases free (0x4C3B2 / 0x4C603 / 0x4C8C2).
+// The REFINERY cheat and the name-entry debug key (Ctrl+F8) on the authored 11_Menus scene:
+// typing the word at a menu list toggles [0x53FC8], reveals the 0x4D463 confirmation line,
+// bypasses the Choose Track gate (0x5B1A4) and makes the garage's purchases free (0x4C3B2 /
+// 0x4C603 / 0x4C8C2); Ctrl+F8 on the Start Menu opens the Best Drivers name entry on a test row.
 using System.Collections;
 using System.IO;
 using NUnit.Framework;
@@ -25,6 +26,7 @@ namespace Slipstream.PlayMode.Tests
 
         Scene _scene;
         ContentSettings _settings;
+        string _recordsPath;
 
         static string Archive()
         {
@@ -42,6 +44,11 @@ namespace Slipstream.PlayMode.Tests
         public IEnumerator TearDown()
         {
             CheatState.Reset();
+            FastLapBook.PathOverride = null;
+            FastLapBook.Use(null);
+            try { if (!string.IsNullOrEmpty(_recordsPath) && File.Exists(_recordsPath)) File.Delete(_recordsPath); }
+            catch (IOException) { }
+            _recordsPath = null;
             if (_scene.IsValid() && _scene.isLoaded)
             {
                 var unload = SceneManager.UnloadSceneAsync(_scene);
@@ -212,6 +219,72 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(4, loadout.Turbo);
             Assert.AreEqual(0, loadout.Cash, "the original skips the deduction at 0x4C8C2");
             loadout.SetVisible(false);
+            controller.enabled = true;
+        }
+
+        [UnityTest]
+        public IEnumerator TheDebugCtrlF8ShortcutOpensTheBestDriversNameEntry()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            _recordsPath = Path.Combine(Path.GetTempPath(), "slipstream-debug-name-" +
+                                        System.Guid.NewGuid().ToString("N").Substring(0, 8) + ".json");
+            if (File.Exists(_recordsPath)) File.Delete(_recordsPath);
+            FastLapBook.PathOverride = _recordsPath;
+            FastLapBook.Use(new FastLapBook());
+            var book = FastLapBook.EnsureLoaded();
+            var original = book.Track(1).entries[0];
+
+            yield return LoadMenus();
+            var controller = FindInScene<MenuController>(_scene);
+            Assert.IsNotNull(controller);
+            Assert.IsTrue(controller.enabled, "the scene's menu controller is running");
+            yield return WaitUntil(() => !controller.Transitioning && controller.CurrentMenu != null &&
+                                        controller.CurrentMenu.name == "Start Menu",
+                                   "the Start Menu");
+            var bestDrivers = FindInScene<BestDriversScreen>(_scene);
+            Assert.IsNotNull(bestDrivers);
+            Assert.IsFalse(bestDrivers.Naming);
+            Assert.AreSame(original, book.Track(1).entries[0]);
+
+            var keyboard = Keyboard.current;
+            bool addedKeyboard = keyboard == null;
+            if (addedKeyboard) keyboard = InputSystem.AddDevice<Keyboard>();
+            try
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftCtrl, Key.F8));
+                yield return WaitUntil(() => bestDrivers.Naming,
+                                       "Ctrl+F8 to open the Best Drivers name entry");
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+
+                Assert.IsTrue(bestDrivers.IsOpen);
+                Assert.AreEqual(0, bestDrivers.TrackIndex, "the debug entry is on track 0 (Chicago)");
+                var debugEntry = book.Track(1).entries[0];
+                Assert.AreNotSame(original, debugEntry, "the first row is a fresh test record");
+                Assert.AreSame(debugEntry, bestDrivers.NamingEntry);
+                Assert.AreEqual("", debugEntry.name, "the test entry starts empty");
+                Assert.IsTrue(debugEntry.isNew, "the caret blinks for the entry");
+                Assert.AreEqual(0, bestDrivers.Cursor);
+
+                bestDrivers.NameEntryNavigate(0, 1);
+                Assert.AreEqual("A", debugEntry.name, "the gamepad name entry edits the debug record");
+
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
+                yield return WaitUntil(() => !bestDrivers.IsOpen && !bestDrivers.Naming,
+                                       "Escape to leave the debug name entry");
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.AreSame(original, book.Track(1).entries[0],
+                               "the row's original record comes back after the debug entry");
+            }
+            finally
+            {
+                if (keyboard != null)
+                {
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                    if (addedKeyboard) InputSystem.RemoveDevice(keyboard);
+                }
+            }
         }
     }
 }

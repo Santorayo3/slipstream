@@ -141,6 +141,13 @@ namespace Slipstream.Game
         /// <summary>True while the Best Drivers screen (or its name entry) is up over the front end.</summary>
         bool _bestDriversOpen;
 
+        // Ctrl+F8 in the main menu (a debug aid): the test entry put into track 0's first row,
+        // and the row's original entry to put back when the name entry closes.
+        bool _debugNameEntry;
+        FastLapTrack _debugNameTrack;
+        int _debugNameSlot = -1;
+        FastLapEntry _debugNameOriginal;
+
         /// <summary>The Championship Positions / Final Positions screen currently up, if any.</summary>
         ChampionshipStandingsScreen _championshipScreen;
 
@@ -466,6 +473,14 @@ namespace Slipstream.Game
             }
 
             if (_current == null) return;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            // Debug aid: Ctrl+F8 in the main menu opens the Best Drivers name entry on a fresh
+            // test record so the keyboard/gamepad name entry can be tried without driving a race.
+            if (_current == startMenu && _phase == Phase.Idle && DebugNameEntryPressed() &&
+                OpenDebugBestDriversNameEntry())
+                return;
+#endif
 
             // 0x4D224..0x4D235: the frame delta is subtracted from the list widget's 30 s word; when
             // the signed result underflows the widget returns -1 (0x4D430 = 0xFFFF) and the front
@@ -1538,6 +1553,54 @@ namespace Slipstream.Game
             else bestDrivers.Show(trackIndex);
         }
 
+        static bool DebugNameEntryPressed()
+        {
+            var keyboard = Keyboard.current;
+            if (keyboard == null || !keyboard.f8Key.wasPressedThisFrame) return false;
+            return keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed;
+        }
+
+        /// <summary>
+        /// Debug aid (Ctrl+F8 in the main menu): opens the Best Drivers name entry on a fresh empty
+        /// test entry in track 0's first row, so the gamepad/keyboard name entry can be tried
+        /// without driving a race.  The row's own entry is put back when the name entry closes.
+        /// </summary>
+        public bool OpenDebugBestDriversNameEntry()
+        {
+            if (bestDrivers == null) return false;
+            if (!bestDrivers.Ready && !bestDrivers.SetUp()) return false;
+
+            var book = FastLapBook.EnsureLoaded();
+            FastLapTrack track = book.Track(1);
+            if (track == null || track.entries == null || track.entries.Length == 0) return false;
+
+            FastLapEntry original = track.entries[0];
+            var entry = new FastLapEntry(original != null ? original.vehicle : 0, "",
+                                         original != null ? original.timeMs : 0u) { isNew = true };
+            track.entries[0] = entry;
+            _debugNameEntry = true;
+            _debugNameTrack = track;
+            _debugNameSlot = 0;
+            _debugNameOriginal = original;
+
+            OpenBestDrivers(0, entry);
+            if (!_bestDriversOpen) RestoreDebugNameEntry();
+            return _bestDriversOpen;
+        }
+
+        void RestoreDebugNameEntry()
+        {
+            if (!_debugNameEntry) return;
+            _debugNameEntry = false;
+            if (_debugNameTrack != null && _debugNameTrack.entries != null &&
+                _debugNameSlot >= 0 && _debugNameSlot < _debugNameTrack.entries.Length)
+                _debugNameTrack.entries[_debugNameSlot] = _debugNameOriginal;
+            _debugNameTrack = null;
+            _debugNameSlot = -1;
+            _debugNameOriginal = null;
+            FastLapBook.EnsureLoaded().Save();
+        }
+
         void OnBestDriversClosed()
         {
             if (bestDrivers != null)
@@ -1546,6 +1609,7 @@ namespace Slipstream.Game
                 bestDrivers.Close();
             }
             _bestDriversOpen = false;
+            RestoreDebugNameEntry();
 
             // a split-screen race fills an entry for each player: the second name follows straight away
             var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance

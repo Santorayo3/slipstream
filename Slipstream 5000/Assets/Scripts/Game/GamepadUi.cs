@@ -2,8 +2,9 @@
 // Mouse.current and Keyboard.current directly; this reads the connected gamepad the same way: the
 // d-pad or the left stick moves the highlighted option, South/West/North select it and East is the
 // menus' Escape (back).  Only added, enabled Gamepad devices are read, so a stale disabled one
-// cannot shadow the working pad.  Text entry (the Saved Game and Best Drivers name entry) stays
-// with the keyboard for now.
+// cannot shadow the working pad.  Text entry (the Saved Game and Best Drivers name entries) has
+// the gamepad's own controls on those screens: Best Drivers cycles the character at the caret
+// through empty and A..Z with up/down and moves the caret with left/right.
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;

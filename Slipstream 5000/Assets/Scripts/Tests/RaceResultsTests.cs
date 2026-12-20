@@ -337,5 +337,20 @@ namespace Slipstream.Tests
             CollectionAssert.AreEqual(new[] { 115, 177, 200, 195 }, BestDriversScreen.Rects[3]);
             Assert.AreEqual(5, BestDriversScreen.LabelTop, "FUN_0005609F puts the text five rows below the top");
         }
+
+        [Test]
+        public void TheGamepadNameChoiceIsEmptyThenTheAlphabetWithTheFirstSlotCapitalised()
+        {
+            Assert.AreEqual(27, BestDriversScreen.NameChoices);
+            Assert.AreEqual('\0', BestDriversScreen.NameChoice(0, 0));
+            Assert.AreEqual('A', BestDriversScreen.NameChoice(0, 1));
+            Assert.AreEqual('Z', BestDriversScreen.NameChoice(0, 26));
+            Assert.AreEqual('\0', BestDriversScreen.NameChoice(0, 27), "the list wraps round to empty");
+            Assert.AreEqual('Z', BestDriversScreen.NameChoice(0, -1), "and steps backwards");
+            Assert.AreEqual('\0', BestDriversScreen.NameChoice(1, 0));
+            Assert.AreEqual('a', BestDriversScreen.NameChoice(1, 1));
+            Assert.AreEqual('z', BestDriversScreen.NameChoice(1, 26));
+            Assert.AreEqual('a', BestDriversScreen.NameChoice(1, 28), "wrapped past empty");
+        }
     }
 }

@@ -411,8 +411,6 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   ([formats/ann.md](./formats/ann.md), [formats/track-preview.md](./formats/track-preview.md)).
 * **Garage**: the fitted marks on the systems grid (`0x4C444`) are not drawn
   ([formats/garage.md](./formats/garage.md)).
-* **Best Drivers name entry** is keyboard-only: the gamepad cannot confirm, navigate or cancel
-  it and draws no highlight box.
 * **Attract RNG** starts from the shipped seed rather than the original's live RNG state
   ([formats/mainmenu.md](./formats/mainmenu.md)).
 
@@ -829,8 +827,10 @@ The Unity side:
   `SaveGameScreen.DefaultNamePrefix` + the slot number ("Save1".."Save6") instead of the
   original's empty field (so a save needs no typing), a select button confirms it like Enter and
   East cancels it like Escape; typing and backspace stay on the keyboard.  The Best Drivers name
-  entry is left to the keyboard for now: the gamepad neither confirms, navigates nor backs out
-  there, and no box is drawn.
+  entry is also gamepad-driven (a port addition, since the original has no pad name entry):
+  left/right move the caret, up/down step the character at it through empty and A..Z - the first
+  slot upper case, the others lower case - a select button ends the entry like Enter and East
+  exits like Escape; no highlight box is drawn because there is no list to highlight.
 
 ---
 
