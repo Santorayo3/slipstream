@@ -35,8 +35,9 @@ what it needs out of the entity and driver records each frame.
 | `0x53FF0` | dword | debug FPS line | configuration |
 
 The two per-player structures the camera and the consoles use are `0x42DB4`+ â€¦ (see above) and the
-camera state blocks `0x42DD8` (P1) / `0x42DEA` (P2), 18 bytes: `+0..+8` position, `+0xC..+0x10`
-forward vector.
+camera state blocks `0x42DD8` (P1) / `0x42DEA` (P2), **18 bytes each**: the nine-word damped
+basis matrix `FUN_000228A0` copies from the craft at mode-4 activation (`0x44DD2`) and later steps
+towards the craft (`0x44EEF`..`0x44F37`).
 
 ## 2. Per-frame order
 
@@ -62,7 +63,7 @@ forward vector.
 | 1 | *(empty)* | â€“ | `0x44DCC` â†’ `0x44FB4` | external camera |
 | 2 | *(empty)* | â€“ | `0x44CCC` | **the finished-position camera** (`FUN_000441E2` sets it when the record's finished byte is written, `0x5A69A`): the camera sits at the track `.CAM` station nearest to the craft (`0x42E1C`, 60 records, `-1` empty) and aims at it — the basis is `FUN_0002260A`'s: column 2 = the direction craft − station, column 0 = the horizontal right `(z, 0, −x)` normalized (`FUN_00022826` on AX = z, BX = −x), column 1 = `dir × right` (`FUN_00022407` with BP = 0, then `FUN_00022314` / `FUN_00022734`); the constants at `0x22690` / `0x226a4` are the bases for a direction straight up / straight down. The view draws the yellow `"Finished Position %d"` line (string `0x44D9E`, argument `[0x44DCA]` = `FUN_00051F85` & 0x7FFF, TIME.FNT, ink `0xFE`) centred on columns `0..0x13F` at `y0 + 5`, and **does not call `FUN_000453B8`** — the HUD text is not drawn, only the console compositor (`FUN_0004429D`) and this line |
 | 3 | `Cockpit View` | F1 / F6 | `0x44AF6` | first person, camera on the model node `head` of model `main`, then the cockpit overlay sprite |
-| 4 | `Chase Camera` | F2 / F7 | `0x44DFE` (activate `0x44DD2`) | chase: `d = 0x5000 + speed/16`, offset `d/2 >> 14` along âˆ’forward, plus a random shake |
+| 4 | `Chase Camera` | F2 / F7 | `0x44DFE` (activate `0x44DD2`) | chase: damped basis `0x42DD8`/`0x42DEA` stepped by `0x44EEF`..`0x44F37`, turned by `0xFC00` (5.625 degrees down), `d = min(0x34CED, 0x5000 + speed>>4)`, camera `d/2` behind along -forward |
 | 5 | `Rear View` | F3 / F8 | `0x44F64` | the whole screen from the `head` node looking back: `FUN_0002723A`'s matrix with its right and forward rows negated (0x44A6A's rule), then `FUN_00044906`; the boxed `Rear` mirror is a separate, always-available element (§14) |
 | 6 | `TV Camera` | F4 / F9 | `0x45196` (activate `0x45181`) | track camera stations (`0x42E1C`, 0x2D0 bytes loaded from `<track>.CAM`) |
 | 7 | `External Camera` | F5 / F10 | `0x44FB4` | outside the craft |
@@ -97,7 +98,7 @@ reads is the state each routine keeps for itself:
 | mode | position | basis | written at |
 |---|---|---|---|
 | 3 Cockpit | the `head` node (`0x11D36`) | the craft's matrix | `0x2723A` -> `0x27254` |
-| 4 Chase | `[0x42DC0]` / `[0x42DCC]` (craft + d/2 along -forward, d = min(`0x34CED`, `0x5000` + speed>>4)) | `[0x44F52]` (the damped state `0x42DD8`/`0x42DEA` copied and turned by `0x22B40`, `0x23003`) | `0x44EC7`..`0x44EE1` |
+| 4 Chase | `[0x42DC0]` / `[0x42DCC]` (craft + d/2 along the turned basis' -forward, d = min(`0x34CED`, `0x5000` + speed>>4)) | `[0x44F52]` (the damped state `0x42DD8`/`0x42DEA` copied and turned by `0x22B40`, `0x23003`) | `0x44EC7`..`0x44EE1` |
 | 5 Rear | the `head` node | the craft's matrix with rows 0 and 2 negated | `0x44F7E`..`0x44F91` (the craft is not drawn: `0x26A75` sets its `+0x02` bit 1, and `0x44AF6`/`0x44F64` are that routine's only callers) |
 | 6 TV | the chosen `.CAM` station | `0x2260A`'s basis from craft - station | `0x430F0`/`0x430EC` (station hysteresis, not read by the port yet) |
 | 7 External | craft `[0x4515D]` + basis `[0x4516B]` * (0, 0, -d), d = `[0x4517D]` | `[0x4516B]` | `0x45024`..`0x45043` |
@@ -127,10 +128,24 @@ and adds it to the model's centre â€” so the eye is the *node*, not a hand-
 The player's own craft is not drawn from inside the cockpit: the view routine renders the *scene*
 (`FUN_00044906` â†’ the per-track callback in `0x42C40`), never the player's model.
 
-**Chase (mode 4), from `0x44DFE`:** `d = 0x5000 + (speed >> 16 â€¦ >> 4)`, clamped by `FUN_00034CED`,
-`offset = d/2` scaled by `>>14` along the craft's âˆ’forward (the matrix's third column at `+0xC`, which
-is the image of the model's local `+Z` - [formats/shp.md](./formats/shp.md) "The Unity side"), and a
-random `0x2000` shake added afterwards.
+**Chase (mode 4), from `0x44DFE`:** activation (`0x44DD2`) copies the craft matrix into the damped
+state `0x42DD8`/`0x42DEA`.  Each frame copies that basis to `0x44F52`, turns it by `AX = 0xFC00`
+through `FUN_00022B40` (a fixed **-0x400 = 5.625 degree down pitch** about the local right row;
+`MOV AX,0xFC00` at `0x44E45`), and orthonormalises (`0x23003`).  The distance is
+`d = 0x5000 + (speed >> 4)` clamped by the track-clearance ray `FUN_00034CED` along the **negated
+turned forward row** (`0x44E5B..0x44E7E`), then halved (`SAR EAX,1`) and multiplied by `>>14` into
+world 16.16, added to the craft position: `camera = craft + (d/2) * -forward`.  At the end of the
+frame (`0x44EEF..0x44F37`) the damped basis takes one step towards the craft: forward row first
+(`0x212F8`), then right row (`0x219AC`), each by at most the budget
+`(0x2000 * [0x12D70]) >> 14` angle units (0x10000 = a full turn; `0x44EFC`..`0x44F0D`), then
+`0x23003` orthonormalises keeping the forward row.  The `0x2000` is this **damping budget**, not a
+random shake: `0x44DFE` has no random call at all; its only two `0x2428D` calls in the camera area
+are the viewport jitter below.  The transform also copies the turned basis into the view entity
+(`0x27152`, matrix `0x44F52`) and the camera position into `[0x42DC0]`/`[0x42DCC]` (`0x44EDC`).
+The port keeps the damped basis per original frame keyed by the guest clock and blends the two
+samples `RaceSession.PresentedFrameTimes` brackets: the craft is presented one frame behind the
+newest machine frame, so using the newest basis pair directly would advance it a frame early and
+snap it at every original-frame arrival.
 
 ## 4. The viewport (`FUN_00044812`, `FUN_00018B71`)
 
@@ -146,7 +161,16 @@ the first four.  The blitter `FUN_00032748(SI sprite, CX x, DX y)` clips to the 
 | 2 players, P1 | 4 | 0x13B | 0 | 0x57 | 0xA0, 0x2B |
 | 2 players, P2 | 4 | 0x13B | 0x65 | 0xBB | 0xA0, 0x90 |
 
-`0x42DBC`/`0x42DBE` jitter the centre by Â±3 pixels (damage / speed shake) when non-zero.
+`0x42DBC`/`0x42DBE` are the per-player **viewport-centre jitter timers** (milliseconds).
+`FUN_000440F3` sets the active player's timer to `0x12C` (300 ms) on a contact/destroy path
+(`0x50849`) and on the high-speed collision path at `0x50A9B` (speed > `0x22E98`); `FUN_00043EA3`
+counts each down by the frame delta (`FUN_00044011`).  While a timer is non-zero, `FUN_000448E6`
+replaces `(centreX, centreY)` by `(centreX + (rnd & 7) - 3, centreY + (rnd & 7) - 3)`, drawing X
+then Y from `FUN_0002428D`.  The range is therefore `-3..+4` pixels on each axis, not symmetric;
+the offsets shift the projection centre (and with it the 3D picture) while the viewport rectangle,
+HUD and console anchors stay put.  The port reads the machine's timer each original frame, applies
+the same two `(rnd & 7) - 3` offsets to `RaceCamera`'s projection matrix in the original 312-pixel
+viewport's units, and resets the matrix when the timer is zero.
 
 The original draws inside the rectangle only: in the machine's own framebuffer the columns 0..3 and
 316..319 are palette index 0 on every row, and so are the rows 0x58..0x64 between the two split
@@ -448,7 +472,7 @@ body are non-zero:
 | `0x1FB0C` | a **debris fragment**: the `.SHP` model at `+0x30`, in the record's own `+0x48` attitude, composed with the camera (`FUN_0002723A` -> `FUN_00026FDC` -> `FUN_0002298F`) and drawn by the model path (`FUN_00025D3F` -> `FUN_00025D80`, whose drawer `FUN_0001A732` takes the mesh header's `+0x20..+0x34` bounds) | `FUN_00027266` (+0x30), `FUN_0001FB0C` |
 | `0x5C316` | **the same model draw**, reached from the weapon's own body `FUN_0005C2C6` (`FUN_000271B0` -> `0x2701E` -> `0x25D5C` -> `0x2723A` -> `0x26FDC` -> `0x27266` -> `0x25D3F` -> `0x25D80`): this is what carries the **impact model** - measured in the live pool, `pic=0x12e` = **`FRAG.SHP`** with half-size 0, side by side with a `SMKGRY1.SPR`/`FIRE2.SPR` pair, and `SEEKER.SHP` for the guided shot.  A record of this family is a fragment as far as drawing goes (this is the record that was missing before 2026-12-12) | measured, `0x5C316` |
 | `0x27DB6` / `0x27DA2` | a **sprite square**: `FUN_00019ACC(x, y, z, r, picture)` - the same camera-space square at +/-r the pickups use, picture stretched into it.  `0x27DA2` is the queued form (`FUN_0002A85E`) | `FUN_00027266` (+0x30), `FUN_00027273` (+0x34), `FUN_00027DB6` |
-| `0x28253` / `0x2823E` | a **filled quad**: the four corners come from the sine and cosine of `+0x30`'s **low** word (`FUN_00023270` / `0x2329D`, 0x4000 = a right angle) and are filled by `FUN_0002CDA9` - the rectangle filler `FUN_00057394` paints the weapon charge bar with - in the colour of `BP`, here `+0x30`'s **high** word (a palette index).  Gated to a projected size of 2..`0x64` (`FUN_0001A9A4`); `FUN_000281B0` rewrites the turn every frame | `FUN_00028253` |
+| `0x28253` / `0x2823E` | **two crossed one-pixel lines** (not a filled quad): `FUN_00028253` computes the endpoints from the sine and cosine of `+0x30`'s **low** word (`FUN_00023270` / `0x2329D`, 0x4000 = a right angle) - `(cx - s sin, cy - s cos)` to `(cx + s sin, cy + s cos)` and `(cx + s cos, cy - s sin)` to `(cx - s cos, cy + s sin)` in screen rows-down pixels - and draws them with `FUN_0002CDA9`, the line rasteriser (`FUN_0002CDBE`), in the colour `BP`: the **high** word of `+0x30`, a palette index.  At turn 0 this is a `+`; positive turn rotates it to `(sin, cos)` / `(cos, -sin)` in screen x-right/y-down = **+turn about the camera's local +Z** in Unity.  Gated to a projected size of 2..`0x64` (`FUN_0001A9A4`); `FUN_000281B0` rewrites the turn every frame | `FUN_00028253`, `FUN_0002CDA9` |
 
 **Measured in a Play Mode Single Race** (the machine's own pool, `[0x26628]`, 100 slots):
 
@@ -506,10 +530,12 @@ record's position and `+0x48` basis) - **both** model draw bodies belong to this
 (debris) and `0x5C316` (the weapon's own model, i.e. the `FRAG.SHP` impact), because they run the same
 draw path -, the sprite square as a camera-facing `SpriteRenderer` of side
 `2 * (+0x34) / 65536` (the same geometry `RacePickups` uses - it is the same `FUN_00019ACC`), and the
-filled quad as a camera-facing unit quad rolled by the turn word and tinted with the palette entry.
+burst as **two crossed camera-facing bars** - vertical and horizontal at turn 0, turned positively
+about the camera's local +Z by `(low word) * 360/65536` degrees (`RaceEffects.BurstRotation`), each
+one original row thick and with the chord length keeping the one-row visibility floor.
 Every picture goes through `GameResourceTable.NameOf`, so a handle whose resource has been released
 draws nothing - as the original's own blit does, since its data block is 0.  Measured in Play Mode on
-the scene's Single Race: 5..15 fragments at a time (all `R*FRG5x.SHP`), a burst of 21 quads, and smoke
+the scene's Single Race: 5..15 fragments at a time (all `R*FRG5x.SHP`), a burst of 21 crossed-line records, and smoke
 sprites (`SMKBLK*`, `SMKGRY*`, `FIRE*`) between them.
 
 **Every primitive keeps one row of the original's view.**  These effects are *small*: a debris plate
@@ -525,19 +551,18 @@ units is drawn 0.0135 world units across instead of 0.0098, and a smoke puff 38 
 drawn at their measured scale.
 
 **Measured after the fix** (Play Mode, one race): 6 smoke sprites of `SMKBLK1/2/3/5.SPR` at 38..41
-units, each exactly one row across (0.26), then 21 quads, 3..15 debris plates - all four primitives of
+units, each exactly one row across (0.26), then 21 burst crosses, 3..15 debris plates - all four primitives of
 the effect set, each at the share of the view the original gives it.
 
 **Still owed.**
 
-* the **sense** of the quad's turn is not measured (the original's rows run downward, so the port
-  negates it about Unity's +Z); the magnitude is the original's word;
 * the **smoke emitter** (`0x4A3B2`) and the **impact bursts** are the machine's own code, so the port
-  draws whatever the records say and never spawns one itself.  In a ten-car race the shot-hit path
-  produces debris records only (measured above) plus the fire flash §7.6 covers, which is not a
-  record; the 32-`SPARK` burst needs a craft to touch the track, which the replay used for the
-  measurements never does - the sprite square and quad families were verified in Play Mode instead
-  (`SMKBLK*` sprites, 21 quads);
+  draws whatever the records say and never spawns one itself (the burst's primitive and turn sense
+  are now measured: two crossed one-pixel lines, positive turn about the camera +Z).  In a ten-car
+  race the shot-hit path produces debris records only (measured above) plus the fire trace §7.6
+  covers, which is not a pool record; the 32-`SPARK` burst needs a craft to touch the track, which
+  the replay used for the measurements never does - the sprite square and crossed-line families were
+  verified in Play Mode instead (`SMKBLK*` sprites and the burst crosses);
 * the **one-row floor** is a presentation rule, not a measurement: the original's own minimum is "one
   pixel of a 320x200 screen", and the port reproduces that share of the view.  What is measured is the
   primitive's world size, the 200-row surface, and the fact that the effect set then reads;
@@ -581,16 +606,26 @@ is one instruction - `MOV [0x35DED],ESI`.
 0x35E24  CALL 0x19ACC              ; the camera-facing sprite square (the pickups' primitive)
 ```
 
-**Its only call site is `0x3DCDC`**, inside the effect/model draw `FUN_0003DB46` (queued through
+**Its only call site is `0x3DCDC`**, inside the 3D line draw `FUN_0003DB46` (queued through
 `FUN_0002A85E` at `0x37C54`), guarded by
 
 ```
-0x3DCB6  CMP dword [0x3E208],0     ; [0x3E208] = bit 31 of the record's +0x2C, stored at 0x3DB90
-0x3DCBF  MOV ESI,[0x3E1F8]         ; the record being drawn
-0x3DCC5  CMP dword [ESI+0x30],0    ; only when the record has no picture
-0x3DCCB  EAX/EBX/ECX = [0x3E218..0x3E220]   ; the record's second point, in view space
+0x3DCB6  CMP dword [0x3E208],0     ; [0x3E208] = bit 31 of the line entry's +0x2C, stored at 0x3DB90
+0x3DCBF  MOV ESI,[0x3E1F8]         ; the line entry being drawn
+0x3DCC5  CMP dword [ESI+0x30],0    ; only when the entry's +0x30 is zero (unclipped segment)
+0x3DCCB  EAX/EBX/ECX = [0x3E218..0x3E220]   ; the line's second endpoint, in view space
 0x3DCDC  CALL 0x35DF3
 ```
+
+**The record is identified:** it is the **shot tracer's 0x34-byte queued line entry**, not an entity
+pool record.  The shot body `FUN_0005C481` (player 1) / the matching body at `0x5C6BA` queues the
+segment through `FUN_0003D4B7` (`0x5C587` / `0x5C847`) with the ink word `0xFD00FE` (or `0x40004F`
+for the other player); `0x5C581` ORs bit 31 into `+0x2C` when the shot hit (`[0x5C656]`) or moved
+(`[0x5C65C]`), then `FUN_0003E26C` clips the segment to the track and copies the ink and second
+endpoint into the draw entry, setting `+0x30 = 0` for the unclipped same-slot case (`0x3E3F2`).
+So the flame is the head of the shot's own tracer segment, drawn at the segment's **second endpoint**
+(`+0x1C..+0x24`, view-space `[0x3E218..0x3E220]`, the shot/hit position).  The secondary check on
+`+0x30 == 0` skips clipped segments; the 0x34-byte entry is born and drawn in the same frame.
 
 **Measured, not inferred.**  In the machine's own framebuffer a blaster hit paints a 4x5-pixel blob at
 the aim point that is gone on the next frame; its palette indices are `5A 5B 5C 5D 5E A0 A1 A2 A3 2E
@@ -628,10 +663,9 @@ port's.
 renderers are built on the race's first drawn frames, not inside the frame that reports a hit, so the
 impact's own frame pays no sprite decode and no first use of the sprite shader.
 
-**Still owed.**  Which record `FUN_0003DB46` is drawing the flame for is not identified beyond its
-gate (bit 31 of `+0x2C`, `+0x30` zero); the flash is fired on the shot-record transition instead, which
-is the same event for a shot.  The four frames' relative timing inside one burst is the family's own
-order, not a measured per-impact schedule.
+**Still owed.**  The four frames' relative timing inside one burst is the family's own order, not a
+measured per-impact schedule.  The flash position is the segment's second endpoint; the port fires it
+where the shot record ends its flight (the frame after the last live draw), so the endpoint matches.
 
 ## 8. What the Unity port implements
 
@@ -677,7 +711,7 @@ assemblies' local `+Z` is the nose (the axis the entity matrix's third column ma
 The earlier `ModelYawOffset` stand-in (direction to the `head` mount) is gone; with it the cockpit
 camera pointed 180 degrees away from the direction the craft was flying in, which is how that
 correction was caught.
-| chase camera (mode 4) | implemented 2026-12-19 - `RaceCamera` places it from the rule, on the presented craft pose: `d = 0x5000 + speed>>4`, camera `d/2` behind the craft along `-forward` (`0x44E84`..`0x44EC2`), turning with the craft.  The routine's extra caps are **not** applied: `0x34CED` is a ray against the track geometry behind the craft and clamped the distance down to inside the hull in tunnels, and the damped basis `0x42DD8`/`0x42DEA` (a random-weighted spring, `0x44EEF`..`0x44F37`) only lags the craft's own rotation |
+| chase camera (mode 4) | implemented 2026-12-20 - `RaceCamera` keeps the per-player damped basis (`0x42DD8`/`0x42DEA`; `0x44DD2` activation copies the craft attitude, `0x44EEF`..`0x44F37` steps forward then right rows by the `(0x2000 * [0x12D70]) >> 14` angle budget, `0x23003` orthonormalises), turns it by the fixed `0xFC00` (-5.625 degree) down pitch (`0x22B40`), clamps `d = 0x5000 + speed>>4` by `TrackModel.ChaseClearance` (`0x34CED`) and places the camera `d/2` behind along the turned basis's `-forward` (`0x44E84`..`0x44EC2`).  The basis is sampled per original frame and blended over the same presented frame bracket as the craft (`RaceSession.PresentedFrameTimes`), so it does not jump when a new machine frame arrives.  There is no random shake in `0x44DFE`: the `0x2000` is the damping budget; the only random camera offsets are the viewport-centre jitter below (`0x42DBC`/`0x42DBE`).  The port reads the machine's jitter timers each frame and shifts the projection matrix in the original viewport's pixel units (§4) |
 | finished-position camera (mode 2, `0x44CCC`) and its line | implemented 2026-12-18 — `RaceCamera` reads the machine's view index (`[0x42DAE]` player 1, `[0x42DB0]` player 2) once per original frame; while it is 2 the finished camera wins over the port's own keys: the station is `CameraFile.Nearest` of the presented craft's 16.16 position (from the track's own `.CAM` entry loaded beside `.TRD`/`.TRC` as `RaceSession.Cameras` — the original copies the same 720 bytes to `0x42E1C`, `docs/formats/cam.md`), the basis is `FUN_0002260A`'s (`dir`, horizontal right `(z, 0, −x)`, `dir × right`, and the `0x22690`/`0x226a4` constants straight up/down), and the player's craft is drawn (the station looks at it; the original draws every car through its assembly body). `RaceHud` hides the HUD text (`clock`, `bestLap`, `lap`, `speed`, rank sprite, `countdown`), keeps the console compositor's art, bars and gauges, and shows the scene-authored `Finished Position` TMP label on each canvas (`HUD`, `HUD 2`) at `y0 + 5` in TIME.FNT ink `0xFE`: `"Finished Position " + (rank & 0x7FFF)`. Per player in the split screen. Tests: `RaceFinishCameraTests` (EditMode), `RaceSceneFinishCameraPlayModeTests` (PlayMode: the original's finish block writes 2, the camera/line/HUD follow and the results screen appears after the 5 s run-out) |
 | view keys F1..F5 (player 1) / F6..F10 (player 2) | implemented 2026-12-19 - the ten keys are actions of the input asset (`ViewCockpit`..`ViewExternal`, `P2ViewCockpit`..`P2ViewExternal`), delivered to the machine as taps (`slip_tap_key`, make at the next frame boundary and break one frame later) so the original selector `FUN_00043EA3`/`FUN_00044054` picks the row: the 4 <-> 8 toggle of F2, the activate routines and the `0x1770` name timer are the machine's.  `RaceCamera` reads `[0x42DAE]`/`[0x42DB0]` and `[0x42E04]`/`[0x42E06]` once per original frame |
 | rear / TV / external / dropped cameras | implemented 2026-12-19 - Rear (5, `0x44F64`) = the cockpit eye turned 180 degrees about its up axis (the craft matrix with rows 0 and 2 negated), with the player's own craft not drawn (`0x26A75`, whose only callers are `0x44AF6` and `0x44F64`); TV (6, `0x45196`) = the `.CAM` station `CameraFile.Nearest` picks, aimed at the craft with `0x2260A`'s basis (the machine's station hysteresis `0x430EC`/`0x430F0` is not read yet); External (7, `0x44FB4`) = the craft position `[0x4515D]` plus the basis `[0x4516B]` applied to `(0, 0, -[0x4517D])`; Dropped (8, `0x45356`) = the chase camera's last position with the aim basis `[0x453A6]`.  Chase, External and Dropped blend between the last two original frames (`RaceSession.PresentedFrames`) |
@@ -688,7 +722,7 @@ correction was caught.
 | minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4).  Gated live by the General Track map setting (Â§14) |
 | weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (Â§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something.  Drawn in the cockpit view only (`FUN_000522C0`'s one caller, `FUN_00044AF1`), so the chase / TV / external / rear views and the attract race draw neither sprite |
 | the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a **stripe of world geometry** per shot from the position its body stored last frame to its live position: three rows of the original's 200-row view - red above and below a yellow core (both bytes of the ink word `0xFD00FE`) - at the render's own resolution, two-sided and depth-tested by `Slipstream/Tracer`, so the track hides a shot behind it and a shot crossing the view is never edge-on; both ends are blended between the two original frames around the render moment (`RaceSession.PresentedFrames`, `FrameTimeline`), so the bolt slides at the render's frame rate instead of stepping at the machine's; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices.  Still owed: the distance-scaled streak (the queue entry's size field, applied at flush) |
-| the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the filled turned quad the vanish bursts are; every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, 21 quads, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
+| the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the **two crossed camera-facing bars** the vanish bursts are (`0x28253`, turned positively about the camera's local +Z by the low word of `+0x30`, coloured by the high word); every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes - identified as the head of the shot's own queued tracer segment (`0x3DB46`), drawn at its second endpoint.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, burst crosses, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
 | rear-view mirror and weapons monitor box | implemented (§14) — `RaceMirror` renders the shared box's scene into a `RenderTexture`: the main view's eye turned 180° about its up axis for Rear Monitor, or the active player-fired monitored shot's own pose and `TIME.FNT` weapon name for Weapons Monitor.  The scene carries the box, its one-pixel frame and the centred label at (210,99)-(301,147) anchored bottom-right; both General options gate it live |
 | view mask, underwater far clip and fog | implemented (§17) — `RaceAtmosphere` follows the current box layer mask, fills the underwater background with the `UnderSea` palette colour, applies the 14.89-unit far clip and the decoded fog curve per panel/face in `PaletteLit`/`PaletteTexturedLit`, and toggles scenery by its mask bit |
@@ -700,11 +734,7 @@ correction was caught.
 * the **free-camera movement keys** (`FUN_00044FB4` reads numpad +/-, Ins, Del, PgUp, PgDn and
   Shift; the port delivers only F1..F5 / F6..F10);
 * **TV camera station hysteresis** (`0x430EC`/`0x430F0`/`0x45340`) is not read (section 3);
-* the **chase camera** omits the `0x34CED` track-clearance clamp, the `0x2000` random shake and
-  the damped basis `0x42DD8`/`0x42DEA`; the viewport centre jitter `0x42DBC`/`0x42DBE` is not
-  implemented (section 4);
-* the **weapon tracer's** distance-scaled streak size (section 7.4) and the effects' open
-  turn-sense / flame-record questions (section 7.5);
+* the **weapon tracer's** distance-scaled streak size (section 7.4) remains;
 * the **attract race HUD**: the original returns immediately from `FUN_000453B8` and suppresses
   the gauges when `[0x43233]` bit 0 is set; no port code reads `[0x43233]`;
 * the **split-screen divider** `0x4322F` (section 5, table above);

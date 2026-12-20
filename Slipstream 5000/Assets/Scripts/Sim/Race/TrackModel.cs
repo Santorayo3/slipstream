@@ -245,6 +245,139 @@ namespace Slipstream.Sim
             return best != long.MaxValue;
         }
 
+        /// <summary>
+        /// `FUN_00034CED`: the chase camera's track-clearance query.  A ray from the craft along
+        /// `(dx, dy, dz)` (the negated camera basis forward row, in 14-bit units) is clipped to the
+        /// route panels of the craft's slot and its three neighbours, returning the first hit
+        /// distance in 16.16 world units.  A craft outside every box returns 0x2250; a ray that
+        /// reaches no panel returns 0x7FFFFFFF (so the caller's speed distance is the limit).
+        /// </summary>
+        public int ChaseClearance(int x, int y, int z, int dx, int dy, int dz)
+        {
+            int slot = FindSlotAt(0, x, y, z);
+            if (slot == 0) return 0x2250;
+
+            int minimum = 0x7FFFFFFF;
+            ClearanceOfSlot(slot, x, y, z, dx, dy, dz, ref minimum);
+            TrackSlot record;
+            if (_slots.TryGetValue(slot, out record))
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    int next = record.Neighbour(k);
+                    if (next != 0) ClearanceOfSlot(next, x, y, z, dx, dy, dz, ref minimum);
+                }
+            }
+            return minimum;
+        }
+
+        /// <summary>
+        /// `FUN_00034D8F`: walks one slot's box panels and lowers <paramref name="minimum"/> to the
+        /// first ray hit inside a panel polygon.  The assembly's 14-bit shifts carry the bit-13
+        /// rounding (`SHRD` then `ADC 0`) for the dot products, while the hit-point multiply is a
+        /// plain `SHRD 14`.
+        /// </summary>
+        void ClearanceOfSlot(int slotOffset, int x, int y, int z, int dx, int dy, int dz,
+                             ref int minimum)
+        {
+            TrackSlot slot;
+            if (!_slots.TryGetValue(slotOffset, out slot) || slot.BoxOffset == 0) return;
+            TrackBoxGeometry box;
+            if (!_geometry.Boxes.TryGetValue(slot.BoxOffset, out box)) return;
+
+            int rx = x - slot.Origin.RawX;
+            int ry = y - slot.Origin.RawY;
+            int rz = z - slot.Origin.RawZ;
+
+            for (int i = 0; i < box.Panels.Count; i++)
+            {
+                TrackPanel panel = box.Panels[i];
+                if ((panel.Flags & 0x41) != 0 || panel.Indices.Count == 0) continue;
+
+                long facing = (long)panel.NormalX * dx + (long)panel.NormalY * dy +
+                              (long)panel.NormalZ * dz;
+                if (facing >= 0) continue;
+
+                long planeDistance = -Shift14(facing);
+                if (planeDistance < 0x10) continue;
+
+                int index = panel.Indices[0];
+                if (index < 0 || index >= box.Pool.Vertices.Count) continue;
+                TrackPoint corner = box.Pool.Vertices[index];
+                long vx = (long)corner.X << 6;
+                long vy = (long)corner.Y << 6;
+                long vz = (long)corner.Z << 6;
+
+                long ax = rx - vx;
+                long ay = ry - vy;
+                long az = rz - vz;
+                long side = (ax * panel.NormalX + ay * panel.NormalY + az * panel.NormalZ);
+                long distance = Shift14(side);
+                if (distance < 0) continue;
+
+                // the ray-plane intersection in 16.16; the original's 32-bit divide guard rejects
+                // anything farther than four world units (0x40000)
+                long t = (distance * 0x4000L) / planeDistance;
+                if (t < 0 || t > 0x40000L) continue;
+
+                long hx = rx + ((long)dx * t >> 14);
+                long hy = ry + ((long)dy * t >> 14);
+                long hz = rz + ((long)dz * t >> 14);
+                if (!PanelContains(box, panel, hx, hy, hz)) continue;
+
+                if (distance < 0x988)
+                {
+                    minimum = 0x2250;
+                }
+                else if (t < minimum)
+                {
+                    minimum = (int)t;
+                }
+            }
+        }
+
+        /// <summary>
+        /// `FUN_00036CEC`'s convex-polygon test: for every edge the point must be on the positive
+        /// side of `panelNormal × edge` through the edge's first vertex.
+        /// </summary>
+        static bool PanelContains(TrackBoxGeometry box, TrackPanel panel, long px, long py, long pz)
+        {
+            int count = panel.Indices.Count;
+            if (count < 2) return false;
+            int first = panel.Indices[0];
+            if (first < 0 || first >= box.Pool.Vertices.Count) return false;
+            TrackPoint start = box.Pool.Vertices[first];
+            long sx = (long)start.X << 6;
+            long sy = (long)start.Y << 6;
+            long sz = (long)start.Z << 6;
+            long ax = px - sx, ay = py - sy, az = pz - sz;
+            TrackPoint a = start;
+            for (int i = 1; i <= count; i++)
+            {
+                int next = i == count ? panel.Indices[0] : panel.Indices[i];
+                if (next < 0 || next >= box.Pool.Vertices.Count) return false;
+                TrackPoint b = box.Pool.Vertices[next];
+
+                long ex = ((long)b.X - a.X) << 6;
+                long ey = ((long)b.Y - a.Y) << 6;
+                long ez = ((long)b.Z - a.Z) << 6;
+
+                long cx = (long)panel.NormalY * ez - (long)panel.NormalZ * ey;
+                long cy = (long)panel.NormalZ * ex - (long)panel.NormalX * ez;
+                long cz = (long)panel.NormalX * ey - (long)panel.NormalY * ex;
+                if (cx * ax + cy * ay + cz * az < 0) return false;
+
+                long bxs = (long)b.X << 6, bys = (long)b.Y << 6, bzs = (long)b.Z << 6;
+                ax = px - bxs;
+                ay = py - bys;
+                az = pz - bzs;
+                a = b;
+            }
+            return true;
+        }
+
+        static long Shift14(long value) => (value + 0x2000) >> 14;
+
         /// <summary>The six bounds of FUN_00038524 without its panel plane test.</summary>
         bool InBounds(int slotOffset, int x, int y, int z, out TrackSlot slot)
         {
@@ -273,6 +406,15 @@ namespace Slipstream.Sim
             if (!read.Ok) return false;
             box = read.Value;
             return true;
+        }
+
+        /// <summary>The parsed geometry (pool and both panel lists) of a slot's box.</summary>
+        public bool TryGetBoxGeometry(int slotOffset, out TrackBoxGeometry geometry)
+        {
+            geometry = null;
+            TrackSlot slot;
+            if (!_slots.TryGetValue(slotOffset, out slot) || slot.BoxOffset == 0) return false;
+            return _geometry.Boxes.TryGetValue(slot.BoxOffset, out geometry);
         }
 
         /// <summary>

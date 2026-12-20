@@ -37,13 +37,18 @@
 //   EDX = 0xA00                               <- the half-size the square is drawn at
 //   CALL FUN_00019ACC                         <- the camera-facing sprite square (the pickups' primitive)
 //
-// Its only call site is 0x3DCDC, inside the effect/model draw FUN_0003DB46, gated on bit 31 of the
-// record's +0x2C (the "flame" flag) and on its +0x30 being 0.  Measured in the harness on the same
-// race with and without the trigger held: FUN_00035DF3 28 vs 8 entries, FUN_00019ACC 212 vs 192 - one
-// fire sprite per impact - and in the machine's own framebuffer the hit frame paints a 4x5 blob whose
-// palette indices (5A..5E, A0..A3, 2E, 2F) are exactly FIRE1.SPR's.  The flash record itself lives
-// inside the frame that draws it, so it is never in the pool at a frame boundary: the port therefore
-// fires it where a shot record ends its flight, which is the same point.
+// Its only call site is 0x3DCDC, inside the 3D line draw FUN_0003DB46, gated on bit 31 of the
+// queued line's +0x2C ink word and on its +0x30 being 0.  That line record is identified: the shot
+// body's 0x105 branch above queues it through FUN_0003D4B7, sets bit 31 when the shot hit or moved
+// (0x5C581), and FUN_0003E26C copies the ink and the second endpoint into the 0x34-byte draw entry
+// with +0x30 = 0 when the segment stays in one slot.  So the flame is the **head of the shot's own
+// tracer segment**, drawn at its second endpoint (0x3E218..0x3E220, the shot's current position).
+// Measured in the harness on the same race with and without the trigger held: FUN_00035DF3 28 vs 8
+// entries, FUN_00019ACC 212 vs 192 - one fire sprite per shot segment/impact - and in the machine's
+// own framebuffer the hit frame paints a 4x5 blob whose palette indices (5A..5E, A0..A3, 2E, 2F) are
+// exactly FIRE1.SPR's.  The flash record itself lives inside the frame that draws it, so it is never
+// in the pool at a frame boundary: the port therefore fires it where a shot record ends its flight,
+// at the same second endpoint.
 //
 // One original frame is 1/70 s, which a 60 fps (or faster) renderer can straddle, and it is short
 // enough that a hit reads as a single flicker at a high frame rate.  The port therefore shows the
@@ -205,9 +210,10 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// `0x35DF3`'s flash, fired where a shot record ended its flight: the shot body frees the
-        /// record on the frame it reports the hit (`0x5C599` -> `0x26D98`), so a record that was live
-        /// on the last draw and is gone on this one stopped at the position it had then.
+        /// `0x35DF3`'s flash, fired where a shot record ended its flight: the shot body queues the
+        /// hit-frame segment (0x5C587), sets the +0x2C bit 31 that opens 0x3DCDC's gate, then frees
+        /// the record (0x5C599 -> 0x26D98).  The second endpoint of that segment is the position
+        /// stored on the last live draw.
         /// </summary>
         void SpawnFlashes()
         {

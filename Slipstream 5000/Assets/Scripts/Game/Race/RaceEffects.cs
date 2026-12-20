@@ -15,19 +15,21 @@
 //              picture)` - the *same* primitive the pickups' 0x42B99 draws: a camera-space square at
 //              +/-r with the whole picture stretched into it.  `0x27DA2` is the same draw queued
 //              through `FUN_0002A85E`.
-//   * 0x28253  the turned variant: NOT a picture - a filled quad.  `FUN_00028253` reads the half-size
-//              (+0x34), projects the position, computes the four corners from the sine and cosine of
-//              `+0x30`'s **low** word (0x4000 = a right angle) and fills them with `FUN_0002CDA9` -
-//              the rectangle filler `FUN_00057394` paints the weapon charge bar with, whose colour is
-//              its `BP`: here the **high** word of `+0x30`, a palette index.  It is gated to a
-//              projected size of 2..0x64 (`FUN_0001A9A4`) and rolls every frame (`FUN_000281B0`
-//              rewrites the turn).  `0x2823E` is its queued form, and `FUN_00027F72` creates these
-//              records with `EDX = 0x28253` (or `0x2823E` when [0x27F08] is set), so a burst effect -
-//              the impact spark, the explosion - is this body.  Measured in a Play Mode Single Race:
-//              twenty-two live records at poll 398 505 840 all read `0x00b5????` - the one ink the
-//              burst fills with, and a turn between 0x0193 and 0x1ee5 per particle - at the same spot,
-//              size `+0x34` 0x200..0x3b0.  The unrotated family measured beside it read `0x00040240`
-//              = SMKBLK6.SPR and `0x03f8025b` = FIRE3.SPR: a sprite handle in the low word, no turn.
+//   * 0x28253  the turned variant: NOT a picture - two crossed one-pixel lines.  `FUN_00028253`
+//              reads the half-size (+0x34), projects the position, computes the four endpoints from
+//              the sine and cosine of `+0x30`'s **low** word (0x4000 = a right angle) and draws the
+//              two chords with `FUN_0002CDA9` (the line rasteriser `FUN_0002CDBE`), coloured `BP`:
+//              here the **high** word of `+0x30`, a palette index.  At turn 0 the chords are the
+//              vertical and horizontal axes; a positive turn rotates them to `(sin, cos)` and
+//              `(cos, -sin)` in screen coordinates (rows downward), i.e. +turn about the camera's
+//              local +Z in Unity.  `0x2823E` is its queued form, and `FUN_00027F72` creates these
+//              records with `EDX = 0x28253` (or `0x2823E` when [0x27F08] is set), so the vanish
+//              burst is this body.  Measured in a Play Mode Single Race: twenty-two live records
+//              at poll 398 505 840 all read `0x00b5????` - the one ink the burst draws with, and a
+//              turn between 0x0193 and 0x1ee5 per particle - at the same spot, size `+0x34`
+//              0x200..0x3b0.  `FUN_000281B0` rewrites the turn every frame.  The unrotated family
+//              measured beside it read `0x00040240` = SMKBLK6.SPR and `0x03f8025b` = FIRE3.SPR: a
+//              sprite handle in the low word, no turn.
 //
 // The particle pictures are the families `FUN_0004FB76` loads once per race - "Expl*.SPR" (6),
 // "ExplF*.SPR" (6), "SmkBlk*.SPR" (6), "SmkBlkF*.SPR" (9), "SmkGry*.SPR" (6), "SmkGryF*.SPR" (9),
@@ -81,7 +83,7 @@ namespace Slipstream.Game
         /// <summary>`FUN_00027DA2`: the same draw queued through `FUN_0002A85E`.</summary>
         public const uint ParticleQueuedDrawBody = 0x27DA2;
 
-        /// <summary>`FUN_00028253`: the filled quad, turned by the low word of `+0x30`.</summary>
+        /// <summary>`FUN_00028253`: two crossed camera-facing lines, turned by the low word of `+0x30`.</summary>
         public const uint RotatedParticleDrawBody = 0x28253;
 
         /// <summary>`FUN_0002823E`: the same draw queued (the body `FUN_00027F72` installs).</summary>
@@ -142,9 +144,17 @@ namespace Slipstream.Game
             public MeshRenderer Renderer;
         }
 
+        sealed class Burst
+        {
+            public GameObject Root;
+            public SpriteRenderer Vertical;
+            public SpriteRenderer Horizontal;
+        }
+
         readonly Dictionary<string, MeshAsset> _meshes = new Dictionary<string, MeshAsset>(StringComparer.OrdinalIgnoreCase);
         readonly List<Fragment> _fragments = new List<Fragment>();
         readonly List<SpriteRenderer> _particles = new List<SpriteRenderer>();
+        readonly List<Burst> _bursts = new List<Burst>();
 
         Sprite _unit;
         Texture2D _unitTexture;
@@ -218,6 +228,22 @@ namespace Slipstream.Game
         public SpriteRenderer Particle(int record) =>
             record >= 0 && record < _particles.Count ? _particles[record] : null;
 
+        /// <summary>How many crossed-line bursts the last draw enabled.</summary>
+        public int BurstCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (Burst burst in _bursts)
+                    if (burst != null && burst.Root != null && burst.Root.activeSelf) n++;
+                return n;
+            }
+        }
+
+        /// <summary>The root of a record's crossed-line burst, or null when it has none.</summary>
+        public GameObject BurstObject(int record) =>
+            record >= 0 && record < _bursts.Count && _bursts[record] != null ? _bursts[record].Root : null;
+
         // --- the draw bodies (the whole classification) ---------------------------------------------
 
         /// <summary>
@@ -238,7 +264,7 @@ namespace Slipstream.Game
             draw == ParticleDrawBody || draw == ParticleQueuedDrawBody ||
             draw == ParticleBurstDrawBody;
 
-        /// <summary>`0x2823E` / `0x28253`: the filled quad, turned by the low word of `+0x30`.</summary>
+        /// <summary>`0x2823E` / `0x28253`: the two crossed lines, turned by the low word of `+0x30`.</summary>
         public static bool IsRotatedParticleDraw(uint draw) =>
             draw == RotatedParticleDrawBody || draw == RotatedQueuedDrawBody;
 
@@ -304,6 +330,14 @@ namespace Slipstream.Game
         public static float SpriteAngleOf(int angleWord) => angleWord * AngleDegrees;
 
         /// <summary>
+        /// `FUN_00028253`'s cross orientation: the two chords are the camera plane's vertical and
+        /// horizontal axes, turned by the low word of `+0x30`.  Screen rows run downward, so a
+        /// positive turn in the original is a positive rotation about Unity's camera-local +Z.
+        /// </summary>
+        public static Quaternion BurstRotation(Quaternion facing, int angleWord) =>
+            facing * Quaternion.Euler(0f, 0f, SpriteAngleOf(angleWord));
+
+        /// <summary>
         /// Points the presenter at a block of 0xAE-byte records.  <see cref="TryReadRecords"/> calls it
         /// with the machine's pool every draw; the edit-mode test uses it to feed records without a
         /// machine or a content store.
@@ -318,7 +352,7 @@ namespace Slipstream.Game
         public bool IsFragment(int record) =>
             record >= 0 && record < _recordCount && Live(record) && IsFragmentDraw(DrawBody(record));
 
-        /// <summary>Whether a record is drawn as a sprite square or a filled quad.</summary>
+        /// <summary>Whether a record is drawn as a sprite square or a crossed-line burst.</summary>
         public bool IsParticle(int record) =>
             record >= 0 && record < _recordCount && Live(record) &&
             (IsParticleDraw(DrawBody(record)) || IsRotatedParticleDraw(DrawBody(record)));
@@ -329,7 +363,7 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The word at `+0x30` - the picture of a fragment (an `.SHP`) and of a sprite square (a
-        /// `.SPR`), the turn of a filled quad.  The field is a dword and only the word is written: the
+        /// `.SPR`), the turn of a crossed-line burst.  The field is a dword and only the word is written: the
         /// create call stores `BP` into it (`MOV BP,word[0x1f79e]` then `MOV [ESI+0x30],EBP`), so the
         /// high half is whatever the caller carried - two live fragments read `0x110187` and `0x11018a`
         /// for the words 0x187/0x18a.
@@ -340,24 +374,24 @@ namespace Slipstream.Game
         /// `+0x30` of a **sprite** square (`0x27DB6`/`0x27DA2`): the sprite handle.  `FUN_00019ACC` is
         /// handed the whole dword and reads the handle from it (measured: `0x00040240` is SMKBLK6.SPR,
         /// `0x03f8025b` is FIRE3.SPR; the high half is the caller's `BP`).  The turned family has no
-        /// picture at all - it fills a quad - so this is 0 there.
+        /// picture at all - it draws crossed lines - so this is 0 there.
         /// </summary>
         public int SpriteHandle(int record) =>
             IsRotatedParticleDraw(DrawBody(record)) ? 0 : PictureWord(record);
 
         /// <summary>
-        /// `+0x30` of a **turned** square (`0x28253`/`0x2823E`): the turn, in the low word.  The shape
-        /// is not a picture: `FUN_00028253` computes the four corners from the sine and cosine of this
-        /// word (`FUN_00023270` / `0x2329D`, 0x4000 = a right angle) and fills them with `FUN_0002CDA9`,
-        /// the rectangle filler `FUN_00057394` draws the weapon charge bar with - whose colour argument
-        /// is `BP`, here the **high** word of the same dword.  Measured: twenty-two records of one burst
-        /// all read `0x00b5????`, the high word the burst's ink and the low word a turn in
+        /// `+0x30` of a **turned burst** (`0x28253`/`0x2823E`): the turn, in the low word.  The shape
+        /// is not a picture: `FUN_00028253` computes the endpoints of two crossed one-pixel lines
+        /// from the sine and cosine of this word (`FUN_00023270` / `0x2329D`, 0x4000 = a right angle)
+        /// and draws them with `FUN_0002CDA9` (the line rasteriser `FUN_0002CDBE`), coloured `BP`,
+        /// here the **high** word of the same dword.  Measured: twenty-two records of one burst all
+        /// read `0x00b5????`, the high word the burst's ink and the low word a turn in
         /// 0x0193..0x1ee5.  `FUN_000281B0` rewrites only the turn every frame.
         /// </summary>
         public int TurnOf(int record) =>
             IsRotatedParticleDraw(DrawBody(record)) ? PictureWord(record) : 0;
 
-        /// <summary>`+0x32`: the turned square's fill colour, a palette index (see <see cref="TurnOf"/>).</summary>
+        /// <summary>`+0x32`: the burst's ink, a palette index (see <see cref="TurnOf"/>).</summary>
         public int FillColour(int record) =>
             IsRotatedParticleDraw(DrawBody(record)) ? U16(record, 0x32) : 0;
 
@@ -389,6 +423,9 @@ namespace Slipstream.Game
             foreach (SpriteRenderer particle in _particles)
                 if (particle != null) Destroy(particle.gameObject);
             _particles.Clear();
+            foreach (Burst burst in _bursts)
+                if (burst != null && burst.Root != null) Destroy(burst.Root);
+            _bursts.Clear();
             foreach (MeshAsset asset in _meshes.Values)
             {
                 if (asset == null) continue;
@@ -430,7 +467,7 @@ namespace Slipstream.Game
                 }
                 else if (IsRotatedParticleDraw(DrawBody(record)))
                 {
-                    PlaceQuad(record, facing);
+                    PlaceBurst(record, facing);
                 }
                 else
                 {
@@ -473,6 +510,7 @@ namespace Slipstream.Game
             fragment.Renderer.sharedMaterials = asset.Materials;
             fragment.Object.SetActive(true);
             HideParticle(record);
+            HideBurst(record);
         }
 
         void PlaceParticle(int record, string name, Quaternion facing)
@@ -498,31 +536,51 @@ namespace Slipstream.Game
             renderer.color = Color.white;
             renderer.enabled = true;
             HideFragment(record);
+            HideBurst(record);
         }
 
         /// <summary>
-        /// The turned square (`0x28253`): not a picture but a filled quad - `FUN_0002CDA9` is the
-        /// rectangle filler the weapon charge bar uses, and its colour argument is the high word of
-        /// `+0x30`.  The turn is the low word, and the barrel rolls the quad about the view axis.
+        /// The turned burst (`0x28253`): not a picture but two crossed one-pixel lines -
+        /// `FUN_0002CDA9` is the line rasteriser, and its colour argument is the high word of
+        /// `+0x30`.  At turn 0 the chords are vertical and horizontal; the low word rolls them about
+        /// the view axis.  Each bar is lifted to one row thick and the chord length keeps the
+        /// one-row visibility floor.
         /// </summary>
-        void PlaceQuad(int record, Quaternion facing)
+        void PlaceBurst(int record, Quaternion facing)
         {
             int half = HalfSizeOf(record);
             if (half <= 0) half = RacePickups.DefaultHalfSize;
 
-            SpriteRenderer renderer = ParticleFor(record);
-            Transform t = renderer.transform;
-            t.position = PositionOf(record);
-            // the original's rows run downward, so a positive turn there is a negative one about
-            // Unity's own +Z; the magnitude is the record's word, the sense follows the screen
-            t.rotation = facing * Quaternion.Euler(0f, 0f, -SpriteAngleOf(TurnOf(record)));
+            Burst burst = BurstFor(record);
+            Transform root = burst.Root.transform;
+            root.position = PositionOf(record);
+            root.rotation = BurstRotation(facing, TurnOf(record));
+
             float side = SideOf(half);
-            t.localScale = new Vector3(side, side, 1f) * Growth(side, t.position);   // the unit sprite is one world unit across
-            renderer.sprite = UnitSprite();
-            renderer.color = HudContent.Colour(HudContent.Palette(PaletteIdForTrack()), FillColour(record),
-                                               new Color32(255, 255, 255, 255));
-            renderer.enabled = true;
+            float distance = viewCamera != null
+                ? Vector3.Distance(root.position, viewCamera.transform.position) : 0f;
+            float fov = viewCamera != null ? viewCamera.fieldOfView : 0f;
+            float length = SizeFloor(side, distance, fov);
+            float thickness = distance > 0f && fov > 0f && fov < 180f
+                ? RowSize(distance, fov)
+                : Mathf.Max(side * 0.05f, 1e-4f);
+            if (length <= 0f) length = thickness;
+
+            Sprite sprite = UnitSprite();
+            burst.Vertical.sprite = sprite;
+            burst.Horizontal.sprite = sprite;
+            burst.Vertical.transform.localScale = new Vector3(thickness, length, 1f);
+            burst.Horizontal.transform.localScale = new Vector3(length, thickness, 1f);
+
+            Color colour = HudContent.Colour(HudContent.Palette(PaletteIdForTrack()), FillColour(record),
+                                             new Color32(255, 255, 255, 255));
+            burst.Vertical.color = colour;
+            burst.Horizontal.color = colour;
+            burst.Vertical.enabled = true;
+            burst.Horizontal.enabled = true;
+            burst.Root.SetActive(true);
             HideFragment(record);
+            HideParticle(record);
         }
 
         /// <summary>
@@ -536,7 +594,7 @@ namespace Slipstream.Game
             return SizeFloor(worldSize, distance, viewCamera.fieldOfView) / worldSize;
         }
 
-        /// <summary>A 1x1 white sprite one world unit across, for the filled quads.</summary>
+        /// <summary>A 1x1 white sprite one world unit across, for the crossed-line bars.</summary>
         Sprite UnitSprite()
         {
             if (_unit != null) return _unit;
@@ -551,7 +609,7 @@ namespace Slipstream.Game
             _unitTexture = texture;
             _unit = Sprite.Create(texture, new Rect(0f, 0f, 1f, 1f), new Vector2(0.5f, 0.5f), 1f, 0,
                                   SpriteMeshType.FullRect);
-            _unit.name = "effect quad";
+            _unit.name = "effect bar";
             return _unit;
         }
 
@@ -559,6 +617,7 @@ namespace Slipstream.Game
         {
             HideFragment(record);
             HideParticle(record);
+            HideBurst(record);
         }
 
         void HideFragment(int record)
@@ -574,12 +633,28 @@ namespace Slipstream.Game
                 _particles[record].enabled = false;
         }
 
+        void HideBurst(int record)
+        {
+            if (record < 0 || record >= _bursts.Count || _bursts[record] == null) return;
+            Burst burst = _bursts[record];
+            if (burst.Vertical != null) burst.Vertical.enabled = false;
+            if (burst.Horizontal != null) burst.Horizontal.enabled = false;
+            if (burst.Root != null) burst.Root.SetActive(false);
+        }
+
         void HideAll()
         {
             foreach (Fragment fragment in _fragments)
                 if (fragment != null && fragment.Object != null) fragment.Object.SetActive(false);
             foreach (SpriteRenderer particle in _particles)
                 if (particle != null) particle.enabled = false;
+            foreach (Burst burst in _bursts)
+            {
+                if (burst == null) continue;
+                if (burst.Vertical != null) burst.Vertical.enabled = false;
+                if (burst.Horizontal != null) burst.Horizontal.enabled = false;
+                if (burst.Root != null) burst.Root.SetActive(false);
+            }
         }
 
         Fragment FragmentFor(int record)
@@ -616,6 +691,33 @@ namespace Slipstream.Game
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             _particles[record] = renderer;
+            return renderer;
+        }
+
+        Burst BurstFor(int record)
+        {
+            while (_bursts.Count <= record) _bursts.Add(null);
+            Burst burst = _bursts[record];
+            if (burst != null) return burst;
+
+            var root = new GameObject("Burst " + record);
+            root.transform.SetParent(transform, false);
+            burst = new Burst { Root = root };
+            burst.Vertical = BurstBar(root.transform, "Vertical");
+            burst.Horizontal = BurstBar(root.transform, "Horizontal");
+            root.SetActive(false);
+            _bursts[record] = burst;
+            return burst;
+        }
+
+        static SpriteRenderer BurstBar(Transform parent, string name)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var renderer = go.AddComponent<SpriteRenderer>();
+            renderer.enabled = false;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
             return renderer;
         }
 

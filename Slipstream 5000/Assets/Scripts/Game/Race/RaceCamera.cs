@@ -18,10 +18,10 @@
 //
 //  * mode 3 Cockpit (0x44AF6): the `head` node of model `main` (FUN_00011D36) and the craft's own
 //    matrix (0x2723A -> 0x27254); the port's own anchor and the presented craft rotation.
-//  * mode 4 Chase (0x44DFE): d = 0x5000 + speed>>4, the camera d/2 behind the craft along -forward
-//    (0x44E84..0x44EC2, the multiply is >> 14 against the 14-bit basis row), turning with the craft.
-//    The routine also caps d by the clearance query 0x34CED; the port leaves that out - it is the
-//    cap that pulls the camera inside the craft when the ray behind hits a tunnel wall.
+//  * mode 4 Chase (0x44DFE): the damped basis 0x42DD8/0x42DEA (activation 0x44DD2 copies the
+//    craft matrix), stepped by 0x212F8/0x219AC with the 0x2000*[0x12D70]>>14 angle budget, turned
+//    by the fixed 0xFC00 pitch (0x22B40) and clamped by the 0x34CED track-clearance ray; the camera
+//    sits min(clearance, 0x5000 + speed>>4)/2 behind the craft along that turned forward row.
 //  * mode 5 Rear (0x44F64): the cockpit eye looking back: the craft's matrix with its right and
 //    forward rows negated (0x44F7E..0x44F91), a 180-degree turn about the camera's up axis.
 //  * mode 6 TV (0x45196): a track `.CAM` station aimed at the craft - the same station pick and
@@ -69,6 +69,28 @@ namespace Slipstream.Game
         /// <summary>The chase camera's rendered basis: 0x42DD8/0x42DEA copied to 0x44F52 and turned by 0x22B40.</summary>
         public const int ChaseBasisAddress = 0x44F52;
 
+        /// <summary>0x2000 in the damping step: angle budget = (0x2000 * [0x12D70]) >> 14.</summary>
+        public const int ChaseDampingScale = 0x2000;
+
+        /// <summary>The damping step cap in 16-bit angle units (0x8000 = a half turn).</summary>
+        public const int ChaseDampingMaximum = 0x8000;
+
+        /// <summary>
+        /// 0x44E45's fixed turn of the damped basis, `MOV AX,0xFC00; CALL 0x22B40`: -0x400 angle
+        /// units, 5.625 degrees of down pitch about the camera's local right axis.
+        /// </summary>
+        public const float ChasePitchDegrees = 5.625f;
+
+        /// <summary>0x42DBC / 0x42DBE: the damage/impact viewport-centre jitter timers (milliseconds).</summary>
+        public const int ViewportJitterAddressPlayer1 = 0x42DBC;
+        public const int ViewportJitterAddressPlayer2 = 0x42DBE;
+        public const int ViewportJitterMilliseconds = 0x12C;
+
+        /// <summary>0x1814C / 0x18150: FUN_00018B71's projection centre (320x200 pixels).</summary>
+        public const int ViewportCentreXAddress = 0x1814C;
+        public const int ViewportCentreYAddress = 0x18150;
+        public const int ViewportCentreNominalX = 0xA0;
+
         /// <summary>The external camera's state: craft position 0x4515D, basis 0x4516B, distance 0x4517D (16.16).</summary>
         public const int ExternalCraftAddress = 0x4515D;
         public const int ExternalBasisAddress = 0x4516B;
@@ -113,12 +135,30 @@ namespace Slipstream.Game
         readonly byte[] _distanceWord = new byte[4];    // the external camera's distance
         readonly byte[] _poseWord = new byte[18];
         readonly byte[] _positionWord = new byte[12];
+        readonly byte[] _jitterWord = new byte[2];
 
         bool _machinePose;
         RaceViewMode _poseMode;
         Vector3 _offsetPrev, _offsetNow;    // camera offset from the craft (external)
         Vector3 _absPrev, _absNow;          // absolute camera position (dropped)
         Quaternion _rotPrev = Quaternion.identity, _rotNow = Quaternion.identity;
+
+        bool _chaseActive;
+        bool _chasePending;
+        Quaternion _chasePendingCraft = Quaternion.identity;
+        uint _chasePendingScale;
+        Quaternion _chaseBasis = Quaternion.identity;
+        readonly System.Collections.Generic.List<ChaseSample> _chaseSamples =
+            new System.Collections.Generic.List<ChaseSample>();
+        Camera _camera;
+        bool _jitterApplied;
+        readonly JitterRandom _jitterRandom = new JitterRandom();
+
+        /// <summary>The live damage/impact jitter timer read from the machine ([0x42DBC]/[0x42DBE]).</summary>
+        public int ViewportJitterTimer { get; private set; }
+
+        /// <summary>The viewport-centre offset in the original's pixels, each axis in -3..+4.</summary>
+        public Vector2Int ViewportJitterPixels { get; private set; }
 
         public RaceSession Session
         {
@@ -202,12 +242,12 @@ namespace Slipstream.Game
                 gameObject.SetActive(false);
                 return;
             }
-            var cam = GetComponent<Camera>();
-            if (cam != null) cam.rect = ViewportRect(split, player);
+            _camera = GetComponent<Camera>();
+            if (_camera != null) _camera.rect = ViewportRect(split, player);
 
             var atmosphere = GetComponent<RaceAtmosphere>();
             if (atmosphere == null) atmosphere = gameObject.AddComponent<RaceAtmosphere>();
-            if (atmosphere.ViewCamera == null) atmosphere.ViewCamera = cam;
+            if (atmosphere.ViewCamera == null) atmosphere.ViewCamera = _camera;
             if (atmosphere.Session == null) atmosphere.Session = session;
         }
 
@@ -234,7 +274,11 @@ namespace Slipstream.Game
             {
                 MachineViewIndex = -1;
                 ViewNameTimer = 0;
+                ViewportJitterTimer = 0;
+                ViewportJitterPixels = Vector2Int.zero;
                 _machinePose = false;
+                _chaseActive = false;
+                _chasePending = false;
                 return;
             }
 
@@ -244,11 +288,19 @@ namespace Slipstream.Game
             {
                 MachineViewIndex = -1;
                 ViewNameTimer = 0;
+                ViewportJitterTimer = 0;
+                ViewportJitterPixels = Vector2Int.zero;
                 _machinePose = false;
+                _chaseActive = false;
+                _chasePending = false;
                 return;
             }
             MachineViewIndex = _viewWord[0] | (_viewWord[1] << 8);
             ViewNameTimer = _viewTimer[0] | (_viewTimer[1] << 8);
+            ReadViewportJitter(machine);
+
+            RaceViewMode mode = (RaceViewMode)MachineViewIndex;
+            UpdateChaseBasis(mode, machine.GuestMilliseconds);
 
             bool posed = false;
             bool offset = false;
@@ -291,6 +343,286 @@ namespace Slipstream.Game
             _rotNow = rotation;
             _poseMode = (RaceViewMode)MachineViewIndex;
             _machinePose = true;
+        }
+
+        void ReadViewportJitter(OriginalMachine machine)
+        {
+            uint address = (uint)(player >= 2 ? ViewportJitterAddressPlayer2 : ViewportJitterAddressPlayer1);
+            if (!machine.Read(address, _jitterWord, 2))
+            {
+                ViewportJitterTimer = 0;
+                ViewportJitterPixels = Vector2Int.zero;
+                return;
+            }
+            ViewportJitterTimer = _jitterWord[0] | (_jitterWord[1] << 8);
+            ViewportJitterPixels = ViewportJitterTimer != 0
+                ? new Vector2Int(_jitterRandom.NextOffset(), _jitterRandom.NextOffset())
+                : Vector2Int.zero;
+        }
+
+        /// <summary>
+        /// Maintains the mode-4 damped basis across original frames.  Activation (0x44DD2) copies
+        /// the craft matrix; a frame renders with the basis left by the previous frame's 0x44EEF
+        /// step, and the craft pose of that frame is pending for the next one.
+        /// </summary>
+        void UpdateChaseBasis(RaceViewMode mode, ulong frameMs)
+        {
+            if (mode != RaceViewMode.Chase)
+            {
+                _chaseActive = false;
+                _chasePending = false;
+                _chaseSamples.Clear();
+                return;
+            }
+
+            Quaternion craft = Quaternion.identity;
+            uint scale = 0;
+            if (session != null && session.State != null)
+            {
+                int entity = session.PlayerEntityOf(player);
+                if (entity >= 0) craft = RaceSession.HeadingOf(session.State, entity);
+                scale = session.State.DeltaScale;
+            }
+
+            if (!_chaseActive)
+            {
+                _chaseActive = true;
+                _chaseBasis = craft;
+                _chasePending = false;
+                _chaseSamples.Clear();
+            }
+            else if (_chasePending)
+            {
+                _chaseBasis = StepChaseBasis(_chaseBasis, _chasePendingCraft, _chasePendingScale);
+            }
+            _chasePendingCraft = craft;
+            _chasePendingScale = scale;
+            _chasePending = true;
+
+            // The basis in force for this original frame; presentation picks the two samples
+            // bracketing its render moment, so the basis moves on the same clock as the craft.
+            double timeMs = frameMs;
+            if (_chaseSamples.Count > 0 &&
+                _chaseSamples[_chaseSamples.Count - 1].TimeMs == timeMs)
+                _chaseSamples[_chaseSamples.Count - 1] = new ChaseSample(timeMs, _chaseBasis);
+            else
+                _chaseSamples.Add(new ChaseSample(timeMs, _chaseBasis));
+            int keep = FrameTimeline.Capacity + 2;
+            if (_chaseSamples.Count > keep)
+                _chaseSamples.RemoveRange(0, _chaseSamples.Count - keep);
+        }
+
+        struct ChaseSample
+        {
+            public ChaseSample(double timeMs, Quaternion basis)
+            {
+                TimeMs = timeMs;
+                Basis = basis;
+            }
+
+            public double TimeMs;
+            public Quaternion Basis;
+        }
+
+        bool TryChaseBasis(double timeMs, out Quaternion basis)
+        {
+            for (int i = _chaseSamples.Count - 1; i >= 0; i--)
+            {
+                if (_chaseSamples[i].TimeMs != timeMs) continue;
+                basis = _chaseSamples[i].Basis;
+                return true;
+            }
+            basis = Quaternion.identity;
+            return false;
+        }
+
+        /// <summary>
+        /// `0x44EFC..0x44F37`: the angle budget is `(0x2000 * [0x12D70]) >> 14` in 16-bit angle
+        /// units (0x10000 = one turn), capped at 0x8000.  A frame rotates the damped basis's forward
+        /// row towards the craft's forward by at most that angle (0x212F8), then its right row
+        /// towards the craft's right (0x219AC), and orthonormalises keeping the forward row (0x23003).
+        /// </summary>
+        public static float ChaseDampingAngle(uint deltaScale)
+        {
+            int product = ChaseDampingScale * (int)(deltaScale & 0xFFFF);
+            int units = product >> 14;
+            if (units > ChaseDampingMaximum) units = ChaseDampingMaximum;
+            return units * (360f / 65536f);
+        }
+
+        public static Quaternion StepChaseBasis(Quaternion basis, Quaternion craft, uint deltaScale)
+        {
+            float budget = ChaseDampingAngle(deltaScale);
+            if (budget <= 0f) return basis;
+
+            Vector3 forward = (basis * Vector3.forward).normalized;
+            Vector3 targetForward = (craft * Vector3.forward).normalized;
+            StepRow(ref basis, forward, targetForward, budget, preserveForward: true);
+
+            Vector3 right = (basis * Vector3.right).normalized;
+            Vector3 targetRight = (craft * Vector3.right).normalized;
+            StepRow(ref basis, right, targetRight, budget, preserveForward: false);
+
+            return OrthonormaliseForward(basis);
+        }
+
+        static void StepRow(ref Quaternion basis, Vector3 current, Vector3 target, float budgetDegrees,
+                            bool preserveForward)
+        {
+            float dot = Mathf.Clamp(Vector3.Dot(current, target), -1f, 1f);
+            // 0x212F8/0x219AC's snap test: CMP AX,0x3FFE; JG snaps the target row outright.
+            if (dot > 0x3FFE / 16384f)
+            {
+                basis = preserveForward ? ReplaceForward(basis, target) : ReplaceRight(basis, target);
+                return;
+            }
+
+            float angle = Mathf.Acos(dot) * Mathf.Rad2Deg;
+            if (angle > 1e-4f)
+            {
+                Vector3 axis = Vector3.Cross(current, target);
+                if (axis.sqrMagnitude < 1e-10f) axis = Perpendicular(current);
+                float step = Mathf.Min(angle, budgetDegrees);
+                if (step > 0f) basis = Quaternion.AngleAxis(step, axis.normalized) * basis;
+                if (step >= angle - 1e-4f)
+                {
+                    basis = preserveForward ? ReplaceForward(basis, target) : ReplaceRight(basis, target);
+                    return;
+                }
+            }
+        }
+
+        static Vector3 Perpendicular(Vector3 v)
+        {
+            Vector3 axis = Vector3.Cross(v, Mathf.Abs(v.y) < 0.9f ? Vector3.up : Vector3.right);
+            return axis.sqrMagnitude < 1e-10f ? Vector3.right : axis.normalized;
+        }
+
+        static Quaternion ReplaceForward(Quaternion basis, Vector3 forward)
+        {
+            forward.Normalize();
+            Vector3 right = basis * Vector3.right;
+            right -= forward * Vector3.Dot(right, forward);
+            if (right.sqrMagnitude < 1e-10f) right = Perpendicular(forward);
+            right.Normalize();
+            return Quaternion.LookRotation(forward, Vector3.Cross(forward, right));
+        }
+
+        static Quaternion ReplaceRight(Quaternion basis, Vector3 right)
+        {
+            right.Normalize();
+            Vector3 forward = basis * Vector3.forward;
+            forward -= right * Vector3.Dot(forward, right);
+            if (forward.sqrMagnitude < 1e-10f) forward = Perpendicular(right);
+            forward.Normalize();
+            return Quaternion.LookRotation(forward, Vector3.Cross(forward, right));
+        }
+
+        static Quaternion OrthonormaliseForward(Quaternion basis)
+        {
+            Vector3 forward = (basis * Vector3.forward).normalized;
+            Vector3 right = basis * Vector3.right;
+            right -= forward * Vector3.Dot(right, forward);
+            if (right.sqrMagnitude < 1e-10f) right = Perpendicular(forward);
+            right.Normalize();
+            return Quaternion.LookRotation(forward, Vector3.Cross(forward, right));
+        }
+
+        /// <summary>
+        /// `0x44E45..0x44E4E`: the rendered chase basis is the damped basis turned by the fixed
+        /// 0xFC00 (-5.625 degrees) pitch about its right row, then orthonormalised.  0xFC00 is a
+        /// negative game angle, pitching the forward row down; Unity's positive X rotation pitches
+        /// forward down as well, so the port applies +<see cref="ChasePitchDegrees"/> about +X.
+        /// </summary>
+        public static Quaternion ChaseViewRotation(Quaternion damped)
+        {
+            return OrthonormaliseForward(damped * Quaternion.AngleAxis(ChasePitchDegrees, Vector3.right));
+        }
+
+        /// <summary>
+        /// `0x44E84..0x44E93`: d = 0x5000 + (speed >> 4), lowered to the clearance when the ray
+        /// behind the craft reaches a track panel first; the camera then backs off by d/2.
+        /// </summary>
+        public static int ChaseDistance(int speed, int clearance)
+        {
+            int distance = 0x5000 + (speed >> 4);
+            return clearance < distance ? clearance : distance;
+        }
+
+        /// <summary>
+        /// The random step `FUN_0002428D`'s `(AX &amp; 7) - 3`: X and Y are drawn in that order by
+        /// `FUN_000448E6` whenever the jitter timer is non-zero.
+        /// </summary>
+        public static int JitterOffsetOf(int randomWord) => (randomWord & 7) - 3;
+
+        /// <summary>
+        /// The original projection dimensions of one player's viewport: columns 4..0x13B (312) and
+        /// rows 8..0xA6 (159), the cockpit rows 0x20..0xA6 (135), or the split halves 0..0x57 (88)
+        /// and 0x65..0xBB (87).
+        /// </summary>
+        public static Vector2Int ViewportPixels(bool splitScreen, int player, RaceViewMode mode)
+        {
+            int width = ViewRight - ViewLeft + 1;
+            if (splitScreen)
+            {
+                return player >= 2
+                    ? new Vector2Int(width, SplitBottomY1 - SplitBottomY0 + 1)
+                    : new Vector2Int(width, SplitTopY1 - SplitTopY0 + 1);
+            }
+            return mode == RaceViewMode.Cockpit
+                ? new Vector2Int(width, 0xA6 - 0x20 + 1)
+                : new Vector2Int(width, 0xA6 - 0x08 + 1);
+        }
+
+        /// <summary>
+        /// Applies a viewport-centre jitter (up to &plusmn;4 original pixels) to a projection matrix.
+        /// Screen x is right and y is down; Unity's projection clip axes are right and up, so the x
+        /// offset enters m02 with a negative sign and the y offset enters m12 positively.
+        /// </summary>
+        public static Matrix4x4 WithViewportJitter(Matrix4x4 projection, Vector2Int pixels,
+                                                   bool splitScreen, int player, RaceViewMode mode)
+        {
+            Vector2Int viewport = ViewportPixels(splitScreen, player, mode);
+            if (viewport.x <= 0 || viewport.y <= 0) return projection;
+            projection.m02 -= 2f * pixels.x / viewport.x;
+            projection.m12 += 2f * pixels.y / viewport.y;
+            return projection;
+        }
+
+        void OnPreCull()
+        {
+            if (_camera == null) _camera = GetComponent<Camera>();
+            if (_camera == null) return;
+            if (_jitterApplied)
+            {
+                _camera.ResetProjectionMatrix();
+                _jitterApplied = false;
+            }
+            if (ViewportJitterPixels.x == 0 && ViewportJitterPixels.y == 0) return;
+            bool split = session != null && session.IsSplitScreen;
+            _camera.projectionMatrix = WithViewportJitter(_camera.projectionMatrix, ViewportJitterPixels,
+                                                           split, player, Mode);
+            _jitterApplied = true;
+        }
+
+        /// <summary>The three-word additive recurrence of `FUN_0002428D`, returning its third word.</summary>
+        sealed class JitterRandom
+        {
+            ushort _a = 0x2C1B, _b = 0x1F3D, _c = 0x5A71;
+            ushort _last;
+
+            public ushort Next()
+            {
+                ushort nextA = (ushort)(_a + _b);
+                _a = _b;
+                _b = nextA;
+                ushort nextC = (ushort)(nextA + _c);
+                _c = nextC;
+                _last = nextC;
+                return _last;
+            }
+
+            public int NextOffset() => JitterOffsetOf(Next());
         }
 
         /// <summary>
@@ -416,16 +748,46 @@ namespace Slipstream.Game
                     break;
 
                 case RaceViewMode.Chase:
-                    // 0x44DFE: d = 0x5000 + speed>>4, the camera d/2 behind the craft along -forward
-                    // (0x44E84..0x44EC2: the multiply is >> 14 against the 14-bit basis row).  The
-                    // routine also caps d by the track clearance query 0x34CED; the port leaves that
-                    // out - it is what pulls the camera into the hull in tunnels - and rides the
-                    // presented craft so the distance never steps with the machine's frame rate.
-                    Vector3 chaseForward = session.PlayerForward(player);
-                    if (chaseForward.sqrMagnitude < 1e-6f) chaseForward = Vector3.forward;
-                    float chaseDistance = (0x5000 + (session.PlayerSpeedOf(player) >> 4)) / 65536f * 0.5f;
-                    position = session.PlayerWorld(player) - chaseForward.normalized * chaseDistance;
-                    rotation = session.PlayerRotation(player);
+                    // 0x44DFE: the damped, pitched basis; d = min(clearance 0x34CED, 0x5000 +
+                    // speed>>4), and the camera d/2 behind the craft along that basis's -forward.
+                    // The damped basis is blended over the same presented frame bracket as the
+                    // craft; taking the rolling pair directly would advance it a frame early and
+                    // jump at every original frame.
+                    Quaternion damped;
+                    if (_chaseActive)
+                    {
+                        session.PresentedFrameTimes(out double olderMs, out double newerMs,
+                                                    out float alpha);
+                        bool hasOlder = TryChaseBasis(olderMs, out Quaternion olderBasis);
+                        bool hasNewer = TryChaseBasis(newerMs, out Quaternion newerBasis);
+                        if (hasOlder && hasNewer)
+                            damped = Quaternion.Slerp(olderBasis, newerBasis, alpha);
+                        else if (hasNewer)
+                            damped = newerBasis;
+                        else if (hasOlder)
+                            damped = olderBasis;
+                        else
+                            damped = _chaseBasis;
+                    }
+                    else
+                    {
+                        damped = session.PlayerRotation(player);
+                    }
+                    rotation = ChaseViewRotation(damped);
+                    Vector3 chaseForward = (rotation * Vector3.forward).normalized;
+                    int clearance = 0x7FFFFFFF;
+                    if (session.Track != null)
+                    {
+                        Vector3 craft = session.PlayerWorld(player);
+                        clearance = session.Track.ChaseClearance(
+                            Mathf.RoundToInt(craft.x * 65536f), Mathf.RoundToInt(craft.y * 65536f),
+                            Mathf.RoundToInt(craft.z * 65536f),
+                            Mathf.RoundToInt(-chaseForward.x * 16384f),
+                            Mathf.RoundToInt(-chaseForward.y * 16384f),
+                            Mathf.RoundToInt(-chaseForward.z * 16384f));
+                    }
+                    int chaseDistance = ChaseDistance(session.PlayerSpeedOf(player), clearance);
+                    position = session.PlayerWorld(player) - chaseForward * (chaseDistance * 0.5f / 65536f);
                     break;
 
                 case RaceViewMode.FinishedPosition:

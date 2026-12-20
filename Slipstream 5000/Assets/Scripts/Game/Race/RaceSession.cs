@@ -1790,6 +1790,29 @@ namespace Slipstream.Game
             alpha = older != null ? _presentAlpha : 1f;
         }
 
+        /// <summary>
+        /// The guest-clock timestamps of the two frames <see cref="PresentedFrames"/> returns, so
+        /// a presentation that keeps its own history per original frame (the chase camera's damped
+        /// basis) can blend the same pair the craft is blended from.  With no bracket both times are
+        /// the newest frame's.
+        /// </summary>
+        public void PresentedFrameTimes(out double olderMs, out double newerMs, out float alpha)
+        {
+            olderMs = 0;
+            newerMs = 0;
+            alpha = 1f;
+            if (_frameCount <= 0) return;
+            int newest = (_frameHead + _frameCount - 1) % _frames.Length;
+            if (_presentOlder < 0 || _frameCount < 2)
+            {
+                olderMs = newerMs = _frameMs[newest];
+                return;
+            }
+            olderMs = _frameMs[(_frameHead + _presentOlder) % _frames.Length];
+            newerMs = _frameMs[(_frameHead + _presentOlder + 1) % _frames.Length];
+            alpha = _presentAlpha;
+        }
+
         /// <summary>A degenerate heading (no direction words yet) falls back to the last good one.</summary>
         Quaternion HeadingOrNearest(Quaternion heading, int player = 1) =>
             heading == Quaternion.identity && _forwards[player].sqrMagnitude > 1e-6f

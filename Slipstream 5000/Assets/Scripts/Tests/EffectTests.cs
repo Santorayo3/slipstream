@@ -9,9 +9,9 @@ namespace Slipstream.Tests
     /// The weapons' effects (docs/race-screen.md section 7.5).  Every expectation is the original's own
     /// number: the draw body at `+0x3C` decides the primitive - `0x1FB0C` is the SHP model draw
     /// (`FUN_0001fb0c`), `0x27DB6`/`0x27DA2` the camera-space sprite square `FUN_00019acc` draws for a
-    /// pickup too, and `0x28253`/`0x2823E` a **filled** quad (`FUN_0002cda9`, the charge bar's
-    /// rectangle filler) whose palette ink is the high word of `+0x30` and whose turn is the low one
-    /// (0x4000 = 90 degrees, `FUN_00023270`/`0x2329d`).  The square's side is twice `+0x34`.
+    /// pickup too, and `0x28253`/`0x2823E` **two crossed one-pixel lines** (`FUN_0002cda9` /
+    /// `FUN_0002cdbe`, not a filled quad) whose palette ink is the high word of `+0x30` and whose turn
+    /// is the low one (0x4000 = 90 degrees, `FUN_00023270`/`0x2329d`).  The square's side is twice `+0x34`.
     /// </summary>
     public class EffectTests
     {
@@ -50,7 +50,7 @@ namespace Slipstream.Tests
             Write(records, 2, 0x34, 0x1C98);
             Write(records, 2, 0x3C, (int)RaceEffects.ParticleDrawBody);
 
-            // an explosion frame: the filled quad, its palette index in the high word (0x22F) and the
+            // an explosion frame: the crossed lines, palette index in the high word (0x22F) and turn 0x2000 (45 deg)
             // turn in the low one (0x2000 = 45 degrees)
             Write(records, 3, 0x00, 1);
             Write(records, 3, 0x30, 0x022F2000);
@@ -114,7 +114,7 @@ namespace Slipstream.Tests
             Assert.AreEqual(0x1C98, effects.HalfSizeOf(2), "+0x34 is the billboard's half-size");
             Assert.AreEqual(0x4F, effects.SpriteHandle(2), "the sprite square reads its handle");
             Assert.AreEqual(0, effects.TurnOf(2), "and has no turn");
-            Assert.AreEqual(0, effects.SpriteHandle(3), "the filled quad has no picture at all");
+            Assert.AreEqual(0, effects.SpriteHandle(3), "the crossed-line burst has no picture at all");
             Assert.AreEqual(0x2000, effects.TurnOf(3), "it turns by the low word of +0x30");
             Assert.AreEqual(0x22F, effects.FillColour(3), "and fills with the high word's palette index");
         }
@@ -143,7 +143,7 @@ namespace Slipstream.Tests
         [Test]
         public void TheTwoFamiliesReadTheirWordsDifferently()
         {
-            // measured: 0x00040240 drew SMKBLK6.SPR; 0x00b50347 filled a quad in palette 0xB5 turned
+            // measured: 0x00040240 drew SMKBLK6.SPR; 0x00b50347 drew a burst in palette 0xB5 turned
             // by 0x0347; and a live fragment read 0x110187 for the word 0x187
             byte[] records = Records();
             _go = new GameObject("effect test");
@@ -173,6 +173,28 @@ namespace Slipstream.Tests
             Assert.AreEqual(90f, RaceEffects.SpriteAngleOf(0x4000), 1e-4f);
             Assert.AreEqual(45f, RaceEffects.SpriteAngleOf(0x2000), 1e-4f);
             Assert.AreEqual(0f, RaceEffects.SpriteAngleOf(0), 0f);
+        }
+
+        [Test]
+        public void TheBurstCrossTurnsPositiveAboutTheViewAxis()
+        {
+            // FUN_00028253: endpoints (sin, cos) and (cos, -sin) in screen x-right/y-down.
+            // In Unity camera-local (x-right, y-up) that is +angle about local +Z.
+            Quaternion identity = RaceEffects.BurstRotation(Quaternion.identity, 0);
+            Assert.AreEqual(0f, Quaternion.Angle(Quaternion.identity, identity), 1e-4f);
+
+            Quaternion quarter = RaceEffects.BurstRotation(Quaternion.identity, 0x4000);
+            Vector3 vertical = quarter * Vector3.up;
+            Vector3 horizontal = quarter * Vector3.right;
+            Assert.AreEqual(-1f, vertical.x, 1e-4f);
+            Assert.AreEqual(0f, vertical.y, 1e-4f);
+            Assert.AreEqual(0f, horizontal.x, 1e-4f);
+            Assert.AreEqual(1f, horizontal.y, 1e-4f);
+
+            Quaternion facing = Quaternion.Euler(10f, 20f, 30f);
+            Vector3 turned = RaceEffects.BurstRotation(facing, 0x2000) * Vector3.up;
+            Vector3 expected = facing * (Quaternion.Euler(0f, 0f, 45f) * Vector3.up);
+            Assert.AreEqual(0f, Vector3.Distance(turned, expected), 1e-4f);
         }
 
         [Test]
