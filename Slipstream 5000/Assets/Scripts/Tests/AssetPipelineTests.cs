@@ -873,6 +873,47 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void ASpriteAssetExportsItsTextureAsPng()
+        {
+            const string assetPath = "Assets/Generated/Sprites/amacld1a.spr.asset";
+            var sprite = AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
+            if (sprite == null)
+                Assert.Ignore("no baked sprites - run Slipstream > Bake original content first");
+
+            Assert.That(SpritePngExport.IsSpriteAsset(assetPath), Is.True);
+            Assert.That(SpritePngExport.IsSpriteAsset("Assets/Generated/Prefabs/racer0.shp.prefab"), Is.False);
+
+            string pngPath = Path.Combine(Path.GetTempPath(),
+                                          "slipstream-sprite-export-" + System.Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                string error;
+                Assert.That(SpritePngExport.ExportSprite(assetPath, pngPath, out error), Is.True, error);
+
+                byte[] bytes = File.ReadAllBytes(pngPath);
+                var image = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                try
+                {
+                    Assert.That(image.LoadImage(bytes, false), Is.True, "the export is a readable PNG");
+                    Assert.That(image.width, Is.EqualTo(sprite.texture.width));
+                    Assert.That(image.height, Is.EqualTo(sprite.texture.height));
+                    int transparent = 0;
+                    foreach (Color32 pixel in image.GetPixels32())
+                        if (pixel.a == 0) transparent++;
+                    Assert.That(transparent, Is.GreaterThan(0), "the transparent index survives the export");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(image);
+                }
+            }
+            finally
+            {
+                if (File.Exists(pngPath)) File.Delete(pngPath);
+            }
+        }
+
+        [Test]
         public void TheBakedFontIsACompleteFontAssetAndTheStripRemovesIt()
         {
             const string bakedFontPath = "Assets/Generated/Fonts/menufont.fnt.asset";
