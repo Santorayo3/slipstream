@@ -20,7 +20,9 @@ stride, and the ten race ships' in-RAM copies equal the decode byte for byte
 +0x04  u16  ?              written by the loader (6, then 7); the file's own word is 7 or 0
 +0x06  u16  0xFFFF or 0
 +0x08  u32  size           equals the entry's length
-+0x0C  u32  tail offset    where the optional section after the vertex pool starts, or 0
++0x0C  u32  tail offset    where the **sort tree** starts - the binary back-to-front order the shape is
+                           drawn in (`FUN_0002739C`, "What the code says") - or 0 for a shape that has
+                           none and is drawn face by face (`HAWPALM1`)
 +0x10  u32  vertex pool    (u16 count, then count * 6 bytes)
 +0x14  u32  face table     0x52 on every entry seen
 +0x18  u32  name table     (u16 count, then count * 0x12 bytes)
@@ -114,13 +116,34 @@ the file.
   index (`+0x08`), resolves the name (`FUN_000261D3`) and advances with `FUN_00026020` ->
   `FUN_0001E240` (the 12 + n*w stride).  It sets bit 0 of the mesh's `+0x04` word when it is done, and
   then walks the name table, rewriting each 16-byte name with itself.
-* **The face draw skips hidden faces.**  `FUN_000265EF` walks the face table and calls `FUN_000193FF`
-  (the back-face test: dot of the face normal with the view direction) before `FUN_000260FC`.  That
-  routine begins with `000260fc TEST word ptr [EDI+0xA],4 / JNZ ret`, so bit 2 of the attribute word
-  (`+0x0A`) is a hard "do not draw" - CHICAGO's towers use it for their closing `Dummy` face.  Faces
-  without bit 15 go to the flat filler `FUN_00019DD8`; those with bit 15 go through `FUN_00019354`
-  and the textured filler `FUN_00019F04`.  `ShpMeshBuilder` skips `ShpFace.Hidden` faces and draws
-  both sides of the rest (its depth buffer stands in for the original's normal cull, a tier-B choice).
+* **The face draw skips hidden faces and back faces.**  `FUN_000265EF` walks the face table and calls
+  `FUN_000193FF` before `FUN_000260FC`; `0x26615 JC 0x2661D` skips the face when it returns CF=1.  That
+  is the back-face test: `FUN_000193FF` is a dot of the face's *stored* normal with the view vector and
+  it sets CF=1 when the dot is positive, i.e. when the normal points away from the eye (path B at
+  `0x1945b` multiplies the three normal words by `[0x181F8]+0x28/+0x2E/+0x34`, `SAR 14`, `JNS` -> `STC`;
+  path A at `0x19409` rotates the normal at `[0x18884]+i*64+0x24` and subtracts the view position at
+  `[0x18890..98]`).  Nothing is drawn twice: a face whose normal faces the eye is drawn, the other side
+  of it is not.  `FUN_000260FC` itself begins with `000260fc TEST word ptr [EDI+0xA],4 / JNZ ret`, so
+  bit 2 of the attribute word (`+0x0A`) is a hard "do not draw" - CHICAGO's towers use it for their
+  closing `Dummy` face.  Faces without bit 15 go to the flat filler `FUN_00019DD8`; those with bit 15
+  go through `FUN_00019354` and the textured filler `FUN_00019F04`.
+* **A shape can carry a sort tree, and the crafts do.**  `FUN_00025D80` (`0x25e18`) draws a mesh one of
+  two ways: `word [shape+0x38] != 0` -> `FUN_000265EF`, the flat face-table walk above; otherwise
+  `dword [shape+0x0C]` - the file's **tail offset** - must be non-zero (a zero there raises the
+  "ShapeData Set NOT SORTED" message at `0x25e50`) and the mesh is drawn by `FUN_0002739C`, which walks
+  that tail as a **binary sort tree**.  Tail layout, from the file: `u16 nodeCount` then
+  `nodeCount * { i32 childA; i32 childB; i32 faceOffset; u16 tag; u16 planeId; i16 nx, ny, nz }`, the
+  child offsets relative to the tail, the root at tail + 2.  `FUN_000273C8` is the walk: `planeId ==
+  -1` is a leaf (`0x27465` calls the callback with side 0); otherwise it tests the node's own normal
+  with `FUN_000193FF` and visits the two children in the order the test picks, calling the callback
+  `FUN_000264B0(faceOffset, tag, side)` in between.  The callback draws **only when `side >= 0`**
+  (`0x264b0 OR ECX,ECX / JS ret`) and `tag == 0`, i.e. only on the CF=0 branch - the same "the normal
+  faces the eye" rule as the flat walk - and then fills that one face with `FUN_000260FC`.  The walk
+  visits *both* children, so the tree is an ordering (a painter's back-to-front order), not a cull.
+  Parsed on the files: `RACER0` has 202 nodes (200 of them faces, each face exactly once) and **every
+  node's plane normal agrees with that face's stored normal** (200/200; `RACER2` 184/184, `RACER4`
+  152/152), so the tree's test and the face's own normal are one rule.  `HAWPALM1` has no tail
+  (`+0x0C = 0`) and is drawn by the flat walk.
 * **The geometry is not read by that pass.**  The stretch that draws is `FUN_00025D80`: it culls with
   the `+0x20` bounds (`FUN_00018B00`, `FUN_00018AE5`), draws the box outline (`FUN_0001A732`,
   `FUN_0001A816`) and then calls `FUN_00026242`, which reads `u16 [mesh+0x10]` - the pool count - and
@@ -197,17 +220,40 @@ CHICAGO's 16 tower shapes name 29 such families, each with one archive member (`
 `CHICBRI3.SPR` 552x58 for the bridge), and every textured face gets the picture through
 `Slipstream/PaletteTexturedLit` with its UVs projected by `ShpMeshBuilder.PictureCoordinate`.
 
-**A two-sided surface is authored twice.**  A model repeats a face with the winding reversed (and usually
-with the inside's material) whenever both sides can be seen: `RACER8`'s pod is the clean example - faces
-6..13 are its outer walls (`REDMETAL`/`WHITEPLASTIC`) and faces 16..23 the *same eight quads* again,
-reversed and painted `INTAKES`, with an `INTAKES` disc (face 15) closing the inlet plane.  Measured over
-the ten racers' twenty-one meshes: **100 such repeats**, always with the coloured surface first.  The
-original draws a mesh's faces in face-table order and has no depth buffer, so only one of a coincident
-pair is ever seen; a depth buffer shows both and they fight (the black plate that sat on a pod's outside).
-Back-face culling cannot separate them - a hull's normals point out of the solid but a canopy's glass
-normals point *into* the cockpit, so either cull direction breaks one of the two - and `ShpMeshBuilder`
-therefore keeps the first face of each coincident set and drops the repeat (`ShpMeshResult.CoincidentFaces`,
-logged by `ShipMeshHydrator`).  `ShpMeshTests.AFaceAuthoredTwiceIsDrawnOnce` holds it.
+**A two-sided surface is authored twice, and back faces are culled.**  A model repeats a face with the
+normal reversed (same corners) and usually with the inside's material whenever both sides can be seen:
+`RACER8`'s pod is the clean example - faces 6..13 are its outer walls (`REDMETAL`/`WHITEPLASTIC`) and
+faces 16..23 the *same eight quads* again, reversed and painted `INTAKES`, with an `INTAKES` disc
+(face 15) closing the inlet plane - and every fan blade is such a pair (`RACER0F0`: eight `FLAT METAL`
+blades, 16 faces).  Measured over the ten racers' twenty-one meshes: **100 such pairs**, every one with
+*opposite* stored normals and the coloured surface first.  The original draws only the one whose normal
+faces the eye (`FUN_000193FF`), and both sides therefore stay in the mesh: no repeat is dropped
+(`CoincidentFaces` is 0 on the racers; it counts only a repeat that points the *same* way as the first).
+The pair cannot fight in a depth buffer either, because only one of the two is ever drawn.
+`ShpMeshTests.ATwoSidedFaceKeepsBothSides` holds it.  Dropping the second side instead left half the
+fan blades missing as soon as the cull was switched on - the kept side of those blades faced away.
+
+**The cull is the original's, and the fans are wound to it.**  The port draws the same faces the
+original does: `ShpMeshBuilder` winds each face's fan so its winding agrees with the face's *stored*
+normal (the polygon's own normal is the fan's summed cross products; 194 of `RACER0`'s 198 faces agree
+already and the 4 that do not are followed as well, because the original's test reads the normal and
+never the winding), and the shape materials carry `_Cull = 2` (`ShpMaterialBuilder.CullProperty`,
+`PaletteLit`/`PaletteTexturedLit`'s `Cull [_Cull]`).  The track's own panel meshes keep `_Cull = 0` -
+they are built by `TrackMeshBuilder`, not from a `.SHP`.  What this fixed: the dark `INTAKES` and
+`DUMMY` linings of a craft lie a fraction of a pool word *outside* the skin their face order follows,
+and their normals point *into* the hull, so a two-sided draw put black plates on `RACER0`, `RACER2` and
+`RACER4` that the original culls away.  `ShpMeshTests.EveryFanIsWoundToAgreeWithItsFaceNormal` holds the
+winding.  The black that is left is the cockpit itself (`COCKPIT 0`'s ramp is 0..0 - palette entry 0 -
+and `DARK INSIDE`), whose faces do point at the eye, and it is drawn by the original too: the glass of
+these models is authored with its normals pointing *into* the cockpit, so the original shows the pit
+through it.
+
+**One submesh per material group, empty or not.**  `ShpMaterialBuilder` builds one material per group, so
+the `.SHP`'s empty groups need their slots: `RACER4`'s `DUMMY` group carries no face and sits before its
+glass, and dropping that slot shifted every later material by one - the canopy was drawn with `DUMMY`'s
+ramp (`250..250` in `CARS.MAT`, palette entry 250 = `0,0,0`).  `RACER1`'s `SPARK`, `RACER3`'s and
+`RACER6`'s `DUMMY` and `RACER0SH`'s `SHINYMETAL` sit in the same place.
+`ShpMeshTests.AnEmptyMaterialGroupKeepsTheLaterSlotsAligned` holds it.
 
 **A plane can carry several surfaces of *different* outline, and those are ordered.**  `RACER0`'s tail is
 an `INTAKES` panel at x = 1055 with a `REDMETAL` lining on the *very same* plane, under skins of yet
@@ -215,10 +261,11 @@ another outline, and some of those planes are only a third of a pool word apart 
 95 vs 101, 99 vs 183), which cannot be told apart by their vertex set.  They all stay - the lining is the
 dark backdrop of an opening - but the group is *ordered*: every face after the first of one plane steps
 back by `StackStepWords` (3 pool words, 0.03 % of the craft, more than a depth quantum at any scale the
-port draws at), so the earliest face of the group wins the depth test, which is the order the original's
-painter shows.  Measured: 35 such faces on `RACER0`, 10 on `RACER8`, 18 on `RACER6`, none on a pod (its
-lining is a repeat and is dropped instead).  `ShpMeshResult.RecessedFaces`;
-`ShpMeshTests.APlaneCarriedBySeveralFacesIsOrdered` holds it.
+port draws at), so the earliest face of the group wins the depth test.  The original has no depth buffer
+at all (its sort tree is an ordering, not a z test - see the sort tree above), so a coplanar overlap is
+settled by its own tree order; the step is the port's deterministic stand-in for that.  Measured: 51 such
+faces on `RACER0` (35 of them before the two-sided pairs were kept), 8 on `RACER8J0`, 8 on `RACER8`.
+`ShpMeshResult.RecessedFaces`; `ShpMeshTests.APlaneCarriedBySeveralFacesIsOrdered` holds it.
 
 **The axes are the game's own, and they are read out of the code.**  Nothing is mirrored any more:
 

@@ -15,9 +15,23 @@
 //   0x46ca9   FUN_00046dd1 winds the fans and the jet pods off the ping-pong angle [0x46f9e]
 //   0x46cba   FUN_00046ee0 places the object at base + matrix * (0, 0, -distance) and draws it
 //   0x46eb9   the object's own tick: on message 0x104 it turns the model about Y by
-//             (0x4000 * delta) >> 14 - one turn per 16 384 ms.  That is the rotation the screen shows,
-//             and it is the object's, not the camera's (measured: the object's matrix at +0x48 is a
-//             pure Y rotation - cos 0x3edf / sin 0x0bf4 at one frame, cos 0xc022 / sin 0x0416 later)
+//             (0x4000 * delta) >> 14 - one turn per 4 s (the angle unit is 0x10000).  That is the
+//             rotation the screen shows, and it is the object's, not the camera's (measured: the
+//             object's matrix at +0x48 is a pure Y rotation - cos 0x3edf / sin 0x0bf4 at one frame,
+//             cos 0xc022 / sin 0x0416 later)
+//
+// FUN_00046dd1's delta is the 3D library's [0x12d70] (FUN_00012f15), not milliseconds: the ms delta
+// halved twice and divided by 1000 (`VehicleView.ModelDelta`), 0x4000 for a 1000 ms frame.  From it
+// the fans' step is (0x7fff * delta) >> 14 (a rotor turns 0x10000 in about 2 s), the ping-pong's
+// half step is half of that, and the ping-pong angle [0x46f9e] runs 0 -> 0x4000 -> 0 with the
+// direction at [0x46fa0].  fan1..fan4 get the accumulating step on their node angle word (+0x10a),
+// jet1..jet4 the ping-pong angle; a node's own class word (+0x0c -> record +0xe0, table 0x11cc6)
+// picks the axis the angle turns about (4 = X, 8 = Z, 12 = Y).
+//
+// The delta is applied as the continuous rate (`VehicleView.FrameDelta`), not the original's integer
+// truncation: `>> 2` makes [0x12d70] step in 4 ms chunks (0 at a 3 ms frame, double at 8 ms), which
+// is invisible at the original's fixed 70 Hz and would stutter at a variable frame rate.  The rates
+// are the original's: the hull turns once in 4 s, a fan in 2 s, the ping-pong cycles in 4 s.
 //
 // The projection is the 3D library's hook 0x1cb9b - <c>screen = centre + v * focal / depth</c> with the
 // focal at [0x18108] = 0x100 - so the port writes the projection matrix out by hand: the -20 rows of
@@ -51,12 +65,50 @@ namespace Slipstream.Game
         GameObject _root;
         Transform _model;
 
+        /// <summary>One articulated node: the transform the assembly built and its class word.</summary>
+        struct Rotor
+        {
+            public Transform Node;
+            public int Kind;
+        }
+
+        readonly Rotor[] _fans = new Rotor[4];
+        readonly Rotor[] _jets = new Rotor[4];
+        readonly float[] _fanAngles = new float[4];
+        float _yawAngle;
+        float _podAngle;
+        int _podDirection;
+
         public Camera Camera => _camera;
         public RenderTexture Texture => _texture;
         public bool Visible { get; private set; }
 
         /// <summary>The model's turn in degrees; 0 when the view opens (0x46c6e).</summary>
         public float Yaw { get; private set; }
+
+        /// <summary>The hull's yaw word in the engine's units (0x10000 per turn).</summary>
+        public int YawAngle => VehicleView.AngleWord(_yawAngle);
+
+        /// <summary>The jet pods' ping-pong angle [0x46F9E], 0..0x4000.</summary>
+        public int PodAngle => Mathf.RoundToInt(_podAngle);
+
+        /// <summary>The ping-pong's direction [0x46FA0]: 0 rising, 1 falling.</summary>
+        public int PodDirection => _podDirection;
+
+        /// <summary>The last frame's delta in the 3D library's units (<see cref="VehicleView.FrameDelta"/>).</summary>
+        public float Delta { get; private set; }
+
+        /// <summary>One fan rotor's angle word (node +0x10A), 0x10000 per turn.</summary>
+        public int FanAngle(int index) =>
+            index >= 0 && index < _fanAngles.Length ? VehicleView.AngleWord(_fanAngles[index]) : 0;
+
+        /// <summary>The transform of fan <paramref name="index"/> (0..3 = fan1..fan4), or null.</summary>
+        public Transform FanNode(int index) =>
+            index >= 0 && index < _fans.Length ? _fans[index].Node : null;
+
+        /// <summary>The transform of jet pod <paramref name="index"/> (0..3 = jet1..jet4), or null.</summary>
+        public Transform JetNode(int index) =>
+            index >= 0 && index < _jets.Length ? _jets[index].Node : null;
 
         /// <summary>The model's distance from the camera, in the assembled model's own units.</summary>
         public float Distance { get; private set; }
@@ -80,6 +132,15 @@ namespace Slipstream.Game
             Distance = model.Distance * MeshUnitsPerDistanceUnit;
             Yaw = 0f;
             EnsureCamera();
+
+            // 0x46c6e/0x46c78: the turn, the ping-pong angle and its direction start at 0
+            _yawAngle = 0f;
+            _podAngle = 0f;
+            _podDirection = 0;
+            Delta = 0f;
+            System.Array.Clear(_fanAngles, 0, _fanAngles.Length);
+            System.Array.Clear(_fans, 0, _fans.Length);
+            System.Array.Clear(_jets, 0, _jets.Length);
 
             // 0x221ed: the object sits on the camera's axis, `distance` along it
             _root = new GameObject("Model " + model.Assembly);
@@ -109,20 +170,98 @@ namespace Slipstream.Game
 
             Visible = true;
             UpdateProjection(model.RowOffset);
+            FindRotors(hydrator.Assembly);
             return true;
         }
 
-        /// <summary>One frame of the turn: 0x46eb9's <c>(0x4000 * delta) >> 14</c> per millisecond.</summary>
+        /// <summary>
+        /// One frame of the view: 0x46eb9 turns the hull about +Y and 0x46dd1 winds the fans and the
+        /// jet pods, both from the frame delta [0x12D70] (FUN_00012F15).  The delta is taken as the
+        /// continuous rate (<see cref="VehicleView.FrameDelta"/>): the original's integer form
+        /// truncates it to 4 ms steps, which only holds up at its fixed 70 Hz frame and would make
+        /// the turn stutter at a variable frame rate.
+        /// </summary>
         public void Tick(float deltaTime)
         {
             if (_model == null) return;
 
-            Yaw += 360f * deltaTime / VehicleView.TurnSeconds;
-            if (Yaw >= 360f) Yaw -= 360f;
+            float delta = VehicleView.FrameDelta(Mathf.Clamp(deltaTime, 0f, 1f));   // [0x12D70]
+            Delta = delta;
 
-            // the engine's positive rotation about +Y shows m02 = -sin and m20 = +sin in its own matrix,
-            // which is a *negative* yaw in Unity's convention
+            // 0x46eb9: CX = (0x4000 * delta) >> 14, then FUN_0002708F turns the object about +Y
+            _yawAngle = VehicleView.TurnAngle(_yawAngle, VehicleView.TurnStep(delta));
+            Yaw = VehicleView.AngleDegrees(_yawAngle);
+
+            // the engine's positive rotation about +Y as the engine's own matrix would show it is a
+            // *negative* yaw here: the port's camera looks along +Z at a model at +distance where
+            // the original's looks along -Z at one at -distance
             _model.localRotation = Quaternion.Euler(0f, -Yaw, 0f);
+
+            // 0x46dd1: the fans' step ([0x46FA2]), the ping-pong's half step ([0x46FA4]) and the
+            // ping-pong itself ([0x46F9E] / [0x46FA0])
+            float step = VehicleView.PodStep(delta);
+            VehicleView.StepPods(ref _podAngle, ref _podDirection, VehicleView.PodHalfStep(step));
+
+            for (int i = 0; i < _fans.Length; i++)
+            {
+                if (_fans[i].Node == null) continue;
+                _fanAngles[i] = VehicleView.WrapAngle(_fanAngles[i] + step);      // node +0x10A
+                _fans[i].Node.localRotation = VehicleView.NodeRotation(_fans[i].Kind, _fanAngles[i]);
+            }
+
+            for (int i = 0; i < _jets.Length; i++)
+            {
+                if (_jets[i].Node == null) continue;
+                _jets[i].Node.localRotation = VehicleView.NodeRotation(_jets[i].Kind, _podAngle);
+            }
+        }
+
+        /// <summary>
+        /// The nodes FUN_00046DD1 names - fan1..fan4 and jet1..jet4 - each with the class word its
+        /// ART node carries (+0x0C, copied to the record's +0xE0) and the transform the assembly
+        /// built for it.  A craft without a part gets none (RACER1 has fan1/fan2, RACER8 fan1..4,
+        /// RACER0 and RACER2 a single fan, the others no fan at all).
+        /// </summary>
+        void FindRotors(ArtAssembly assembly)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                _fans[i] = FindRotor(assembly, "fan" + (i + 1));
+                _jets[i] = FindRotor(assembly, "jet" + (i + 1));
+            }
+        }
+
+        Rotor FindRotor(ArtAssembly assembly, string tag)
+        {
+            ArtNode node = assembly != null ? FindNode(assembly.Model.Root, tag) : null;
+            Transform nodeTransform = FindTransform(_model, tag);
+            if (node == null || nodeTransform == null) return default;
+            return new Rotor { Node = nodeTransform, Kind = node.Kind };
+        }
+
+        static ArtNode FindNode(ArtNode node, string tag)
+        {
+            if (node == null) return null;
+            if (node.Tag == tag) return node;
+            for (int i = 0; i < node.Children.Count; i++)
+            {
+                ArtNode found = FindNode(node.Children[i], tag);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static Transform FindTransform(Transform parent, string tag)
+        {
+            if (parent == null) return null;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform child = parent.GetChild(i);
+                if (child.name == tag) return child;
+                Transform found = FindTransform(child, tag);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         public void Hide()

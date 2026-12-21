@@ -179,6 +179,16 @@ namespace Slipstream.PlayMode.Tests
             Assert.Greater(model.Yaw, first, "the model turned");
             Assert.AreEqual(360f / VehicleView.TurnSeconds, model.Yaw - first, 0.001f);
 
+            // FUN_00046dd1 on the same delta: RACER0 has one fan (class 12, about Y) and no pods
+            Assert.IsNotNull(model.FanNode(0), "RACER0.ART's fan1 is in the assembly");
+            Assert.IsNull(model.FanNode(1), "and there is only one");
+            Assert.IsNull(model.JetNode(0), "RACER0.ART has no jet pod");
+            Assert.AreEqual(0x7FFF, model.FanAngle(0), "the fan took twice the delta: half a turn in 1 s");
+            Assert.AreEqual(0, model.PodDirection, "the ping-pong is still rising");
+            Assert.AreEqual(0x4000, model.PodAngle, 1, "and is at its quarter turn after 1 s");
+            Assert.AreEqual(Quaternion.Euler(0f, -VehicleView.AngleDegrees(0x7FFF), 0f),
+                            model.FanNode(0).localRotation, "the node turned about its class word's axis");
+
             // the ship is in the texture: the panel's window is not empty.  The camera is rendered by
             // hand so the read does not depend on where in the frame the test resumes.
             var previous = RenderTexture.active;
@@ -204,6 +214,132 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsFalse(vehicle.Highlight.Visible, "the View's box is gone with its hover cleared");
             Assert.IsFalse(model.Visible, "the model is put away");
             Assert.IsNull(vehicle.ViewArt, "the view's pictures are released");
+
+            var unload = SceneManager.UnloadSceneAsync(scene);
+            if (unload != null) while (!unload.isDone) yield return null;
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            yield return null;
+        }
+
+        /// <summary>
+        /// The scripted idle sequence ([0x46A8C], FUN_000458C8's EBX) and the craft's own hit record
+        /// (the table at 0x469BE): with a script the screen reads no input and answers its words a
+        /// second apart - word 0 is the showroom zone, the words after it the panel's answers
+        /// (0 accepts, non-zero cancels); without one the panel's last record is the craft's
+        /// silhouette, which lights no button (0x4604D), plays the craft's sample on a mouse click
+        /// (0x460B3) and still accepts Enter.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator TheIdleScriptDrivesTheScreenAndTheCraftRecordLightsNoButton()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            OpenContent();
+
+            var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
+            Assert.IsNotNull(loading, "11_Menus is in the build settings");
+            while (!loading.isDone) yield return null;
+            yield return null;
+
+            var scene = SceneManager.GetSceneByName("11_Menus");
+            Assert.IsTrue(scene.IsValid() && scene.isLoaded);
+
+            var controller = Object.FindFirstObjectByType<MenuController>();
+            if (controller != null) controller.enabled = false;
+
+            VehicleScreen vehicle = null;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                vehicle = root.GetComponentInChildren<VehicleScreen>(true);
+                if (vehicle != null) break;
+            }
+
+            Assert.IsNotNull(vehicle, "the authored Vehicle Select screen is in the scene");
+            Assert.IsTrue(vehicle.Ready, "the scene's MenuController set the authored screen up");
+            vehicle.SetVisible(true);
+            vehicle.Reset();
+            yield return null;
+
+            // ---- the idle script ----
+            vehicle.IdleWords = new[] { 3, 0 };
+            vehicle.Tick(0.6f, true, false);
+            Assert.AreEqual(VehicleScreen.Stage.Showroom, vehicle.Phase, "600 ms is not a second");
+            Assert.AreEqual(0, vehicle.HoverZone, "the pointer is not read with a script (0x45A8A)");
+            vehicle.Point(145, 136);
+            Assert.AreEqual(0, vehicle.HoverZone, "the zone map hit test is skipped");
+            Assert.IsFalse(vehicle.PreselectForGamepad(), "no gamepad pre-selection either");
+            vehicle.Navigate(1, 0);
+            Assert.AreEqual(0, vehicle.HoverZone, "and no navigation");
+
+            vehicle.Tick(0.6f, false, false);
+            Assert.AreEqual(3, vehicle.HoverZone, "word 0 is read when the 1000 ms timer runs out");
+            Assert.IsTrue(vehicle.IdleArmed, "the word's own second is running ([0x46A92] = 1)");
+
+            vehicle.Tick(1.05f, true, false);
+            Assert.AreEqual(VehicleScreen.Stage.Fading, vehicle.Phase, "the armed word is confirmed");
+            Assert.AreEqual(3, vehicle.SelectedZone, "the zone the word named");
+            Assert.IsFalse(vehicle.IdleArmed);
+
+            for (int i = 0; i < 60 && vehicle.Phase != VehicleScreen.Stage.Panel; i++)
+                vehicle.Tick(0.02f, false, false);
+            Assert.AreEqual(VehicleScreen.Stage.Panel, vehicle.Phase, "the panel opened");
+            Assert.AreEqual(0, vehicle.IdleIndex, "no panel word has been read yet");
+
+            vehicle.Tick(0.6f, true, false);
+            Assert.IsFalse(vehicle.AcceptRequested, "Enter is ignored while the script runs");
+            vehicle.Tick(0.6f, false, false);
+            Assert.IsTrue(vehicle.AcceptRequested, "word 1 = 0 accepts");
+            Assert.AreEqual(3, vehicle.AcceptedZone, "the accepted zone");
+            Assert.AreEqual(1, vehicle.IdleIndex);
+            vehicle.AcceptRequested = false;
+            vehicle.IdleWords = null;
+
+            // ---- the craft's hit record ----
+            vehicle.Reset();
+            vehicle.Point(145, 136);
+            Assert.AreEqual(1, vehicle.HoverZone, "the pointer is over craft 1");
+            vehicle.Tick(0f, true, false);
+            for (int i = 0; i < 60 && vehicle.Phase != VehicleScreen.Stage.Panel; i++)
+                vehicle.Tick(0.02f, false, false);
+            Assert.AreEqual(VehicleScreen.Stage.Panel, vehicle.Phase, "the panel opened again");
+
+            var portrait = vehicle.transform.Find("Screen/Portrait").GetComponent<UnityEngine.UI.Image>();
+            Assert.IsNotNull(portrait, "the panel's portrait image");
+            vehicle.Point(5, 190);                           // outside every record: the bare panel
+            Assert.AreEqual(-1, vehicle.HoverSlot);
+            Assert.IsFalse(vehicle.PointerOnCraft);
+            var bare = portrait.sprite;
+            Assert.IsNotNull(bare, "the panel's own picture");
+
+            var record = VehicleArt.PanelCraftRects[0];      // craft 1: (96,34)-(140,84)
+            vehicle.Point(record.x + 2, record.y + 2);
+            Assert.IsTrue(vehicle.PointerOnCraft, "the table at 0x469BE names the craft's silhouette");
+            Assert.AreEqual(0, vehicle.HoverSlot, "and its handler falls through to Accept");
+            Assert.AreSame(bare, portrait.sprite, "but no lit button picture is drawn for it (0x4604D)");
+            Assert.IsFalse(vehicle.Highlight.Visible, "and the amber box stays off it");
+
+            vehicle.Point(record.x, record.y);               // inclusive edges (FUN_0005B84E)
+            Assert.IsTrue(vehicle.PointerOnCraft, "the top-left corner is inside");
+            vehicle.Point(record.x - 1, record.y);
+            Assert.IsFalse(vehicle.PointerOnCraft, "one pixel left is outside");
+
+            vehicle.Point(record.x + 2, record.y + 2);
+            vehicle.Tick(0.02f, true, false, true);
+            Assert.IsFalse(vehicle.AcceptRequested, "a mouse click on the craft plays its sample instead");
+            vehicle.Tick(0.02f, true, false, false);
+            Assert.IsTrue(vehicle.AcceptRequested, "Enter on it accepts");
+            Assert.AreEqual(1, vehicle.AcceptedZone);
+
+            // the View slot is still the hit list's third record
+            vehicle.Reset();
+            vehicle.Point(145, 136);
+            vehicle.Tick(0f, true, false);
+            for (int i = 0; i < 60 && vehicle.Phase != VehicleScreen.Stage.Panel; i++)
+                vehicle.Tick(0.02f, false, false);
+            vehicle.Point(235, 172);
+            Assert.AreEqual(2, vehicle.HoverSlot, "the pointer is over View");
+            Assert.IsFalse(vehicle.PointerOnCraft);
 
             var unload = SceneManager.UnloadSceneAsync(scene);
             if (unload != null) while (!unload.isDone) yield return null;

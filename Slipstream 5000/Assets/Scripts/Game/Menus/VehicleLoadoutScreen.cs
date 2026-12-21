@@ -156,9 +156,7 @@ namespace Slipstream.Game
         {
             get
             {
-                int systems = 0;
-                for (int i = 0; i < _fitted.Length; i++)
-                    if (_fitted[i]) systems |= 1 << i;
+                int systems = FittedMask;
 
                 return new RaceLoadout(_weapons[0], _weapons[0] >= 0 ? _ammo[0] : 0,
                                        _weapons[1], _weapons[1] >= 0 ? _ammo[1] : 0,
@@ -833,7 +831,7 @@ namespace Slipstream.Game
             var kind = _stage == Stage.Weapons ? GarageGrid.Weapons
                      : _stage == Stage.Turbos ? GarageGrid.Turbos
                      : GarageGrid.Systems;
-            var sprite = _art.ComposeGrid(kind);
+            var sprite = _art.ComposeGrid(kind, FittedMask);
             grid.texture = sprite.texture;
             GarageArt.PanelOrigin(kind, out int originX, out int originY);
             var rect = (RectTransform)grid.transform;
@@ -966,6 +964,21 @@ namespace Slipstream.Game
 
         /// <summary>The panel's word for a system slot: the "Fitted"/"Not Fitted" the image's strings hold (0x4CD0B, 0x4CD16).</summary>
         string Fitted(int system) => _fitted[system] ? "Fitted" : "Not Fitted";
+
+        /// <summary>
+        /// The systems mask the grid's fitted marks are drawn from: the original's [0x4C466], one bit
+        /// per system in the same order as the cells (0x4C2A7 shifts it one bit per mark).
+        /// </summary>
+        public int FittedMask
+        {
+            get
+            {
+                int mask = 0;
+                for (int i = 0; i < _fitted.Length; i++)
+                    if (_fitted[i]) mask |= 1 << i;
+                return mask;
+            }
+        }
 
         /// <summary>Whether a system slot has been bought (a bit in the record's +0x46 word).</summary>
         public bool IsFitted(int system) => system >= 0 && system < _fitted.Length && _fitted[system];

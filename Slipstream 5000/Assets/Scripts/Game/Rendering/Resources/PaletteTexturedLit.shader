@@ -11,6 +11,9 @@ Shader "Slipstream/PaletteTexturedLit"
     {
         _MainTex ("Texture (.SPR picture)", 2D) = "white" {}
         _Tint ("Tint", Color) = (1,1,1,1)
+        // 0 off, 1 front, 2 back: a .SHP shape's faces are culled by their own normal
+        // (FUN_000193FF), and ShpMeshBuilder winds each fan to agree with it.
+        _Cull ("Cull mode (0 off, 1 front, 2 back)", Float) = 0
         _Ambient ("Ambient", Range(0,1)) = 0.6
         // A sprite may name a transparent palette index (docs/formats/spr.md, header +0x08); SpriteTexture
         // uploads those pixels with alpha 0 and the fragment is dropped below this cutoff, exactly as the
@@ -28,7 +31,7 @@ Shader "Slipstream/PaletteTexturedLit"
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry" }
         // the original draws both sides of a polygon, and a tunnel is seen from the inside
-        Cull Off
+        Cull [_Cull]
         Pass
         {
             Tags { "LightMode"="ForwardBase" }
@@ -143,4 +146,5 @@ Shader "Slipstream/PaletteTexturedLit"
     }
     FallBack Off
 }
+
 

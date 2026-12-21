@@ -121,13 +121,37 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The three button rectangles, panel-relative, as the hit list at 0x4699c holds them
-        /// (records 1..3; record 0 is the craft's own area, filled in at 0x45ef4 and answered "Accept").
+        /// (records 0..2; record 3 is the selected craft's own area, filled in at 0x45ef4 from
+        /// <see cref="PanelCraftRects"/> and answered "Accept").
         /// </summary>
         public static readonly RectInt[] PanelSlots =
         {
             new RectInt(208, 138, 50, 10),
             new RectInt(208, 150, 50, 10),
             new RectInt(208, 162, 50, 10),
+        };
+
+        /// <summary>
+        /// The ten 8-byte craft rectangles at 0x469BE, screen coordinates, both edges inclusive
+        /// (FUN_0005b84e rejects a point below x1 or above x2, and the same for y).  0x45ef4 copies
+        /// the selected craft's pair into the hit list's last record moved by -(0x1b, 0x0a) - the
+        /// panel's own origin, which 0x4603c also subtracts from the pointer.  The record names the
+        /// craft's silhouette: the handler answers it Accept, no lit button picture is drawn for it
+        /// (0x4604d skips the blit) and the mouse button there plays the craft's own sample
+        /// (0x460b3) instead.
+        /// </summary>
+        public static readonly RectInt[] PanelCraftRects =
+        {
+            new RectInt(96, 34, 45, 51),
+            new RectInt(173, 41, 46, 44),
+            new RectInt(89, 25, 43, 48),
+            new RectInt(85, 45, 48, 41),
+            new RectInt(112, 49, 35, 37),
+            new RectInt(106, 28, 47, 54),
+            new RectInt(98, 29, 50, 52),
+            new RectInt(109, 29, 35, 33),
+            new RectInt(136, 42, 40, 35),
+            new RectInt(141, 34, 48, 43),
         };
 
         /// <summary>The archive id of craft <paramref name="zone"/>'s frame: CAR&lt;zone-1&gt;_FR&lt;f&gt;.SPR.</summary>

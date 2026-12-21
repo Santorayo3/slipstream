@@ -183,15 +183,18 @@ hit list is `FUN_0005B84E` over four records with the pointer moved by `-(27,10)
 
 | record | rectangle | answer |
 |---|---|---|
-| 1 | `(208,138)` 50x10 | Accept |
-| 2 | `(208,150)` 50x10 | Cancel |
-| 3 | `(208,162)` 50x10 | View |
-| 4 | `(0,0)` - unused | - |
-| 0 | the selected craft's rectangle from the table at `0x469BE`, moved by `-(27,10)` | Accept |
+| 0 | `(208,138)` 50x10 | Accept |
+| 1 | `(208,150)` 50x10 | Cancel |
+| 2 | `(208,162)` 50x10 | View |
+| 3 | the selected craft's rectangle from the table at `0x469BE`, moved by `-(27,10)` | Accept |
 
-`FUN_0005B84E` answers 1 + index, and the handler compares with 2 (Cancel, `0x4610e`) and 3 (View,
-`0x4610e` → `FUN_00046A94`); everything else is Accept.  Only the record under the pointer draws its
-own lit picture over the portrait (`0x46052`).
+`FUN_0005B84E` answers 1 + index, so Accept is 1, Cancel 2, View 3 and the craft's record 4, and the
+handler compares with 2 (Cancel, `0x4610e`) and 3 (View, `0x4610e` → `FUN_00046A94`); everything
+else is Accept.  Only the record under the pointer draws its own lit picture over the portrait
+(`0x46052`) - the craft's own record is skipped (`0x4604d` compares the answer with 4), so it never
+lights a button, and the mouse button on it plays the craft's sample instead (`0x460b3`).  Both
+edges of every record are inclusive: `FUN_0005B84E` rejects a point only below `x1`, above `x2`,
+below `y1` or above `y2`.
 
 **Where the lit picture lands.**  `0x4605a` blits it with `CX = 0x7FFF`, the blitter's "use the
 sprite's own header" case: `DRIVER<n>A/B/C.SPR` are 50x10 at `(235,148)`, `(235,160)` and `(235,172)`.
@@ -331,58 +334,92 @@ sin `0x1294` = 0.2903).
 
 **The rotation is the model's, not the camera's.**  The camera's matrix is set once per frame from the
 pitch (`0x46e7e`); the object then turns about its own Y: its tick (`FUN_00046eb9`, registered at
-`0x46c14`) adds `(0x4000 * delta) >> 14` on message `0x104`, i.e. one turn per **16 384 ms**.  Measured
-on the object's record (pool entry `0x00ae`, at `0x3f96426`): a pure Y rotation, cos `0x3edf` /
-sin `0x0bf4` at one frame and cos `0xc022` / sin `0x0416` at the next.  The engine's positive angle
-shows `m02 = -sin` and `m20 = +sin` - a negative yaw in Unity's convention.
+`0x46c14`) adds `(0x4000 * delta) >> 14` on message `0x104`.  The `delta` is not milliseconds: it is
+the 3D library's own frame delta, `FUN_00012f15`'s `EBX = [0x12D70]`, which `FUN_00012f2c` fills by
+halving the ms delta twice and dividing by 1000 as 16.16 (`((delta >> 2) << 16) / 1000`, 0x4000 for a
+1000 ms frame) - so the step is **0x4000 a second, one turn (0x10000) in 4 s**, 90° a second (at the original's fixed
+70 Hz the 14 ms delta halves twice to 3, so the original itself runs a little slower, ~75°).  The
+port applies the same rate continuously (`VehicleView.FrameDelta`): the integer form steps in 4 ms
+chunks - nothing below 4 ms and double at 8 ms - which is invisible at a fixed 70 Hz frame and
+stutters at a variable frame rate.  Measured on the object's record
+(pool entry `0x00ae`, at `0x3f96426`): a pure Y rotation, cos `0x3edf` / sin `0x0bf4` at one sample
+and cos `0xc022` / sin `0x0416` at another.  The engine's positive angle (its matrix's rows are the
+images of the local axes, `FUN_000221ed`: `result = x*row0 + y*row1 + z*row2`) turns the craft's right
+side (+X) toward its -Z; the port's camera looks along `+Z` at a model placed at `+distance` where the
+engine's looks along `-Z` at one at `-distance`, so the same angle is the *negative* yaw in Unity
+(`VehicleModelView.Tick`).
+
+**The fans and the jet pods** (`FUN_00046dd1`, called at `0x46ca9`) use the same `delta`:
+
+* `[0x46fa2]` = `(0x7fff * delta) >> 14` (the fans' step, a rotor turns 0x10000 in about 2 s) and
+  `[0x46fa4]` = that step halved (the ping-pong's);
+* the ping-pong angle `[0x46f9e]` runs 0 → `0x4000` → 0, its direction `[0x46fa0]` 0 rising and 1
+  falling, clamping at both ends and turning over there (`0x46e01..0x46e36`);
+* `fan1`..`fan4` get the accumulating step on their node angle word (`+0x10a`, 16-bit, stored by
+  `FUN_00011e06`), `jet1`..`jet4` the ping-pong angle itself;
+* the axis is the node's own class word (`+0x0c`, copied to the record's `+0xe0` and dispatched
+  through the table at `0x11cc6`): **4 turns about X** (`FUN_00022b40`), **8 about Z** (`FUN_00022d61`),
+  **12 about Y** (`FUN_00022c11`), 0 does nothing.  In the `.ART` files the jets are class 4 and the
+  fans class 8 - except RACER0 and RACER2, whose single fan is class 12.  Each routine is a plain
+  right-handed rotation of the node's three axis rows in the angle unit (`0x4000` = 90°).
+
+**The model is a shape like any other**, so the View panel draws it the way the race does: the faces the
+original culls are the ones whose stored normal points away from the eye (`FUN_000193FF`; for a craft the
+sort tree's node normals are the face records' and it draws a node's face only on the eye side,
+`FUN_000264B0`), and the ones it draws are the rest.  What that means on these models: the dark `INTAKES`
+and `DUMMY` linings sit a fraction of a pool word *outside* the hull skin with their normals pointing
+into it, so they are never drawn (a two-sided draw showed them as black plates on RACER0, RACER2 and
+RACER4), the cockpit interior (`COCKPIT 0`, ramp 0..0) is drawn and is black, and the canopy glass - which
+these models author with its normals pointing into the cockpit - is only drawn from inside it.  See
+[shp.md](./shp.md), "What the code says" and "The Unity side".
 
 The panel is left by **any** key: scancodes `0x1c` (Enter), `0x80` (the posted mouse button) and `0x01`
 (Escape) are tested with `FUN_000204f5`, which *clears* the key - so the click that opened the panel
 cannot close it again.  The caller then re-uploads the portrait's and the background's palettes
 (`0x46117`, `0x46123`) and the panel draws again.
 
-## 9. What is owed (status 2026-12-20)
+## 9. What is owed (status 2026-12-26)
 
-Implemented since the details below were written: **Accept** (the mode branch stores the zone in
-`[0x543F8]`/`[0x543FA]` and opens the track list), **`CAR<n>P1.SPR` / `[0x457F4]`**
-(`VehicleScreen.ReservedZone`, `VehicleArt.TryBuildReserved`), **Languages** (`Localisation`),
-the View panel's model and its voice line (sound bank 2), and **the panel's own sample**
-(`VehicleView.PanelSample`, `0x45842`; played Speech-gated by `FrontEndAudio` on a mouse click of
-the craft silhouette — 0x460B3 — while Enter/gamepad on it still Accepts).  Still owed: the
-mesh-chain question, the fan/jet-pod animation, the transition-in dissolve, and the 1000 ms idle
-timeout; what draws the `0x469BE` rectangles remains unknown.
+Implemented: **Accept** (the mode branch stores the zone in `[0x543F8]`/`[0x543FA]` and opens the
+track list), **`CAR<n>P1.SPR` / `[0x457F4]`** (`VehicleScreen.ReservedZone`,
+`VehicleArt.TryBuildReserved`), **Languages** (`Localisation`), the View panel's model and its voice
+line (sound bank 2), **the panel's own sample** (`VehicleView.PanelSample`, `0x45842`, played
+Speech-gated by `FrontEndAudio` on a mouse click of the craft silhouette - `0x460B3` - while
+Enter/gamepad on it still Accepts), **the `0x469BE` table** (the panel's craft record,
+`VehicleArt.PanelCraftRects`), **the fan/jet-pod animation** (`VehicleView.NodeRotation`,
+`VehicleModelView.Tick`) and **the 1000 ms idle script** (`VehicleScreen.IdleWords`).  The two things
+that remain are the transition-in dissolve (a presentation choice) and a question that was settled as
+*moot* rather than fixed:
 
+* **The model's mesh chain - settled, no change (2026-12-26).**  The View registers the object with
+  the bank-1 draw body (`0x11E2F`, `0x46c1e`) and the port draws bank 1 slot 0 from the `.ART`
+  assembly, like the race.  The port's silhouette in the window measured **135 x 89** at the 10.72°
+  yaw the original was measured at and the original's **142 x 79**; the second chain
+  (`FUN_00011EEC`, bank 2: `RACER<n>S/SS/SD`) is the vehicle shadow chain
+  ([../race-screen.md](../race-screen.md) section 18) and `0x26CC5` - the registration `0x46C1E`
+  calls - never sets the shadow body at `+0x40` (only `0x26F03` → `0x11EEC` does, for race cars and
+  drones), so bank 1 is the right chain and the bounding-box difference stays a measurement
+  artefact.  Left as it is: the View looks right in the port.
 * **Accept.**  Accept returns the zone in AX; the mode branch stores it to `[0x543F8]` (player 1)
   or `[0x543FA]` (player 2) and calls `FUN_0005AD44` (track list) next, then `FUN_00058448` and the
   garages (`0x55ADF..0x55B85`).
-* **The model's mesh chain.**  The View registers the object with the bank-1 draw body (`0x11E2F`,
-  `0x46c1e`) and the port draws bank 1 slot 0 from the `.ART` assembly, like the race.  The port's
-  silhouette in the window measures **135 x 89** at the 10.72° yaw the original was measured at, the
-  original's **142 x 79**; the size and the centre agree to a few pixels, so the distance, the focal and
-  the projection centre are right, but the 10 px height difference is not explained - the second chain
-  `FUN_00011EEC` (bank 2: `RACER<n>S/SS/SD`) is the vehicle shadow chain ([../race-screen.md](../race-screen.md)
-  section 18) and the showroom's use of it is the thing to settle first.
-* **The fans and the jet pods.**  `FUN_00046dd1` winds the nodes tagged `fan1..4` and `jet1..4` off the
-  ping-pong angle `[0x46f9e]` (0..0x4000, `[0x46fa2]` = twice the step, `[0x46fa0]` the direction) and
-  `FUN_00011e06` stores the node's own angle at `+0x10a`.  Which axis that angle turns the node about
-  is not read, so the port turns the hull only.
-* **The panel's own sample.**  `0x45842` names one `.SMP` per craft and the block at `0x460b3` plays it
-  through `FUN_00011184` (Speech gate); `VehicleView.PanelSample` holds the ten names and
-  `FrontEndAudio.PlayVehiclePanelSample` plays it, the mouse button (0x80) on the craft silhouette
-  showing the panel sample without accepting (`PointerOnCraft`), while Enter/gamepad still accepts.
+* **The fans and the jet pods** - implemented from `FUN_00046dd1` (see section 8): the step and the
+  ping-pong off the library's frame delta `[0x12D70]`, `fan1..4` accumulating on `+0x10a`, `jet1..4`
+  the ping-pong angle, and the class word (4 = X, 8 = Z, 12 = Y) picking the axis.
+* **The table at `0x469BE`** - implemented: the ten rectangles are
+  `VehicleArt.PanelCraftRects`, they are the panel's hit record 3 (moved by the panel origin,
+  inclusive on both edges), and `VehicleScreen.Point` answers them as the original does - Accept,
+  with no lit button picture (`0x4604d`), the craft's sample on the mouse button (`0x460b3`).
+* **The idle timeout** - implemented as the scripted sequence the pointer at `[0x46A8C]` names
+  (`VehicleScreen.IdleWords`): word 0 is the showroom zone the pointer moves to after 1000 ms, the
+  words after it are the panel's answers a second apart (0 accepts, non-zero cancels), and while a
+  script is set the screen reads no pointer or key at all except Escape.  All six call sites of
+  `FUN_000458C8` pass `EBX = 0`, so the hook is only reachable from a script.
 * **The transition in.**  The mode branch of `FUN_000557B6` calls the screen directly at `0x55AE9` /
   `0x55B11` (no dissolve of its own); the port reuses the list widget's dissolve to enter the canvas.
 * **`CAR<n>P1.SPR` and `[0x457F4]`.**  The picture the screen is *entered* with (its position table is
   `0x47128`), and the "you already have that craft" exclusion built on the same word, are implemented
   as `VehicleScreen.ReservedZone` / `VehicleArt.TryBuildReserved` and drawn by the showroom's
   `Reserved` image; `MenuController` enters player 2's screen with player 1's vehicle (0x55B11).
-* **The table at `0x469BE`.**  Ten 8-byte rectangles that the panel copies into hit record 0 for the
-  selected zone (`0x45ef4`).  Their values are `(96,34)-(140,84)`, `(173,41)-(218,84)`,
-  `(89,25)-(131,72)`, `(85,45)-(132,85)`, `(112,49)-(146,85)`, `(106,28)-(152,81)`,
-  `(98,29)-(147,80)`, `(109,29)-(143,61)`, `(136,42)-(175,76)`, `(141,34)-(188,76)`; what draws them
-  is not established - the port uses the craft's sprite rectangle instead, which is what the record
-  answers (Accept) and never visible.
 * **Languages.**  `CH_TEAM.ST1`/`ST2` (French/German) and `VIEWCAR.ST1`/`ST2` are implemented
   through `Localisation` (the title, panel labels and view descriptions switch live).
-* **The idle timeout** (`0x3E8` ms at `[0x46A90]`, which walks the hit list with the pointer hidden,
-  `0x45a8a`..`0x45acf`) is not implemented.

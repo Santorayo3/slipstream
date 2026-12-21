@@ -56,6 +56,29 @@ namespace Slipstream.Tests
             Assert.AreEqual(SpritePaletteTable.TrackPalette, FontPaletteTable.ScreenFor("shade.fnt"));
         }
 
+        /// <summary>
+        /// FUN_0004429D's console frame (0x44458..0x4450F): FUN_0004426A sets [0x4322F] = 2, so a
+        /// caption change paints the border for two frames - rows 0..7 across the full width and
+        /// columns 0..3 / 0x13C..0x13F between rows 8 and 0xC0.  The bottom bar (0xC1..0xC7) is the
+        /// no-HUD flag's, and 0x57F4B tests the scan codes 1, 0x1C and 0x80.
+        /// </summary>
+        [Test]
+        public void TheConsoleFrameIsTwoFramesOfTheOriginalsBorder()
+        {
+            Assert.AreEqual(2, TrackPreview.ConsoleFrames, "0x4426A: [0x4322F] = 2");
+            Assert.AreEqual(7, TrackPreview.ConsoleTopRow, "0x4448B: EDX = 7");
+            Assert.AreEqual(3, TrackPreview.ConsoleSideLeft, "0x444B7: ECX = 3");
+            Assert.AreEqual(0x13C, TrackPreview.ConsoleSideRight, "0x444C6: EAX = 0x13C to 0x13F");
+            Assert.AreEqual(8, TrackPreview.ConsoleSideTop);
+            Assert.AreEqual(0xC0, TrackPreview.ConsoleSideBottom, "0x444BC: EDX = 0xC0");
+            Assert.AreEqual(0xC1, TrackPreview.ConsoleBottomTop, "0x444A3: the no-HUD flag's bar");
+            Assert.AreEqual(0xC7, TrackPreview.ConsoleBottomBottom);
+
+            Assert.AreEqual(0x01, TrackPreviewScreen.ExitEscape);
+            Assert.AreEqual(0x1C, TrackPreviewScreen.ExitEnter);
+            Assert.AreEqual(0x80, TrackPreviewScreen.ExitMouse);
+        }
+
         [Test]
         public void EveryPreviewScriptTilesAndEveryCaptionFitsTheFiveLineBuffer()
         {

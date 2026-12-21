@@ -553,5 +553,33 @@ namespace Slipstream.Tests
                 ContentRuntime.Shutdown();
             }
         }
+
+        /// <summary>
+        /// The ten 8-byte rectangles at 0x469BE, in screen coordinates - 0x45EF4 copies the selected
+        /// zone's pair into the panel's hit record 3 moved by the panel origin (27,10) and 0x4603C
+        /// moves the pointer the same way.  FUN_0005B84E's test makes both edges inclusive, which is
+        /// why the widths and heights here are x2 - x1 + 1.
+        /// </summary>
+        [Test]
+        public void ThePanelCraftRecordsAreTheTableAt469BE()
+        {
+            // x1, y1, x2, y2 as the image holds them (inclusive)
+            int[][] table =
+            {
+                new[] { 96, 34, 140, 84 }, new[] { 173, 41, 218, 84 }, new[] { 89, 25, 131, 72 },
+                new[] { 85, 45, 132, 85 }, new[] { 112, 49, 146, 85 }, new[] { 106, 28, 152, 81 },
+                new[] { 98, 29, 147, 80 }, new[] { 109, 29, 143, 61 }, new[] { 136, 42, 175, 76 },
+                new[] { 141, 34, 188, 76 },
+            };
+            Assert.AreEqual(VehicleArt.CraftCount, VehicleArt.PanelCraftRects.Length);
+            for (int i = 0; i < table.Length; i++)
+            {
+                var rect = VehicleArt.PanelCraftRects[i];
+                Assert.AreEqual(table[i][0], rect.x, "zone " + (i + 1) + " x1");
+                Assert.AreEqual(table[i][1], rect.y, "zone " + (i + 1) + " y1");
+                Assert.AreEqual(table[i][2], rect.x + rect.width - 1, "zone " + (i + 1) + " x2");
+                Assert.AreEqual(table[i][3], rect.y + rect.height - 1, "zone " + (i + 1) + " y2");
+            }
+        }
     }
 }

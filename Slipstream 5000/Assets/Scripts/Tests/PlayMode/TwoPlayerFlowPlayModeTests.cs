@@ -64,8 +64,12 @@ namespace Slipstream.PlayMode.Tests
             vehicle.Tick(0f, true, false);                   // 0x45D09: the grey fade starts
             yield return WaitUntil(() => vehicle.Phase == VehicleScreen.Stage.Panel, "the vehicle panel", 4f);
 
-            // record 0 of the panel's hit list is the craft's own area and answers Accept (0x469B6)
-            vehicle.Point(x, y);
+            // record 3 of the panel's hit list is the craft's own area - the table at 0x469BE,
+            // which is the panel's rectangle for the selected craft, not its showroom one - and
+            // answers Accept (0x4604D, 0x469B6)
+            var record = VehicleArt.PanelCraftRects[vehicle.SelectedZone - 1];
+            vehicle.Point(record.x + record.width / 2, record.y + record.height / 2);
+            Assert.IsTrue(vehicle.PointerOnCraft, "the craft's own area is under the pointer");
             Assert.AreEqual(0, vehicle.HoverSlot, "the craft's own area answers Accept");
             vehicle.Tick(0f, true, false);
         }

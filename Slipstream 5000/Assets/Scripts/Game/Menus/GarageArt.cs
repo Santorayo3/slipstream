@@ -94,6 +94,24 @@ namespace Slipstream.Game
         public const string TurboGridId = "garbox3.spr";
         public const string SystemGridId = "garbox4.spr";
 
+        /// <summary>
+        /// The fitted-system mark: "GARGOT.SPR" at 0x4BA5B, loaded into the sprite handle at
+        /// 0x4BA86 on the garage loader (0x4BC38).  A 40x34 index picture with no palette of its
+        /// own (1376 = 16 + 40*34 bytes, header +8 = 0 so index 0 is the transparent one), so it
+        /// resolves through the garage's backdrop palette like the grids do.
+        /// </summary>
+        public const string FittedMarkId = "gargot.spr";
+
+        /// <summary>
+        /// 0x4C444: the three points the systems screen's fitted marks are placed from, one per
+        /// system (the same order as <see cref="SystemCells"/>).  0x4C2C3/0x4C2C6 take 0x18 off x
+        /// and 0x12 off y before the blit: screen (30,120), (98,120), (166,120).
+        /// </summary>
+        public static readonly int[] FittedMarkX = { 0x36, 0x7A, 0xBE };
+        public const int FittedMarkY = 0x8A;
+        public const int FittedMarkOffsetX = 0x18;
+        public const int FittedMarkOffsetY = 0x12;
+
         /// <summary>Where the original puts each panel on the 320x200 frame, from the code's own blits.</summary>
         public const int PanelX = 137;
 
@@ -238,6 +256,9 @@ namespace Slipstream.Game
         Color32[] _panel;
         int _panelWidth;
         int _panelHeight;
+        Color32[] _fittedMark;
+        int _fittedMarkWidth;
+        int _fittedMarkHeight;
         byte[] _rgb;
 
         public bool Built { get; private set; }
@@ -330,6 +351,11 @@ namespace Slipstream.Game
                 _gridWidths[kind] = picture.Width;
                 _gridHeights[kind] = picture.Height;
             }
+
+            if (!TryPicture(FittedMarkId, out var fittedMark, out problem)) return false;
+            _fittedMark = ToColours(fittedMark);
+            _fittedMarkWidth = fittedMark.Width;
+            _fittedMarkHeight = fittedMark.Height;
 
             Built = true;
             problem = null;
@@ -511,14 +537,57 @@ namespace Slipstream.Game
         /// and the hovered tile's price is a label ten rows lower, coloured with the palette's green
         /// 0xFC when the cash covers it and its red 0xFD when it does not, the two indices the code puts
         /// in AX before the price draw.
+        ///
+        /// On the systems grid the fitted marks go on last (0x4C2A7..0x4C2DB): the mask at 0x4C466
+        /// is shifted one bit per system and every set bit blits the picture at 0x4BA86 (GARGOT.SPR)
+        /// 0x18 left and 0x12 up from the system's point in the table at 0x4C444, over the cells.
+        /// The blit skips the sprite's transparent index (FUN_00032748's header +8 test, 0 here).
         /// </summary>
-        public Sprite ComposeGrid(GarageGrid kind)
+        public Sprite ComposeGrid(GarageGrid kind, int systemsMask = 0)
         {
             if (!_grids.TryGetValue(kind, out Color32[] source)) return null;
 
             var colour = (Color32[])source.Clone();
-            return Own(SpriteTexture.ToSprite(ToTexture(colour, _gridWidths[kind], _gridHeights[kind],
-                                                        "garage grid"), PanelId));
+            int width = _gridWidths[kind];
+            int height = _gridHeights[kind];
+
+            if (kind == GarageGrid.Systems && _fittedMark != null)
+            {
+                for (int i = 0; i < FittedMarkX.Length; i++)
+                {
+                    if ((systemsMask & (1 << i)) == 0) continue;
+                    Blit(colour, width, height,
+                         FittedMarkX[i] - FittedMarkOffsetX - SystemGridX,
+                         FittedMarkY - FittedMarkOffsetY - SystemGridY,
+                         _fittedMark, _fittedMarkWidth, _fittedMarkHeight);
+                }
+            }
+
+            return Own(SpriteTexture.ToSprite(ToTexture(colour, width, height, "garage grid"), PanelId));
+        }
+
+        /// <summary>
+        /// FUN_00032748's clipped blit into a colour buffer: the picture's transparent pixels (alpha 0
+        /// here) are skipped, the rest copied over the target; rows are top-down like the grid cells.
+        /// </summary>
+        static void Blit(Color32[] target, int width, int height, int atX, int atY,
+                         Color32[] source, int sourceWidth, int sourceHeight)
+        {
+            for (int y = 0; y < sourceHeight; y++)
+            {
+                int ty = atY + y;
+                if (ty < 0 || ty >= height) continue;
+                int sourceRow = (sourceHeight - 1 - y) * sourceWidth;
+                int targetRow = (height - 1 - ty) * width;
+                for (int x = 0; x < sourceWidth; x++)
+                {
+                    int tx = atX + x;
+                    if (tx < 0 || tx >= width) continue;
+                    Color32 pixel = source[sourceRow + x];
+                    if (pixel.a == 0) continue;
+                    target[targetRow + tx] = pixel;
+                }
+            }
         }
 
         /// <summary>The price as the template holds it: a dollar sign and the number.</summary>

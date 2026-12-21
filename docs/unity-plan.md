@@ -1,4 +1,4 @@
-﻿# The Unity reimplementation â€” the plan
+# The Unity reimplementation â€” the plan
 
 Status: **decisions taken 2026-12-07** â€” one-player v1, corner/bottom cockpit anchoring, native
 resolution by default with a 320Ã—200 option, and the simpler ID-registry content path.  Step 0 is
@@ -398,18 +398,27 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   leaves; the panel sample Speech-gated on a mouse click of the craft silhouette, while Enter/
   gamepad still accepts) ([formats/configuration.md](./formats/configuration.md),
   [formats/vehicle-select.md](./formats/vehicle-select.md)).
-* **Vehicle screen**: the 1000 ms idle timeout (`0x45A8A..0x45ACF`), the fan/jet-pod animation,
-  the bank-1 vs bank-2 mesh-chain silhouette question and the `0x469BE` table's drawing remain
-  ([formats/vehicle-select.md](./formats/vehicle-select.md)).
+* **Vehicle screen** is complete (2026-12-26): the 1000 ms idle script (`0x45A8A..0x45ACF`,
+  `[0x46A90]`, `VehicleScreen.IdleWords`), the fan/jet-pod animation (`FUN_00046DD1`'s step and
+  ping-pong off the library's frame delta `[0x12D70]`, `VehicleView.NodeRotation`), the `0x469BE`
+  table as the panel's craft record (`VehicleArt.PanelCraftRects`) and the hull's corrected turn
+  rate (0x4000 a second, one turn in 4 s, was 16.384 s) are in
+  ([formats/vehicle-select.md](./formats/vehicle-select.md)).  The bank-1 vs bank-2 silhouette
+  question was closed as moot: `0x26CC5` never registers the shadow body, so bank 1 is the chain
+  the View draws.
 * **Track Select globe**: `TrackGlobeView.SiteRotation` is a measured prototype (the orientation
   rule, turn interpolation law/level unit and flag-stand `0x18CF4` call are unread)
   ([formats/track-select.md](./formats/track-select.md)).
-* **Track intro/preview**: kind 0's `FUN_00035372` pair, the preview effect sounds
-  `0x4B4DB`/`0x4B498`, the `0x20104` wait/transition, the mid-preview exit checks `0x57F4B` and
-  the `0x4429D(0)` console pass are not reproduced
+* **Track intro/preview** is complete except that the script's captions and voice timing are the
+  port's rather than the machine's dispatcher (2026-12-26): kind 0's `FUN_00035372` box-name pair
+  (`TrackPreviewView.TryReadBoxName`), the preview effect sounds `0x4B4DB`/`0x4B498`
+  (`RaceAudio.Preview`), the `0x4429D(0)` console frame (`TrackPreviewScreen.TickConsoleFrame`),
+  the `0x57F4B` exit scan codes tapped into the machine's key table, and the `0x20104`/`0x20111`
+  pointer hide/show bracket around the garage (`MenuController`, which is the pair's real meaning:
+  the front end's own pointer, not a wait) are in
   ([formats/ann.md](./formats/ann.md), [formats/track-preview.md](./formats/track-preview.md)).
-* **Garage**: the fitted marks on the systems grid (`0x4C444`) are not drawn
-  ([formats/garage.md](./formats/garage.md)).
+* **Garage** is complete: the fitted marks on the systems grid (`0x4C444`, `GARGOT.SPR`) are drawn
+  by `GarageArt.ComposeGrid(kind, systemsMask)` ([formats/garage.md](./formats/garage.md)).
 * **Attract RNG** starts from the shipped seed rather than the original's live RNG state
   ([formats/mainmenu.md](./formats/mainmenu.md)).
 
@@ -1135,7 +1144,7 @@ Editor.**
   table matches the decode field for field on all 50 materials, including the green shade
   `(R + clamp(G-R)) - (2^shift - 1)`.
 * **The ship in the Editor** - `ShpMeshBuilder` + `ShipMeshHydrator` (a `ContentHydrator`) build a
-  `Mesh` from `racer0.shp` with one submesh per material name (802 corners, 9 slots), resolve the names
+  `Mesh` from `racer0.shp` with one submesh per material name (866 corners, 9 slots), resolve the names
   against `cars.mat` and sample the `norway.pal` LUT through `Slipstream/PaletteLit`.  The scene is
   `Assets/Scenes/30_ShipPreview.unity`, rendered by `Slipstream.Editor.ShipPreview.Render`;
   `Slipstream.Tests.ShpMeshTests` checks the mesh and the LUT.
@@ -1152,7 +1161,7 @@ Editor.**
   The packed UI scene was checked byte-wise: it holds the hydrators' ids, the preview text and no font
   asset at all.  Players built from the stripped scenes and pointed at the user's copy with
   `SLIP_CONTENT_SOURCE` log
-  `RACER0.SHP -> 802 vertices, 9 material slots (REDMETAL x119 @119, â€¦)` and
+  `RACER0.SHP -> 866 vertices, 9 material slots (REDMETAL x119 @119, â€¦)` and
   `GREMLOGO.SPR -> 320x200 Image sprite (own palette)` - the geometry, materials, palette indices
   and pixels the Editor shows.  The palette shader moved into `Game/Rendering/Resources/` because the
   stripped materials no longer reference it and the first stripped build reported it missing.
@@ -1733,23 +1742,40 @@ the bank they lean with).
   `_PaletteIndex`/`_PaletteTop`/`_ShipShade`/`_ShipGain`, and `ShipColourTests` holds the ramp's ends
   (50 and 63 for `RedMetal`), the ten families and the numbers the built ship's material carries.
   [formats/mat.md](formats/mat.md) "The `.SHP` shade".
-* **A two-sided surface is drawn once, and a plane is drawn in order** (2026-12-12).  Some ships showed
-  black plates and z-fighting on their pods and along the body.  Two different cases:
-  1. the model authors a two-sided surface twice - the same face with the winding reversed and the
-     inside's material (`RACER8`'s pod: faces 6..13 outer `REDMETAL`/`WHITEPLASTIC`, 16..23 the same eight
-     quads in `INTAKES`); measured 100 repeats over the ten racers' twenty-one meshes, always with the
-     coloured surface first, so `ShpMeshBuilder` keeps the first of each set (`CoincidentFaces`; RACER0
-     200 faces -> 184, a pod 26 -> 18);
+* **A two-sided surface keeps both sides, a plane is drawn in order, and back faces are culled**
+  (2026-12-12, corrected 2026-12-27).  Some ships showed black plates and z-fighting on their pods and
+  along the body.
+  1. the model authors a two-sided surface twice - the same corners with the normal reversed and the
+     inside's material (`RACER8`'s pod: faces 6..13 outer `REDMETAL`/`WHITEPLASTIC`, 16..23 the same
+     eight quads in `INTAKES`; every fan blade: `RACER0F0`'s eight `FLAT METAL` blades are 16 faces);
+     measured 100 pairs over the ten racers' twenty-one meshes, every one with *opposite* stored normals
+     and the coloured surface first.  Both sides stay (`CoincidentFaces` is 0: it counts only a repeat
+     that points the same way), because the original draws only the one whose normal faces the eye
+     (`FUN_000193FF`: `0x26615 JC` in the face walk, and the sort tree's node test at `0x273e2`, whose
+     plane normals agree with the face records on all 200 of `RACER0`'s nodes) - so the cull picks the
+     visible side and the two can never fight in a depth buffer.  Dropping the second side instead (the
+     port's earlier rule, from while its materials were `Cull Off`) cost the fan half its blades the
+     moment the cull came on;
   2. a plane carries surfaces of *different* outline that cannot be told apart by their vertex set
      (`RACER0`'s tail: the `INTAKES` panel at x = 1055 with a `REDMETAL` lining on the same plane under
      skins of another outline, some pairs a third of a pool word apart).  Those all stay and are
      *ordered*: every face after the first of one plane steps back by 3 pool words (`StackStepWords`), so
-     the earliest wins the depth test - the order the original's painter shows - and none fight.
-     Measured 35 on `RACER0`, 18 on `RACER6`, 0 on a pod.
-  Back-face culling is not the answer to either: a hull's normals point out, a canopy's glass normals
-  point in, so `Cull Back` hollows the canopy and `Cull Front` blacks out the pods (both measured).
-  `ShpMeshTests.AFaceAuthoredTwiceIsDrawnOnce` and `APlaneCarriedBySeveralFacesIsOrdered` hold it.
-  [formats/shp.md](formats/shp.md).
+     the earliest wins the depth test and none fight.  The original has no depth buffer - its tail is a
+     binary sort tree (`FUN_00025D80`'s `FUN_0002739C` walk) that orders a craft's faces back to front,
+     node by node, and the port's z-buffer stands in for that.  Measured 51 on `RACER0` (35 before the
+     two-sided pairs were kept), 8 on `RACER8J0`.
+  The cull is the original's and the port now does it too: each fan is wound to agree with its face's
+  stored normal and the shape materials carry `_Cull = 2` (`ShpMaterialBuilder`, and the baked ship and
+  scenery materials in `ContentBaker`), which is what removed the black `INTAKES`/`DUMMY` lining plates
+  that a two-sided draw had been showing on `RACER0`, `RACER2` and `RACER4` - their normals point into
+  the hull, so the original never draws them.  The black that is left is the cockpit interior (`COCKPIT 0`'s
+  ramp is 0..0, `DARK INSIDE`), whose faces do point at the eye; the models' glass is authored with its
+  normals *into* the cockpit, so the original shows the pit through it.  A `.SHP`'s empty material groups
+  also keep their submesh slot now: `RACER4`'s `DUMMY` group holds no face and sits before its glass, and
+  the dropped slot had been shifting every later material by one (the canopy was drawn with `DUMMY`'s
+  black ramp).  `ShpMeshTests` `EveryFanIsWoundToAgreeWithItsFaceNormal`,
+  `AnEmptyMaterialGroupKeepsTheLaterSlotsAligned`, `ATwoSidedFaceKeepsBothSides` and
+  `APlaneCarriedBySeveralFacesIsOrdered` hold all of it.  [formats/shp.md](formats/shp.md).
 * **The camera**: `PresentedRotation` is the craft's own **attitude matrix** - `FUN_00027152` copies the  nine words at entity `+0x48` into the view entity, so the right/up/forward basis, and with it the
   bank the vehicle update rolls into it, is the original's own (`FUN_0002708f` + `FUN_00023003`); the
   port turns the craft models and the camera with `LookRotation(forward row, up row)`, their local `+Z`

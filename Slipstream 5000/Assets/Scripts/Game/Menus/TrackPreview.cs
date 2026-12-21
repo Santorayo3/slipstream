@@ -81,5 +81,30 @@ namespace Slipstream.Game
 
         public static int CaptionLineLeft(FontFile font, string line) =>
             VehicleView.LineLeft(font, line, CaptionLeft, CaptionRight);
+
+        // ---- the console frame FUN_0004429D paints (0x44458..0x4450F) -----------------------------
+
+        /// <summary>
+        /// 0x4426A (the caption reset every kind-2 and kind-5 record calls) sets [0x4322F] = 2, and
+        /// 0x4429D then paints the frame for its next two frames - so a caption change repaints the
+        /// screen's border twice.
+        /// </summary>
+        public const int ConsoleFrames = 2;
+
+        /// <summary>0x4448B: the top bar is rows 0..7 (EDX = 7) unless the cockpit overlay is on (0x1F).</summary>
+        public const int ConsoleTopRow = 7;
+
+        /// <summary>0x444B7/0x444C6: columns 0..3 and 316..319 ([0x13C..0x13F]) between rows 8 and 0xC0.</summary>
+        public const int ConsoleSideLeft = 3;
+        public const int ConsoleSideRight = 0x13C;
+        public const int ConsoleSideTop = 8;
+        public const int ConsoleSideBottom = 0xC0;
+
+        /// <summary>
+        /// The bottom bar the frame paints only without the no-HUD flag (0x444A3: rows 0xC1..0xC7).
+        /// The preview always runs with [0x43233] bit 0 set, so this never shows there.
+        /// </summary>
+        public const int ConsoleBottomTop = 0xC1;
+        public const int ConsoleBottomBottom = 0xC7;
     }
 }

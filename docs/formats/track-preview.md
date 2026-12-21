@@ -29,11 +29,18 @@ Implemented by:
 | `0x55CBE` | `CALL 0x55DFA` | load and play `INTRO.HMP` (string at `0x54092`) |
 | `0x55CCB` | `CALL 0x55EFC` | vehicle theme select (`0x55F24`, `HMI` branch id; `MusicPlayer.SetTheme`) |
 | `0x55CD1` | `EBX = 1`; `CALL 0x573B7` | the report/commentary screen, using the same track id |
-| `0x55CDB` | `CALL 0x20104` | wait/transition |
+| `0x55CDB` | `CALL 0x20104` | hide the front end's own mouse pointer |
 | `0x55CE0`/`0x55CEA` | `CALL 0x4BAEE` | player 1's garage (`VehicleLoadoutScreen`) |
+| `0x55D02` | `CALL 0x20111` | show the pointer again (also after player 2's garage, `0x55B8A`) |
 
 `MenuController` transcribes the stages as `Stage.Intro` -> `Stage.Preview` -> `Stage.Intro`
-(`Report = true`) -> `Stage.Loadout`.
+(`Report = true`) -> `Stage.Loadout`.  `FUN_00020104` is not a wait: it sets `byte[0x1FBB5] = 1` and
+calls `FUN_00032D48`, which saves the pixels under the front end's own pointer and sets `[0x2B9CA]`,
+and `FUN_00020111` clears both and restores the pixels (`FUN_00032D6B`).  The championship flow
+brackets the garages with the pair; the mouse still works there (the garage screens read its
+position with `FUN_0002011E`), so the bracket only takes the arrow off the screen.  The port has no
+software pointer, so `MenuController` applies the bracket to the operating system's pointer
+(`Cursor.visible` while `Stage.Loadout` is up, restored on every way out).
 
 ## 2. `FUN_00057A79` setup (`0x57a79`..`0x57c9e`)
 
@@ -76,13 +83,23 @@ Implemented by:
    `SI = [0x543DD]`.
 2. Caption: if `[0x580CB]` is non-zero, `0x28685` resolves the tag's string from the PREV `.ST`
    table, `0x4429D` draws it through `0x44511`, and `0x286F2` frees the string; with no tag
-   `0x4429D(0)` still runs.
+   `0x4429D(0)` still runs.  `0x4429D`'s last block is the **console frame**: when `[0x4322F]` is
+   not zero it decrements it and paints the screen's border black - rows 0..7 the full width
+   (`0x4448B`: `(0,0)-(0x13F,7)`), then columns 0..3 and `0x13C..0x13F` from row 8 to row `0xC0`
+   (`0x444B7..0x444D5`).  `[0x4322F]` is set to **2** by `FUN_0004426A`, which every kind-2 and
+   kind-5 record calls (the caption reset), so each caption change repaints that border for two
+   frames.  The `(0,0xC1)-(0x13F,0xC7)` bottom bar is skipped because the preview runs with the
+   no-HUD flag `[0x43233]` bit 0 set, and the 31-row top bar needs the cockpit overlay `[0x492FC]`
+   (`FUN_00049E67`, 0 here).
 3. `0x2CA9A` present, `0x43EA3`, `0x12B8E`, `0x50446`, `0x26925`, `0x137A2`, `0x4F36C`, `0x34494`,
    `0x34B6A`, `0x26967` update the world/effects/sound state; the timer block then runs.
 4. The script dispatcher (`0x57D85`..`0x57F2C`) processes the PREV records; full record semantics
-   are in [ann.md](./ann.md).
-5. `0x4B4DB`/`0x4B498` update effects; `0x204F5` checks scan codes **1 (Escape)**, **0x1C (Enter)**
-   and **0x80 (left mouse)**; any of them jumps to the exit at `0x57F79`.
+   are in [ann.md](./ann.md).  Kind 0 is the pair wait: `FUN_00035372` returns the pointer to the
+   preview craft's current box name (`[0x33D44]` + `word[slot+2]` + `0x1A`, or 0 when the box's
+   name flag `word[box+0x18]` is clear), and the record's two dwords at `+2`/`+6` are compared with
+   the eight name bytes before it advances 10 bytes.
+5. `0x4B4DB`/`0x4B498` update effects and play; `0x204F5` checks scan codes **1 (Escape)**,
+   **0x1C (Enter)** and **0x80 (left mouse)**; any of them jumps to the exit at `0x57F79`.
 6. Exit (`0x57F79`): stop voice `0x1148C`, `0x4B41F`, `0x5837A`, free script/table, free model,
    `0x59808`, clear `[0x54418]`/`[0x5441C]`, `0x11064` stops the music; `PUSHAD`/`POPAD` restores
    EAX so the caller still has the track id.
@@ -143,11 +160,27 @@ as `RaceSession.StepOriginal`, at most 8 steps per rendered frame) and reads:
   `.TRD` load at `[0x33D40]`; `0x21F87` distance (the same formula as `RaceAudio.Distance`)
   from the craft to the cell origin `+0x0C/+0x10/+0x14` plus the cell's cumulative distance
   `+0x24` (filled by `FUN_0003BAF8` at track load).
+* **kind-0 pair (`FUN_00035372`):** the same follower and slot, the slot's box offset
+  `word[slot+0x02]` into the `.TRC` load at `[0x33D44]`, the box's name flag `word[box+0x18]` and
+  its eight name bytes at `box+0x1A` (`TrackPreviewView.TryReadBoxName`).  `TrackPreviewScreen.RunScript`
+  case 0 compares the two dwords with the record's `Value`/`Value2` and advances when they match.
 
-**Remaining approximations (still owed):** the effect-sound calls `0x4B4DB`/`0x4B498` are not
-reproduced.  The mid-preview exit checks (`0x57f4b`) and the script's captions/voice are still driven
-by `TrackPreviewScreen` rather than the machine's own script dispatcher (the machine's frame loop
-does run it, but the UGUI captions/voice timing stay the port's).
+**What is left:** the script's captions, voice and countdown are still driven by
+`TrackPreviewScreen` rather than by the machine's own dispatcher (the machine's copy runs too and
+stalls on its voice waits, since the SB16 model never finishes a voice; the UGUI timings are the
+port's).  Everything else `0x57a79` does is now reproduced:
+
+* **the effect sounds** (`0x4B4DB`/`0x4B498`): `RaceAudio` reads the sound module's tables from the
+  preview machine (`RaceAudio.Preview`, driven by `TrackPreviewView.FrameAdvanced`), so the engine
+  loops (asked for at `0x57C6A`, `LOW.SMP` pitched by `[slot+8]`) and the one-shot voices play as
+  they do in a race;
+* **the console frame**: `TrackPreviewScreen.TickConsoleFrame` paints the border for the two frames
+  the caption reset arms (`_consoleFrames`, set in `SetCaption`), over the 3D view and the map and
+  under the caption lines;
+* **the exit checks** (`0x57F4B`): `TrackPreviewScreen.Tick(deltaTime, exitScan)` takes the scan code
+  the player pressed (1 Escape, 0x1C Enter, 0x80 the posted mouse button) and taps it into the
+  machine's key table (`OriginalMachine.TapKey`) before the frame steps, so the guest's own preview
+  loop takes its `0x57F4B` test and leaves at `0x57F79` as well.
 
 ### Caption and voice
 
@@ -170,10 +203,10 @@ inks.  The flag is polled every frame like `0x49E78`.
 
 ### Input and transitions
 
-`ConfirmPressed()` (Enter or left mouse) and `CancelPressed()` (Escape) both call
-`TrackPreviewScreen.Tick(..., skip: true)`; the screen finishes with `Result.Skipped` and
-`MenuController` opens the `*IN1.ANN` report on the same track, then the garage.  A natural finish
-follows the PREV kind-3 record and waits for its voice before leaving.
+The pressed key is passed to `TrackPreviewScreen.Tick(deltaTime, exitScan)` as the original scan code
+(`MenuController.PreviewExitScan`: Escape 0x01, confirm 0x1C); the screen finishes with
+`Result.Skipped` and `MenuController` opens the `*IN1.ANN` report on the same track, then the garage.
+A natural finish follows the PREV kind-3 record and waits for its voice before leaving.
 
 ## 5. Proof and tests
 
@@ -204,13 +237,16 @@ follows the PREV kind-3 record and waits for its voice before leaving.
   remains available for diagnostics: `build32\slipstrm32.exe re\import\slipstrm.img --polls
   0x2400000 --state-entry 57a79:<path>` with `SLIP_RES=..\res\game` and the same script.
   The saved `EAX` (track id) is still patched per requested track by `StartPreview`.
-* **Still owed:** the `0x4B4DB`/`0x4B498` effect audio and the `0x20104` wait/transition call
-  (`MenuController` switches directly between the preview, report and garage).  The preview camera
-  uses the station the preview machine's own TV camera (`FUN_00044654` -> `0x45196`) left in
-  `[0x430F4]`, including its cell test, line-of-sight test and
-  `0x430EC`/`0x430F0`/`0x45340` hysteresis (`TrackPreviewView.TryMachineStation`), and falls back
-  to `CameraFile.Nearest` only before the machine has written a station.
+* **Effect audio and the pointer bracket (implemented 2026-12-26):** `0x4B4DB`/`0x4B498` are
+  played from the preview machine's own tables (`RaceAudio.Preview`), and `0x20104`/`0x20111` are
+  the front end's software-pointer hide/show - `MenuController` brackets the garage
+  (`Stage.Loadout`) with the operating system's pointer.  The preview camera uses the station the
+  preview machine's own TV camera (`FUN_00044654` -> `0x45196`) left in `[0x430F4]`, including its
+  cell test, line-of-sight test and `0x430EC`/`0x430F0`/`0x45340` hysteresis
+  (`TrackPreviewView.TryMachineStation`), and falls back to `CameraFile.Nearest` only before the
+  machine has written a station.
 * The `[0x54408]`/`[0x5440A]` timer is kept as state; the no-HUD flag means no visible countdown
   is drawn, matching the original's `0x453B8` early return.
-* The original's `0x4429D(0)` console/background pass is not reproduced in the preview; the Preview
-  View RawImage fills the authored 320x200 screen and the caption lines sit over it.
+* The `0x4429D(0)` console pass is reproduced as the border it paints (two frames after each
+  caption change, `TickConsoleFrame`); the caption text itself is the scene's TMP lines over the
+  Preview View RawImage.

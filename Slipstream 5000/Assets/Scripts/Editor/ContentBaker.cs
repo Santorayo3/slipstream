@@ -301,8 +301,9 @@ namespace Slipstream.Editor
                         material = BakeMaterial(paletteContentId, materialContentId, group.Name, group.PaletteIndex,
                                                 shipLut, report);
                         // a .SHP solid's colour is its record's shade ramp walked by the face normal
-                        // (ShipShading), not one fixed index
+                        // (ShipShading), not one fixed index; the shape drawer culls back faces
                         ShipShading.Configure(material, group);
+                        material.SetFloat(ShpMaterialBuilder.CullProperty, ShpMaterialBuilder.BackFaceCull);
                         materialSlots[key] = material;
                     }
                     slots[i] = material;
@@ -503,6 +504,7 @@ namespace Slipstream.Editor
                                                     group.PaletteIndex, lut, report);
                             var builtGroup = builtMeshes[meshName].Groups[i];
                             ShipShading.Configure(material, builtGroup);
+                            material.SetFloat(ShpMaterialBuilder.CullProperty, ShpMaterialBuilder.BackFaceCull);
                             materialSlots[key] = material;
                         }
                         slots[i] = material;
@@ -1180,6 +1182,7 @@ namespace Slipstream.Editor
                     var textured = new Material(texturedShader) { name = name };
                     textured.SetTexture("_MainTex", texture);
                     textured.SetFloat("_Ambient", 1f);
+                    textured.SetFloat(ShpMaterialBuilder.CullProperty, ShpMaterialBuilder.BackFaceCull);
                     string label = name + " [" + member.Value.Value + "]";
                     string path = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
                                                          SanitizeFileName(label) + ".mat");
@@ -1198,6 +1201,7 @@ namespace Slipstream.Editor
             var flat = new Material(shader) { name = name };
             if (lut != null) flat.SetTexture("_MainTex", lut);
             ShipShading.Configure(flat, group);
+            flat.SetFloat(ShpMaterialBuilder.CullProperty, ShpMaterialBuilder.BackFaceCull);
             string flatPath = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,
                                                      SanitizeFileName(name) + ".mat");
             string flatKey = paletteId.Value + "#" + materialId.Value + "#scenery#" + name;

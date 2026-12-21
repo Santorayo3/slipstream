@@ -147,15 +147,15 @@ namespace Slipstream.Game
             if (shape == null) throw new ArgumentNullException(nameof(shape));
 
             // A model authors a two-sided surface twice: the same face again with the winding reversed, and
-            // often with the inside's material (INTAKES for a duct's lining, DARK INSIDE for a cockpit).  The
-            // original's renderer draws a mesh's faces in face-table order and has no depth buffer, so only
-            // one of the pair is ever seen; in a depth buffer the two are the same plane and z-fight, which
-            // is the black plate that used to sit on a pod's outside.  Neither winding is consistently the
-            // "outside" one (a hull's faces point out, a canopy's glass points in), so the pair is resolved
-            // here instead: keep the first face and drop the repeat.  Measured over the ten racers: 100 such
-            // faces, every pair ordering the coloured surface first.
+            // often with the inside's material (INTAKES for a duct's lining, DARK INSIDE for a cockpit, the
+            // two faces of every fan blade).  Measured over the ten racers: 100 such pairs, every pair with
+            // *opposite* stored normals and the coloured surface first.  The original draws only the one
+            // whose normal faces the eye (`FUN_000193FF`, and the sort tree's node test `0x273e2`), so both
+            // stay here: the cull picks the visible side per view, and a depth buffer cannot have them
+            // fight because only one is ever drawn.  A repeat that points the *same* way as the first (a
+            // genuine duplicate) is dropped, and is what `CoincidentFaces` counts.
             var drawn = new bool[shape.Faces.Count];
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new Dictionary<string, Vector3>(StringComparer.Ordinal);
             int coincident = 0;
             for (int f = 0; f < shape.Faces.Count; f++)
             {
@@ -167,7 +167,13 @@ namespace Slipstream.Game
                 Array.Copy(face.Indices, indices, indices.Length);
                 Array.Sort(indices);
                 var key = string.Join(",", indices);
-                if (!seen.Add(key)) { coincident++; continue; }
+                var normal = new Vector3(face.Normal.X, face.Normal.Y, face.Normal.Z);
+                Vector3 first;
+                if (seen.TryGetValue(key, out first))
+                {
+                    if (Vector3.Dot(normal, first) > 0f) { coincident++; continue; }
+                }
+                else seen[key] = normal;
                 drawn[f] = true;
             }
 
@@ -346,11 +352,34 @@ namespace Slipstream.Game
 
                 faceId++;
                 var list = triangles[groupOfFace[f]];
+                // `FUN_000193FF` culls a face by its *stored normal* - the dot of the plane normal with the
+                // view vector, called from the face walk (`0x26610`) and from the sort tree's node test
+                // (`0x273e2`) - and never by its winding.  A renderer culls by the winding, so each fan is
+                // wound to agree with the face's normal here: 194 of RACER0's 198 faces already do, and the
+                // four that do not are followed as well, because the original's cull follows the normal.
+                bool flip = false;
+                if (face.VertexCount >= 3)
+                {
+                    // the polygon's own normal (the fan's cross products summed) - a face whose first three
+                    // corners are collinear still has one
+                    var p0 = shape.Vertices[face.Indices[0]];
+                    var origin = new Vector3(p0.X, p0.Y, p0.Z);
+                    var wound = Vector3.zero;
+                    for (int v = 1; v + 1 < face.VertexCount; v++)
+                    {
+                        var pa = shape.Vertices[face.Indices[v]];
+                        var pb = shape.Vertices[face.Indices[v + 1]];
+                        wound += Vector3.Cross(new Vector3(pa.X, pa.Y, pa.Z) - origin,
+                                               new Vector3(pb.X, pb.Y, pb.Z) - origin);
+                    }
+                    var stored = new Vector3(face.Normal.X, face.Normal.Y, face.Normal.Z);
+                    flip = Vector3.Dot(wound, stored) < 0f;
+                }
                 for (int v = 1; v + 1 < face.VertexCount; v++)
                 {
                     list.Add(first);
-                    list.Add(first + v);
-                    list.Add(first + v + 1);
+                    list.Add(flip ? first + v + 1 : first + v);
+                    list.Add(flip ? first + v : first + v + 1);
                 }
             }
 
@@ -362,17 +391,14 @@ namespace Slipstream.Game
             mesh.uv3 = faces;
             // white: a textured .SHP group multiplies its picture by the vertex colour
             mesh.colors32 = colors;
-            int submeshes = 0;
-            foreach (var list in triangles) if (list.Count != 0) submeshes++;
-            mesh.subMeshCount = Math.Max(1, submeshes);
-            int slot = 0;
-            foreach (var list in triangles)
-            {
-                if (list.Count == 0) continue;
-                mesh.SetTriangles(list, slot);
-                slot++;
-            }
-            if (submeshes == 0) mesh.SetTriangles(new int[0], 0);
+            // one slot per group, empty or not: `ShpMaterialBuilder` builds one material per group, so a
+            // slot dropped here shifts every later group's material.  RACER4's `DUMMY` group has no face
+            // and sits before its glass, so the canopy was being drawn with `DUMMY`'s ramp (250..250 in
+            // CARS.MAT, palette entry 250 = black); RACER1's `SPARK`, RACER3's and RACER6's `DUMMY` and
+            // RACER0SH's `SHINYMETAL` sit in the same place.
+            mesh.subMeshCount = Math.Max(1, triangles.Length);
+            for (int slot = 0; slot < triangles.Length; slot++)
+                mesh.SetTriangles(triangles[slot], slot);
             mesh.RecalculateBounds();
             return new ShpMeshResult(mesh, groups, cornerGroups, coincident, recessed);
         }

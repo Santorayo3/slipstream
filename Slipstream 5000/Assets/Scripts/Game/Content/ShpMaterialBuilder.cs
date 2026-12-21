@@ -20,6 +20,16 @@ namespace Slipstream.Game
         public delegate Texture2D TextureSource(string textureName);
 
         /// <summary>
+        /// The shaders' cull-mode property and the value a shape's material takes.  `FUN_000193FF` is the
+        /// original's face test: dot(plane normal, view vector) and the face is skipped when it is
+        /// positive, i.e. a face is drawn only when its own stored normal points at the camera - the
+        /// shape drawer culls back faces and never draws both sides of one.  `ShpMeshBuilder` winds each
+        /// fan to agree with that stored normal, so a winding cull gives the same answer.
+        /// </summary>
+        public const string CullProperty = "_Cull";
+        public const float BackFaceCull = 2f;
+
+        /// <summary>
         /// Builds one material per group.  <paramref name="textures"/> may be null (then every group is a
         /// flat ramp); it is asked only for the pictures the records name, once each.
         /// </summary>
@@ -68,6 +78,7 @@ namespace Slipstream.Game
                     // cutoff stays at the shader's default, so a picture with a transparent index
                     // (CHICAGO's bridge, CHICBRI3.SPR, index 0) is cut out as the blitter does
                     textured.SetFloat("_Ambient", 1f);
+                    textured.SetFloat(CullProperty, BackFaceCull);
                     built[i] = textured;
                     continue;
                 }
@@ -75,6 +86,7 @@ namespace Slipstream.Game
                 var material = new Material(shader) { name = meshName + " " + group.Name };
                 if (lut != null) material.SetTexture("_MainTex", lut);
                 ShipShading.Configure(material, group);
+                material.SetFloat(CullProperty, BackFaceCull);
                 built[i] = material;
             }
             return built;

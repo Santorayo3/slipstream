@@ -133,6 +133,9 @@ namespace Slipstream.Game
                     var material = new Material(shader) { name = partId.FileName + " " + built.Groups[i].Name };
                     material.SetTexture("_MainTex", lut);
                     ShipShading.Configure(material, built.Groups[i]);
+                    // the original's shape drawer culls a face by its own normal (`FUN_000193FF`), and
+                    // `ShpMeshBuilder` wound each fan to agree with it
+                    material.SetFloat(ShpMaterialBuilder.CullProperty, ShpMaterialBuilder.BackFaceCull);
                     groupMaterials[i] = material;
                 }
                 slots[meshName] = groupMaterials;

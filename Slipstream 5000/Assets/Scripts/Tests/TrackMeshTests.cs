@@ -2346,9 +2346,10 @@ namespace Slipstream.Tests
             var statueNames = statue.Groups.Select(g => g.Name).ToList();
             foreach (string name in new[] { "LIBERTY", "LAND", "LAND2", "LAND3", "SDWHITELIGHT", "DUMMY" })
                 CollectionAssert.Contains(statueNames, name);
-            Assert.AreEqual(7, statue.CoincidentFaces, "seven faces the .SHP authors twice, with the same corners");
-            Assert.AreEqual(244, statue.Groups.Sum(g => g.FaceCount),
-                            "263 faces less 12 hidden by attribute bit 2 (FUN_000260FC) and 7 repeats");
+            Assert.AreEqual(0, statue.CoincidentFaces, "two-sided pairs carry the same corners but oppose their normals");
+            Assert.AreEqual(251, statue.Groups.Sum(g => g.FaceCount),
+                            "263 faces less the 12 hidden by attribute bit 2 (FUN_000260FC); the seven "
+                            + "two-sided pairs stay, the cull picks their side");
             UnityEngine.Object.DestroyImmediate(statue.Mesh);
         }
 

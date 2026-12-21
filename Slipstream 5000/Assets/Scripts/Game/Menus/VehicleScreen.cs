@@ -45,6 +45,9 @@ namespace Slipstream.Game
         /// <summary>0x457d0 = 0x5DC: 1500 ms, how long the title stays before alternating.</summary>
         public const float TitleSeconds = 1.5f;
 
+        /// <summary>0x458da: the scripted idle timer's reload, 1000 ms ([0x46A90]).</summary>
+        public const int IdleTimeoutMs = 1000;
+
         public enum Stage
         {
             Showroom,
@@ -102,6 +105,9 @@ namespace Slipstream.Game
         float _titleClock;
         float _frameClock;
         int _titleSide;
+        int _idleIndex;
+        int _idleTimer = IdleTimeoutMs;
+        bool _idleArmed;
 
         public Stage Phase { get; private set; }
         public int Level { get; private set; }
@@ -116,6 +122,27 @@ namespace Slipstream.Game
         /// does not accept, while Enter/gamepad on it still accepts.
         /// </summary>
         public bool PointerOnCraft { get; private set; }
+
+        /// <summary>
+        /// The scripted idle sequence the screen is run with: the pointer to the words at
+        /// [0x46A8C] - the argument FUN_000458C8 takes in EBX (0x458D4).  A null or empty array is
+        /// the interactive screen.  Word 0 is the showroom zone the pointer "moves to" once the
+        /// 1000 ms timer [0x46A90] runs out, and every following word is one panel answer, one
+        /// timer each: 0 accepts, anything else cancels (0x45FF7..0x4602B reads the word, AX = 2
+        /// when it is non-zero and 1 when it is zero, and the handler 0x460E9 takes AX = 1 as
+        /// Accept).  With the pointer set the screen reads no input at all - the zone map hit test
+        /// (0x45A8A), the panel hit test (0x45FEE) and the Enter/mouse tests are all in the
+        /// <c>[0x46A8C] == 0</c> branch - except Escape, which still cancels.  No shipped call site
+        /// passes one: all six (0x55A22, 0x55A50, 0x55AEB, 0x55B19, 0x55C15, 0x55C43) do
+        /// <c>XOR EBX,EBX</c>, so this is the screen's attract/demo hook, reachable from a script.
+        /// </summary>
+        public int[] IdleWords { get; set; }
+
+        /// <summary>The word [0x46A8C] currently points at, for tests and probes.</summary>
+        public int IdleIndex => _idleIndex;
+
+        /// <summary>True while the armed word's own second is running ([0x46A92] != 0).</summary>
+        public bool IdleArmed => _idleArmed;
 
         /// <summary>The View panel's own data while it is up (FUN_00046a94); null otherwise.</summary>
         public VehicleViewArt ViewArt => _view;
@@ -399,6 +426,12 @@ namespace Slipstream.Game
             _titleSide = 0;
             _frameClock = 0f;
 
+            // 0x458DA/0x458E3: the scripted idle state is set up once per entry into the screen -
+            // the timer at 1000 ms, the flag and the pointer at its first word
+            _idleIndex = 0;
+            _idleTimer = IdleTimeoutMs;
+            _idleArmed = false;
+
             // 0x46FCC on entry: the title's own state starts at TITL on every call
             if (_art != null)
                 _titleAlternate = _art.TextOf(PlayerTwo ? VehicleArt.PlayerTwoTag : VehicleArt.PlayerOneTag, out _) ??
@@ -486,7 +519,7 @@ namespace Slipstream.Game
                     break;
 
                 case Stage.Panel:
-                    TickPanel(confirm, cancel, pointerClick);
+                    TickPanel(deltaTime, confirm, cancel, pointerClick);
                     break;
 
                 case Stage.View:
@@ -514,6 +547,10 @@ namespace Slipstream.Game
         {
             if (!Ready) return;
 
+            // with a script the pointer is not read at all (0x45A8A, 0x45FEE take the [0x46A8C] != 0
+            // branch instead of the hit tests)
+            if (IdleWords != null) return;
+
             if (Phase == Stage.Showroom)
             {
                 int zone = _art.Zones.ZoneAt(Mathf.FloorToInt(x), Mathf.FloorToInt(y));
@@ -529,27 +566,29 @@ namespace Slipstream.Game
             int panelX = Mathf.FloorToInt(x) - VehicleArt.PanelX;
             int panelY = Mathf.FloorToInt(y) - VehicleArt.PanelY;
 
-            // record 0 of the list (0x469b6, filled at 0x45ef4) is the craft's own area, and the
-            // handler's "else" branch answers it Accept (AX = 1 falls through to the accept path)
-            var craft = _art.Crafts[SelectedZone - 1];
-            if (panelX >= craft.X - VehicleArt.PanelX &&
-                panelX < craft.X - VehicleArt.PanelX + craft.Width &&
-                panelY >= craft.Y - VehicleArt.PanelY &&
-                panelY < craft.Y - VehicleArt.PanelY + craft.Height)
-            {
-                SetHoverSlot(0);
-                PointerOnCraft = true;
-                RefreshHighlight();
-                return;
-            }
-
-            // records 1..3 are Accept / Cancel / View, in that order (0x4699e; FUN_0005b84e returns 1 + index)
+            // records 0..2 of the list (0x4699e) are Accept / Cancel / View, in that order
+            // (FUN_0005b84e returns 1 + index)
             for (int i = 0; i < VehicleArt.PanelSlots.Length; i++)
             {
                 var slot = VehicleArt.PanelSlots[i];
                 if (panelX < slot.x || panelX >= slot.xMax) continue;
                 if (panelY < slot.y || panelY >= slot.yMax) continue;
                 SetHoverSlot(i);
+                return;
+            }
+
+            // record 3 (0x469b6, filled at 0x45ef4 from the table at 0x469be and moved by the panel
+            // origin) is the selected craft's own silhouette: the handler's else branch answers it
+            // Accept, but no lit picture is drawn for it (0x4604d skips the blit) and a mouse click
+            // there plays the craft's sample instead (0x460b3)
+            var craft = VehicleArt.PanelCraftRects[Mathf.Clamp(SelectedZone, 1, VehicleArt.CraftCount) - 1];
+            int cx = craft.x - VehicleArt.PanelX, cy = craft.y - VehicleArt.PanelY;
+            if (panelX >= cx && panelX <= cx + craft.width - 1 &&
+                panelY >= cy && panelY <= cy + craft.height - 1)
+            {
+                SetHoverSlot(0, false);
+                PointerOnCraft = true;
+                RefreshHighlight();
                 return;
             }
 
@@ -599,6 +638,12 @@ namespace Slipstream.Game
             AnimateCrafts(deltaTime);
             AlternateTitle(deltaTime);
 
+            if (IdleWords != null)
+            {
+                TickShowroomIdle(deltaTime);
+                return;
+            }
+
             if (confirm && HoverZone != 0)
             {
                 SelectedZone = HoverZone;
@@ -608,11 +653,78 @@ namespace Slipstream.Game
             }
         }
 
-        void TickPanel(bool confirm, bool cancel, bool pointerClick)
+        /// <summary>
+        /// 0x45A8A..0x45ACF and 0x45C9D..0x45CEB with the script pointer set: the showroom's hover
+        /// zone is cleared and read back from the script's current word after a 1000 ms timer, and
+        /// the word's own second later confirms that zone, which starts the palette fade.
+        /// </summary>
+        void TickShowroomIdle(float deltaTime)
+        {
+            int deltaMs = DeltaMilliseconds(deltaTime);
+
+            if (!_idleArmed)
+            {
+                if (HoverZone != 0) SetHoverZone(0);          // 0x45A9D: [0x457EC] = 0
+                if (IdleElapsed(deltaMs))                      // 0x45AAB..0x45ACF
+                {
+                    _idleTimer = IdleTimeoutMs;
+                    _idleArmed = true;
+                    int zone = IdleWord(_idleIndex);
+                    SetHoverZone(zone == ReservedZone ? 0 : zone);   // 0x45ADD
+                }
+            }
+
+            // 0x45CA6..0x45CEB runs in the same frame as the arming above, so the flag's own second
+            // is counted from the moment the word was read
+            if (_idleArmed && IdleElapsed(deltaMs))
+            {
+                _idleTimer = IdleTimeoutMs;
+                _idleArmed = false;
+                if (HoverZone != 0)                            // 0x45CEE
+                {
+                    SelectedZone = HoverZone;
+                    SetHoverZone(0);
+                    RampTarget = GreyTarget;                   // 0x45D09
+                    Phase = Stage.Fading;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The script's word <paramref name="index"/>.  The original reads past the table where the
+        /// caller's own words end (no terminator exists), so a missing word reads as 0: "no zone" in
+        /// the showroom, Accept in the panel.
+        /// </summary>
+        int IdleWord(int index) =>
+            IdleWords != null && index >= 0 && index < IdleWords.Length ? IdleWords[index] : 0;
+
+        /// <summary>The frame delta in whole milliseconds, clamped like FUN_00012F2C's 1000.</summary>
+        static int DeltaMilliseconds(float deltaTime) =>
+            Mathf.Clamp(Mathf.RoundToInt(deltaTime * 1000f), 0, 1000);
+
+        /// <summary>
+        /// 0x45AAB / 0x45CB5 / 0x45FFC: <c>SUB word [0x46A90], AX</c> - a 16-bit countdown whose
+        /// "fired" branch is the signed borrow the JNS skips, so only a negative result fires.
+        /// </summary>
+        bool IdleElapsed(int deltaMs) => (_idleTimer -= deltaMs) < 0;
+
+        void TickPanel(float deltaTime, bool confirm, bool cancel, bool pointerClick)
         {
             if (cancel)
             {
                 BeginCancel();
+                return;
+            }
+
+            if (IdleWords != null)
+            {
+                // 0x45FEE..0x4602B: the pointer hit test and the Enter/mouse tests are skipped; each
+                // 1000 ms the pointer advances one word and its answer is taken - AX = 2 when the
+                // word is non-zero (Cancel) and 1 when it is zero (Accept)
+                if (!IdleElapsed(DeltaMilliseconds(deltaTime))) return;
+                _idleTimer = IdleTimeoutMs;
+                _idleIndex++;
+                Answer(IdleWord(_idleIndex) == 0 ? 1 : 2);
                 return;
             }
 
@@ -627,19 +739,38 @@ namespace Slipstream.Game
                 return;
             }
 
-            FrontEnd()?.StopVehiclePanelSample();
-
             switch (HoverSlot)
             {
                 case 1:
-                    BeginCancel();
+                    Answer(2);
                     break;
 
                 case 2:
-                    BeginView();
+                    Answer(3);
                     break;
 
                 case 0:
+                    Answer(1);
+                    break;
+            }
+        }
+
+        /// <summary>0x460E9: AX = 2 cancels, 3 opens the View, anything else (1) accepts.</summary>
+        void Answer(int answer)
+        {
+            FrontEnd()?.StopVehiclePanelSample();
+
+            switch (answer)
+            {
+                case 2:
+                    BeginCancel();
+                    break;
+
+                case 3:
+                    BeginView();
+                    break;
+
+                default:
                     // 0x46134: Accept answers the race set-up with the craft's zone; the next screen in
                     // the original is the track list (FUN_0005ad44), which the controller opens
                     AcceptedZone = SelectedZone;
@@ -754,14 +885,17 @@ namespace Slipstream.Game
             RefreshHighlight();
         }
 
-        void SetHoverSlot(int slot)
+        void SetHoverSlot(int slot) => SetHoverSlot(slot, true);
+
+        void SetHoverSlot(int slot, bool light)
         {
             HoverSlot = slot;
             PointerOnCraft = false;
             if (_portrait != null && _panel != null)
             {
-                // 0x46032/0x46052: the panel is redrawn with the picture under the pointer blitted over it
-                int index = slot >= 0 && slot < _panel.Panels.Length - 1 ? slot + 1 : 0;
+                // 0x46032/0x46052: the panel is redrawn with the picture under the pointer blitted
+                // over it; the craft's own record (4) has no picture (0x4604d), so the bare panel stays
+                int index = light && slot >= 0 && slot < _panel.Panels.Length - 1 ? slot + 1 : 0;
                 _portrait.sprite = _panel.Panels[index];
             }
             RefreshHighlight();
@@ -791,6 +925,9 @@ namespace Slipstream.Game
         public void Navigate(int dx, int dy)
         {
             if (!Ready || (dx == 0 && dy == 0)) return;
+            // the scripted screen reads no input: the key and pointer tests are all in the
+            // [0x46A8C] == 0 branches
+            if (IdleWords != null) return;
 
             if (Phase == Stage.Showroom)
             {
@@ -937,6 +1074,7 @@ namespace Slipstream.Game
         public bool PreselectForGamepad()
         {
             if (!Ready) return false;
+            if (IdleWords != null) return false;
             if (Phase == Stage.Showroom)
             {
                 if (HoverZone >= 1 && HoverZone <= VehicleArt.CraftCount) return false;

@@ -46,18 +46,20 @@ namespace Slipstream.Tests
             var built = ShpMeshBuilder.Build(shape.Value, materials.Value, "RACER0.SHP");
             try
             {
-                // one corner per drawn face vertex: 802 of the file's 866, because the model authors
-                // sixteen faces a second time for the other side of the surface (Build keeps the first)
-                Assert.AreEqual(802, built.Mesh.vertexCount);
-                Assert.AreEqual(802, built.Mesh.vertices.Length);
-                Assert.AreEqual(802, built.Mesh.normals.Length);
-                Assert.AreEqual(16, built.CoincidentFaces);
+                // one corner per face vertex: the file's 866, because a two-sided surface is authored twice
+                // (same corners, reversed normal) and both sides stay - the cull picks the visible one
+                Assert.AreEqual(866, built.Mesh.vertexCount);
+                Assert.AreEqual(866, built.Mesh.vertices.Length);
+                Assert.AreEqual(866, built.Mesh.normals.Length);
+                Assert.AreEqual(0, built.CoincidentFaces);
 
                 var names = new List<string>();
                 foreach (var group in built.Groups) names.Add(group.Name);
                 Assert.Contains("REDMETAL", names);
                 Assert.Contains("BLUEGLASS", names);
-                Assert.AreEqual(built.Mesh.subMeshCount, CountWithFaces(built.Groups));
+                // one submesh per group whether or not the group carries a face, so the material array
+                // (`ShpMaterialBuilder` builds one per group) stays aligned with the slots
+                Assert.AreEqual(built.Groups.Count, built.Mesh.subMeshCount);
 
                 // every group resolved to its .MAT record's shade ramp (ShipShading, not a guessed RGB)
                 foreach (var group in built.Groups)
@@ -140,16 +142,138 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
-        /// A model authors a two-sided surface twice: the same face again with the winding reversed and
-        /// usually the inside's material.  `RACER8`'s pod is the measured example - faces 6..13 are its
-        /// outer walls (`REDMETAL`/`WHITEPLASTIC`) and 16..23 the same eight quads again, reversed and
-        /// painted `INTAKES`.  The pair is one plane, so the original (which draws a mesh in face order and
-        /// has no depth buffer) shows one of them, and a depth buffer makes them fight: that was the black
-        /// plate sitting on a pod's outside.  Culling cannot separate them (a hull's faces point out, a
-        /// canopy's glass points in), so the builder keeps the first of the pair.
+        /// A material group with no face still takes a slot: `ShpMaterialBuilder` builds one material per
+        /// group, so a dropped slot shifts every later group's material.  `RACER4`'s `DUMMY` group is
+        /// empty and sits before its glass - its canopy was drawn with `DUMMY`'s ramp (250..250 in
+        /// `CARS.MAT`, palette entry 250 = black), and `RACER1`'s `SPARK`, `RACER3`'s `DUMMY` and
+        /// `RACER0SH`'s `SHINYMETAL` sit in the same place.
         /// </summary>
         [Test]
-        public void AFaceAuthoredTwiceIsDrawnOnce()
+        public void AnEmptyMaterialGroupKeepsTheLaterSlotsAligned()
+        {
+            string archive = Archive();
+            if (archive == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var materials = MaterialFile.Parse(Entry("CARS", ".MAT"), "CARS.MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+
+            foreach (string name in new[] { "RACER4", "RACER1", "RACER3" })
+            {
+                var shape = ShpFile.Parse(Entry(name, ".SHP"), name + ".SHP");
+                Assert.IsTrue(shape.Ok, shape.Problem?.ToString());
+                var built = ShpMeshBuilder.Build(shape.Value, materials.Value, name + ".SHP");
+                try
+                {
+                    Assert.AreEqual(built.Groups.Count, built.Mesh.subMeshCount, name + ": one slot per group");
+                    int glass = -1, empty = 0;
+                    for (int g = 0; g < built.Groups.Count; g++)
+                    {
+                        if (built.Groups[g].Name == "BLUEGLASS") glass = g;
+                        if (built.Groups[g].FaceCount == 0) empty++;
+                        Assert.AreEqual(built.Groups[g].FaceCount > 0, built.Mesh.GetTriangles(g).Length > 0,
+                                        name + " slot " + built.Groups[g].Name);
+                    }
+                    Assert.Greater(empty, 0, name + ": the mesh this test is about has an empty group");
+                    Assert.Greater(glass, 0, name + ": the glass sits behind an empty group");
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(built.Mesh);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The original culls a face by its *stored normal*: `FUN_000193FF` returns the dot of the plane
+        /// normal with the view vector and `0x26615` skips the face when it is positive, and the sort
+        /// tree's nodes carry that same normal (checked on the tree itself: 200 of `RACER0`'s nodes agree
+        /// with the face record, none flipped).  A renderer culls by the winding, so the builder winds each
+        /// fan to agree with the face's own normal - the handful of faces the model wound the other way
+        /// (4 of `RACER0`'s 198) are flipped here, because the original's cull follows the normal.
+        /// </summary>
+        [Test]
+        public void EveryFanIsWoundToAgreeWithItsFaceNormal()
+        {
+            string archive = Archive();
+            if (archive == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var materials = MaterialFile.Parse(Entry("CARS", ".MAT"), "CARS.MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+
+            foreach (string name in new[] { "RACER0", "RACER2", "RACER4" })
+            {
+                var shape = ShpFile.Parse(Entry(name, ".SHP"), name + ".SHP");
+                Assert.IsTrue(shape.Ok, shape.Problem?.ToString());
+                var built = ShpMeshBuilder.Build(shape.Value, materials.Value, name + ".SHP");
+                try
+                {
+                    var positions = built.Mesh.vertices;
+                    var faces = built.Mesh.uv3;
+                    // the mesh's face id counts *drawn* faces, so map it back to the file's face record: a
+                    // two-sided pair is kept (reversed normal), a same-direction repeat is dropped
+                    var drawnFaces = new List<int>();
+                    var firstNormal = new Dictionary<string, Vector3>(StringComparer.Ordinal);
+                    for (int f = 0; f < shape.Value.Faces.Count; f++)
+                    {
+                        var face = shape.Value.Faces[f];
+                        if (face.Hidden) continue;
+                        var indices = new int[face.Indices.Length];
+                        Array.Copy(face.Indices, indices, indices.Length);
+                        Array.Sort(indices);
+                        string key = string.Join(",", indices);
+                        var normal = new Vector3(face.Normal.X, face.Normal.Y, face.Normal.Z);
+                        Vector3 first;
+                        if (firstNormal.TryGetValue(key, out first))
+                        {
+                            if (Vector3.Dot(normal, first) > 0f) continue;
+                        }
+                        else firstNormal[key] = normal;
+                        drawnFaces.Add(f);
+                    }
+                    var wound = new Dictionary<int, Vector3>();
+                    for (int sub = 0; sub < built.Mesh.subMeshCount; sub++)
+                    {
+                        int[] triangles = built.Mesh.GetTriangles(sub);
+                        for (int t = 0; t + 2 < triangles.Length; t += 3)
+                        {
+                            int a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
+                            int id = Mathf.RoundToInt(faces[a].x);
+                            Vector3 cross = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
+                            Vector3 sum;
+                            wound.TryGetValue(id, out sum);
+                            wound[id] = sum + cross;
+                        }
+                    }
+                    Assert.AreEqual(drawnFaces.Count, wound.Count, name + ": one winding per drawn face");
+                    foreach (var pair in wound)
+                    {
+                        if (pair.Value.sqrMagnitude < 1e-9f) continue;   // a face with no area has no winding
+                        var stored = shape.Value.Faces[drawnFaces[pair.Key]].Normal;
+                        Assert.Greater(Vector3.Dot(pair.Value.normalized,
+                                                   new Vector3(stored.X, stored.Y, stored.Z).normalized),
+                                       0f, name + ": face " + drawnFaces[pair.Key] + " is wound against its stored normal");
+                    }
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(built.Mesh);
+                }
+            }
+        }
+
+        /// <summary>
+        /// A model authors a two-sided surface twice: the same corners again with the normal reversed,
+        /// usually with the inside's material.  `RACER8`'s pod is the measured example - faces 6..13 are
+        /// its outer walls (`REDMETAL`/`WHITEPLASTIC`) and 16..23 the same eight quads again, reversed and
+        /// painted `INTAKES` - and every fan blade is such a pair as well (`RACER0F0`: eight `FLAT METAL`
+        /// blades, 16 faces).  The original draws only the one whose normal faces the eye (`FUN_000193FF`;
+        /// the sort tree's node test `0x273e2`), so both sides stay in the mesh: the cull picks the
+        /// visible one and the two can never fight, because only one of them is ever drawn.  Dropping the
+        /// second side instead (as the port did while its materials were `Cull Off`) left the fan showing
+        /// only the blades whose first side happened to face the camera.
+        /// </summary>
+        [Test]
+        public void ATwoSidedFaceKeepsBothSides()
         {
             string archive = Archive();
             if (archive == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
@@ -163,28 +287,43 @@ namespace Slipstream.Tests
             try
             {
                 Assert.AreEqual(26, pod.Value.Faces.Count);
-                Assert.AreEqual(8, built.CoincidentFaces, "the pod's eight lining quads");
-                Assert.AreEqual(18, pod.Value.Faces.Count - built.CoincidentFaces, "drawn faces");
-                Assert.AreEqual(80, built.Mesh.vertexCount);
+                Assert.AreEqual(0, built.CoincidentFaces, "no face repeats another with the same normal");
+                Assert.AreEqual(112, built.Mesh.vertexCount);
 
-                // the lining is gone; the inlet disc (the same material, a plane of its own) stays
+                // the lining stays: eight INTAKES quads against the eight outer ones, plus the inlet disc
                 foreach (var group in built.Groups)
                     if (group.Name == "INTAKES")
-                        Assert.AreEqual(1, group.FaceCount, "the INTAKES lining is not drawn");
+                        Assert.AreEqual(9, group.FaceCount);
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(built.Mesh);
             }
 
-            // the whole hull: sixteen repeats on RACER0's main mesh, none of them a coloured surface's twin
+            // a fan blade: the rotor carries each of its eight blades twice, normals opposed
+            var rotor = ShpFile.Parse(Entry("RACER0F0", ".SHP"), "RACER0F0.SHP");
+            Assert.IsTrue(rotor.Ok, rotor.Problem?.ToString());
+            var fan = ShpMeshBuilder.Build(rotor.Value, materials.Value, "RACER0F0.SHP");
+            try
+            {
+                Assert.AreEqual(0, fan.CoincidentFaces);
+                foreach (var group in fan.Groups)
+                    if (group.Name == "FLAT METAL")
+                        Assert.AreEqual(25, group.FaceCount, "every blade keeps both of its sides");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(fan.Mesh);
+            }
+
+            // the whole hull: all 200 of RACER0's faces, the sixteen lining quads included
             var hull = ShpFile.Parse(Entry("RACER0", ".SHP"), "RACER0.SHP");
             Assert.IsTrue(hull.Ok, hull.Problem?.ToString());
             var body = ShpMeshBuilder.Build(hull.Value, materials.Value, "RACER0.SHP");
             try
             {
-                Assert.AreEqual(16, body.CoincidentFaces);
-                Assert.AreEqual(802, body.Mesh.vertexCount);
+                Assert.AreEqual(0, body.CoincidentFaces);
+                Assert.AreEqual(866, body.Mesh.vertexCount);
                 foreach (var group in body.Groups)
                     if (group.Name == "REDMETAL")
                         Assert.AreEqual(119, group.FaceCount, "the hull's own faces are all kept");
@@ -240,8 +379,9 @@ namespace Slipstream.Tests
         /// `INTAKES` panel at x = 1055 with a `REDMETAL` lining on the very same plane, under skins of yet
         /// another outline, some of them a third of a pool word apart - and those cannot be told apart by
         /// their vertex set, so they all stay.  The builder orders them instead: every face after the first
-        /// of a plane steps back by `StackStepWords`, so one of them wins the depth test (the earliest, which
-        /// is the order the original paints a mesh in) and none of them fight.
+        /// of a plane steps back by `StackStepWords`, so one of them wins the depth test (the earliest) and
+        /// none of them fight.  The original has no depth buffer at all, so a coplanar overlap there is
+        /// settled by its sort tree's order; the step is the port's stand-in for that.
         /// </summary>
         [Test]
         public void APlaneCarriedBySeveralFacesIsOrdered()
@@ -257,7 +397,7 @@ namespace Slipstream.Tests
             var body = ShpMeshBuilder.Build(hull.Value, materials.Value, "RACER0.SHP");
             try
             {
-                Assert.AreEqual(35, body.RecessedFaces, "faces sharing a plane with an earlier one");
+                Assert.AreEqual(51, body.RecessedFaces, "faces sharing a plane with an earlier one");
 
                 // the order is what changes; every group keeps all of its faces
                 var intakes = 0;
@@ -270,13 +410,14 @@ namespace Slipstream.Tests
                 UnityEngine.Object.DestroyImmediate(body.Mesh);
             }
 
-            // the pod's lining is a *repeat*, so it is dropped and nothing needs ordering
+            // the pod's lining is a two-sided pair (opposite normals) laid on its outer quads: the cull
+            // picks the side, and the shared plane is ordered as well
             var pod = ShpFile.Parse(Entry("RACER8J0", ".SHP"), "RACER8J0.SHP");
             Assert.IsTrue(pod.Ok, pod.Problem?.ToString());
             var built = ShpMeshBuilder.Build(pod.Value, materials.Value, "RACER8J0.SHP");
             try
             {
-                Assert.AreEqual(0, built.RecessedFaces);
+                Assert.AreEqual(8, built.RecessedFaces);
             }
             finally
             {

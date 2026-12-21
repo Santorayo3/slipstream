@@ -44,6 +44,12 @@
 // only under 0x11df0 of it, scaling 0x7fff linearly down to zero there (`FUN_0004b769`).  The card
 // is mono at 11 025 Hz (docs/formats/smp.md), so there is no panning to preserve.
 //
+// The same module runs in the front end's track preview (FUN_00057a79): its setup asks for the
+// engine loops at 0x57c6a (`FUN_0004b4d0`) and every frame takes the play pass with the preview
+// craft as the listener's object (`0x57f32`: EDX = 1, SI = word[0x543dd], DI = 0), then clears the
+// table (`FUN_0004b498`).  `Preview` makes this component read that machine instead of a race's
+// (docs/formats/track-preview.md section 4).
+//
 // Presentation choices, allowed to differ (Tier B): the machine plays a voice by re-issuing its play
 // call every frame it is wanted (`FUN_0004b4db` clears the table right after the pass, so a held
 // sound - a scrape, a firing weapon - is registered again each frame), and each call to the SOS
@@ -152,10 +158,31 @@ namespace Slipstream.Game
         [Tooltip("Log one line per sound started (which sample, at what volume).")]
         [SerializeField] bool logVoices;
 
+        TrackPreviewView _preview;
+
         public RaceSession Session
         {
             get => session;
             set => session = value;
+        }
+
+        /// <summary>
+        /// The preview's machine as the source of the tables, when this component plays the track
+        /// preview's sounds instead of a race's: FUN_00057A79 runs the same play pass every frame
+        /// (0x57F32: <c>FUN_0004B4DB(EDX = 1, SI = the preview craft, DI = 0)</c> then
+        /// <c>FUN_0004B498</c>), with the preview craft as the listener's object, and its setup
+        /// asked for the engine loops at 0x57C6A.
+        /// </summary>
+        public TrackPreviewView Preview
+        {
+            get => _preview;
+            set
+            {
+                if (_preview == value) return;
+                if (_preview != null && isActiveAndEnabled) _preview.FrameAdvanced -= AdvancePreview;
+                _preview = value;
+                if (_preview != null && isActiveAndEnabled) _preview.FrameAdvanced += AdvancePreview;
+            }
         }
 
         public AudioMixerGroup SoundGroup
@@ -228,19 +255,29 @@ namespace Slipstream.Game
 
         void OnEnable()
         {
-            if (session == null)
-            {
-                Debug.LogError("RaceAudio: no RaceSession is assigned - the race's sound is not played", this);
-                return;
-            }
-            session.OriginalFrameAdvanced += Advance;
+            if (session != null) session.OriginalFrameAdvanced += Advance;
+            if (_preview != null) _preview.FrameAdvanced += AdvancePreview;
         }
 
         void OnDisable()
         {
             if (session != null) session.OriginalFrameAdvanced -= Advance;
+            if (_preview != null) _preview.FrameAdvanced -= AdvancePreview;
             Silence();
         }
+
+        void Start()
+        {
+            if (session == null && _preview == null)
+                Debug.LogError("RaceAudio: no RaceSession is assigned - the race's sound is not played", this);
+        }
+
+        void AdvancePreview() => Advance(_preview != null ? _preview.Machine : null);
+
+        void Advance() => Advance(CurrentMachine);
+
+        OriginalMachine CurrentMachine =>
+            session != null ? session.Machine : _preview != null ? _preview.Machine : null;
         AudioSource NewSource(string sourceName)
         {
             var child = new GameObject(sourceName);
@@ -282,11 +319,11 @@ namespace Slipstream.Game
 
         /// <summary>
         /// One original frame: the machine is parked, so its tables are the frame's.  Reads the sound
-        /// module's state and makes the sources say it.
+        /// module's state and makes the sources say it.  <paramref name="machine"/> is the race's or
+        /// the preview's - the front end's preview runs the same sound module (0x57F41).
         /// </summary>
-        void Advance()
+        void Advance(OriginalMachine machine)
         {
-            OriginalMachine machine = session != null ? session.Machine : null;
             if (machine == null) { if (_started) { Silence(); _started = false; } return; }
 
             if (!machine.Read(EnabledAddress, _listenerRaw, 1) || _listenerRaw[0] == 0)
@@ -320,10 +357,10 @@ namespace Slipstream.Game
             int listenerMode = I32(_listenerRaw, 0);
             int lx = I32(_listenerRaw, 4), ly = I32(_listenerRaw, 8), lz = I32(_listenerRaw, 0x0C);
             int listenerObject1 = U16(_listenerRaw, 0x10), listenerObject2 = U16(_listenerRaw, 0x12);
-            int pool = Pool();
+            int pool = Pool(machine);
 
             ConfigurationSettings config = ConfigurationSettings.EnsureLoaded();
-            AdvanceVoices(listenerMode, lx, ly, lz, listenerObject1, listenerObject2, pool,
+            AdvanceVoices(machine, listenerMode, lx, ly, lz, listenerObject1, listenerObject2, pool,
                           config.soundEffects);
             bool engineWanted = machine.Read(EngineEnabledAddress, _byteRaw, 4) && I32(_byteRaw, 0) != 0;
             if (machine.Read(EngineAddress, _enginesRaw, _enginesRaw.Length))
@@ -332,7 +369,7 @@ namespace Slipstream.Game
             AdvanceDirect(machine, config.soundEffects);
         }
 
-        void AdvanceVoices(int listenerMode, int lx, int ly, int lz,
+        void AdvanceVoices(OriginalMachine machine, int listenerMode, int lx, int ly, int lz,
                            int listenerObject1, int listenerObject2, int pool, bool soundEffects)
         {
             if (!soundEffects)
@@ -353,7 +390,7 @@ namespace Slipstream.Game
             // In a race the listener is not a point but the player's own craft (0x4b5e6: at mode 1
             // the pass replaces the stored x/y/z with the position of object [0x4b654]).  That is
             // why the stored coordinates are leftovers in this mode.
-            if (listenerMode == 1 && ObjectPosition(listenerObject1, pool, out int ox, out int oy, out int oz))
+            if (listenerMode == 1 && ObjectPosition(machine, listenerObject1, pool, out int ox, out int oy, out int oz))
             {
                 lx = ox; ly = oy; lz = oz;
             }
@@ -382,7 +419,7 @@ namespace Slipstream.Game
                         y = I32(_voicesRaw, at + 0x0C);
                         z = I32(_voicesRaw, at + 0x10);
                     }
-                    else if (!ObjectPosition(handle, pool, out x, out y, out z))
+                    else if (!ObjectPosition(machine, handle, pool, out x, out y, out z))
                     {
                         voice.Id = 0;
                         continue;
@@ -501,12 +538,11 @@ namespace Slipstream.Game
             return -1;
         }
 
-        bool ObjectPosition(int handle, int pool, out int x, out int y, out int z)
+        bool ObjectPosition(OriginalMachine machine, int handle, int pool, out int x, out int y, out int z)
         {
             x = y = z = 0;
             if (pool <= 0 || handle <= 0) return false;
             uint at = (uint)(pool + handle + 0x14);          // FUN_000271b0: +0x14/+0x18/+0x1c
-            OriginalMachine machine = session.Machine;
             if (machine == null || !machine.Read(at, _objectRaw, _objectRaw.Length)) return false;
             x = I32(_objectRaw, 0);
             y = I32(_objectRaw, 4);
@@ -514,9 +550,8 @@ namespace Slipstream.Game
             return true;
         }
 
-        int Pool()
+        int Pool(OriginalMachine machine)
         {
-            OriginalMachine machine = session.Machine;
             if (machine == null || !machine.Read(PoolPointerAddress, _poolPointerRaw, 4)) return 0;
             return I32(_poolPointerRaw, 0);
         }
@@ -641,7 +676,7 @@ namespace Slipstream.Game
         /// </summary>
         public bool TableMatchesMachine()
         {
-            OriginalMachine machine = session != null ? session.Machine : null;
+            OriginalMachine machine = CurrentMachine;
             if (machine == null) return true;
             var table = new byte[0x48];        // 1-based: the last entry (id 16) is at +0x40
             if (!machine.Read(0x4B7C4, table, table.Length)) return true;

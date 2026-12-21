@@ -399,7 +399,39 @@ namespace Slipstream.Game
                 savedGame.Saved -= OnSavedGameSaved;
                 savedGame.Cancelled -= OnSavedGameCancelled;
             }
+            ShowCursor();
             if (Instance == this) Instance = null;
+        }
+
+        bool _cursorHidden;
+
+        /// <summary>
+        /// 0x20104 / 0x20111: FUN_00020104 hides the front end's own mouse pointer
+        /// (<c>byte[0x1FBB5] = 1</c> then FUN_00032D48, which saves the pixels under it and sets
+        /// [0x2B9CA]) and FUN_00020111 brings it back (FUN_00032D6B restores them).  The
+        /// championship flow brackets the garages with the pair: 0x55CDB hides it, 0x55CE0/0x55CF8
+        /// open player 1's and player 2's garage, 0x55D02 shows it again.  The mouse itself keeps
+        /// working there - the garage screens read FUN_0002011E, the position, and the button - so
+        /// the bracket only takes the pointer off the screen.  The port has no software pointer: its
+        /// pointer is the operating system's, so the bracket is applied to Cursor.visible.
+        /// </summary>
+        void LateUpdate() => SyncCursor();
+
+        void OnDisable() => ShowCursor();
+
+        void SyncCursor()
+        {
+            bool hide = _stage == Stage.Loadout;
+            if (hide == _cursorHidden) return;
+            _cursorHidden = hide;
+            Cursor.visible = !hide;
+        }
+
+        void ShowCursor()
+        {
+            if (!_cursorHidden) return;
+            _cursorHidden = false;
+            Cursor.visible = true;
         }
 
         void WireSavedGame()
@@ -899,14 +931,22 @@ namespace Slipstream.Game
             if (preview == null) return;
 
             bool acceptInput = Time.frameCount > _stageOpenedFrame;
-            preview.Tick(Time.unscaledDeltaTime,
-                         acceptInput && (ConfirmPressed() || CancelPressed()));
+            preview.Tick(Time.unscaledDeltaTime, acceptInput ? PreviewExitScan() : 0);
             if (!preview.Finished) return;
 
             Debug.Log("MenuController: Championship track preview " + preview.Outcome +
                       " - returning to the commentator (0x573b7 with EBX=1, IN1 script)");
             OpenChampionshipReport();
         }
+
+        /// <summary>
+        /// 0x57F4B's three scan codes: 1 Escape, 0x1C Enter and 0x80 - the mouse button the handler
+        /// at 0x1FED6 posts as a key - so the key the player pressed is what the original tests.
+        /// </summary>
+        static int PreviewExitScan() =>
+            CancelPressed() ? TrackPreviewScreen.ExitEscape
+            : ConfirmPressed() ? TrackPreviewScreen.ExitEnter
+            : 0;
 
         /// <summary>
         /// 0x55cbe..0x55cd6: start INTRO.HMP again, select the vehicle's theme (FUN_00055efc) and

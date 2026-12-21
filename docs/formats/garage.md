@@ -1,9 +1,9 @@
 # The garage: the loadout screen after the track choice
 
-**Status: decoded and implemented (2026-12-14 .. 2026-12-19).**  This document records what has been *proved* about
+**Status: decoded and implemented (2026-12-14 .. 2026-12-26).**  This document records what has been *proved* about
 the screen that follows Choose Track - the hangar with the Weapons / Turbo / Systems / Start Race rows
-and the loadout panel.  The transcription is `VehicleLoadoutScreen`/`GarageArt`/`Garage` (section 7);
-the one drawing still owed is the fitted mark on the systems grid (`0x4C444`, section 7.5).  Addresses are flat image
+and the loadout panel.  The transcription is `VehicleLoadoutScreen`/`GarageArt`/`Garage` (section 7),
+including the fitted mark on the systems grid (`0x4C444`, section 7.5).  Addresses are flat image
 addresses (`re/import/slipstrm.img`); the screens are read out of the listing
 (`re/disasm/slipstrm.asm`), the data out of the image itself.
 
@@ -252,9 +252,10 @@ earlier version did) cropped the top and bottom.
 
 ### 7.5 Still owed
 
-Everything below was read and implemented (2026-12-17 .. 2026-12-19); the only drawing gap left in
-the garage is the *fitted* marks the systems grid blits (`0x4C444`, item 3 below, not drawn by
-`GarageArt.ComposeGrid`).
+Everything below was read and implemented (2026-12-17 .. 2026-12-19), and the *fitted* marks
+(`0x4C444`) were implemented on 2026-12-26 (`GarageArt.ComposeGrid(kind, systemsMask)` blits
+`GARGOT.SPR` at the three points, `VehicleLoadoutScreen.FittedMask`): the garage has no drawing gap
+left.
 
 1. ~~**The button chrome.**~~ - **done**: `GarageArt` composes the four `FUN_0005609F` lines in
    palette indices `0x25`/`0x2B`/`0x0A` and the `GARAGE?A` hover patch, with the label centred at
@@ -264,9 +265,12 @@ the garage is the *fitted* marks the systems grid blits (`0x4C444`, item 3 below
    `GarageArt` loads it under `HoverPatternId` as a probe and nothing uses it (the garage's hover
    patch is `GARAGE?A`'s own pixels).
 3. **The grid's own drawing loop** (`FUN_0004C476`, `FUN_0004C6FE`): the cells, the pen rows and the
-   two price colours are read out of those loops and their tables (section 7.7) and implemented, so
-   the remaining gap is only the *fitted* marks the systems grid blits (`0x4C444`) and whatever the
-   purchase sub-panels draw.
+   two price colours are read out of those loops and their tables (section 7.7) and implemented.
+   The systems grid's fitted marks (`0x4C2A7..0x4C2DB`) are in as well: the mask at `0x4C466` is
+   shifted one bit per system and every set bit blits the picture at `0x4BA86` - `GARGOT.SPR`,
+   40x34, loaded at `0x4BC38` from the name at `0x4BA5B`, no palette of its own and index 0
+   transparent - 24 px left and 18 px up from the system's point in the table at `0x4C444`, i.e.
+   screen `(30,120)`, `(98,120)`, `(166,120)`.
 4. ~~**The systems' items**~~ - **read and implemented (2026-12-17)**: the systems screen is
    `FUN_0004C19F` (the garage loop's row 3, `0x4BE27`), not `FUN_0004E4A8`; `FUN_0004DB5F` is the
    serial/modem text-entry screen.  Prices are `300 / 500 / 700` (`0x4C46A`); `BuySystem` keeps
@@ -385,7 +389,9 @@ The price is drawn with palette index **0xFC** when the cash covers it and **0xF
 palette instead of inventing green and red.  The systems grid's fourth cell is the `EXIT` tag ("Exit"),
 not `CANC` - which is why the port labels it *Exit* - and its three upgrade cells are the panel's own
 names, with a fitted mark blitted 24 px left and 18 px up from the points at `0x4C444`
-(`(54,138)`, `(122,138)`, `(190,138)`).
+(`(54,138)`, `(122,138)`, `(190,138)`): `GARGOT.SPR` (a tick, 40x34, index 0 transparent) at screen
+`(30,120)`, `(98,120)`, `(166,120)` - grid-picture-local `(18,19)`, `(86,19)`, `(154,19)` - for each
+bit of the mask at `0x4C466` (`GarageArt.FittedMarkX`/`FittedMarkY`/`FittedMarkOffsetX`/`Y`).
 
 The panel's two pod boxes are the picture's own dark cells, `x 16..79` and `x 85..148` (measured on
 `GARBOX1`); the port centres "Empty" in those, which is where the previous version was six pixels out.

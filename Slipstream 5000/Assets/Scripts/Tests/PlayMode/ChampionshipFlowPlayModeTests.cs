@@ -64,7 +64,11 @@ namespace Slipstream.PlayMode.Tests
             vehicle.Tick(0f, true, false);
             yield return WaitUntil(() => vehicle.Phase == VehicleScreen.Stage.Panel, "the vehicle panel", 4f);
 
-            vehicle.Point(x, y);
+            // record 3 of the panel's hit list is the craft's own area - the table at 0x469BE,
+            // which is the panel's rectangle for the selected craft, not its showroom one
+            var record = VehicleArt.PanelCraftRects[vehicle.SelectedZone - 1];
+            vehicle.Point(record.x + record.width / 2, record.y + record.height / 2);
+            Assert.IsTrue(vehicle.PointerOnCraft, "the craft's own area is under the pointer");
             Assert.AreEqual(0, vehicle.HoverSlot, "the craft's own area answers Accept");
             vehicle.Tick(0f, true, false);
         }
@@ -158,6 +162,14 @@ namespace Slipstream.PlayMode.Tests
                                "the preview's craft starts at the track's first slot");
             Assert.IsTrue(preview.MapVisible, "the track map is on by default (0x492fe = 1)");
             Assert.IsNotNull(preview.MapTexture);
+
+            // 0x4426A armed the console frame with the caption (two frames of the black border)
+            Assert.Greater(preview.ConsoleFrames, 0, "the caption reset arms the console frame");
+            preview.Tick(0f, 0);
+            preview.Tick(0f, 0);
+            preview.Tick(0f, 0);
+            Assert.AreEqual(0, preview.ConsoleFrames, "and it is spent after two frames");
+            Assert.IsFalse(preview.ConsoleFrameVisible, "the border is gone again");
 
             // Escape (0x01), Enter (0x1c) or the mouse button (0x80) leaves the preview
             preview.Tick(0f, true);

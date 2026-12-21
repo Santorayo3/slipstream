@@ -98,7 +98,11 @@ covers the introduction pair.
   units**, decreasing along the lap.
 * **Kind 4** adds `4 + word(+2)` to the pointer and continues (`0x57e21..0x57e2a`).
 * **Kind 0** compares the pair from `FUN_00035372` with the two dwords at +2/+6 and advances 10 bytes
-  only on an exact match (`0x57f0a..0x57f2c`); no shipped preview entry uses it.
+  only on an exact match (`0x57f0a..0x57f2c`); no shipped preview entry uses it.  The pair is the
+  eight bytes of the preview craft's current box **name**: `FUN_00035372` resolves the craft's
+  follower (`FUN_00038c74`) and its current slot (`FUN_00036e57`), takes the slot's box offset
+  `word[slot+0x02]` into the `.TRC` load at `[0x33D44]`, and answers the box name's pointer
+  (`box + 0x1A`) when the box's name flag `word[box+0x18]` is set, or 0 when it is not.
 * No other kind: the loop leaves the preview (`0x57f79`).
 
 The `0x5816e` initialisation pass walks the PREV script once and patches every kind-2 record's handle
@@ -160,10 +164,13 @@ Chicago stream through `FaceAnimator` and wraps every caption in all three langu
   [TrackPreviewTests.cs](../../Slipstream%205000/Assets/Scripts/Tests/TrackPreviewTests.cs).
   The preview craft's motion/speed and the `FUN_0003BD0D` progress are the original machine's
   (the preview fixture at `FUN_00057a79`'s entry: [track-preview.md](./track-preview.md) section 4).
-* Still owed: kind 0's `FUN_00035372` pair condition (not used by any shipped preview script); and
-  the preview's `0x4b4db`/`0x4b498` effect audio.  The camera station is the one the preview
-  machine's own TV camera (`FUN_00044654` -> `0x45196`) chose and left in `[0x430F4]`, so the
-  `0x430ec`/`0x430f0`/`0x45340` hysteresis is the machine's own.
+* Still owed: the script's captions and voice timing are the port's own rather than the machine's
+  dispatcher's.  Kind 0's `FUN_00035372` pair condition and the preview's `0x4b4db`/`0x4b498`
+  effect audio are implemented (2026-12-26): the box name comes from
+  `TrackPreviewView.TryReadBoxName` and the sounds play through `RaceAudio` with the preview
+  machine as its source ([track-preview.md](./track-preview.md) section 4).  The camera station is
+  the one preview machine's own TV camera (`FUN_00044654` -> `0x45196`) chose and left in
+  `[0x430F4]`, so the `0x430ec`/`0x430f0`/`0x45340` hysteresis is the machine's own.
 * Not implemented, because the retail image never references them: `DEMOEND.ANN`, `GARAGE.ANN`
   and `DEMOEND.SPR` are leftovers of the separate **Slipstream 5000 Demo** build (the shipped
   `res/game/READ.ME` still mentions it: *"The Slipstream 5000 Demo must be installed onto a hard

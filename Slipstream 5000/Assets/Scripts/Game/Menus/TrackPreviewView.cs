@@ -55,9 +55,11 @@ namespace Slipstream.Game
         bool _machineDone;
         bool _basesRead;
         uint _trdBase;
+        uint _trcBase;
         uint _followerBase;
         readonly byte[] _entityRecord = new byte[SimulationState.EntityStride];
         readonly byte[] _scratch = new byte[4];
+        readonly byte[] _boxName = new byte[10];
         readonly byte[] _cell = new byte[0x20];
         TrackModel _trackModel;
         CraftShadow _shadow;
@@ -87,6 +89,16 @@ namespace Slipstream.Game
         public bool MachineDone => _machineDone;
         public bool HasShadow => _shadow != null;
         public string ShadowMesh => _shadow != null ? _shadow.MeshName : null;
+
+        /// <summary>The original preview machine while one is attached, or null.</summary>
+        public OriginalMachine Machine => _machine;
+
+        /// <summary>
+        /// Raised once per <see cref="Advance"/> while the machine is attached and still inside the
+        /// preview loop, after the craft has been read: the point the original's per-frame sound pass
+        /// (0x57F32..0x57F46) is read at.
+        /// </summary>
+        public event System.Action FrameAdvanced;
 
         /// <summary>
         /// Hands the preview view the original preview machine (parked at FUN_00057a79's frame).
@@ -208,6 +220,12 @@ namespace Slipstream.Game
                 if (_shadow != null) _shadow.Place(_craft, _trackModel);
             }
             UpdateCamera();
+
+            if (_machine != null && !_machineDone)
+            {
+                var advanced = FrameAdvanced;
+                if (advanced != null) advanced();
+            }
         }
 
         /// <summary>
@@ -283,20 +301,8 @@ namespace Slipstream.Game
         /// </summary>
         void ReadProgress(OriginalMachine machine, int rawX, int rawY, int rawZ)
         {
-            if (!_basesRead)
-            {
-                if (!machine.Read(0x33D40, _scratch, 4)) return;
-                _trdBase = U32(_scratch, 0);
-                if (!machine.Read(0x33DE8, _scratch, 4)) return;
-                _followerBase = U32(_scratch, 0);
-                _basesRead = _trdBase != 0 && _followerBase != 0;
-                if (!_basesRead) return;
-            }
-            int followerOffset = U16(_entityRecord, 0x0E);
-            if (followerOffset == 0) return;
-            if (!machine.Read(_followerBase + (uint)followerOffset + 0xD0, _scratch, 4)) return;
-            uint slot = U32(_scratch, 0);
-            if (slot == 0) return;
+            if (!EnsureBases(machine)) return;
+            if (!TryReadSlot(machine, out uint slot)) return;
             if (!machine.Read(slot + 0x1E, _scratch, 2)) return;
             int cellOffset = U16(_scratch, 0);
             if (cellOffset == 0) return;
@@ -305,6 +311,56 @@ namespace Slipstream.Game
             int dy = rawY - I32(_cell, 0x04);
             int dz = rawZ - I32(_cell, 0x08);
             ProgressRaw = RaceAudio.Distance(dx, dy, dz) + I32(_cell, 0x18);
+        }
+
+        /// <summary>
+        /// FUN_00035372, the kind-0 wait's pair: the preview craft's current cell's 8-byte name.
+        /// The entity's follower record is <c>[0x33DE8] + word[entity+0x0E]</c> and its current
+        /// slot pointer <c>dword[follower+0xD0]</c>; the slot's box offset <c>word[slot+0x02]</c>
+        /// indexes the `.TRC` load at <c>[0x33D44]</c>, whose box carries a name flag at
+        /// <c>+0x18</c> (0 = no name: the routine answers a null pointer) and the eight name bytes
+        /// at <c>+0x1A</c>, which the dispatcher compares as the two dwords [0x57F0A..0x57F29].
+        /// False when a link or the flag is missing.
+        /// </summary>
+        public bool TryReadBoxName(out uint first, out uint second)
+        {
+            first = second = 0;
+            OriginalMachine machine = _machine;
+            if (machine == null) return false;
+            if (!EnsureBases(machine)) return false;
+            if (!TryReadSlot(machine, out uint slot)) return false;
+            if (!machine.Read(slot + 0x02, _scratch, 2)) return false;
+            int boxOffset = U16(_scratch, 0);
+            if (boxOffset == 0) return false;
+            if (!machine.Read(_trcBase + (uint)boxOffset + 0x18, _boxName, _boxName.Length)) return false;
+            if (U16(_boxName, 0) == 0) return false;
+            first = U32(_boxName, 2);
+            second = U32(_boxName, 6);
+            return true;
+        }
+
+        bool EnsureBases(OriginalMachine machine)
+        {
+            if (_basesRead) return true;
+            if (!machine.Read(0x33D40, _scratch, 4)) return false;
+            _trdBase = U32(_scratch, 0);
+            if (!machine.Read(0x33D44, _scratch, 4)) return false;
+            _trcBase = U32(_scratch, 0);
+            if (!machine.Read(0x33DE8, _scratch, 4)) return false;
+            _followerBase = U32(_scratch, 0);
+            _basesRead = _trdBase != 0 && _trcBase != 0 && _followerBase != 0;
+            return _basesRead;
+        }
+
+        /// <summary>The craft's current slot pointer: <c>dword[follower+0xD0]</c> (FUN_00036E57).</summary>
+        bool TryReadSlot(OriginalMachine machine, out uint slot)
+        {
+            slot = 0;
+            int followerOffset = U16(_entityRecord, 0x0E);
+            if (followerOffset == 0) return false;
+            if (!machine.Read(_followerBase + (uint)followerOffset + 0xD0, _scratch, 4)) return false;
+            slot = U32(_scratch, 0);
+            return slot != 0;
         }
 
         static ushort U16(byte[] b, int o) => (ushort)(b[o] | (b[o + 1] << 8));

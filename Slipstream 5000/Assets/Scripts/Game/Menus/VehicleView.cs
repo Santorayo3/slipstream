@@ -131,10 +131,114 @@ namespace Slipstream.Game
         public const int FocalPixels = 0x100;
 
         /// <summary>
-        /// 0x46eb9 turns the model once per 16 384 ms: the tick adds <c>(0x4000 * delta) >> 14</c> to the
-        /// object's yaw, i.e. one millisecond per 0x4000-per-turn unit.
+        /// 0x46eb9 turns the model about +Y by <c>(0x4000 * delta) >> 14</c> per frame, where delta is
+        /// the 3D library's frame delta [0x12D70] (<see cref="ModelDelta"/>): 0x4000 of the angle
+        /// unit's 0x10000 per turn per 1000 ms, i.e. one turn in 4 seconds (and the 90-degree step a
+        /// 1000 ms frame is <see cref="TurnStep"/> of 0x4000).
         /// </summary>
-        public const float TurnSeconds = 16384 / 1000f;
+        public const float TurnSeconds = 4f;
+
+        // ---- the fan and jet-pod animation (FUN_00046DD1) ----
+
+        /// <summary>The ping-pong angle's top ([0x46F9E] runs 0..0x4000, a quarter turn).</summary>
+        public const int PodAngleMax = 0x4000;
+
+        /// <summary>The angle unit's full turn: every angle in the 3D library is 0x10000 per turn.</summary>
+        public const int AngleTurn = 0x10000;
+
+        /// <summary>
+        /// FUN_00012F2C's [0x12D70] as the original computes it: the millisecond delta is halved
+        /// twice (16-bit shifts) and then divided by 1000 as a 16.16 number,
+        /// <c>((delta >> 2) &lt;&lt; 16) / 1000</c> - 16.384 per millisecond, 0x4000 for a 1000 ms
+        /// frame.  FUN_00046EB9 (the hull's turn), FUN_00046E7E (the camera's tilt smoothing) and
+        /// FUN_00046DD1 (the fans and the pods) all step by it.  The integer form truncates the
+        /// delta to 4 ms steps, which the original's fixed 70 Hz frame hides (14 ms is always 3
+        /// steps) but a variable frame rate does not: below 4 ms the step is 0 and every crossing
+        /// of a 4 ms boundary doubles it.  The port therefore steps by the continuous rate
+        /// <see cref="UnitsPerMillisecond"/> instead - the same motion, smooth at any frame rate.
+        /// </summary>
+        public static int ModelDelta(int deltaMs) => ((deltaMs >> 2) << 16) / 1000;
+
+        /// <summary>
+        /// The library's frame delta as a rate: 0x4000 of the angle unit per 1000 ms, i.e. 16.384
+        /// units a millisecond.  0x46EB9 turns the hull by it (one turn of 0x10000 in 4 s, 90
+        /// degrees a second), 0x46DD1 uses twice it for the fans' step (0x8000 a second, a turn in
+        /// 2 s) and half of that - the delta itself - for the ping-pong's half step
+        /// [0x46FA4] (0 to 0x4000 in 1 s, and back in the next).
+        /// </summary>
+        public const float UnitsPerMillisecond = 0x4000 / 1000f;
+
+        /// <summary>The frame delta ([0x12D70]) for a frame of <paramref name="deltaSeconds"/>.</summary>
+        public static float FrameDelta(float deltaSeconds) => deltaSeconds * 1000f * UnitsPerMillisecond;
+
+        /// <summary>0x46EB9's step: <c>(0x4000 * delta) >> 14</c>, the delta itself in these units.</summary>
+        public static float TurnStep(float delta) => 16384f / 16384f * delta;
+
+        /// <summary>The hull's yaw after one tick, wrapped into the 16-bit angle unit.</summary>
+        public static float TurnAngle(float angle, float step) => WrapAngle(angle + step);
+
+        /// <summary>0x46DD1's [0x46FA2]: <c>(0x7FFF * delta) >> 14</c> (twice the delta), the fans' step.</summary>
+        public static float PodStep(float delta) => 0x7FFF / 16384f * delta;
+
+        /// <summary>0x46DD1's [0x46FA4]: the ping-pong's half step, the fans' step halved.</summary>
+        public static float PodHalfStep(float step) => step * 0.5f;
+
+        /// <summary>
+        /// 0x46DD1's ping-pong at [0x46F9E] with its direction [0x46FA0] (0 rising, 1 falling): rise
+        /// to 0x4000, then fall back to 0, clamping and turning over at both ends
+        /// (0x46E01..0x46E36).
+        /// </summary>
+        public static void StepPods(ref float angle, ref int direction, float halfStep)
+        {
+            if (direction == 0)
+            {
+                float next = angle + halfStep;
+                if (next >= PodAngleMax) { angle = PodAngleMax; direction = 1; }
+                else angle = next;
+            }
+            else
+            {
+                float next = angle - halfStep;
+                if (next <= 0f) { angle = 0f; direction = 0; }
+                else angle = next;
+            }
+        }
+
+        /// <summary>An angle wrapped into one turn (0..0x10000).</summary>
+        public static float WrapAngle(float angle)
+        {
+            angle %= AngleTurn;
+            if (angle < 0f) angle += AngleTurn;
+            return angle;
+        }
+
+        /// <summary>
+        /// The node rotation FUN_00046DD1 winds onto a node's angle word (+0x10A): the axis is the
+        /// node's class word (+0x0C, copied to the record's +0xE0, dispatched through the table at
+        /// 0x11CC6) - 4 turns about X (FUN_00022B40), 8 about Z (FUN_00022D61), 12 about Y
+        /// (FUN_00022C11) and 0 does nothing.  The signs match the rest of the view: the port's
+        /// camera looks along +Z at a model at +distance where the original's looks along -Z at one
+        /// at -distance, so the engine's angle is the port's negated about Y (the hull's own turn
+        /// and <see cref="TiltDegrees"/>) and about Z, and unchanged about X (mirroring Z conjugates
+        /// the X rotation into its negative).
+        /// </summary>
+        public static Quaternion NodeRotation(int kind, float angle)
+        {
+            float degrees = AngleDegrees(angle);
+            switch (kind)
+            {
+                case 4: return Quaternion.Euler(degrees, 0f, 0f);
+                case 8: return Quaternion.Euler(0f, 0f, -degrees);
+                case 12: return Quaternion.Euler(0f, -degrees, 0f);
+                default: return Quaternion.identity;
+            }
+        }
+
+        /// <summary>An angle in the 3D library's units (0x10000 per turn) as degrees.</summary>
+        public static float AngleDegrees(float angle) => angle * 360f / AngleTurn;
+
+        /// <summary>The angle word a rotation is taken from (node +0x10A is a 16-bit word).</summary>
+        public static int AngleWord(float angle) => Mathf.RoundToInt(WrapAngle(angle)) & 0xFFFF;
 
         public static int ViewWidth => ViewRight - ViewLeft + 1;
         public static int ViewHeight => ViewBottom - ViewTop + 1;

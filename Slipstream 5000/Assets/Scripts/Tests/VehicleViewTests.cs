@@ -240,12 +240,73 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
-        /// 0x46eb9's tick is <c>(0x4000 * delta) >> 14</c>, one 0x4000-unit turn per 16 384 ms.
+        /// 0x46eb9's tick is <c>(0x4000 * delta) >> 14</c> over the library's own frame delta
+        /// [0x12D70] (ms delta halved twice, 16.16 over 1000 = 0x4000 for a 1000 ms frame), so the
+        /// model turns once (0x10000) in 4 s and a 1 s tick is exactly a quarter turn.  The port
+        /// steps by the continuous rate - 0x4000 units a second, 16.384 a millisecond - because the
+        /// original's integer form truncates the delta to 4 ms steps.
         /// </summary>
         [Test]
-        public void TheModelTurnsOnceInSixteenSeconds()
+        public void TheModelTurnsOnceInFourSeconds()
         {
-            Assert.AreEqual(16.384f, VehicleView.TurnSeconds, 0.0005f);
+            Assert.AreEqual(4f, VehicleView.TurnSeconds, 0.0005f);
+            Assert.AreEqual(0xC4, VehicleView.ModelDelta(14));           // the original's integer form
+            Assert.AreEqual(0x4000, VehicleView.ModelDelta(1000));
+
+            Assert.AreEqual(16384f, VehicleView.FrameDelta(1f), 0.001f);
+            Assert.AreEqual(16384f, VehicleView.FrameDelta(1f / 60f) * 60f, 0.5f, "smooth at any pacing");
+            Assert.AreEqual(16384f, VehicleView.TurnStep(16384f), 0.001f);
+            Assert.AreEqual(90f, VehicleView.AngleDegrees(VehicleView.TurnStep(VehicleView.FrameDelta(1f))),
+                            0.001f);
+            Assert.AreEqual(16.384f, VehicleView.UnitsPerMillisecond, 0.0005f);
+        }
+
+        /// <summary>
+        /// 0x46dd1: the fan step is <c>(0x7FFF * delta) >> 14</c> (twice the delta, 0x8000 a second
+        /// - a turn in 2 s), the ping-pong takes half of it (0 to 0x4000 in 1 s), runs
+        /// 0 -> 0x4000 -> 0 and a fan's angle wraps at one turn.
+        /// </summary>
+        [Test]
+        public void ThePodsPingPongAndTheFansAccumulate()
+        {
+            float delta = VehicleView.FrameDelta(1f / 60f);              // 16.384 * 16.67 = 273
+            float step = VehicleView.PodStep(delta);
+            Assert.AreEqual(2f * delta, step, 0.05f);
+            Assert.AreEqual(32768f, VehicleView.PodStep(VehicleView.FrameDelta(1f)), 1.5f,
+                            "a rotor turns 0x10000 in 2 s (0x7fff not 0x8000 is the top of the step)");
+
+            float angle = 0f;
+            int direction = 0;
+            VehicleView.StepPods(ref angle, ref direction, VehicleView.PodHalfStep(step));
+            Assert.AreEqual(step * 0.5f, angle, 0.01f, "rising from 0");
+            Assert.AreEqual(0, direction);
+            VehicleView.StepPods(ref angle, ref direction, 16384f);
+            Assert.AreEqual(16384f, angle, 0.01f, "clamped at the top");
+            Assert.AreEqual(1, direction, "and the direction turns over");
+            VehicleView.StepPods(ref angle, ref direction, 100f);
+            Assert.AreEqual(16384f - 100f, angle, 0.01f, "falling");
+            VehicleView.StepPods(ref angle, ref direction, 16384f);
+            Assert.AreEqual(0f, angle, 0.01f, "clamped at the bottom");
+            Assert.AreEqual(0, direction, "rising again");
+            Assert.AreEqual(16384f,
+                            VehicleView.PodHalfStep(VehicleView.PodStep(VehicleView.FrameDelta(1f))),
+                            1f, "the ping-pong crosses its quarter turn in 1 s");
+
+            Assert.AreEqual(0, VehicleView.AngleWord(65536f), "a fan's angle word wraps at one turn");
+            Assert.AreEqual(0xFFFE, VehicleView.AngleWord(-2f), "and wraps below zero");
+        }
+
+        /// <summary>
+        /// The class word picks the axis (table 0x11CC6): 4 about X, 8 about Z, 12 about Y.  A
+        /// quarter turn is 90 degrees and the Y sign is the hull's own (negated).
+        /// </summary>
+        [Test]
+        public void TheClassWordPicksTheNodesAxis()
+        {
+            Assert.AreEqual(Quaternion.Euler(90f, 0f, 0f), VehicleView.NodeRotation(4, 0x4000));
+            Assert.AreEqual(Quaternion.Euler(0f, 0f, -90f), VehicleView.NodeRotation(8, 0x4000));
+            Assert.AreEqual(Quaternion.Euler(0f, -90f, 0f), VehicleView.NodeRotation(12, 0x4000));
+            Assert.AreEqual(Quaternion.identity, VehicleView.NodeRotation(0, 0x4000));
         }
 
         /// <summary>

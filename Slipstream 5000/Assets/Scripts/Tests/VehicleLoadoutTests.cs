@@ -217,6 +217,71 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void AFittedSystemGetsItsMarkAtTheOriginalsPoint()
+        {
+            // 0x4C444 holds three points; 0x4C2C3/0x4C2C6 take 0x18 off x and 0x12 off y before the
+            // blit, so the marks sit at screen (30,120), (98,120) and (166,120), i.e. (18,19),
+            // (86,19) and (154,19) in GARBOX4's own space (its origin is (12,101))
+            CollectionAssert.AreEqual(new[] { 0x36, 0x7A, 0xBE }, GarageArt.FittedMarkX);
+            Assert.AreEqual(0x8A, GarageArt.FittedMarkY);
+            Assert.AreEqual(30, GarageArt.FittedMarkX[0] - GarageArt.FittedMarkOffsetX);
+            Assert.AreEqual(120, GarageArt.FittedMarkY - GarageArt.FittedMarkOffsetY);
+
+            var art = new GarageArt();
+            Assert.IsTrue(art.TryBuild(0, out var problem), problem?.ToString());
+            try
+            {
+                var plain = art.ComposeGrid(GarageGrid.Systems, 0);
+                var first = art.ComposeGrid(GarageGrid.Systems, 1);       // Charger, bit 0
+                var last = art.ComposeGrid(GarageGrid.Systems, 4);        // Loader, bit 2
+                Assert.AreEqual(plain.texture.width, first.texture.width);
+                Assert.AreEqual(plain.texture.height, first.texture.height);
+
+                Color32[] bare = plain.texture.GetPixels32();
+                int width = plain.texture.width, height = plain.texture.height;
+
+                // the mark is GARGOT.SPR: 40x34, its index 0 transparent
+                int changed = 0, minX = int.MaxValue, maxX = -1, minY = int.MaxValue, maxY = -1;
+                Color32[] marked = first.texture.GetPixels32();
+                for (int i = 0; i < bare.Length; i++)
+                {
+                    if (bare[i].Equals(marked[i])) continue;
+                    changed++;
+                    int x = i % width, y = height - 1 - i / width;        // texture rows are bottom-up
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+
+                Assert.GreaterOrEqual(changed, 60, "the fitted mark is drawn over the grid");
+                Assert.GreaterOrEqual(minX, 18, "the first mark starts at x 18");
+                Assert.LessOrEqual(maxX, 18 + 40 - 1, "and is 40 wide");
+                Assert.GreaterOrEqual(minY, 19, "the first mark starts at row 19");
+                Assert.LessOrEqual(maxY, 19 + 34 - 1, "and is 34 high");
+
+                // bit 2's mark is the third point, 136 columns further right; the picture's own
+                // transparent margin means its first inked column is not the box's left edge
+                Color32[] third = last.texture.GetPixels32();
+                int thirdMinX = int.MaxValue, thirdMaxX = -1;
+                for (int i = 0; i < bare.Length; i++)
+                {
+                    if (bare[i].Equals(third[i])) continue;
+                    int x = i % width;
+                    if (x < thirdMinX) thirdMinX = x;
+                    if (x > thirdMaxX) thirdMaxX = x;
+                }
+                Assert.GreaterOrEqual(thirdMinX, 154, "Loader's mark sits in the box at (154,19)");
+                Assert.LessOrEqual(thirdMaxX, 154 + 40 - 1);
+                Assert.AreEqual(136, thirdMinX - minX, "the third point is 0x88 columns after the first");
+            }
+            finally
+            {
+                art.Release();
+            }
+        }
+
+        [Test]
         public void AFittedPodShowsTheWeaponsOwnCellPicture()
         {
             // FUN_0004C9B2 blits the weapon's cell out of the weapons picture into the pod box

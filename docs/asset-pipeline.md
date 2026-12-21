@@ -8,7 +8,7 @@ original data ([unity-plan.md](./unity-plan.md) §3.4) and the build audit is a 
 
 Status: **ships and all 886 sprites verified 2026-12-07/08** - baked, stripped (0 from
 `Assets/Generated/` over the build scenes), and rehydrated in a player build: the ship logs
-`RACER0.SHP -> 802 vertices, 9 material slots` and the Canvas logs `GREMLOGO.SPR -> 320x200 Image
+`RACER0.SHP -> 866 vertices, 9 material slots` and the Canvas logs `GREMLOGO.SPR -> 320x200 Image
 sprite`, with the same palette indices the Editor shows.  Every `.SPR` now bakes as a real `Sprite`
 plus its RGBA texture, with the `+0x08` transparent index as alpha; the runtime hydrator selects the
 track/menu palette through `paletteId` (a `.PAL` or a `.SPR`'s embedded palette).  Every `.SMP` bakes
@@ -173,7 +173,7 @@ Two consequences that the first stripped player build made concrete:
   which is cheaper than touching `Project Settings > Graphics > Always Included Shaders` (that save
   rewrites `GraphicsSettings.asset`'s `serializedVersion`).  The first strip-then-run reported
   `ShipMeshHydrator: the Slipstream/PaletteLit shader is missing`; after the move the same build logs
-  the full `RACER0.SHP -> 802 vertices, 9 material slots`.  **The same rule took two more shaders**
+  the full `RACER0.SHP -> 866 vertices, 9 material slots`.  **The same rule took two more shaders**
   (2026-12-16): `MenuDissolve.shader` and `MenuGrey.shader` sat in `Assets/Shaders/`, not in a
   `Resources` folder, so the player had neither and logged `MenuRow: the dissolve shader is missing -
   falling back to a fade` and `VehicleScreen: the grey shader is missing`; both now live in
@@ -282,7 +282,7 @@ Two traps worth knowing, both hit while building this:
 |---|---|---|
 | build report | audit | no packed asset comes from `Assets/Generated/` — including the fonts (the last full build packed **693 assets, 0 of them generated**; the packed UI scene holds only the hydrator's ids and its preview text) |
 | `tracked-generated` | audit | nothing under `Assets/Generated/` is tracked by git |
-| bake → strip → rehydrate parity, mesh | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 802 / 9) |
+| bake → strip → rehydrate parity, mesh | EditMode test | the rehydrated mesh equals the baked one: vertex count, submesh count, bounds, per-group palette index (RACER0: 866 / 9) |
 | bake → strip → rehydrate parity, sprite | EditMode test | the baked texture and `SpriteTexture.Build` over the same entry are pixel-for-pixel equal, and its GUID is `GuidFor("<id>#sprite")` |
 | the sprite palettes | EditMode test | `SpritePaletteTable` names the screen group sources (`BESTF*` → `BESTBACK`, `DRIVER0A` → `DRIVER0`) and the track `.PAL` prefixes, and the baked `BESTF1` equals `SpriteTexture.Build` through `BESTBACK.SPR`'s palette pixel for pixel - the fallback that produced the neon faces is what this pins shut |
 | bake → strip → rehydrate parity, font | EditMode test | the baked `TMP_FontAsset` carries the decode's **every glyph rect and advance**, has its atlas as a sub-asset under `GuidFor("<id>#font")`, its material samples it, its padding is TMP's 1, the atlas equals `TmpFontBuilder.BuildAtlas` **pixel for pixel**, and `GeneratedAssets.IsGenerated` says the asset is stripped |
@@ -293,7 +293,7 @@ Two traps worth knowing, both hit while building this:
 | the glyph colours | EditMode test | every ink pixel of `'O'` equals the palette colour of its `.FNT` index through `MAINMENU.SPR` (white face, blue shadow, light-blue highlight) and every background pixel stays transparent - the shading of the original is in the atlas, not synthesised |
 | strip leaves the ids | EditMode test | a stripped scene still names every content id, loses the baked material, the baked `Sprite`, the **baked font and its
  material** and the **baked `AudioClip`**, and keeps a runtime-created material |
-| player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 802 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 Image sprite (own palette)`; the font path logs `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`, and the packed UI scene holds `menufont.fnt`, `One Player` and `mainmenu.st0` and no font asset |
+| player rehydration | manual probe, recorded | a build of the stripped ship scene logs `RACER0.SHP -> 866 vertices, 9 material slots (…REDMETAL x119 @119…)`; a build of the stripped UI scene logs `GREMLOGO.SPR -> 320x200 Image sprite (own palette)`; the font path logs `TmpFontHydrator: MENUFONT.FNT -> 320x120 atlas on MENUFONT.FNT TMP`, and the packed UI scene holds `menufont.fnt`, `One Player` and `mainmenu.st0` and no font asset |
 | fresh clone | EditMode test | the suites pass with no baked assets; the bake-dependent tests skip with their reason, like the `MATHS.BIN` oracle tests |
 
 The parity tests are the load-bearing ones: they are the state equivalent of "it still looks the

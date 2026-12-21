@@ -65,6 +65,11 @@ namespace Slipstream.Game
         bool _kindZeroLogged;
         string _captionTag;
         string _captionText;
+        int _consoleFrames;
+        RawImage _frameImage;
+        Texture2D _frameTexture;
+        Color32[] _framePixels;
+        RaceAudio _audio;
         Texture2D _mapTexture;
         Color32[] _mapPixels;
         Color32[] _mapUpload;
@@ -89,6 +94,12 @@ namespace Slipstream.Game
         public Texture MapTexture => _mapTexture;
         public int CountdownNumber => _countdown[0];
         public int CountdownMs => _countdown[1];
+
+        /// <summary>The console frame's timer ([0x4322F]): the frames the black border is still up for.</summary>
+        public int ConsoleFrames => _consoleFrames;
+
+        /// <summary>True while the console pass's frame is painted over the preview.</summary>
+        public bool ConsoleFrameVisible => _frameImage != null && _frameImage.gameObject.activeSelf;
 
         public string CaptionLine(int index) =>
             index >= 0 && index < TrackPreview.CaptionMaxLines && _captionLines != null &&
@@ -118,6 +129,8 @@ namespace Slipstream.Game
             ConfigurationSettings.Changed -= OnConfigurationChanged;
             if (_voice != null && _voice.clip != null) Destroy(_voice.clip);
             if (_mapTexture != null) Destroy(_mapTexture);
+            if (_frameTexture != null) Destroy(_frameTexture);
+            if (_audio != null) _audio.Preview = null;
             _view?.Teardown();
             if (_trackId > 0 && MachineHost.PreviewTrack == _trackId) MachineHost.StopPreview();
         }
@@ -178,6 +191,14 @@ namespace Slipstream.Game
 
             _viewImage.raycastTarget = false;
             ClearCaption();
+
+            // the preview's effect sounds are the original's own sound module, driven by the preview
+            // machine (0x57F41: FUN_0004B4DB with the preview craft as the listener's object, then
+            // FUN_0004B498); RaceAudio reads the machine's tables and plays them
+            _audio = GetComponent<RaceAudio>();
+            if (_audio == null) _audio = gameObject.AddComponent<RaceAudio>();
+            _audio.Preview = _view;
+
             Ready = true;
             Problem = null;
             problem = null;
@@ -217,6 +238,8 @@ namespace Slipstream.Game
             _voiceWaiting = false;
             _kindZeroLogged = false;
             _mapColours = false;
+            _consoleFrames = 0;
+            if (_frameImage != null) _frameImage.gameObject.SetActive(false);
             if (_voice != null) _voice.Stop();
             _countdown[0] = 1;
             _countdown[1] = _script.Unknown0C;
@@ -263,8 +286,25 @@ namespace Slipstream.Game
             Visible = visible;
         }
 
-        /// <summary>One frame, in the original's order (0x57c9e..0x57f90).</summary>
-        public void Tick(float deltaTime, bool skip)
+        /// <summary>
+        /// One frame, in the original's order (0x57c9e..0x57f90).  <paramref name="skip"/> is the
+        /// player's confirm or cancel.
+        /// </summary>
+        public void Tick(float deltaTime, bool skip) => Tick(deltaTime, skip ? ExitEnter : 0);
+
+        /// <summary>The scan codes 0x57F4B tests: 0x01 Escape, 0x1C Enter, 0x80 the posted mouse button.</summary>
+        public const int ExitEscape = 0x01;
+        public const int ExitEnter = 0x1C;
+        public const int ExitMouse = 0x80;
+
+        /// <summary>
+        /// One frame, in the original's order (0x57C9E..0x57F90), with the scan code the player
+        /// pressed (<see cref="ExitEscape"/>, <see cref="ExitEnter"/>, <see cref="ExitMouse"/> or 0).
+        /// The code is tapped into the machine's own key table so the guest's preview loop takes its
+        /// own 0x57F4B test and leaves at 0x57F79 - the port's captions and voice stay its own, but
+        /// the exit is the original's.
+        /// </summary>
+        public void Tick(float deltaTime, int exitScan)
         {
             if (!Ready || Outcome != Result.None) return;
 
@@ -274,6 +314,10 @@ namespace Slipstream.Game
             if (_view != null && !_view.HasMachine && MachineHost.PreviewReady && MachineHost.PreviewTrack == _trackId)
                 _view.AttachMachine(MachineHost.CurrentPreview);
 
+            // 0x57F4B's tests read the machine's key table (FUN_000204F5 tests and clears it), so the
+            // key goes in before the frame that will read it
+            if (exitScan != 0 && _view != null && _view.Machine != null) _view.Machine.TapKey(exitScan);
+
             // The caption/voice clock starts with the original preview's first frame, not with
             // this screen opening: FUN_00057a79's setup takes seconds to run, and starting the
             // speech before the machine is stepping puts the reporter ahead of the craft.
@@ -282,7 +326,8 @@ namespace Slipstream.Game
             {
                 _view.Advance(0f);
                 DrawMap();
-                if (skip) Finish(Result.Skipped);
+                TickConsoleFrame();
+                if (exitScan != 0) Finish(Result.Skipped);
                 return;
             }
 
@@ -290,6 +335,7 @@ namespace Slipstream.Game
             // countdown timer the no-HUD flag never draws
             _view?.Advance(dt);
             DrawMap();
+            TickConsoleFrame();
             if (_countdown[0] != 0)
             {
                 _countdown[1] -= deltaMs;
@@ -308,7 +354,7 @@ namespace Slipstream.Game
             if (Outcome != Result.None) return;
 
             // 0x57f4b: scan code 1 (Escape), 0x1c (Enter), 0x80 (mouse button)
-            if (skip) Finish(Result.Skipped);
+            if (exitScan != 0) Finish(Result.Skipped);
         }
 
         void RunScript()
@@ -331,12 +377,19 @@ namespace Slipstream.Game
                 switch (step.Kind)
                 {
                     case 0:
-                        // The pair wait (FUN_00035372) is not reached by any shipped PREV script;
-                        // leave the script on the record until the unknown condition can be read.
+                        // 0x57F0A..0x57F2C: wait until FUN_00035372's pair - the two dwords of the
+                        // craft's current cell's box name in the .TRC - equals the record's
+                        if (_view != null && _view.TryReadBoxName(out uint first, out uint second) &&
+                            first == unchecked((uint)step.Value) && second == unchecked((uint)step.Value2))
+                        {
+                            _stepIndex++;
+                            return;      // the record is consumed and the frame ends (0x57F2C)
+                        }
                         if (!_kindZeroLogged)
                         {
                             _kindZeroLogged = true;
-                            Debug.LogWarning("TrackPreviewScreen: kind-0 wait is not transcribed; waiting", this);
+                            Debug.Log("TrackPreviewScreen: kind-0 wait holds the script until the craft " +
+                                      "reaches box \"" + BoxName(step.Value, step.Value2) + "\"", this);
                         }
                         return;
 
@@ -404,6 +457,21 @@ namespace Slipstream.Game
             if (_table != null && tag != null) _table.TryGet(tag, out text);
             _captionText = text;
             ApplyCaption();
+
+            // 0x4426A: a caption change resets the console and arms the frame paint for two frames
+            _consoleFrames = TrackPreview.ConsoleFrames;
+        }
+
+        /// <summary>A kind-0 record's pair as the 8-character box name it is (for the log).</summary>
+        static string BoxName(int first, int second)
+        {
+            var chars = new char[8];
+            for (int i = 0; i < 4; i++)
+            {
+                chars[i] = (char)((first >> (i * 8)) & 0xFF);
+                chars[i + 4] = (char)((second >> (i * 8)) & 0xFF);
+            }
+            return new string(chars).TrimEnd('\0', ' ');
         }
 
         void ClearCaption()
@@ -541,6 +609,82 @@ namespace Slipstream.Game
                 Array.Copy(_mapPixels, y * w, _mapUpload, (h - 1 - y) * w, w);
             _mapTexture.SetPixels32(_mapUpload);
             _mapTexture.Apply(false);
+        }
+
+        /// <summary>
+        /// 0x4429D(0)'s console pass after the caption: FUN_0004426A armed [0x4322F] = 2, and each of
+        /// those frames paints the screen's frame black over the world - rows 0..7 the full width
+        /// (0x4448B: (0,0)-(0x13F,7)), then columns 0..3 and 0x13C..0x13F from row 8 to row 0xC0
+        /// (0x444B7..0x444D5).  The preview runs with the no-HUD flag ([0x43233] bit 0), so the
+        /// (0,0xC1)-(0x13F,0xC7) bottom bar is not painted, and neither is the 31-row top bar the
+        /// cockpit overlay [0x492FC] selects (0, off in the preview).
+        /// </summary>
+        void TickConsoleFrame()
+        {
+            if (_consoleFrames <= 0)
+            {
+                if (_frameImage != null && _frameImage.gameObject.activeSelf) _frameImage.gameObject.SetActive(false);
+                return;
+            }
+
+            _consoleFrames--;
+            EnsureFrame();
+            if (_frameImage == null) return;
+            _frameImage.gameObject.SetActive(true);
+        }
+
+        void EnsureFrame()
+        {
+            if (_frameImage != null) return;
+
+            var go = new GameObject("Console Frame", typeof(RectTransform));
+            go.transform.SetParent(screen, false);
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+            rect.localScale = Vector3.one;
+
+            // over the 3D pass and the map, under the caption lines
+            Transform under = _mapImage != null && _mapImage.transform.parent == screen ? _mapImage.transform
+                            : _viewImage != null && _viewImage.transform.parent == screen ? _viewImage.transform
+                            : null;
+            if (under != null) go.transform.SetSiblingIndex(under.GetSiblingIndex() + 1);
+
+            var image = go.AddComponent<RawImage>();
+            image.raycastTarget = false;
+            image.color = Color.white;
+            _frameImage = image;
+
+            int w = TrackPreview.ScreenWidth, h = TrackPreview.ScreenHeight;
+            _frameTexture = new Texture2D(w, h, TextureFormat.RGBA32, false)
+            {
+                name = "Track preview console frame",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            _framePixels = new Color32[w * h];
+            var ink = new Color32(0, 0, 0, 255);
+            FillFrame(0, 0, w - 1, TrackPreview.ConsoleTopRow, ink);
+            FillFrame(0, TrackPreview.ConsoleSideTop, TrackPreview.ConsoleSideLeft,
+                      TrackPreview.ConsoleSideBottom, ink);
+            FillFrame(TrackPreview.ConsoleSideRight, TrackPreview.ConsoleSideTop, w - 1,
+                      TrackPreview.ConsoleSideBottom, ink);
+            _frameTexture.SetPixels32(_framePixels);      // rows are built bottom-up below
+            _frameTexture.Apply(false);
+            image.texture = _frameTexture;
+            go.SetActive(false);
+        }
+
+        void FillFrame(int x1, int y1, int x2, int y2, Color32 ink)
+        {
+            int w = TrackPreview.ScreenWidth, h = TrackPreview.ScreenHeight;
+            for (int y = y1; y <= y2; y++)
+            {
+                int row = (h - 1 - y) * w;
+                for (int x = x1; x <= x2; x++) _framePixels[row + x] = ink;
+            }
         }
 
         void ConfigureCaptionFonts(int trackId)

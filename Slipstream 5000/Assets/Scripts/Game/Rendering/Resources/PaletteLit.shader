@@ -58,6 +58,10 @@ Shader "Slipstream/PaletteLit"
         // mask = (1 << shift) - 1.  0 = the ordinary flat fill.
         _NoiseMask ("Procedural fill noise mask (0 = none)", Float) = 0
         _Tint ("Tint", Color) = (1,1,1,1)
+        // 0 off, 1 front, 2 back.  The original's shape drawer culls a face by its own normal
+        // (`FUN_000193FF`), so a `.SHP` solid sets 2 and its fans are wound to agree with that normal
+        // (`ShpMeshBuilder`); the track panels keep both sides, as their walker draws them.
+        _Cull ("Cull mode (0 off, 1 front, 2 back)", Float) = 0
         _Ambient ("Ambient", Range(0,1)) = 0.62
         // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
         // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
@@ -80,7 +84,7 @@ Shader "Slipstream/PaletteLit"
     SubShader
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry" }
-        Cull Off
+        Cull [_Cull]
         Pass
         {
             Tags { "LightMode"="ForwardBase" }
