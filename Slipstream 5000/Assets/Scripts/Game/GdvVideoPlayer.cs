@@ -81,7 +81,7 @@ namespace Slipstream.Game
         /// <summary>The cutscene this component is pointed at.</summary>
         public GdvClip Clip => clip;
         /// <summary>The file the selected clip is read from (INTRO.GDV, LOGO_S.GDV, or the custom name).</summary>
-        public string FileName => clip == GdvClip.Custom ? customFileName : ClipFiles[(int)clip];
+        public string FileName => FileNameOf(clip, customFileName);
 
         /// <summary>The decoded clip, or null before <see cref="Load"/> succeeded.</summary>
         public GdvFile File => _file;
@@ -207,8 +207,19 @@ namespace Slipstream.Game
             if (_audio != null) _audio.Stop();
         }
 
-        /// <summary>The folder the clip is read from: the override, the content source, or null.</summary>
-        public string ResolveDirectory()
+        /// <summary>Overrides the folder the clip is read from (the inspector field, for code that wires it up).</summary>
+        public string DirectoryOverride
+        {
+            get => directoryOverride;
+            set => directoryOverride = value;
+        }
+
+        /// <summary>The file name a clip is read from (INTRO.GDV, LOGO_S.GDV, or the custom name).</summary>
+        public static string FileNameOf(GdvClip selected, string customName = null) =>
+            selected == GdvClip.Custom ? customName : ClipFiles[(int)selected];
+
+        /// <summary>The folder a clip is read from: the override, the content source, or null.</summary>
+        public static string ResolveDirectory(string directoryOverride)
         {
             if (!string.IsNullOrEmpty(directoryOverride)) return directoryOverride;
 
@@ -239,16 +250,31 @@ namespace Slipstream.Game
             return null;
         }
 
-        string ResolvePath()
+        /// <summary>
+        /// True when the clip's file exists in the resolved folder.  A cutscene is optional: the player
+        /// only has to supply `SLIPCD.RES` and `SLIPSTRM.EXE`, so the startup flow asks this before it
+        /// builds the intro stage and goes on to the static Gremlin logo when it is false
+        /// (docs/video.md).
+        /// </summary>
+        public static bool ClipExists(GdvClip selected, string customName = null, string directoryOverride = null) =>
+            ResolvePathOf(selected, customName, directoryOverride) != null;
+
+        /// <summary>The clip's full path, or null when the folder has no such file.</summary>
+        public static string ResolvePathOf(GdvClip selected, string customName = null, string directoryOverride = null)
         {
-            string directory = ResolveDirectory();
-            string fileName = FileName;
+            string directory = ResolveDirectory(directoryOverride);
+            string fileName = FileNameOf(selected, customName);
             if (directory == null || string.IsNullOrEmpty(fileName)) return null;
             string path = Path.Combine(directory, fileName);
             if (System.IO.File.Exists(path)) return path;
             path = Path.Combine(directory, fileName.ToUpperInvariant());
             return System.IO.File.Exists(path) ? path : null;
         }
+
+        /// <summary>The folder the clip is read from: the override, the content source, or null.</summary>
+        public string ResolveDirectory() => ResolveDirectory(directoryOverride);
+
+        string ResolvePath() => ResolvePathOf(clip, customFileName, directoryOverride);
 
         void Update()
         {

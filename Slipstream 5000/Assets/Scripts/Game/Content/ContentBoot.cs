@@ -31,10 +31,14 @@ namespace Slipstream.Game
         public const float ReferenceWidth = 320f;
         public const float ReferenceHeight = 240f;
 
-        /// <summary>What the screen says when there is no source to open at all.</summary>
+        /// <summary>
+        /// What the screen says when there is no source to open at all.  Two files are all a player
+        /// has to supply: `SLIPCD.RES` (all the data) and `SLIPSTRM.EXE` (the machine the races run
+        /// on); the intro cutscene `INTRO.GDV` is optional and skipped when it is absent.
+        /// </summary>
         public static string MissingSourceText(string gameFolder) =>
-            "Slipstream 5000 needs the original game files.\n\n" +
-            "Copy the original game (SLIPSTRM.EXE, SLIPCD.RES, ...) into\n" +
+            "Slipstream 5000 needs two files from the original game:\nSLIPCD.RES and SLIPSTRM.EXE.\n\n" +
+            "Copy them into\n" +
             (string.IsNullOrEmpty(gameFolder) ? "the \"game\" folder next to Slipstream.exe"
                                               : BreakPath(gameFolder)) +
             "\n\nThen press any key.";

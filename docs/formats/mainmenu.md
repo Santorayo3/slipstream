@@ -15,7 +15,10 @@ archive by `StartupSequence` after `ContentBoot` opens it:
 * **`INTRO.GDV`** - the `PLAYGDV.EXE intro.gdv` cutscene.  `GdvVideoPlayer` plays it (320x180,
   385 frames at 12 fps) with its own sound; any key or click is `PLAYGDV`'s `kbhit` skip, and
   `GdvVideoPlayer.Finished` advances when the last frame ends.  `LOGO_S.GDV`/`LOGO.EXE` is
-  deliberately not played: the next stage is the executable's own static Gremlin logo.
+  deliberately not played: the next stage is the executable's own static Gremlin logo.  The
+  cutscene is **optional** (2026-12-21): the port needs only `SLIPCD.RES` and `SLIPSTRM.EXE` from
+  the original game, and when the folder has no `INTRO.GDV` this stage is skipped and the flow
+  starts at the static Gremlin logo (see [../video.md](../video.md)).
 * **Static `GREMLOGO.SPR`** - `FUN_000565FE` (`0x565FE`..`0x56708`): loads `GREMLOGO.SPR` and its
   palette (`0x5664C`), blits it full screen each frame (`0x5667E`), and holds `V` (scancode
   `0x2F`) to print the hidden `Version ID: 24/04/95@14:36:40/CD` line at row `0xBE` (`0x56691`)

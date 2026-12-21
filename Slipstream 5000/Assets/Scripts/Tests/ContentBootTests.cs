@@ -56,6 +56,10 @@ namespace Slipstream.Tests
             string text = ContentBoot.MissingSourceText(@"C:\Games\Slipstream\game");
             StringAssert.Contains(@"C:\Games\Slipstream\game", text);
             StringAssert.Contains("any key", text);
+            // the player supplies exactly these two; the intro cutscene is optional (docs/video.md)
+            StringAssert.Contains("SLIPCD.RES", text);
+            StringAssert.Contains("SLIPSTRM.EXE", text);
+            StringAssert.DoesNotContain("INTRO.GDV", text);
             StringAssert.Contains("game", ContentBoot.MissingSourceText(null));
         }
 

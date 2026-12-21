@@ -119,5 +119,54 @@ namespace Slipstream.PlayMode.Tests
             if (go != null) Object.Destroy(go);
             yield return null;
         }
+
+        /// <summary>
+        /// INTRO.GDV is optional: the player supplies SLIPCD.RES and SLIPSTRM.EXE only, so with no
+        /// cutscene in the folder the startup flow goes straight to the static GREMLOGO.SPR stage
+        /// (FUN_000565FE) and the rest of the launch is unchanged (docs/video.md).
+        /// </summary>
+        [UnityTest]
+        public IEnumerator StartupSkipsTheIntroWhenThereIsNoIntroGdv()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            OpenContent();
+
+            if (GameBootstrap.Instance == null)
+                new GameObject("Startup test bootstrap").AddComponent<GameBootstrap>();
+            bool previousDefer = GameBootstrap.DeferSceneLoad;
+            GameBootstrap.DeferSceneLoad = true;
+
+            string empty = Path.Combine(Path.GetTempPath(),
+                                        "slipstream-nointro-" + System.Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(empty);
+            var go = new GameObject("Startup test without the intro");
+            var sequence = go.AddComponent<StartupSequence>();
+            sequence.enabled = false;   // drive the stages directly instead of waiting for devices
+            sequence.IntroDirectory = empty;
+            try
+            {
+                Assert.IsFalse(GdvVideoPlayer.ClipExists(GdvClip.Intro, null, empty));
+                Assert.IsTrue(GdvVideoPlayer.ClipExists(GdvClip.Intro), "the repository copy does carry it");
+
+                sequence.Begin();
+                Assert.AreEqual(StartupSequence.Stage.GremlinLogo, sequence.CurrentStage,
+                                "a missing INTRO.GDV goes straight to the static Gremlin logo");
+                Assert.IsNull(sequence.IntroPlayer, "no intro stage was built");
+                Assert.IsNull(sequence.IntroPicture);
+                Assert.IsNotNull(sequence.GremlinSprite, "GREMLOGO.SPR still decodes from the archive");
+
+                sequence.TickGremlinLogo(0f, true, false, '\0');
+                Assert.AreEqual(StartupSequence.Stage.Refinery, sequence.CurrentStage,
+                                "Enter leaves the logo for the refinery screen as usual");
+            }
+            finally
+            {
+                GameBootstrap.DeferSceneLoad = previousDefer;
+                if (Directory.Exists(empty)) Directory.Delete(empty, true);
+            }
+            if (go != null) Object.Destroy(go);
+            yield return null;
+        }
     }
 }

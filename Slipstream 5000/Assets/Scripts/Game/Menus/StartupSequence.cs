@@ -73,6 +73,13 @@ namespace Slipstream.Game
         public RectTransform Screen => _screen;
         public RectTransform IntroPicture => _introPicture != null ? (RectTransform)_introPicture.transform : null;
         public GdvVideoPlayer IntroPlayer => _introPlayer;
+
+        /// <summary>
+        /// Overrides the folder the intro cutscene is read from (null = the content source).  The
+        /// startup flow skips the intro stage when the folder holds no `INTRO.GDV`, so a test can
+        /// point this at an empty folder to see the skip.
+        /// </summary>
+        public string IntroDirectory { get; set; }
         public Sprite GremlinSprite => _gremlinSprite;
         public Sprite RefineryBackdrop => _refineryBackdropSprite;
         public RefineryGlobeView Globe => _globe;
@@ -162,6 +169,17 @@ namespace Slipstream.Game
             CurrentStage = Stage.Intro;
             _stageOpenedFrame = Time.frameCount;
 
+            // INTRO.GDV is optional: the player only has to supply SLIPCD.RES and SLIPSTRM.EXE, so a
+            // missing cutscene goes straight on to the executable's own static Gremlin logo
+            // (FUN_000565FE), with no intro stage and no error (docs/video.md).
+            if (!GdvVideoPlayer.ClipExists(GdvClip.Intro, null, IntroDirectory))
+            {
+                Debug.Log("StartupSequence: no INTRO.GDV in " + (GdvVideoPlayer.ResolveDirectory(IntroDirectory) ?? "(no content source)") +
+                          ", skipping the intro cutscene");
+                EnterGremlin();
+                return;
+            }
+
             _introRoot = new GameObject("Intro Cutscene", typeof(RectTransform));
             _introRoot.transform.SetParent(_screen, false);
             Stretch((RectTransform)_introRoot.transform);
@@ -181,10 +199,12 @@ namespace Slipstream.Game
             _introPlayer = picture.AddComponent<GdvVideoPlayer>();
             _introPlayer.SetClip(GdvClip.Intro);
             _introPlayer.SetImage(_introPicture);
+            if (!string.IsNullOrEmpty(IntroDirectory)) _introPlayer.DirectoryOverride = IntroDirectory;
             picture.SetActive(true);
 
             if (_introPlayer.File == null)
             {
+                // the file is there but did not decode: still not fatal, the startup flow goes on
                 Debug.LogWarning("StartupSequence: the intro cutscene did not open: " + _introPlayer.LastError);
                 DestroyIntro();
                 EnterGremlin();

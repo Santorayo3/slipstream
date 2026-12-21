@@ -306,10 +306,11 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   `FUN_00059AE3`, and the IPX LAN host/join in `multi.bat` (see
   [formats/mainmenu.md](./formats/mainmenu.md) and [formats/garage.md](./formats/garage.md)).
 * **The `.bat`'s Gremlin cutscene (`LOGO.EXE`/`LOGO_S.GDV`) is deliberately not played.**  The
-  launch flow now runs `INTRO.GDV` (`GdvVideoPlayer`), the executable's static `GREMLOGO.SPR`
+  launch flow runs `INTRO.GDV` (`GdvVideoPlayer`), the executable's static `GREMLOGO.SPR`
   screen (`FUN_000565FE`), the Software Refinery credits/globe screen (`FUN_00056766`) and then
   `11_Menus` ([video.md](./video.md)); `32_CutscenePreview.unity` still plays either clip for
-  inspection.
+  inspection.  `INTRO.GDV` itself is **optional** (2026-12-21): a player supplies only
+  `SLIPCD.RES` and `SLIPSTRM.EXE`, and a missing cutscene is skipped straight to the static logo.
 * **The "Enter Code" screen.**  `CWL.ST0`, `CWLBOX.SPR`, `SLIPSTRM.CWL` and `FUN_0004E98C` (called
   from the menu widget at `0x4CFAB` when `[0x54300] != 0`) are not implemented.  No writer of
   `[0x54300]` was found in the image, so the trigger is probably dead or external, but the code

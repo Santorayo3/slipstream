@@ -25,6 +25,16 @@ clip for inspection.  In the launch flow the cutscene lives in the same centred 
 as the logos and menus: `INTRO.GDV`'s 320x180 picture occupies rows 10..189 of that frame, so a
 16:9 window shows black bars on both sides instead of zooming the clip to fill the window.
 
+**`INTRO.GDV` is optional (2026-12-21).**  The only files a player has to supply are `SLIPCD.RES`
+and `SLIPSTRM.EXE`; the cutscene is not one of them.  `StartupSequence.EnterIntro` asks
+`GdvVideoPlayer.ClipExists(GdvClip.Intro)` before it builds the intro stage: when the folder has no
+`INTRO.GDV` the flow logs one line and goes straight to the static Gremlin logo (`FUN_000565FE`,
+`EnterGremlin`), so 385 frames of cutscene are simply skipped and the rest of the launch is
+unchanged.  A file that is present but fails to decode takes the same path with a warning (already
+the case before).  `StartupSequencePlayModeTests` holds both the played and the skipped flow (the
+latter through `StartupSequence.IntroDirectory` pointed at an empty folder), and
+`ContentBoot.MissingSourceText` names those two files.
+
 ## 1. A cutscene is an id, not a file
 
 The scene names a clip the same way every other content object names its source:
