@@ -12,6 +12,7 @@
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Slipstream.Content;
@@ -37,12 +38,15 @@ namespace Slipstream.Game
         public const string RetryLine = "Press Space to try again or Escape to quit.";
 
         /// <summary>
-        /// What the screen says when there is no source to open at all.  Two files are all a player
-        /// has to supply: `SLIPCD.RES` (all the data) and `SLIPSTRM.EXE` (the machine the races run
-        /// on); the intro cutscene `INTRO.GDV` is optional and skipped when it is absent.
+        /// What the screen says when there is no source to open at all.  Four files are all a
+        /// player has to supply: `SLIPCD.RES` (all the data), `SLIPSTRM.EXE` (the machine the
+        /// races run on) and its two SOS sound drivers `HMIDRV.386`/`HMIMDRV.386` (loaded and run
+        /// by the machine, <see cref="MachineRoot"/>); the intro cutscene `INTRO.GDV` is optional
+        /// and skipped when it is absent.
         /// </summary>
         public static string MissingSourceText(string gameFolder) =>
-            "Slipstream 5000 needs two files from the original game:\nSLIPCD.RES and SLIPSTRM.EXE.\n\n" +
+            "Slipstream 5000 needs four files from the original game:\nSLIPCD.RES, SLIPSTRM.EXE,\n" +
+            "HMIDRV.386 and HMIMDRV.386.\n\n" +
             "Copy them into\n" +
             (string.IsNullOrEmpty(gameFolder) ? "the \"game\" folder next to Slipstream.exe"
                                               : BreakPath(gameFolder)) +
@@ -66,7 +70,9 @@ namespace Slipstream.Game
             !string.IsNullOrEmpty(source) && Directory.Exists(source) &&
             File.Exists(Path.Combine(source, MachineExecutable));
 
-        /// <summary>What the screen says when the archive is there but its machine executable is not.</summary>
+        /// <summary>
+        /// What the screen says when the archive is there but its machine executable is not.
+        /// </summary>
         public static string MissingExecutableText(string gameFolder) =>
             "SLIPSTRM.EXE is missing from the original game files.\n\n" +
             "Slipstream 5000 needs it as well: it is the machine the races and track previews run on.\n\n" +
@@ -74,6 +80,28 @@ namespace Slipstream.Game
             (string.IsNullOrEmpty(gameFolder) ? "the \"game\" folder next to Slipstream.exe"
                                               : BreakPath(gameFolder)) +
             "\n\n" + RetryLine;
+
+        /// <summary>
+        /// What the screen says when the SOS sound drivers the original machine loads at start
+        /// (HMIDRV.386 and HMIMDRV.386) are missing from the source folder.  They are the
+        /// original's own binaries the machine runs, so the player has to supply them; CONFIG.INI
+        /// and the installed archive are the port's own to make (<see cref="MachineRoot"/>).
+        /// </summary>
+        public static string MissingDriversText(string gameFolder, IList<string> missing)
+        {
+            int count = missing == null ? 0 : missing.Count;
+            string names = count == 1 ? missing[0]
+                         : count > 1 ? string.Join(" and ", missing)
+                         : "HMIDRV.386 and HMIMDRV.386";
+            string which = count == 1 ? " is" : " are";
+            string it = count == 1 ? "it" : "them";
+            return names + which + " missing from the original game files.\n\n" +
+                   "Slipstream 5000 needs the sound drivers the original machine loads at start.\n\n" +
+                   "Copy " + it + " into\n" +
+                   (string.IsNullOrEmpty(gameFolder) ? "the \"game\" folder next to Slipstream.exe"
+                                                     : BreakPath(gameFolder)) +
+                   "\n\n" + RetryLine;
+        }
 
         /// <summary>The folder a boot message should name for a content source: the folder itself or a file's folder.</summary>
         static string ContentFolderOf(string source)
@@ -169,13 +197,28 @@ namespace Slipstream.Game
                 // original machine from it, so the boot screen asks for it instead of carrying on.
                 // Only when the archive itself is there: an empty folder is the extraction
                 // failure's "no SLIPCD.RES" message, which names the folder too.
-                if (ContentSource.Locate(source).Ok && !HasMachineExecutable(source))
+                if (ContentSource.Locate(source).Ok)
                 {
                     string folder = ContentFolderOf(source);
-                    Debug.LogWarning("ContentBoot: " + MachineExecutable + " is missing from " + folder);
-                    _status.text = MissingExecutableText(folder);
-                    yield return WaitForRetry();
-                    continue;
+                    if (!HasMachineExecutable(source))
+                    {
+                        Debug.LogWarning("ContentBoot: " + MachineExecutable + " is missing from " + folder);
+                        _status.text = MissingExecutableText(folder);
+                        yield return WaitForRetry();
+                        continue;
+                    }
+
+                    // The machine also loads the two SOS sound drivers at start (MachineRoot);
+                    // they are the original's own binaries, so the player has to supply them.
+                    var missingDrivers = MachineRoot.MissingDrivers(source);
+                    if (missingDrivers.Count > 0)
+                    {
+                        Debug.LogWarning("ContentBoot: missing " + string.Join(", ", missingDrivers) +
+                                         " in " + folder);
+                        _status.text = MissingDriversText(folder, missingDrivers);
+                        yield return WaitForRetry();
+                        continue;
+                    }
                 }
 
                 var queue = new ProgressQueue();

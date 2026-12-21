@@ -537,6 +537,50 @@ therefore checks the folder before it opens anything: with the archive present a
 stays there, looking again on Space.  An empty folder still gets the extraction failure's
 "no SLIPCD.RES (the game's data) in that folder" message, which names the folder too.
 
+### The machine's own folder (`MachineRoot`)
+
+The guest executable runs in a DOS directory and resolves every file name against it (the plugin's
+`dos32.c`): measured with `SLIP_TRACE_DOS=1` on the recompiled guest, a boot opens `config.ini`,
+`hmidrv.386`, `hmimdrv.386`, `C:\SLIP5000\SLIPSTRM.RES` and `C:\SLIPCD.RES`.  Each is a hard
+requirement of the original program, not of the port:
+
+| file | what happens without it (measured in the harness) |
+|---|---|
+| `CONFIG.INI` | the guest prints *"ERROR: The file CONFIG.INI is missing. Please run INSTALL."* and exits (`INT 21h 4Ch`, code 0) - before any window |
+| `HMIDRV.386`, `HMIMDRV.386` | the SOS loader prints *"ERROR: Couldn't initialise sound driver: HMI*.386 File Open Failure."* and exits (code 1); they are the SB16 and AdLib driver modules whose bytes the guest loads into DPMI blocks and the interpreter runs (`tools/README.md`) |
+| `SLIPSTRM.RES` | *"CD or file is missing. Please correct problem and try again."* and exit (code 1) - the installed archive the guest opens in `C:\SLIP5000\` |
+| `SLIPCD.RES` | the same message: the CD archive, where `MATHS.BIN` lives, is opened from `SourcePath` |
+
+Because the boot now stops at the first missing one, the 2026-12-21 build (with a `game` folder
+holding only `SLIPCD.RES` and `SLIPSTRM.EXE`) could not boot the machine at all: the race fixture
+capture failed (`the machine did not reach 0x586f2 (the program returned to DOS)`) and the race
+fell back to the stale `.simrec` trace.
+
+The port therefore supplies the two files that are data, not original binaries - the same choice it
+already makes for `SLIPSTRM.CFG`/`SLIPSTRM.SAV` - and prepares its own DOS folder for the machine
+(`MachineRoot.Prepare`, `<cache root>\machine`, i.e. `build\content\machine` in a player and
+`%LOCALAPPDATA%\Slipstream 5000\content\machine` in the Editor):
+
+* `CONFIG.INI` is written by the port with the shipped reference install's values
+  (`MachineRoot.ConfigText`: `SoundCard=0xe015`, `SoundPort=0x220`, `SoundIRQ=7`, `SoundDMA=1`,
+  `MusicCard=0xa002`, `MusicPort=0x388`, `Language=English`, `SourcePath=C:\`,
+  `DestinationPath=C:\`, `Installation=Maximum`, `CDTransferRate=1618` - docs/formats/constants.md
+  section 11) so the guest's sound card is the one the plugin models;
+* the installed archive `SLIPSTRM.RES` is the player's own when the folder has one, otherwise the
+  player's `SLIPCD.RES` under that name - the two archives differ by one entry (`MATHS.BIN`) and a
+  copy of the CD archive boots and runs as the installed one (measured in the harness);
+* `SLIPCD.RES` and the two drivers are hard-linked from the player's folder (copied when the cache
+  root is on another volume, as in the Editor); the player's `game` folder is never written to.
+
+What the player still has to supply is four files - `SLIPCD.RES`, `SLIPSTRM.EXE`, `HMIDRV.386`,
+`HMIMDRV.386` - because the machine loads and runs the two driver binaries.  The boot screen names
+whichever is missing: `ContentBoot.MissingSourceText` (nothing there yet, all four listed),
+`MissingExecutableText` (`SLIPSTRM.EXE`) and `MissingDriversText` (`HMIDRV.386`/`HMIMDRV.386`).
+`RaceSession`, `MenuController` and `TrackPreviewScreen` hand `MachineRoot.Prepare(source)` to
+`MachineHost` as its resource root.  Measured in the Editor (2026-12-21): a folder holding only the
+four files prepared its machine folder and `MachineHost.StartFromFixture` captured a Practice race
+fixture (`Ready`, 1 520 507-byte `race-0x11.slips32`).
+
 Measured on `build\Slipstream.exe` with `res/game` behind `build\game` (2026-12-16): the first frame
 of `00_Boot` reported "Reading SLIPCD.RES ..." for ~0.4 s (58.8 MB hashed, 70 entries written to
 `build\content\4fa29a38e3697721\entries`), then the menu came up with `MENUFONT`/`GARWEAP`/

@@ -56,11 +56,29 @@ namespace Slipstream.Tests
             string text = ContentBoot.MissingSourceText(@"C:\Games\Slipstream\game");
             StringAssert.Contains(@"C:\Games\Slipstream\game", text);
             StringAssert.Contains("Press Space to try again or Escape to quit.", text);
-            // the player supplies exactly these two; the intro cutscene is optional (docs/video.md)
+            // the four files the player supplies; the intro cutscene is optional (docs/video.md)
             StringAssert.Contains("SLIPCD.RES", text);
             StringAssert.Contains("SLIPSTRM.EXE", text);
+            StringAssert.Contains("HMIDRV.386", text);
+            StringAssert.Contains("HMIMDRV.386", text);
             StringAssert.DoesNotContain("INTRO.GDV", text);
             StringAssert.Contains("game", ContentBoot.MissingSourceText(null));
+        }
+
+        [Test]
+        public void TheMissingDriversLineNamesThemAndTheFolder()
+        {
+            string both = ContentBoot.MissingDriversText(@"C:\Games\Slipstream\game",
+                new[] { "HMIDRV.386", "HMIMDRV.386" });
+            StringAssert.Contains("HMIDRV.386 and HMIMDRV.386 are missing", both);
+            StringAssert.Contains(@"C:\Games\Slipstream\game", both);
+            StringAssert.Contains("Press Space to try again or Escape to quit.", both);
+
+            string one = ContentBoot.MissingDriversText(@"C:\Games\Slipstream\game", new[] { "HMIDRV.386" });
+            StringAssert.Contains("HMIDRV.386 is missing", one);
+            StringAssert.DoesNotContain("HMIMDRV.386", one);
+            StringAssert.Contains("Copy it into", one);
+            StringAssert.Contains("game", ContentBoot.MissingDriversText(null, null));
         }
 
         [Test]

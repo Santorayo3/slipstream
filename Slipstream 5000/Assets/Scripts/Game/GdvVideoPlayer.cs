@@ -252,9 +252,9 @@ namespace Slipstream.Game
 
         /// <summary>
         /// True when the clip's file exists in the resolved folder.  A cutscene is optional: the player
-        /// only has to supply `SLIPCD.RES` and `SLIPSTRM.EXE`, so the startup flow asks this before it
-        /// builds the intro stage and goes on to the static Gremlin logo when it is false
-        /// (docs/video.md).
+        /// supplies `SLIPCD.RES`, `SLIPSTRM.EXE` and its two sound drivers, and `INTRO.GDV` is not
+        /// one of them, so the startup flow asks this before it builds the intro stage and goes on
+        /// to the static Gremlin logo when it is false (docs/video.md).
         /// </summary>
         public static bool ClipExists(GdvClip selected, string customName = null, string directoryOverride = null) =>
             ResolvePathOf(selected, customName, directoryOverride) != null;

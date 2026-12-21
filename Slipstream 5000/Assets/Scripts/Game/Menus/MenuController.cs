@@ -826,7 +826,7 @@ namespace Slipstream.Game
             // is parked at the preview's first frame.
             string source = ContentPreview.ResolveSourcePath();
             string exe = string.IsNullOrEmpty(source) ? "" : Path.Combine(source, "SLIPSTRM.EXE");
-            if (MachineHost.StartPreview(exe, source, track))
+            if (MachineHost.StartPreview(exe, MachineRoot.Prepare(source) ?? source, track))
                 Debug.Log("MenuController: loading the preview machine for track " + track +
                           " during the introduction");
             else

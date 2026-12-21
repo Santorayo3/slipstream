@@ -169,9 +169,10 @@ namespace Slipstream.Game
             CurrentStage = Stage.Intro;
             _stageOpenedFrame = Time.frameCount;
 
-            // INTRO.GDV is optional: the player only has to supply SLIPCD.RES and SLIPSTRM.EXE, so a
-            // missing cutscene goes straight on to the executable's own static Gremlin logo
-            // (FUN_000565FE), with no intro stage and no error (docs/video.md).
+            // INTRO.GDV is optional: the player supplies SLIPCD.RES, SLIPSTRM.EXE and the two SOS
+            // sound drivers, not the cutscene, so a missing INTRO.GDV goes straight on to the
+            // executable's own static Gremlin logo (FUN_000565FE), with no intro stage and no
+            // error (docs/video.md).
             if (!GdvVideoPlayer.ClipExists(GdvClip.Intro, null, IntroDirectory))
             {
                 Debug.Log("StartupSequence: no INTRO.GDV in " + (GdvVideoPlayer.ResolveDirectory(IntroDirectory) ?? "(no content source)") +

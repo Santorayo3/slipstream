@@ -273,7 +273,7 @@ namespace Slipstream.Game
             if (MachineHost.PreviewBooting && MachineHost.PreviewTrack == trackId) return;
             string source = ContentPreview.ResolveSourcePath();
             string exe = string.IsNullOrEmpty(source) ? "" : Path.Combine(source, "SLIPSTRM.EXE");
-            if (!MachineHost.StartPreview(exe, source, trackId))
+            if (!MachineHost.StartPreview(exe, MachineRoot.Prepare(source) ?? source, trackId))
                 Debug.LogWarning("TrackPreviewScreen: the original preview machine did not start: " +
                                  MachineHost.PreviewError, null);
         }

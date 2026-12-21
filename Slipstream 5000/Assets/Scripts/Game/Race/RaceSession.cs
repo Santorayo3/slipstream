@@ -716,6 +716,9 @@ namespace Slipstream.Game
         {
             string source = ContentPreview.ResolveSourcePath();
             string exe = string.IsNullOrEmpty(source) ? "" : Path.Combine(source, "SLIPSTRM.EXE");
+            // the machine opens its files in its own prepared folder (MachineRoot): CONFIG.INI and
+            // the installed archive name are supplied there, the player's folder is left alone
+            string resRoot = MachineRoot.Prepare(source) ?? source;
             // The normal way in is the recorded machine (docs/unity-plan.md section 0c): the
             // fixture is applied and the measured words are written, so the original's own
             // setup builds the race - about two seconds, no click script.  A missing fixture
@@ -752,7 +755,7 @@ namespace Slipstream.Game
                 }
                 var replayConfig = _raceConfig.HasValue ? _raceConfig.Value
                                                         : RaceConfig.Track(bootMode, trackId, _loadout);
-                if (!MachineHost.StartFromFixture(exe, source, fixture, replayConfig, aiPlayer,
+                if (!MachineHost.StartFromFixture(exe, resRoot, fixture, replayConfig, aiPlayer,
                                                   _debugReplay, _championship))
                 {
                     string why = MachineHost.Error;
@@ -770,7 +773,7 @@ namespace Slipstream.Game
                 var config = _raceConfig.HasValue ? _raceConfig.Value
                                                   : RaceConfig.Track(bootMode, trackId, _loadout);
                 bool capturing = !File.Exists(fixture);
-                if (!MachineHost.StartFromFixture(exe, source, fixture, config, aiPlayer, _championship))
+                if (!MachineHost.StartFromFixture(exe, resRoot, fixture, config, aiPlayer, _championship))
                 {
                     Status = "cannot boot from " + Path.GetFileName(fixture);
                     Debug.LogError("RaceSession: " + Status, this);
@@ -805,7 +808,7 @@ namespace Slipstream.Game
             // The attract race has no fixture of its own: the walk is the fallback, and its poke
             // puts the player's craft on the AI so the demo still drives itself (without the
             // one-lap limit and the random craft the fixture path's words carry).
-            if (!MachineHost.Start(exe, source, bootMode, aiPlayer || _attract, _loadout))
+            if (!MachineHost.Start(exe, resRoot, bootMode, aiPlayer || _attract, _loadout))
             {
                 Status = "no SLIPSTRM.EXE in the content source - using the capture";
                 Debug.LogError("RaceSession: " + Status, this);
