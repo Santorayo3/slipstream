@@ -292,7 +292,11 @@ The port implements it as:
   race scene loads) is `FUN_000242C0`/`FUN_0002428D`: the 16-bit add-with-carry generator from the
   shipped seed (`0x5A4A`, `0x0248`, `0xB753`) scaled to 0..9, +1, repeated while equal to the word
   it replaces.  The port's front end is C# and has no guest RNG, so the generator starts from the
-  image's seed; the original's state there is whatever its own menu path left.
+  image's seed; the original's state there is whatever its own menu path left (one global
+  `0x24254..58` shared with the face animation, the intro waits, the preview music pick and the
+  race).  **Accepted 2026-12-21**: the picks are the demo race's track and vehicle only - no player,
+  no gameplay state - so the values need not match the original's session; the rule does, and it is
+  the original's (`MenuTests.TheAttractSequenceFollowsTheGamesGeneratorAndNeverRepeatsAWord`).
 * `RaceConfig.AttractRace` + the native `slip_race_config.attract` (tools/recomp32/plugin32.c):
   the words are written into the Single Race fixture `race-0x12.slips32` before the guest starts,
   and the field is rebuilt from the guest's own shuffled vehicle table at `0x586C9` with the

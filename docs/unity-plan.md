@@ -419,8 +419,12 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   ([formats/ann.md](./formats/ann.md), [formats/track-preview.md](./formats/track-preview.md)).
 * **Garage** is complete: the fitted marks on the systems grid (`0x4C444`, `GARGOT.SPR`) are drawn
   by `GarageArt.ComposeGrid(kind, systemsMask)` ([formats/garage.md](./formats/garage.md)).
-* **Attract RNG** starts from the shipped seed rather than the original's live RNG state
-  ([formats/mainmenu.md](./formats/mainmenu.md)).
+* **Attract RNG — accepted as is (2026-12-21).**  The picks draw from the game's own generator and its
+  rule (see [formats/mainmenu.md](./formats/mainmenu.md)), but each port subsystem keeps a copy seeded
+  from the shipped image rather than one global `0x24254..58` state.  That only changes *which* track
+  and vehicle the demo race picks, and the attract race has no player and no effect on the game's
+  state, so the values do not need to match the original's session.  What is owed is the *rule*, and
+  that is implemented.
 
 ### Data still unknown
 
