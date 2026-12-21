@@ -552,9 +552,15 @@ namespace Slipstream.Tests
             Assert.AreEqual(0x4D, settings.controls1.right);
             Assert.AreEqual(0x48, settings.controls1.up);
             Assert.AreEqual(0x50, settings.controls1.down);
-            Assert.AreEqual(0x82, settings.controls1.accel, "J1B1");
-            Assert.AreEqual(0x83, settings.controls1.fire, "J1B2");
-            Assert.AreEqual(0x1F, settings.controls1.select, "S");
+            Assert.AreEqual(ControlBinding.DefaultPlayer1Accel, settings.controls1.accel,
+                            "the port's default gamepad Accelerate button");
+            Assert.AreEqual(ControlBinding.CodeJ1RightTrigger, settings.controls1.accel, "J1RT");
+            Assert.AreEqual(ControlBinding.DefaultPlayer1Fire, settings.controls1.fire,
+                            "the port's default gamepad Shoot button");
+            Assert.AreEqual(ControlBinding.CodeJ1B1, settings.controls1.fire, "J1B1 (south)");
+            Assert.AreEqual(ControlBinding.DefaultPlayer1Select, settings.controls1.select,
+                            "the port's default gamepad Select button");
+            Assert.AreEqual(ControlBinding.CodeJ1B2, settings.controls1.select, "J1B2 (east)");
             Assert.AreEqual(0, settings.controls2.scheme);
             Assert.AreEqual(0x18, settings.controls2.left);
             Assert.AreEqual(0x19, settings.controls2.right);
@@ -567,7 +573,8 @@ namespace Slipstream.Tests
             Assert.IsFalse(settings.joystick1.calibrated);
             Assert.IsFalse(settings.joystick2.calibrated);
 
-            // FUN_0004989C: no joystick in port 1 turns the image default into arrows + Space/Alt/Ctrl
+            // FUN_0004989C: no joystick in port 1 turns the Joystick 1 default into arrows +
+            // Space/Alt/Ctrl (also for the port's right-trigger +A default)
             var p1 = ControlBinding.Player1Default();
             p1.ApplyDeviceFallback(false, false, true);
             Assert.AreEqual(0, p1.scheme);
@@ -582,7 +589,7 @@ namespace Slipstream.Tests
             var p1WithJoystick = ControlBinding.Player1Default();
             p1WithJoystick.ApplyDeviceFallback(true, false, true);
             Assert.AreEqual(1, p1WithJoystick.scheme);
-            Assert.AreEqual(0x82, p1WithJoystick.accel);
+            Assert.AreEqual(ControlBinding.CodeJ1RightTrigger, p1WithJoystick.accel);
 
             var p2 = ControlBinding.Player2Default();
             p2.ApplyDeviceFallback(false, false, true);

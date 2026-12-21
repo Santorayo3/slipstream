@@ -77,6 +77,14 @@ namespace Slipstream.Game
         public const int ImagePlayer1Fire = CodeJ1B2;
         public const int ImagePlayer1Select = 0x1F; // S
 
+        // The port's default Player 1 buttons (ConfigurationSettings.Defaults): a modern gamepad's
+        // Accelerate on the right trigger, Shoot on the south face button, Select on the east
+        // button - the image record's J1B1/J1B2/S were a mid-90s stick's first two buttons and a
+        // keyboard key.
+        public const int DefaultPlayer1Accel = CodeJ1RightTrigger;
+        public const int DefaultPlayer1Fire = CodeJ1B1;
+        public const int DefaultPlayer1Select = CodeJ1B2;
+
         public const int ImagePlayer2Scheme = SchemeKeyboard;
         public const int ImagePlayer2Left = 0x18;  // O
         public const int ImagePlayer2Right = 0x19; // P
@@ -99,7 +107,11 @@ namespace Slipstream.Game
         public int fire;
         public int select;
 
-        /// <summary>Player 1's record as the image holds it (Joystick 1, arrows, J1B1/J1B2/S).</summary>
+        /// <summary>
+        /// Player 1's default record: Joystick 1, arrows, right trigger / south / east (the port's
+        /// default gamepad buttons, <see cref="DefaultPlayer1Accel"/> and the two beside it; the
+        /// image's own record is the <see cref="ImagePlayer1Accel"/> triple J1B1/J1B2/S).
+        /// </summary>
         public static ControlBinding Player1Default() => new ControlBinding
         {
             scheme = ImagePlayer1Scheme,
@@ -107,9 +119,9 @@ namespace Slipstream.Game
             right = ImagePlayer1Right,
             up = ImagePlayer1Up,
             down = ImagePlayer1Down,
-            accel = ImagePlayer1Accel,
-            fire = ImagePlayer1Fire,
-            select = ImagePlayer1Select,
+            accel = DefaultPlayer1Accel,
+            fire = DefaultPlayer1Fire,
+            select = DefaultPlayer1Select,
         };
 
         /// <summary>Player 2's record as the image holds it (Keyboard, O/P/Q/A, M/X/Z).</summary>
@@ -182,15 +194,16 @@ namespace Slipstream.Game
 
         /// <summary>
         /// The startup check at FUN_0004989C: a record that names an unavailable device falls back
-        /// to the keyboard, and the shipped Joystick 1 fire buttons become Space/Alt/Ctrl when
-        /// that fallback happens (the image's P1 +A is 0x82).
+        /// to the keyboard, and the joystick record's buttons become Space/Alt/Ctrl when that
+        /// fallback happens (the image's P1 +A is 0x82; the port's default +A is the right trigger,
+        /// so both are recognised).
         /// </summary>
         public void ApplyDeviceFallback(bool joystick1Present, bool joystick2Present, bool mousePresent)
         {
             if (scheme == SchemeJoystick1 && !joystick1Present)
             {
                 scheme = SchemeKeyboard;
-                if (accel == CodeJ1B1)
+                if (accel == CodeJ1B1 || accel == DefaultPlayer1Accel)
                 {
                     accel = CodeSpace;
                     fire = CodeAlt;

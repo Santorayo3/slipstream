@@ -303,7 +303,7 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     "music": 1,
     "controls1": {
       "scheme": 1, "left": 75, "right": 77, "up": 72, "down": 80,
-      "accel": 130, "fire": 131, "select": 31
+      "accel": 137, "fire": 130, "select": 131
     },
     "controls2": {
       "scheme": 0, "left": 24, "right": 25, "up": 16, "down": 30,
@@ -319,9 +319,15 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
 
   The defaults are the image's own words (`rearMonitor` 0, `weaponsMonitor` 1, `language` 0,
   `trackMap` 1, `speedDisplay` 1, `difficulty` 1 Normal, `damage` 1 On, `soundEffects` 1 On,
-  `engineSounds` 1 Quiet, `speech` 1 On, `music` 1 Quiet, `controls1` the record at `0x492BA`
-  = Joystick 1 / arrows / J1B1+J1B2+S, `controls2` the record at `0x492CA` = Keyboard / O P Q A
-  / M X Z, `reverseAccelerator` 0 Off) plus the port's `resolution` 0 (High).
+  `engineSounds` 1 Quiet, `speech` 1 On, `music` 1 Quiet, `controls2` the record at `0x492CA`
+  = Keyboard / O P Q A / M X Z, `reverseAccelerator` 0 Off) plus the port's `resolution` 0
+  (High) and its default Player 1 gamepad buttons: Joystick 1, arrows (as the record at
+  `0x492BA`), Accelerate 137 = J1RT (right trigger, `ControlBinding.DefaultPlayer1Accel`),
+  Shoot 130 = J1B1 (south button, `DefaultPlayer1Fire`), Select 131 = J1B2 (east button,
+  `DefaultPlayer1Select`) - the image record's own J1B1/J1B2/S (`ControlBinding.ImagePlayer1*`
+  = 0x82/0x83/0x1F) named a mid-90s stick's first two buttons and a keyboard key.  The machine
+  root's `SLIPSTRM.CFG` is separate and uses the keyboard records (`Player1KeyboardDefault`,
+  `Player2Default`), not these defaults.
   A missing, malformed or partial file falls back to the defaults field by field; `language` is
   clamped to 0..2, `speedDisplay` to 0/1, `resolution` to 0..2, `difficulty` to 0..2,
   `engineSounds` and `music` to 0..2, each record scheme to 0..3, unknown key/button codes to the
@@ -455,7 +461,9 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     the public message accessors return the raw `.ST` text.
   * Startup fallback `FUN_0004989c` is `ControlBinding.ApplyDeviceFallback`: Player 1's shipped
     Joystick 1 record becomes Keyboard + arrows + Space/Alt/Ctrl when no joystick is present, and
-    a missing mouse or joystick scheme falls back to Keyboard.  `ConfigurationScreen` applies it
+    a missing mouse or joystick scheme falls back to Keyboard.  The original tested the image's
+    `+A` (0x82); the port also maps the default `+A` (right trigger, 0x89) to Space/Alt/Ctrl so a
+    default record without a gamepad still drives the keyboard.  `ConfigurationScreen` applies it
     once to the loaded settings; `InputRouter` also resolves it per sample when needed.
   * `InputRouter.Sample`/`SampleSecond` now sample the two records: keyboard scan-code mappings
     (`ControlCodes.TryKey`), up to two `Gamepad`/`Joystick` devices mapped to original ports 1/2
