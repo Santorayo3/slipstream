@@ -314,9 +314,12 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   from the menu widget at `0x4CFAB` when `[0x54300] != 0`) are not implemented.  No writer of
   `[0x54300]` was found in the image, so the trigger is probably dead or external, but the code
   and data are shipped.
-* **Unreferenced shipped data**: `DEMOEND.ANN`/`DEMOEND.SPR` and `GARAGE.ANN` (tags `DLE1..4` /
-  `DLG1..5` exist in no `.ST` table or sample name) are not decoded or used; they are likely
-  leftovers.  `10_FrontEnd.unity` is also an unused scene left in the build settings.
+* **Unreferenced shipped data**: `DEMOEND.ANN`/`DEMOEND.SPR` and `GARAGE.ANN` are leftovers of the
+  separate Slipstream 5000 Demo build (named in the shipped `res/game/READ.ME`):
+  `DEMOEND.SPR` is the demo's end-of-demo promo card, and the scripts' tags `DLE1..4` /
+  `DLG1..5` exist in no retail `.ST` table or sample name.  The retail image references none of
+  the three names (see [formats/ann.md](./formats/ann.md) §4).  `10_FrontEnd.unity` is also an
+  unused scene left in the build settings.
 
 ### Gameplay and simulation
 
@@ -357,10 +360,15 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
 
 ### Race presentation, input and audio
 
-* **Free-camera movement keys** (`FUN_00044FB4` reads numpad +/- , Ins, Del, PgUp, PgDn and
-  Shift) are not delivered; only F1..F5 / F6..F10 are.
-* **TV camera station hysteresis** (`0x430EC`/`0x430F0`/`0x45340`) is not read, in the race and
-  the preview; the nearest station is taken every frame.
+* **Free-camera movement keys** are delivered (2026-12-20): `FreeZoomIn`..`FreeFast` carry numpad
+  +/- , Insert/Delete, Page Up/Down and left Shift as held keys (`OriginalMachine.HoldKey` ->
+  `slip_hold_key`, bit 1 of the guest key table that `FUN_00020514` tests), so the machine's own
+  `FUN_00044FB4` does the zoom, the clearance clamp and the basis turn.
+* **TV camera station hysteresis** is read (2026-12-20): `FUN_00045196` selects the station (cell
+  test, line-of-sight, previous-station fallback and `0x430EC`/`0x430F0`/`0x45340`) inside the
+  machine and leaves it in `[0x430F4]`; `RaceCamera` and `TrackPreviewView` sit at that station
+  (the split screen's shared word belongs to the last TV caller, player 2, so player 1 falls back
+  to the nearest station when both are in TV view).
 * **Chase camera** is complete (mode 4, 2026-12-20): the damped basis `0x42DD8`/`0x42DEA` with
   the `0x2000` damping budget and fixed `0xFC00` pitch, the `0x34CED` track-clearance clamp, and
   the viewport-centre damage/speed jitter `0x42DBC`/`0x42DBE` (`(rnd & 7) - 3` pixels) are applied
@@ -2334,7 +2342,7 @@ the original's Practice branch (`FUN_000557B6` at `0x55A16`) end to end.
   per-record damage/weapon/turbo/system words reach the next race setup (`slip_champ_record`
   carries them; the original `+0x201` reset then clears damage, as measured).  Still
   owed from this branch: the walk fallback's craft/track are still the measured script's; the
-  preview's camera station hysteresis and effect audio remain as noted above.
+  preview's effect audio remains as noted above.
 
 **Progress (2026-12-19): the Saved Game screen and `SLIPSTRM.SAV`.**  `docs/formats/save-game.md`
 records the decode of `FUN_00053318` (main-menu OPT3 load screen), `FUN_00053536` (Save Game from
@@ -2384,8 +2392,9 @@ corrected there), the view-name display and the state each view routine keeps it
   chase position + aim basis `[0x453A6]` - because entity record 0 (which the routines write) is
   overwritten by the mirror and console passes afterwards.  Cockpit (3) and Rear (5) ride the
   presented craft pose (Rear = a 180-degree turn about the camera's up axis, the craft matrix with
-  rows 0 and 2 negated at `0x44F7E..0x44F91`); TV (6) is `CameraFile.Nearest` + `0x2260A`'s basis
-  (the machine's station hysteresis `0x430EC`/`0x430F0` is **not read yet**); the machine-written
+  rows 0 and 2 negated at `0x44F7E..0x44F91`); TV (6) is the station `FUN_00045196` chose, read
+  from `[0x430F4]` (so its hysteresis state `0x430EC`/`0x430F0`/`0x45340` is the machine's own),
+  plus `0x2260A`'s basis; the machine-written
   poses blend between the last two original frames (`RaceSession.PresentedFrames`).  The player's
   own craft is drawn in every view except the cockpit (`RaceSession.SetOwnCraftShown`).
 * **HUD.** `FUN_00044654` draws the row's name with TIME.FNT in ink `0xFF`, centred across columns

@@ -24,13 +24,17 @@
 //    sits min(clearance, 0x5000 + speed>>4)/2 behind the craft along that turned forward row.
 //  * mode 5 Rear (0x44F64): the cockpit eye looking back: the craft's matrix with its right and
 //    forward rows negated (0x44F7E..0x44F91), a 180-degree turn about the camera's up axis.
-//  * mode 6 TV (0x45196): a track `.CAM` station aimed at the craft - the same station pick and
-//    0x2260A basis the finished-position camera (mode 2) uses.  The station hysteresis state
-//    (0x430EC/0x430F0/0x45340) is not read, so the nearest station is taken every frame.
+//  * mode 6 TV (0x45196): a track `.CAM` station aimed at the craft - the station FUN_00045196
+//    chose, with its cell test (FUN_00036669), line-of-sight test (0x140B2 -> FUN_00035642),
+//    previous-station fallback and the [0x430EC]/[0x430F0]/[0x45340] hysteresis, is left in
+//    [0x430F4] and read from there; the 0x2260A basis is the same as mode 2's.  In the split
+//    screen the original keeps that word for both players, so player 1 falls back to the nearest
+//    station when player 2 is also in TV view.
 //  * mode 7 External (0x44FB4): the craft backed off along the basis [0x4516B]'s forward row by the
 //    distance [0x4517D] (0x4501E..0x45043: M * (0,0,-d) added to the craft, the multiply at 0x221ED
 //    with 0x4000 = 1.0) - the one camera the machine's own state still drives (its basis is turned
 //    by the player's keys), read as an offset from the presented craft so it rides it smoothly.
+//    The keys are held keys delivered into the guest key table (OriginalMachine.HoldKey).
 //  * mode 8 Dropped (0x45356): the position the chase camera last saved ([0x42DC0]/[0x42DCC]) with
 //    the aim basis the routine writes to [0x453A6] (0x21F5C = 0x223B0 + 0x2260A from craft - camera).
 //  * mode 0 ChaseSpring (0x44B85) and mode 2 FinishedPosition (0x44CCC): the port's transcribed start
@@ -96,6 +100,26 @@ namespace Slipstream.Game
         public const int ExternalBasisAddress = 0x4516B;
         public const int ExternalDistanceAddress = 0x4517D;
 
+        /// <summary>
+        /// [0x430F4]: the TV camera's chosen station record pointer (an address inside the .CAM
+        /// array at 0x42E1C), written by FUN_00045196 at 0x45270.  The selection - the nearest
+        /// walk, the cell test (FUN_00036669), the line-of-sight callback (0x140B2 -> FUN_00035642),
+        /// the previous-station fallback ([0x430F4] itself) and the hysteresis state
+        /// [0x430EC]/[0x430F0]/[0x45340] - runs in the machine; the port reads its result.
+        /// </summary>
+        public const int TvStationAddress = 0x430F4;
+
+        /// <summary>0x42E1C: the track's 60 .CAM station records (12 bytes each), copied by 0x43B4A.</summary>
+        public const int StationArrayAddress = 0x42E1C;
+
+        /// <summary>The station index a [0x430F4]-style pointer names, or -1 when it is not one of the 60 records.</summary>
+        public static int StationIndexFromPointer(int pointer)
+        {
+            int offset = pointer - StationArrayAddress;
+            if (offset < 0 || offset >= CameraFile.Bytes || offset % CameraFile.StationBytes != 0) return -1;
+            return offset / CameraFile.StationBytes;
+        }
+
         /// <summary>The camera-dropped aim basis, written by 0x21F5C at 0x4538C.</summary>
         public const int DroppedBasisAddress = 0x453A6;
 
@@ -131,8 +155,10 @@ namespace Slipstream.Game
         public int ViewNameTimer { get; private set; }
 
         readonly byte[] _viewWord = new byte[2];        // view index word
+        readonly byte[] _otherViewWord = new byte[2];   // the other player's view index (split screen)
         readonly byte[] _viewTimer = new byte[2];       // view-name timer word
         readonly byte[] _distanceWord = new byte[4];    // the external camera's distance
+        readonly byte[] _stationWord = new byte[4];     // the TV camera's chosen station pointer
         readonly byte[] _poseWord = new byte[18];
         readonly byte[] _positionWord = new byte[12];
         readonly byte[] _jitterWord = new byte[2];
@@ -156,6 +182,14 @@ namespace Slipstream.Game
 
         /// <summary>The live damage/impact jitter timer read from the machine ([0x42DBC]/[0x42DBE]).</summary>
         public int ViewportJitterTimer { get; private set; }
+
+        /// <summary>
+        /// The TV camera station the machine chose for this player's last original frame
+        /// ([0x430F4], mapped into the 60 .CAM records), or -1 when it is not observable (the
+        /// machine is not running, the view is not TV, or player 2's TV call overwrote the shared
+        /// pointer in the split screen).  In that case the camera falls back to the nearest station.
+        /// </summary>
+        public int TvStationIndex { get; private set; } = -1;
 
         /// <summary>The viewport-centre offset in the original's pixels, each axis in -3..+4.</summary>
         public Vector2Int ViewportJitterPixels { get; private set; }
@@ -276,6 +310,7 @@ namespace Slipstream.Game
                 ViewNameTimer = 0;
                 ViewportJitterTimer = 0;
                 ViewportJitterPixels = Vector2Int.zero;
+                TvStationIndex = -1;
                 _machinePose = false;
                 _chaseActive = false;
                 _chasePending = false;
@@ -290,6 +325,7 @@ namespace Slipstream.Game
                 ViewNameTimer = 0;
                 ViewportJitterTimer = 0;
                 ViewportJitterPixels = Vector2Int.zero;
+                TvStationIndex = -1;
                 _machinePose = false;
                 _chaseActive = false;
                 _chasePending = false;
@@ -297,6 +333,9 @@ namespace Slipstream.Game
             }
             MachineViewIndex = _viewWord[0] | (_viewWord[1] << 8);
             ViewNameTimer = _viewTimer[0] | (_viewTimer[1] << 8);
+            TvStationIndex = (RaceViewMode)MachineViewIndex == RaceViewMode.Television
+                ? ReadTvStationIndex(machine)
+                : -1;
             ReadViewportJitter(machine);
 
             RaceViewMode mode = (RaceViewMode)MachineViewIndex;
@@ -791,11 +830,11 @@ namespace Slipstream.Game
                     break;
 
                 case RaceViewMode.FinishedPosition:
-                    if (!TryStationPose(out position, out rotation)) return;
+                    if (!TryStationPose(false, out position, out rotation)) return;
                     break;
 
                 case RaceViewMode.Television:
-                    if (!TryStationPose(out position, out rotation)) return;
+                    if (!TryStationPose(true, out position, out rotation)) return;
                     break;
 
                 case RaceViewMode.External:
@@ -822,13 +861,17 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The station cameras (mode 2, FUN_00044CCC, and mode 6, FUN_00045196): the track `.CAM`
-        /// station nearest to the craft's 16.16 position (the 60-record walk at 0x44CE0, ties to the
-        /// lower index) and the basis FUN_0002260A builds for the direction craft - station.  The
-        /// craft is the presented pose, so the station pick and the aim follow smoothly between the
+        /// The station cameras (mode 2, FUN_00044CCC, and mode 6, FUN_00045196): a track `.CAM`
+        /// station and the basis FUN_0002260A builds for the direction craft - station.  Mode 2
+        /// takes the station nearest to the craft's 16.16 position (the 60-record walk at 0x44CE0,
+        /// ties to the lower index).  Mode 6 takes the station FUN_00045196 chose - with its cell
+        /// test, line-of-sight test, previous-station fallback and the [0x430EC]/[0x430F0]/[0x45340]
+        /// hysteresis the machine ran on the frame - from [0x430F4]; when that pointer is not
+        /// observable (split screen, where player 2's TV call overwrote it) the nearest station is
+        /// used.  The craft is the presented pose, so the aim follows smoothly between the
         /// machine's frames.
         /// </summary>
-        bool TryStationPose(out Vector3 position, out Quaternion rotation)
+        bool TryStationPose(bool machineStation, out Vector3 position, out Quaternion rotation)
         {
             position = transform.position;
             rotation = transform.rotation;
@@ -836,14 +879,48 @@ namespace Slipstream.Game
             if (cameras == null) return false;
 
             Vector3 craft = session.PlayerWorld(player);
-            int rawX = Mathf.RoundToInt(craft.x * 65536f);
-            int rawY = Mathf.RoundToInt(craft.y * 65536f);
-            int rawZ = Mathf.RoundToInt(craft.z * 65536f);
-            CameraStation station = cameras.Nearest(rawX, rawY, rawZ);
+            CameraStation station;
+            if (machineStation && TvStationIndex >= 0 && TvStationIndex < cameras.Stations.Count)
+            {
+                station = cameras.Stations[TvStationIndex];
+            }
+            else
+            {
+                int rawX = Mathf.RoundToInt(craft.x * 65536f);
+                int rawY = Mathf.RoundToInt(craft.y * 65536f);
+                int rawZ = Mathf.RoundToInt(craft.z * 65536f);
+                station = cameras.Nearest(rawX, rawY, rawZ);
+            }
 
             position = new Vector3(station.X, station.Y, station.Z);
             rotation = FinishedBasis(craft - position);
             return true;
+        }
+
+        /// <summary>
+        /// The station pointer FUN_00045196 left in [0x430F4] (an address into the 0x42E1C .CAM
+        /// array, -1 before the first TV frame), mapped to a station index.  The original keeps
+        /// that word for the whole machine, so in the split screen it belongs to the last TV
+        /// caller - player 2's view (0x58CA1) runs after player 1's (0x58C89).  When player 2 is
+        /// in TV view, player 1's pick is not observable and -1 asks for the nearest station.
+        /// </summary>
+        int ReadTvStationIndex(OriginalMachine machine)
+        {
+            if (player < 2 && session != null && session.IsSplitScreen
+                && ((int)RaceViewMode.Television == ReadOtherPlayerView(machine)))
+            {
+                return -1;
+            }
+            if (!machine.Read((uint)TvStationAddress, _stationWord, 4)) return -1;
+            int pointer = _stationWord[0] | (_stationWord[1] << 8) | (_stationWord[2] << 16) | (_stationWord[3] << 24);
+            return StationIndexFromPointer(pointer);
+        }
+
+        int ReadOtherPlayerView(OriginalMachine machine)
+        {
+            uint address = (uint)(player >= 2 ? ViewModeAddressPlayer1 : ViewModeAddressPlayer2);
+            if (!machine.Read(address, _otherViewWord, 2)) return -1;
+            return _otherViewWord[0] | (_otherViewWord[1] << 8);
         }
 
         /// <summary>

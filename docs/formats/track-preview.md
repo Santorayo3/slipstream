@@ -94,9 +94,12 @@ Implemented by:
 * The track is built through `TrackMeshHydrator.ShowTrack` from the track's own `.TRD`/`.TRC`/`.MAT`/
   `.PAL`; the craft is `RACER0.ART` with `CARS.MAT` and the track palette, at
   `RaceSession.CraftScale` (1/1024).
-* The TV camera reads the track's `.CAM` (`CameraFile.Nearest` on the craft's 16.16 position) and
-  aims with `RaceCamera.FinishedBasis(craft - station)`, the same `FUN_0002260A` basis; focal 256
-  pixels (`0x18108`) becomes the vertical field of view.
+* The TV camera sits at the station the preview machine's own TV camera (`FUN_00044654` -> `0x45196`)
+  chose and left in `[0x430F4]` (`TrackPreviewView.TryMachineStation`; cell test, line-of-sight test
+  and the `0x430EC`/`0x430F0`/`0x45340` hysteresis are the machine's) and aims with
+  `RaceCamera.FinishedBasis(craft - station)`, the same `FUN_0002260A` basis; `CameraFile.Nearest` is
+  the fallback before the machine writes a station.  Focal 256 pixels (`0x18108`) becomes the vertical
+  field of view.
 * The sky is the track's `SkyRamp` through `Slipstream/PaletteSky`; a directional light lights the
   craft.  The track's materials carry `_UsePanelData`, so the pass publishes an all-visible
   `_SlipPanelData` table (no `RaceSession`/`RaceAtmosphere` runs in the front end).
@@ -141,12 +144,10 @@ as `RaceSession.StepOriginal`, at most 8 steps per rendered frame) and reads:
   from the craft to the cell origin `+0x0C/+0x10/+0x14` plus the cell's cumulative distance
   `+0x24` (filled by `FUN_0003BAF8` at track load).
 
-**Remaining approximations (still owed):** the TV camera's station hysteresis
-(`0x430EC`/`0x430F0`/`0x45340`) is omitted, as in the race port's `RaceCamera`.  The effect-sound
-calls `0x4B4DB`/`0x4B498` are not reproduced.  The mid-preview exit checks (`0x57f4b`) and the
-script's captions/voice are still driven by `TrackPreviewScreen` rather than the machine's own
-script dispatcher (the machine's frame loop does run it, but the UGUI captions/voice timing stay
-the port's).
+**Remaining approximations (still owed):** the effect-sound calls `0x4B4DB`/`0x4B498` are not
+reproduced.  The mid-preview exit checks (`0x57f4b`) and the script's captions/voice are still driven
+by `TrackPreviewScreen` rather than the machine's own script dispatcher (the machine's frame loop
+does run it, but the UGUI captions/voice timing stay the port's).
 
 ### Caption and voice
 
@@ -203,9 +204,12 @@ follows the PREV kind-3 record and waits for its voice before leaving.
   remains available for diagnostics: `build32\slipstrm32.exe re\import\slipstrm.img --polls
   0x2400000 --state-entry 57a79:<path>` with `SLIP_RES=..\res\game` and the same script.
   The saved `EAX` (track id) is still patched per requested track by `StartPreview`.
-* **Still owed:** the camera station hysteresis, the `0x4B4DB`/`0x4B498` effect audio, and the
-  `0x20104` wait/transition call (`MenuController` switches directly between the preview, report
-  and garage).
+* **Still owed:** the `0x4B4DB`/`0x4B498` effect audio and the `0x20104` wait/transition call
+  (`MenuController` switches directly between the preview, report and garage).  The preview camera
+  uses the station the preview machine's own TV camera (`FUN_00044654` -> `0x45196`) left in
+  `[0x430F4]`, including its cell test, line-of-sight test and
+  `0x430EC`/`0x430F0`/`0x45340` hysteresis (`TrackPreviewView.TryMachineStation`), and falls back
+  to `CameraFile.Nearest` only before the machine has written a station.
 * The `[0x54408]`/`[0x5440A]` timer is kept as state; the no-HUD flag means no visible countdown
   is drawn, matching the original's `0x453B8` early return.
 * The original's `0x4429D(0)` console/background pass is not reproduced in the preview; the Preview

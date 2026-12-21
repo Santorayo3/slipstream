@@ -238,6 +238,14 @@ SLIP_API void slip_set_controls2(unsigned controls);
  * Up to 8 taps queue between two frames.  Returns 1 when queued. */
 SLIP_API int slip_tap_key(int scan);
 
+/* Holds one key of the guest's own key table down (`down` = 1) or releases it (`down` = 0).
+ * The make / break is delivered at the next frame boundary through the machine's keyboard
+ * path: the race screen's external camera (FUN_00044FB4) reads its movement keys - numpad
+ * +/- 0x4E/0x4A, Insert 0x52, Delete 0x53, Page Up 0x49, Page Down 0x51 and left Shift 0x2A -
+ * with FUN_00020514, which tests bit 1 (the held bit), so they need a held key rather than a
+ * tap.  Any scan code 0..127 may be held at once.  Returns 1 on success. */
+SLIP_API int slip_hold_key(int scan, int down);
+
 /* The original's Replay (FUN_0005A80C): re-enters the race loop FUN_000586F2 on the same
  * machine with its replay flag [0x543D9] = 1 and AX = the track id.  The replay branch
  * restores the driver-record snapshot saved at the setup entry (0x5475A -> 0x54A68) and

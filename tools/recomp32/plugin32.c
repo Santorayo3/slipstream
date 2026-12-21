@@ -147,6 +147,29 @@ static volatile LONG g_tap_count;
 static uint8_t g_tap_down[MAX_TAPS];
 static int g_tap_down_count;
 
+/* The keys the host holds down (`slip_hold_key`): the external camera's movement keys
+ * (FUN_00044FB4 at 0x45061..0x45155) are tested with FUN_00020514, which reads bit 1 of the
+ * key table byte (the held bit), so they need a make on press and a break on release rather
+ * than the one-frame tap.  One bit per scan code 0..127. */
+#define HOLD_WORDS 4
+static volatile LONG g_hold_bits[HOLD_WORDS];
+static unsigned g_hold_applied[HOLD_WORDS];
+
+static void apply_hold_keys(void)
+{
+    for (int w = 0; w < HOLD_WORDS; w++) {
+        unsigned want = (unsigned)InterlockedCompareExchange(&g_hold_bits[w], 0, 0);
+        unsigned diff = want ^ g_hold_applied[w];
+        for (int b = 0; b < 32; b++) {
+            unsigned bit = 1u << b;
+            if (!(diff & bit)) continue;
+            int scan = w * 32 + b;
+            guest_key((uint8_t)((want & bit) ? scan : (scan | 0x80)));
+        }
+        g_hold_applied[w] = want;
+    }
+}
+
 static void apply_taps(void)
 {
     for (int i = 0; i < g_tap_down_count; i++) guest_key((uint8_t)(g_tap_down[i] | 0x80));
@@ -165,6 +188,7 @@ static void apply_controls(void)
     apply_key_set(&g_want, &g_applied, g_player1_keys);
     apply_key_set(&g_want2, &g_applied2, g_player2_keys);
     apply_taps();
+    apply_hold_keys();
 }
 
 static int guest_u32(uint32_t addr)
@@ -430,6 +454,10 @@ static int machine_open_common(const char *exe_path, const char *res_root, char 
     g_applied = 0;
     InterlockedExchange(&g_want2, 0);
     g_applied2 = 0;
+    for (int i = 0; i < HOLD_WORDS; i++) {
+        InterlockedExchange(&g_hold_bits[i], 0);
+        g_hold_applied[i] = 0;
+    }
     g_frames = 0;
     g_started = 0;
     g_guest_entry = 0;
@@ -1578,6 +1606,19 @@ int slip_tap_key(int scan)
     if (n >= MAX_TAPS) return 0;
     g_taps[n] = (uint8_t)scan;
     InterlockedIncrement(&g_tap_count);
+    return 1;
+}
+
+/* Holds one key of the guest's own key table down (or releases it): the make / break is
+ * delivered at the next frame boundary through the machine's keyboard path.  Used for the
+ * external camera's movement keys, which FUN_00020514 reads with the held bit. */
+int slip_hold_key(int scan, int down)
+{
+    if (scan < 0 || scan > 0x7f) return 0;
+    LONG *word = &g_hold_bits[scan >> 5];
+    LONG bit = (LONG)(1u << (scan & 31));
+    if (down) InterlockedOr(word, bit);
+    else InterlockedAnd(word, ~bit);
     return 1;
 }
 

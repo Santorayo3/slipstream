@@ -160,9 +160,20 @@ Chicago stream through `FaceAnimator` and wraps every caption in all three langu
   [TrackPreviewTests.cs](../../Slipstream%205000/Assets/Scripts/Tests/TrackPreviewTests.cs).
   The preview craft's motion/speed and the `FUN_0003BD0D` progress are the original machine's
   (the preview fixture at `FUN_00057a79`'s entry: [track-preview.md](./track-preview.md) section 4).
-* Still owed: kind 0's `FUN_00035372` pair condition (not used by any shipped preview script); the
-  camera-station hysteresis state (`0x430ec`/`0x430f0`/`0x45340` - the same omission the race
-  port's TV camera documents); and the preview's `0x4b4db`/`0x4b498` effect audio.
-* Not implemented: `DEMOEND.ANN` and `GARAGE.ANN` are not decoded as a screen - their tags
-  (`DLE1..4`, `DLG1..5`) resolve in no `.ST` table, no sample name exists for them and no code in
-  the image references them (`DEMOEND.SPR` is likewise unreferenced).
+* Still owed: kind 0's `FUN_00035372` pair condition (not used by any shipped preview script); and
+  the preview's `0x4b4db`/`0x4b498` effect audio.  The camera station is the one the preview
+  machine's own TV camera (`FUN_00044654` -> `0x45196`) chose and left in `[0x430F4]`, so the
+  `0x430ec`/`0x430f0`/`0x45340` hysteresis is the machine's own.
+* Not implemented, because the retail image never references them: `DEMOEND.ANN`, `GARAGE.ANN`
+  and `DEMOEND.SPR` are leftovers of the separate **Slipstream 5000 Demo** build (the shipped
+  `res/game/READ.ME` still mentions it: *"The Slipstream 5000 Demo must be installed onto a hard
+  drive in order for it to work"*).  `DEMOEND.SPR` is a full-screen 320x200 promo card (features
+  list, 248-entry palette) - a demo's end-of-demo screen.  The two scripts use the PREV layout
+  with the demo's own tags `DLE1..4` (demo end) and `DLG1..5` (demo garage); those tags resolve in
+  no `.ST` table (there is no `DEMOEND.ST*`, and `GARAGE.ST*` carries none of `DLG1..5`) and the
+  matching voice samples (`ELE1.SMP` / `ELG1.SMP`, ...) are absent from the archive.  Nothing in
+  the retail image can load them: the image holds no `DEMOEND` string at all and only the 20
+  shipping `.ANN` names (`0x57958` and `0x58100`), every resource load is by literal name, and the
+  retail attract/rolling-demo paths (`FUN_000557B6` and the race loop, `[0x54004]`) end back in
+  the menu, not on an end card.  The retail garage (`0x4BA7A` -> `FUN_000285F5`) opens
+  `GARAGE.ST<lang>` and loads no script.

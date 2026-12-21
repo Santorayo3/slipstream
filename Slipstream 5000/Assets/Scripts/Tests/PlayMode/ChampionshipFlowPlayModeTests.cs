@@ -262,6 +262,20 @@ namespace Slipstream.PlayMode.Tests
                 Assert.Greater(view.ProgressRaw, 0f, "FUN_0003BD0D progress comes from the follower's cell");
                 Assert.AreNotEqual(Quaternion.identity, view.CraftRotation,
                                    "the attitude matrix gives the craft its heading");
+
+                // the preview's TV camera (FUN_00044654 -> 0x45196) leaves its chosen station in
+                // [0x430F4]; the view sits at that station, with the machine's hysteresis included
+                byte[] pointer = new byte[4];
+                Assert.IsTrue(MachineHost.CurrentPreview.Read((uint)RaceCamera.TvStationAddress, pointer, 4));
+                int stationPointer = pointer[0] | (pointer[1] << 8) | (pointer[2] << 16) | (pointer[3] << 24);
+                int stationIndex = RaceCamera.StationIndexFromPointer(stationPointer);
+                Assert.IsTrue(view.StationFromMachine,
+                              "the preview camera is at the station the preview machine's TV camera chose");
+                Assert.AreEqual(stationIndex, view.StationIndex);
+                CameraStation station = view.Cameras.Stations[stationIndex];
+                Assert.AreEqual(station.X, view.Camera.transform.position.x, 1e-3f);
+                Assert.AreEqual(station.Y, view.Camera.transform.position.y, 1e-3f);
+                Assert.AreEqual(station.Z, view.Camera.transform.position.z, 1e-3f);
             }
             finally
             {

@@ -82,14 +82,18 @@ Measured per track (placed stations, x/y/z range in world units):
 
 Nothing in the record itself.  What is *not* established is the tie-breaking rule of the game's own
 loop at a distance that repeats a station, and whether the camera's angle has a per-station offset -
-the selection (`Nearest`, ties to the lower index) reproduces the loop as it is written, not as it was
-observed frame by frame.
+the selection (`Nearest`, ties to the lower index) reproduces the mode-2 loop (`FUN_00044CCC`) as it is
+written, not as it was observed frame by frame.  The TV camera (mode 6, `FUN_00045196`) does not use
+this port code: its selection - cell test, line-of-sight test, previous-station fallback and the
+`0x430EC`/`0x430F0`/`0x45340` hysteresis - runs in the machine, and the port reads its result from
+`[0x430F4]` (an address into the `0x42E1C` copy).
 
 ## Baked?
 
 No, and nothing needs to be: 720 bytes per track, ten tracks, read at load time by a reader that is
-part of the player.  A Unity scene that wants the race camera reads `CameraFile.Nearest` from the
-user's own copy like any other track file; there is no texture, mesh or font to bake.
+part of the player.  A Unity scene that wants the race camera reads `CameraFile.Nearest` (mode 2) or
+the machine's `[0x430F4]` station (mode 6) from the user's own copy like any other track file; there
+is no texture, mesh or font to bake.
 
 ## Reproducing it
 

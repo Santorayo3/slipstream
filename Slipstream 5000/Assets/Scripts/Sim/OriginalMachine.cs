@@ -155,6 +155,9 @@ namespace Slipstream.Sim
         [DllImport(Dll, EntryPoint = "slip_tap_key", CallingConvention = CallingConvention.Cdecl)]
         static extern int TapKeyNative(int scan);
 
+        [DllImport(Dll, EntryPoint = "slip_hold_key", CallingConvention = CallingConvention.Cdecl)]
+        static extern int HoldKeyNative(int scan, int down);
+
         [DllImport(Dll, EntryPoint = "slip_polls", CallingConvention = CallingConvention.Cdecl)]
         static extern ulong PollsNative();
 
@@ -676,6 +679,15 @@ namespace Slipstream.Sim
         /// to go through the machine's keyboard path.  False when the queue is full.
         /// </summary>
         public bool TapKey(int scan) => _open && TapKeyNative(scan) != 0;
+
+        /// <summary>
+        /// Holds one key of the original's own key table down or releases it
+        /// (<c>slip_hold_key</c>): the make is delivered at the next frame boundary and the break
+        /// when the state goes false.  The race screen's external camera reads its movement keys
+        /// with FUN_00020514, which tests the held bit (bit 1), so those keys need a held state
+        /// rather than a tap.  Any scan code 0..127 may be held at once.
+        /// </summary>
+        public bool HoldKey(int scan, bool down) => _open && HoldKeyNative(scan, down ? 1 : 0) != 0;
 
         /// <summary>The simulation state at the parked frame boundary.</summary>
         public SimulationState ReadState()

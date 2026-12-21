@@ -5,7 +5,8 @@
 // TrackGlobeView.
 //
 // What is transcribed: the track and craft come from the archive through TrackMeshHydrator and
-// ShipAssemblyHydrator; the camera station is CameraFile.Nearest and RaceCamera.FinishedBasis
+// ShipAssemblyHydrator; the camera station is the one the preview machine's own TV camera
+// (FUN_00044654 -> 0x45196) chose and left in [0x430F4], aimed with RaceCamera.FinishedBasis
 // (0x2260a); the sky is the track's own SkyRamp.
 //
 // The flight itself is the original's: the preview machine loaded from the preview fixture
@@ -68,6 +69,16 @@ namespace Slipstream.Game
         public RenderTexture Texture => _texture;
         public bool Visible => _visible;
         public CameraFile Cameras => _cameras;
+
+        /// <summary>
+        /// The .CAM station the preview camera is at: the machine's own pick in [0x430F4]
+        /// (FUN_00045196's cell test, line-of-sight test and hysteresis), or the nearest station
+        /// when the machine is not running or has not written a station pointer yet.
+        /// </summary>
+        public int StationIndex { get; private set; } = -1;
+
+        /// <summary>True when the camera station came from the machine's [0x430F4] this frame.</summary>
+        public bool StationFromMachine { get; private set; }
         public TrackSlotGraph Graph { get; private set; }
         public float ProgressRaw { get; private set; }
         public Vector3 CraftPosition { get; private set; }
@@ -364,13 +375,38 @@ namespace Slipstream.Game
         {
             if (_camera == null || _cameras == null) return;
 
-            int rawX = Mathf.RoundToInt(CraftPosition.x * 65536f);
-            int rawY = Mathf.RoundToInt(CraftPosition.y * 65536f);
-            int rawZ = Mathf.RoundToInt(CraftPosition.z * 65536f);
-            CameraStation station = _cameras.Nearest(rawX, rawY, rawZ);
+            CameraStation station;
+            StationFromMachine = TryMachineStation(out station);
+            if (!StationFromMachine)
+            {
+                station = _cameras.Nearest(
+                    Mathf.RoundToInt(CraftPosition.x * 65536f),
+                    Mathf.RoundToInt(CraftPosition.y * 65536f),
+                    Mathf.RoundToInt(CraftPosition.z * 65536f));
+            }
+            StationIndex = station.Index;
             Vector3 stationPosition = new Vector3(station.X, station.Y, station.Z);
             _camera.transform.position = stationPosition;
             _camera.transform.rotation = RaceCamera.FinishedBasis(CraftPosition - stationPosition);
+        }
+
+        /// <summary>
+        /// The station FUN_00045196 chose on the last preview frame, from [0x430F4] (an address into
+        /// the 0x42E1C .CAM array).  The preview's frame loop calls FUN_00044654(1) -> 0x45196
+        /// (0x57CB1), so the cell test, line-of-sight test and the [0x430EC]/[0x430F0]/[0x45340]
+        /// hysteresis are the machine's own.  False when the machine is not running or the pointer
+        /// is not a station (the preview boot before the first TV frame leaves it -1).
+        /// </summary>
+        bool TryMachineStation(out CameraStation station)
+        {
+            station = default;
+            if (_machine == null) return false;
+            if (!_machine.Read((uint)RaceCamera.TvStationAddress, _scratch, 4)) return false;
+            int pointer = _scratch[0] | (_scratch[1] << 8) | (_scratch[2] << 16) | (_scratch[3] << 24);
+            int index = RaceCamera.StationIndexFromPointer(pointer);
+            if (index < 0 || index >= _cameras.Stations.Count) return false;
+            station = _cameras.Stations[index];
+            return true;
         }
 
         void EnsureCamera()

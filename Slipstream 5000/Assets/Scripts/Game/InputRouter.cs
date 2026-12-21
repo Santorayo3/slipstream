@@ -168,6 +168,17 @@ namespace Slipstream.Game
         public const string ActionP2ViewRear = "P2ViewRear";
         public const string ActionP2ViewTV = "P2ViewTV";
         public const string ActionP2ViewExternal = "P2ViewExternal";
+        // the external camera's movement keys (FUN_00044FB4, docs/race-screen.md section 3):
+        // numpad +/- (0x4E/0x4A), Insert/Delete (0x52/0x53), Page Up/Down (0x49/0x51) and left
+        // Shift (0x2A, the fine step: it selects the 0x400 angle step instead of 0x4000).  They
+        // are read with the held bit, so RaceSession delivers them as held keys rather than taps.
+        public const string ActionFreeZoomIn = "FreeZoomIn";
+        public const string ActionFreeZoomOut = "FreeZoomOut";
+        public const string ActionFreeRotateLeft = "FreeRotateLeft";
+        public const string ActionFreeRotateRight = "FreeRotateRight";
+        public const string ActionFreePitchUp = "FreePitchUp";
+        public const string ActionFreePitchDown = "FreePitchDown";
+        public const string ActionFreeFast = "FreeFast";
 
         // player 2's keys - the second binding record 0x492CA (tools/README.md "The controls":
         // 0x18 O left, 0x19 P right, 0x10 Q up, 0x1E A down, 0x32 M, 0x2D X, 0x2C Z)
@@ -184,6 +195,8 @@ namespace Slipstream.Game
             ActionPause, ActionPoint, ActionClick, ActionMouseDelta,
             ActionViewCockpit, ActionViewChase, ActionViewRear, ActionViewTV, ActionViewExternal,
             ActionP2ViewCockpit, ActionP2ViewChase, ActionP2ViewRear, ActionP2ViewTV, ActionP2ViewExternal,
+            ActionFreeZoomIn, ActionFreeZoomOut, ActionFreeRotateLeft, ActionFreeRotateRight,
+            ActionFreePitchUp, ActionFreePitchDown, ActionFreeFast,
             ActionP2Throttle, ActionP2Fire, ActionP2SelectWeapon, ActionP2Yaw, ActionP2Pitch,
         };
 

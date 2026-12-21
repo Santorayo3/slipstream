@@ -1172,6 +1172,7 @@ namespace Slipstream.Game
         {
             var sample = _input != null ? _input.Sample(frame.DeltaScale) : default;
             _machine.SetControls(ControlsOf(sample));
+            SendFreeCameraKeys();
             if (_splitScreen)
             {
                 // FUN_00059869 reads the second binding record (0x492CA) into [0x5442C..0x54430]
@@ -1215,6 +1216,20 @@ namespace Slipstream.Game
                 _clockStalled = false;
             }
             State = _current;
+        }
+
+        /// <summary>
+        /// The external camera's held movement keys (FUN_00044FB4, docs/race-screen.md section 3):
+        /// numpad +/-, Insert/Delete, Page Up/Down and left Shift.  FUN_00020514 reads the held bit
+        /// of the guest's key table, so each key is delivered as a held key and the machine's own
+        /// 0x44FB4 does the zoom, the clearance clamp and the basis rotation.
+        /// </summary>
+        void SendFreeCameraKeys()
+        {
+            if (_input == null) return;
+            RaceViews.FreeCameraKey[] keys = RaceViews.FreeCameraKeys;
+            for (int i = 0; i < keys.Length; i++)
+                _machine.HoldKey(keys[i].Scan, _input.Held(keys[i].Action));
         }
 
         /// <summary>True when the session's last-read state has the player's craft (or both

@@ -75,6 +75,48 @@ namespace Slipstream.Game
         public static string NameOf(int mode) =>
             mode >= 0 && mode < Count ? Name((RaceViewMode)mode) : null;
 
+        // The external camera's movement keys (FUN_00044FB4 at 0x45061..0x45155): the scan codes
+        // the original's key table carries, read with FUN_00020514 (the held bit, bit 1).
+        /// <summary>Numpad + (0x4E): the camera moves closer (distance -= step).</summary>
+        public const int FreeZoomInScan = 0x4E;
+        /// <summary>Numpad - (0x4A): the camera moves away (distance += step).</summary>
+        public const int FreeZoomOutScan = 0x4A;
+        /// <summary>Left Shift (0x2A): the fine step - selects the 0x400 angle step instead of the code's default 0x4000.</summary>
+        public const int FreeFastScan = 0x2A;
+        /// <summary>Insert (0x52): turn the basis one way about its up row.</summary>
+        public const int FreeRotateLeftScan = 0x52;
+        /// <summary>Delete (0x53): turn the basis the other way.</summary>
+        public const int FreeRotateRightScan = 0x53;
+        /// <summary>Page Up (0x49): pitch the basis up (word [0x45179] > -0x3C00).</summary>
+        public const int FreePitchUpScan = 0x49;
+        /// <summary>Page Down (0x51): pitch the basis down (word [0x45179] &lt; 0x3C00).</summary>
+        public const int FreePitchDownScan = 0x51;
+
+        /// <summary>One held movement key: its scan code and the input action that carries it.</summary>
+        public readonly struct FreeCameraKey
+        {
+            public FreeCameraKey(int scan, string action)
+            {
+                Scan = scan;
+                Action = action;
+            }
+
+            public int Scan { get; }
+            public string Action { get; }
+        }
+
+        /// <summary>The seven keys FUN_00044FB4 reads, in the order the input asset binds them.</summary>
+        public static readonly FreeCameraKey[] FreeCameraKeys =
+        {
+            new FreeCameraKey(FreeZoomInScan, InputRouter.ActionFreeZoomIn),
+            new FreeCameraKey(FreeZoomOutScan, InputRouter.ActionFreeZoomOut),
+            new FreeCameraKey(FreeRotateLeftScan, InputRouter.ActionFreeRotateLeft),
+            new FreeCameraKey(FreeRotateRightScan, InputRouter.ActionFreeRotateRight),
+            new FreeCameraKey(FreePitchUpScan, InputRouter.ActionFreePitchUp),
+            new FreeCameraKey(FreePitchDownScan, InputRouter.ActionFreePitchDown),
+            new FreeCameraKey(FreeFastScan, InputRouter.ActionFreeFast),
+        };
+
         /// <summary>Player 1's key at +0x04: scan code 0x3B..0x3F for modes 3..7, 0 for the rest; F2 (0x3C) is on both 4 and 8.</summary>
         public static int Player1Scan(RaceViewMode mode) => ScanOf(mode, Player1FirstScan);
 

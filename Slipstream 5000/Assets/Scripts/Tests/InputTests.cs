@@ -159,6 +159,41 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheFreeCameraMovementKeysAreTheExternalCamerasKeys()
+        {
+            // FUN_00044FB4 at 0x45061..0x45155 tests the guest's key table with FUN_00020514 (bit 1,
+            // the held bit): 0x4E numpad +, 0x4A numpad -, 0x2A left Shift, 0x52 Insert, 0x53 Delete,
+            // 0x49 Page Up, 0x51 Page Down.  InputRouter.Held carries them to OriginalMachine.HoldKey
+            // (slip_hold_key), so the make/break goes through the machine's keyboard path.
+            InputActionMap race = Race(Load());
+            (int Scan, string Action, string Path)[] keys =
+            {
+                (0x4E, InputRouter.ActionFreeZoomIn, "<Keyboard>/numpadPlus"),
+                (0x4A, InputRouter.ActionFreeZoomOut, "<Keyboard>/numpadMinus"),
+                (0x52, InputRouter.ActionFreeRotateLeft, "<Keyboard>/insert"),
+                (0x53, InputRouter.ActionFreeRotateRight, "<Keyboard>/delete"),
+                (0x49, InputRouter.ActionFreePitchUp, "<Keyboard>/pageUp"),
+                (0x51, InputRouter.ActionFreePitchDown, "<Keyboard>/pageDown"),
+                (0x2A, InputRouter.ActionFreeFast, "<Keyboard>/leftShift"),
+            };
+            Assert.AreEqual(keys.Length, RaceViews.FreeCameraKeys.Length,
+                            "the seven keys FUN_00044FB4 reads");
+            foreach (var key in keys)
+            {
+                Assert.AreEqual(key.Path, PathOf(race.FindAction(key.Action), key.Path),
+                                key.Action + " is bound to " + key.Path);
+                bool paired = false;
+                foreach (RaceViews.FreeCameraKey pair in RaceViews.FreeCameraKeys)
+                {
+                    if (pair.Action != key.Action) continue;
+                    Assert.AreEqual(key.Scan, pair.Scan, key.Action + "'s scan code");
+                    paired = true;
+                }
+                Assert.IsTrue(paired, key.Action + " is delivered to the machine");
+            }
+        }
+
+        [Test]
         public void PlayerTwosKeysAreTheSecondBindingRecord()
         {
             // 0x492CA: mode 0, 0x18 O left, 0x19 P right, 0x10 Q up, 0x1E A down, 0x32 M throttle,
