@@ -59,7 +59,7 @@ namespace Slipstream.Game
             reason + "\n\n" + RetryLine;
 
         /// <summary>The original machine executable the races and the previews boot.</summary>
-        public const string MachineExecutable = "SLIPSTRM.EXE";
+        public const string MachineExecutable = MachineRoot.ExecutableFile;
 
         /// <summary>
         /// True when the content folder holds <see cref="MachineExecutable"/>.  It is a hard

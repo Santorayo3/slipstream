@@ -565,12 +565,37 @@ already makes for `SLIPSTRM.CFG`/`SLIPSTRM.SAV` - and prepares its own DOS folde
   (`MachineRoot.ConfigText`: `SoundCard=0xe015`, `SoundPort=0x220`, `SoundIRQ=7`, `SoundDMA=1`,
   `MusicCard=0xa002`, `MusicPort=0x388`, `Language=English`, `SourcePath=C:\`,
   `DestinationPath=C:\`, `Installation=Maximum`, `CDTransferRate=1618` - docs/formats/constants.md
-  section 11) so the guest's sound card is the one the plugin models;
+  section 11) so the guest's sound card is the one the plugin models.  **The line endings must be
+  CRLF**: the shipped file is 230 bytes and the guest's INI reader takes the same text with bare LF
+  as no settings at all - the sound card stays 0, the guest skips the SOS sound install (`HMIDRV.386`
+  is never opened, no sound module, no voices, so `RaceAudio` has nothing to play) and never applies
+  its keyboard control fallback.  That LF mistake was the "no sound effects and no steering" of the
+  2026-12-21 build;
+* `SLIPSTRM.CFG` is the machine's saved configuration (`MachineRoot.BuildMachineConfig`), which the
+  guest opens during boot and validates with a CRC-16 (poly 0x8408 reflected, init 0xFFFF, no final
+  inversion, low byte first) over its 0x64D bytes; a missing file or a bad CRC is ignored and the
+  image's defaults stay.  The port takes the block from the player's own image (the 0x64D bytes at
+  flat offset 0x4924D of `OriginalMachine.BuildImage(SLIPSTRM.EXE)`: the header text, the option
+  words and the fastest-lap tables - none of them imported from the shipped `SLIPSTRM.CFG`) and
+  rewrites the two 16-byte control records at block offsets 0x6D / 0x7D (image 0x492BA / 0x492CA)
+  to the port's keyboard records (`ControlBinding.Player1KeyboardDefault`/`Player2Default`:
+  scheme 0, arrows, Space/Alt/Ctrl; and O/P/Q/A, M/X/Z).  **Without it the machine never steers**:
+  the image's record is Joystick 1, the guest reads its stick from port 0x201, the plugin answers
+  that port as "no joystick" (`runtime32.c`: `0xf0`), and the keyboard keys `MachineHost` sends
+  (Space/Alt/Ctrl/arrows, `apply_key_set`) are ignored by the guest's joystick-scheme branch
+  (`FUN_00059904` -> `FUN_000207BD`).  Measured in the editor 2026-12-21 with the prepared folder:
+  the guest's record at 0x492BA reads `00 00 4B 00 4D 00 48 00 50 00 39 00 38 00 1D 00`, the sound
+  flags `0x4AEB8..A` go from `01 00 00` to `01 01 01` once the race steps (bank installed, sound
+  enabled, engine loops wanted), and `SetControls(Throttle|Fire|Right)` gives `[0x54420] = 0x4000`,
+  `[0x54424] = 3`; the same probe without `SLIPSTRM.CFG` left `[0x54420..24]` all zero with the
+  keyboard keys held;
 * the installed archive `SLIPSTRM.RES` is the player's own when the folder has one, otherwise the
   player's `SLIPCD.RES` under that name - the two archives differ by one entry (`MATHS.BIN`) and a
   copy of the CD archive boots and runs as the installed one (measured in the harness);
 * `SLIPCD.RES` and the two drivers are hard-linked from the player's folder (copied when the cache
   root is on another volume, as in the Editor); the player's `game` folder is never written to.
+  The machine keeps its DOS handles open for the life of the process, so a second race calls
+  `Prepare` with the same files and every step finds them already in place (nothing to rewrite).
 
 What the player still has to supply is four files - `SLIPCD.RES`, `SLIPSTRM.EXE`, `HMIDRV.386`,
 `HMIMDRV.386` - because the machine loads and runs the two driver binaries.  The boot screen names
