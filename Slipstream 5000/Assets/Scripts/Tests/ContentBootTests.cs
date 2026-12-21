@@ -55,7 +55,7 @@ namespace Slipstream.Tests
         {
             string text = ContentBoot.MissingSourceText(@"C:\Games\Slipstream\game");
             StringAssert.Contains(@"C:\Games\Slipstream\game", text);
-            StringAssert.Contains("any key", text);
+            StringAssert.Contains("Press Space to try again or Escape to quit.", text);
             // the player supplies exactly these two; the intro cutscene is optional (docs/video.md)
             StringAssert.Contains("SLIPCD.RES", text);
             StringAssert.Contains("SLIPSTRM.EXE", text);
@@ -76,7 +76,7 @@ namespace Slipstream.Tests
             string text = ContentBoot.FailureText(@"C:\Games\Slipstream\game", reason);
             StringAssert.Contains(@"C:\Games\Slipstream\game", text);
             StringAssert.Contains(reason, text);
-            StringAssert.Contains("any key", text);
+            StringAssert.Contains("Press Space to try again or Escape to quit.", text);
 
             Assert.AreEqual("the archive is missing CAN.TRD",
                 ContentBoot.ShortReason(new ContentProblem(ContentError.MissingEntry, "x", null, "CAN.TRD")));

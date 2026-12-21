@@ -522,15 +522,17 @@ with the title and one line naming the stage the cache reports (`hash` -> "Readi
 writes from the worker, the label is only touched on the main thread - and when the store is open the
 scene goes on to `11_Menus`.  A fresh install has an empty `game` folder, so the line says what is
 missing in the player's words (the folder's own path, the problem's code rather than the reader's
-sentence) and waits for a key or a click before looking again: the files can be copied in without
-restarting.  The boot face is TMP's default font - the menu's font is one of the things being
-extracted.
+sentence) and waits for **Space to look again or Escape to quit**: the files can be copied in
+without restarting, and Escape is the only way out of a missing-source boot (the original's boot
+just sat on its DOS prompt).  The boot face is TMP's default font - the menu's font is one of the
+things being extracted - at 9/4 px (title/status) against the 320x240 reference; the earlier 18/8
+filled the frame with the message.
 
 Measured on `build\Slipstream.exe` with `res/game` behind `build\game` (2026-12-16): the first frame
 of `00_Boot` reported "Reading SLIPCD.RES ..." for ~0.4 s (58.8 MB hashed, 70 entries written to
 `build\content\4fa29a38e3697721\entries`), then the menu came up with `MENUFONT`/`GARWEAP`/
 `RESULTS` rebuilt from the archive.  With the folder empty the message screen stays up, and after
-copying `SLIPCD.RES` and `SLIPSTRM.EXE` in, one key press went straight to the main menu.
+copying `SLIPCD.RES` and `SLIPSTRM.EXE` in, one Space press went straight to the main menu.
 
 ## 7. The build audit
 

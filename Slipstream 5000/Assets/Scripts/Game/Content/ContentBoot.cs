@@ -7,7 +7,8 @@
 // later runs the manifest is current and the screen is gone in a frame.
 //
 // With no source at all (no `game` folder and no SLIP_CONTENT_SOURCE) the screen says where the files
-// belong and waits for a key to look again - the player can copy them in without restarting.
+// belong and waits for Space (look again) or Escape (quit) - the player can copy them in without
+// restarting, or leave without a working install.
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
@@ -31,6 +32,9 @@ namespace Slipstream.Game
         public const float ReferenceWidth = 320f;
         public const float ReferenceHeight = 240f;
 
+        /// <summary>The line both messages end with: Space looks again, Escape leaves the game.</summary>
+        public const string RetryLine = "Press Space to try again or Escape to quit.";
+
         /// <summary>
         /// What the screen says when there is no source to open at all.  Two files are all a player
         /// has to supply: `SLIPCD.RES` (all the data) and `SLIPSTRM.EXE` (the machine the races run
@@ -41,13 +45,13 @@ namespace Slipstream.Game
             "Copy them into\n" +
             (string.IsNullOrEmpty(gameFolder) ? "the \"game\" folder next to Slipstream.exe"
                                               : BreakPath(gameFolder)) +
-            "\n\nThen press any key.";
+            "\n\n" + RetryLine;
 
         /// <summary>What the screen says when a source was found but could not be opened.</summary>
         public static string FailureText(string source, string reason) =>
             "The original game files could not be read.\n\n" +
             (string.IsNullOrEmpty(source) ? "" : BreakPath(source) + "\n") +
-            reason + "\n\nPress any key to try again.";
+            reason + "\n\n" + RetryLine;
 
         /// <summary>A path broken at a separator when it is too long for one line of the boot screen.</summary>
         public static string BreakPath(string path, int width = 34)
@@ -120,7 +124,7 @@ namespace Slipstream.Game
                 if (string.IsNullOrEmpty(source))
                 {
                     _status.text = MissingSourceText(ContentPreview.EnsureDroppedGameFolder());
-                    yield return WaitForKey();
+                    yield return WaitForRetry();
                     continue;
                 }
 
@@ -142,7 +146,7 @@ namespace Slipstream.Game
                     : task.Exception?.GetBaseException().Message ?? "the extraction failed";
                 Debug.LogError("ContentBoot: " + reason + " (" + source + ") " + ContentRuntime.LastProblem);
                 _status.text = FailureText(source, reason);
-                yield return WaitForKey();
+                yield return WaitForRetry();
             }
 
             // one line in Player.log saying what was opened, from where and where the cache went
@@ -160,20 +164,36 @@ namespace Slipstream.Game
             startup.Begin();
         }
 
-        /// <summary>Waits for a key, a click or a gamepad face button, letting the message draw first.</summary>
-        static IEnumerator WaitForKey()
+        /// <summary>
+        /// Waits for the retry keys the message names: Space looks at the folder again, Escape leaves
+        /// the game (the boot screen is the only way out of a missing-source start otherwise).
+        /// </summary>
+        static IEnumerator WaitForRetry()
         {
             yield return null;
             while (true)
             {
                 Keyboard keyboard = Keyboard.current;
-                Mouse mouse = Mouse.current;
-                if ((keyboard != null && keyboard.anyKey.wasPressedThisFrame) ||
-                    (mouse != null && mouse.leftButton.wasPressedThisFrame) ||
-                    GamepadUi.ConfirmButtonPressed() || GamepadUi.BackButtonPressed())
-                    yield break;
+                if (keyboard != null)
+                {
+                    if (keyboard.escapeKey.wasPressedThisFrame)
+                    {
+                        Debug.Log("ContentBoot: Escape, quitting");
+                        Quit();
+                        yield break;
+                    }
+                    if (keyboard.spaceKey.wasPressedThisFrame) yield break;
+                }
                 yield return null;
             }
+        }
+
+        static void Quit()
+        {
+            Application.Quit();
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#endif
         }
 
         void ShowOverlay(string status)
@@ -198,8 +218,9 @@ namespace Slipstream.Game
             backgroundRect.offsetMin = Vector2.zero;
             backgroundRect.offsetMax = Vector2.zero;
 
-            AddLabel(canvasGo.transform, "Title", "SLIPSTREAM 5000", 44f, 18f, 26f);
-            _status = AddLabel(canvasGo.transform, "Status", status, -22f, 8f, 108f);
+            // about half the former sizes: 18/8 made the message fill the 320x240 boot frame
+            AddLabel(canvasGo.transform, "Title", "SLIPSTREAM 5000", 44f, 9f, 14f);
+            _status = AddLabel(canvasGo.transform, "Status", status, -22f, 4f, 108f);
         }
 
         static TextMeshProUGUI AddLabel(Transform parent, string name, string text, float y, float size,
