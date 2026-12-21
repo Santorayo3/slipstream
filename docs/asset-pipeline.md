@@ -142,6 +142,16 @@ fonts and audio without touching the stripper — **no exception**: a baked font
 mesh, and `BuildAudit` therefore needs no special case either.  What the strip leaves behind is the
 content id on every hydrator, which is what the player rebuilds from.
 
+Building is therefore not a special command: `File > Build Profiles` (or `Ctrl+B`) builds the same
+stripped player, because the strip is a build callback rather than a step of a wrapper script.  What
+the wrapper adds is the destination and the check after it — `Slipstream > Build Windows player`
+([PlayerBuild.cs](../../Slipstream%205000/Assets/Scripts/Editor/PlayerBuild.cs)) is
+`BuildPipeline.BuildPlayer` over the enabled scenes into `<repo>/build/Slipstream.exe` (the folder
+`unity command build run` was given and `BuildAudit` scans), then `BuildAudit.Run` with its summary
+in the console.  Nothing removes or rewrites `Assets/Generated/` in either case: a build leaves the
+baked assets exactly where the Editor's scenes expect them, and `build-report` in the audit is what
+proves none of them was packed.
+
 ## 6. Rehydration at runtime
 
 `ContentHydrator` already stores only the id (`racer0.shp`); `ShipMeshHydrator` rebuilds the mesh,
@@ -260,7 +270,7 @@ the user's language while the Editor still shows a correct layout.
 |---|---|---|
 | **Editor** | open `Assets/Scenes/31_UiPreview.unity` | the normal authoring state: baked font on the text, text in the box, real glyphs |
 | **ruling out the baked asset** | tick **Runtime Path** on a label's `TmpFontHydrator` and enter Play Mode (or call `Reload()`); the console logs the atlas size | the shipping path in the Editor: the font is rebuilt from your `.FNT` and looks identical |
-| **a stripped player** | `unity command build run --target StandaloneWindows64 --output-path <…>\build\Slipstream.exe --confirm true`, then copy the original game into `<…>\build\game` (or run it with `SLIP_CONTENT_SOURCE=<repo>\res\game`) | the strip: the scene ships the id and the text, the boot extracts the cache from the dropped `game` folder, and the font is rebuilt on first run |
+| **a stripped player** | `unity command build run --target StandaloneWindows64 --output-path <…>\build\Slipstream.exe --confirm true`, or `Slipstream > Build Windows player` in the Editor (the same `BuildPipeline.BuildPlayer`, same output, plus `BuildAudit.Run`), then copy the original game into `<…>\build\game` (or run it with `SLIP_CONTENT_SOURCE=<repo>\res\game`) | the strip: the scene ships the id and the text, the boot extracts the cache from the dropped `game` folder, and the font is rebuilt on first run |
 
 Two traps worth knowing, both hit while building this:
 
