@@ -74,6 +74,7 @@ static int g_from_fixture;          /* 1 = opened with slip_machine_open_state *
 static char g_error[512];
 static char g_log_path[1024];       /* where the guest's own diagnoses go (slip_set_log) */
 static int g_host_stderr = -1;      /* the host's own stderr, restored when the session closes */
+static int g_host_stderr_state;     /* 0 = not looked at, 1 = the host has one, 2 = it has none */
 
 void slip_set_log(const char *path)
 {
@@ -399,9 +400,13 @@ static int machine_open_common(const char *exe_path, const char *res_root, char 
      * be readable while the machine runs - a fault that parks the guest never reaches the
      * flush at exit - so stderr is unbuffered here.  The host's own stderr is put aside
      * first: this is a library, and a host that loses its error stream cannot report a
-     * failure to open the machine at all. */
+     * failure to open the machine at all.  A windowed host has no stderr to put aside (its
+     * stream has no handle: _fileno returns -2), and that has to be noted before the first
+     * redirect binds the stream to a log file - afterwards the stream is a log file and
+     * cannot be told from the host's own. */
     { const char *log = g_log_path[0] ? g_log_path : getenv("SLIP_LOG");
-      if (g_host_stderr < 0) g_host_stderr = _dup(_fileno(stderr));
+      if (!g_host_stderr_state) g_host_stderr_state = _fileno(stderr) >= 0 ? 1 : 2;
+      if (g_host_stderr_state == 1 && g_host_stderr < 0) g_host_stderr = _dup(_fileno(stderr));
       if (log && *log) { (void)!freopen(log, "w", stderr); }
       else { (void)!freopen("NUL", "w", stderr); }
       setvbuf(stderr, NULL, _IONBF, 0); }
@@ -1455,10 +1460,15 @@ void slip_machine_close(void)
     if (g_go) { CloseHandle(g_go); g_go = NULL; }
     if (g_parked) { CloseHandle(g_parked); g_parked = NULL; }
     if (g_closed) { CloseHandle(g_closed); g_closed = NULL; }
-    /* the host's own error stream comes back to it */
+    /* the host's own error stream comes back to it: the stream's descriptor is pointed at the
+     * copy taken at open.  freopen("CONOUT$") must not be used for it - a windowed host has no
+     * console, the reopen fails and closes the stream, and the _dup2 that followed then got
+     * an invalid descriptor: the CRT's invalid-parameter fast fail (0xC0000409) that killed
+     * the player here when the track preview closed its machine. */
     if (g_host_stderr >= 0) {
-        (void)!freopen("CONOUT$", "w", stderr);
-        _dup2(g_host_stderr, _fileno(stderr));
+        int fd = _fileno(stderr);
+        fflush(stderr);
+        if (fd >= 0) _dup2(g_host_stderr, fd);
         _close(g_host_stderr);
         g_host_stderr = -1;
     }
