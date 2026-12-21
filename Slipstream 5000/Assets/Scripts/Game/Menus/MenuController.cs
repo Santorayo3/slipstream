@@ -399,41 +399,18 @@ namespace Slipstream.Game
                 savedGame.Saved -= OnSavedGameSaved;
                 savedGame.Cancelled -= OnSavedGameCancelled;
             }
-            ShowCursor();
             if (Instance == this) Instance = null;
         }
 
-        bool _cursorHidden;
-
-        /// <summary>
-        /// 0x20104 / 0x20111: FUN_00020104 hides the front end's own mouse pointer
-        /// (<c>byte[0x1FBB5] = 1</c> then FUN_00032D48, which saves the pixels under it and sets
-        /// [0x2B9CA]) and FUN_00020111 brings it back (FUN_00032D6B restores them).  The
-        /// championship flow brackets the garages with the pair: 0x55CDB hides it, 0x55CE0/0x55CF8
-        /// open player 1's and player 2's garage, 0x55D02 shows it again.  The mouse itself keeps
-        /// working there - the garage screens read FUN_0002011E, the position, and the button - so
-        /// the bracket only takes the pointer off the screen.  The port has no software pointer: its
-        /// pointer is the operating system's, so the bracket is applied to Cursor.visible.
-        /// </summary>
-        void LateUpdate() => SyncCursor();
-
-        void OnDisable() => ShowCursor();
-
-        void SyncCursor()
-        {
-            bool hide = _stage == Stage.Loadout;
-            if (hide == _cursorHidden) return;
-            _cursorHidden = hide;
-            Cursor.visible = !hide;
-        }
-
-        void ShowCursor()
-        {
-            if (!_cursorHidden) return;
-            _cursorHidden = false;
-            Cursor.visible = true;
-        }
-
+        // 0x20104 / 0x20111: FUN_00020104 hides the front end's own mouse pointer (byte[0x1FBB5] = 1
+        // then FUN_00032D48, which saves the pixels under it and sets [0x2B9CA]) and FUN_00020111
+        // brings it back (FUN_00032D6B restores them).  The championship flow brackets the garages
+        // with the pair: 0x55CDB hides it, 0x55CE0/0x55CEA open player 1's and player 2's garage,
+        // 0x55D02 shows it again.  The garage screens keep reading the mouse (FUN_0002011E, and the
+        // hovered row or tile is highlighted), so in the original the bracket only takes its drawn
+        // arrow off the screen.  The port has no software pointer - its pointer is the operating
+        // system's - so there is nothing to bracket: the garage is mouse-driven and the operating
+        // system's pointer has to stay visible there (hiding Cursor.visible left it with none).
         void WireSavedGame()
         {
             if (savedGame == null) return;

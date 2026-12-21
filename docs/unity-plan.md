@@ -415,8 +415,9 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   (`TrackPreviewView.TryReadBoxName`), the preview effect sounds `0x4B4DB`/`0x4B498`
   (`RaceAudio.Preview`), the `0x4429D(0)` console frame (`TrackPreviewScreen.TickConsoleFrame`),
   the `0x57F4B` exit scan codes tapped into the machine's key table, and the `0x20104`/`0x20111`
-  pointer hide/show bracket around the garage (`MenuController`, which is the pair's real meaning:
-  the front end's own pointer, not a wait) are in
+  pair around the garage (`MenuController`; the pair hides the front end's own *drawn* pointer, not
+  a wait - the port has no software pointer, so the operating system's pointer stays visible there)
+  are in
   ([formats/ann.md](./formats/ann.md), [formats/track-preview.md](./formats/track-preview.md)).
 * **Garage** is complete: the fitted marks on the systems grid (`0x4C444`, `GARGOT.SPR`) are drawn
   by `GarageArt.ComposeGrid(kind, systemsMask)` ([formats/garage.md](./formats/garage.md)).

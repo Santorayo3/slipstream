@@ -84,6 +84,38 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheExecutableIsAHardRequirementBesideTheArchive()
+        {
+            string folder = TempDirectory("machine");
+            try
+            {
+                Assert.IsFalse(ContentBoot.HasMachineExecutable(folder), "an empty folder holds no machine");
+                Assert.IsFalse(ContentBoot.HasMachineExecutable(null));
+                Assert.IsFalse(ContentBoot.HasMachineExecutable(""));
+
+                File.WriteAllBytes(Path.Combine(folder, ContentBoot.MachineExecutable), new byte[0]);
+                Assert.IsTrue(ContentBoot.HasMachineExecutable(folder));
+
+                // a file path is not a folder that holds the machine
+                Assert.IsFalse(ContentBoot.HasMachineExecutable(Path.Combine(folder, ContentBoot.MachineExecutable)));
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        [Test]
+        public void TheMissingExecutableLineNamesTheFileTheFolderAndTheKeys()
+        {
+            string text = ContentBoot.MissingExecutableText(@"C:\Games\Slipstream\game");
+            StringAssert.Contains("SLIPSTRM.EXE", text);
+            StringAssert.Contains(@"C:\Games\Slipstream\game", text);
+            StringAssert.Contains("Press Space to try again or Escape to quit.", text);
+            StringAssert.Contains("game", ContentBoot.MissingExecutableText(null));
+        }
+
+        [Test]
         public void AnOverlongPathIsBrokenAtASeparator()
         {
             string path = @"E:\Meine Programme\Unity\Projects\slipstream\build\game";

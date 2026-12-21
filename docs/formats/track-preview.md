@@ -39,8 +39,9 @@ calls `FUN_00032D48`, which saves the pixels under the front end's own pointer a
 and `FUN_00020111` clears both and restores the pixels (`FUN_00032D6B`).  The championship flow
 brackets the garages with the pair; the mouse still works there (the garage screens read its
 position with `FUN_0002011E`), so the bracket only takes the arrow off the screen.  The port has no
-software pointer, so `MenuController` applies the bracket to the operating system's pointer
-(`Cursor.visible` while `Stage.Loadout` is up, restored on every way out).
+software pointer, so the pair has no port state to change: the operating system's pointer stays
+visible through `Stage.Loadout` (`MenuController`) - the garage is mouse-driven and its hover
+highlight alone would leave the player without a pointer to aim (2026-12-21).
 
 ## 2. `FUN_00057A79` setup (`0x57a79`..`0x57c9e`)
 

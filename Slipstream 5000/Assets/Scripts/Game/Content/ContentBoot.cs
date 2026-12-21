@@ -12,6 +12,7 @@
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Threading.Tasks;
 using Slipstream.Content;
 using TMPro;
@@ -52,6 +53,41 @@ namespace Slipstream.Game
             "The original game files could not be read.\n\n" +
             (string.IsNullOrEmpty(source) ? "" : BreakPath(source) + "\n") +
             reason + "\n\n" + RetryLine;
+
+        /// <summary>The original machine executable the races and the previews boot.</summary>
+        public const string MachineExecutable = "SLIPSTRM.EXE";
+
+        /// <summary>
+        /// True when the content folder holds <see cref="MachineExecutable"/>.  It is a hard
+        /// requirement beside the archive: a source with only SLIPCD.RES would extract and open the
+        /// front end, but no race or track preview can boot the machine without it.
+        /// </summary>
+        public static bool HasMachineExecutable(string source) =>
+            !string.IsNullOrEmpty(source) && Directory.Exists(source) &&
+            File.Exists(Path.Combine(source, MachineExecutable));
+
+        /// <summary>What the screen says when the archive is there but its machine executable is not.</summary>
+        public static string MissingExecutableText(string gameFolder) =>
+            "SLIPSTRM.EXE is missing from the original game files.\n\n" +
+            "Slipstream 5000 needs it as well: it is the machine the races and track previews run on.\n\n" +
+            "Copy it into\n" +
+            (string.IsNullOrEmpty(gameFolder) ? "the \"game\" folder next to Slipstream.exe"
+                                              : BreakPath(gameFolder)) +
+            "\n\n" + RetryLine;
+
+        /// <summary>The folder a boot message should name for a content source: the folder itself or a file's folder.</summary>
+        static string ContentFolderOf(string source)
+        {
+            try
+            {
+                if (Directory.Exists(source)) return source;
+                return Path.GetDirectoryName(source);
+            }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException)
+            {
+                return null;
+            }
+        }
 
         /// <summary>A path broken at a separator when it is too long for one line of the boot screen.</summary>
         public static string BreakPath(string path, int width = 34)
@@ -124,6 +160,20 @@ namespace Slipstream.Game
                 if (string.IsNullOrEmpty(source))
                 {
                     _status.text = MissingSourceText(ContentPreview.EnsureDroppedGameFolder());
+                    yield return WaitForRetry();
+                    continue;
+                }
+
+                // SLIPSTRM.EXE is a hard requirement beside the archive: the folder would extract
+                // and the front end would open, but the races and the track previews boot the
+                // original machine from it, so the boot screen asks for it instead of carrying on.
+                // Only when the archive itself is there: an empty folder is the extraction
+                // failure's "no SLIPCD.RES" message, which names the folder too.
+                if (ContentSource.Locate(source).Ok && !HasMachineExecutable(source))
+                {
+                    string folder = ContentFolderOf(source);
+                    Debug.LogWarning("ContentBoot: " + MachineExecutable + " is missing from " + folder);
+                    _status.text = MissingExecutableText(folder);
                     yield return WaitForRetry();
                     continue;
                 }

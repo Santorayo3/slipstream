@@ -528,6 +528,15 @@ just sat on its DOS prompt).  The boot face is TMP's default font - the menu's f
 things being extracted - at 9/4 px (title/status) against the 320x240 reference; the earlier 18/8
 filled the frame with the message.
 
+`SLIPSTRM.EXE` is a hard requirement beside the archive (`ContentBoot.HasMachineExecutable`): the
+races and the track previews boot the original machine from it (`MachineHost`), so a `game` folder
+holding only `SLIPCD.RES` would extract and open the front end and then have no machine.  The boot
+therefore checks the folder before it opens anything: with the archive present and
+`SLIPSTRM.EXE` absent the same black screen says so
+(`ContentBoot.MissingExecutableText` - the file, the folder and the Space/Escape line) and
+stays there, looking again on Space.  An empty folder still gets the extraction failure's
+"no SLIPCD.RES (the game's data) in that folder" message, which names the folder too.
+
 Measured on `build\Slipstream.exe` with `res/game` behind `build\game` (2026-12-16): the first frame
 of `00_Boot` reported "Reading SLIPCD.RES ..." for ~0.4 s (58.8 MB hashed, 70 entries written to
 `build\content\4fa29a38e3697721\entries`), then the menu came up with `MENUFONT`/`GARWEAP`/
