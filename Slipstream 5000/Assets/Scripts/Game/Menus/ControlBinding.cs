@@ -162,6 +162,50 @@ namespace Slipstream.Game
             select = select,
         };
 
+        /// <summary>
+        /// The scheme word the guest machine's record takes for a host binding: the joystick
+        /// schemes are the original ones (the guest then reads that stick from the gameport at
+        /// 0x201, FUN_00059904's joystick branch); Keyboard and Mouse both run the guest's
+        /// keyboard scheme, whose keys the host presses.
+        /// </summary>
+        public static int MachineScheme(int scheme)
+        {
+            if (scheme == SchemeJoystick1) return SchemeJoystick1;
+            if (scheme == SchemeJoystick2) return SchemeJoystick2;
+            return SchemeKeyboard;
+        }
+
+        /// <summary>
+        /// The record the guest reads at 0x492BA (player 1) or 0x492CA (player 2) for a host
+        /// binding: its scheme through <see cref="MachineScheme"/>, the seven key words
+        /// otherwise (arrows and Space/Alt/Ctrl for player 1, O/P/Q/A and M/X/Z for player 2) -
+        /// the plugin delivers every player's buttons and direction keys as those scan codes
+        /// (plugin32.c, <c>g_player1_keys</c>/<c>g_player2_keys</c>).
+        /// </summary>
+        public static ControlBinding MachineRecord(ControlBinding binding, int player)
+        {
+            var record = player == 2 ? Player2Default() : Player1KeyboardDefault();
+            record.scheme = MachineScheme(binding != null ? binding.scheme : SchemeKeyboard);
+            return record;
+        }
+
+        /// <summary>The record's 16 bytes: eight little-endian words, scheme first.</summary>
+        public byte[] ToRecordBytes()
+        {
+            ushort[] words =
+            {
+                (ushort)scheme, (ushort)left, (ushort)right, (ushort)up,
+                (ushort)down, (ushort)accel, (ushort)fire, (ushort)select,
+            };
+            var bytes = new byte[16];
+            for (int i = 0; i < 8; i++)
+            {
+                bytes[i * 2] = (byte)(words[i] & 0xFF);
+                bytes[i * 2 + 1] = (byte)(words[i] >> 8);
+            }
+            return bytes;
+        }
+
         /// <summary>One of the record's seven binding words by its byte offset.</summary>
         public int Get(int offset)
         {

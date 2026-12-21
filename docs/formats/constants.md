@@ -257,7 +257,10 @@ The port's `ControlBinding` stores the same eight-word records for both players 
 pairs and three button codes); the tables at `0x201BF` name the codes and `ConfigurationScreen`'s
 Controls dialogs rebind them.  On startup `FUN_0004989C` converts an unavailable device's record
 to the keyboard, and the port's `InputRouter` samples keyboard codes, up to two joystick/gamepad
-ports, and the mouse scheme with Reverse Accelerator XORing bit 0.
+ports, and the mouse scheme with Reverse Accelerator XORing bit 0.  In the machine the joystick
+schemes read the gameport at `0x201` (`FUN_0002089A` counts the reads an axis stays set for,
+`FUN_000207BD` normalises it with the block at `0x1FBE8`); `runtime32.c` models that port from the
+host's sticks (`docs/formats/configuration.md`, "Machine-path controls and the gameport").
 
 ---
 

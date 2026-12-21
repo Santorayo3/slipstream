@@ -670,6 +670,45 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheGuestControlRecordsTakeTheSchemesAndTheMachinesDeliveryKeys()
+        {
+            // The guest machine's record (0x492BA / 0x492CA): a joystick binding keeps its
+            // joystick scheme - FUN_00059904 reads that stick from the gameport - while the
+            // seven words stay the scan codes the plugin presses (g_player1_keys/g_player2_keys).
+            var p1 = ControlBinding.MachineRecord(ControlBinding.Player1Default(), 1);
+            Assert.AreEqual(ControlBinding.SchemeJoystick1, p1.scheme);
+            Assert.AreEqual(0x4B, p1.left);
+            Assert.AreEqual(0x4D, p1.right);
+            Assert.AreEqual(0x48, p1.up);
+            Assert.AreEqual(0x50, p1.down);
+            Assert.AreEqual(0x39, p1.accel, "Space");
+            Assert.AreEqual(0x38, p1.fire, "Alt");
+            Assert.AreEqual(0x1D, p1.select, "Ctrl");
+
+            var p2 = ControlBinding.Player2Default();
+            p2.scheme = ControlBinding.SchemeJoystick2;
+            var p2Record = ControlBinding.MachineRecord(p2, 2);
+            Assert.AreEqual(ControlBinding.SchemeJoystick2, p2Record.scheme);
+            Assert.AreEqual(0x32, p2Record.accel, "M");
+            Assert.AreEqual(0x2D, p2Record.fire, "X");
+            Assert.AreEqual(0x2C, p2Record.select, "Z");
+
+            var mouse = ControlBinding.Player1KeyboardDefault();
+            mouse.scheme = ControlBinding.SchemeMouse;
+            Assert.AreEqual(ControlBinding.SchemeKeyboard, ControlBinding.MachineRecord(mouse, 1).scheme,
+                            "the guest's mouse scheme is not driven: its keyboard scheme takes the keys");
+            Assert.AreEqual(ControlBinding.SchemeKeyboard, ControlBinding.MachineRecord(null, 1).scheme);
+
+            byte[] bytes = ControlBinding.MachineRecord(ControlBinding.Player1Default(), 1).ToRecordBytes();
+            Assert.AreEqual(16, bytes.Length);
+            Assert.AreEqual(1, bytes[0], "scheme, little endian");
+            Assert.AreEqual(0, bytes[1]);
+            Assert.AreEqual(0x4B, bytes[2], "left at +0x02");
+            Assert.AreEqual(0x39, bytes[10], "accel at +0x0A");
+            Assert.AreEqual(0x1D, bytes[14], "select at +0x0E");
+        }
+
+        [Test]
         public void ControlConflictsAndPersistenceFollowTheOriginalRules()
         {
             var keyboard1 = ControlBinding.Player1KeyboardDefault();

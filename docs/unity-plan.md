@@ -786,12 +786,26 @@ The Unity side:
 * `InputRouter` latches the action state **once per simulation tick** (not per render frame) and
   writes the same bit values and axis targets the original reads; a render frame that runs two
   ticks applies the same latch to both.  `RaceSession.ControlsOf` turns the sample's held
-  directions into the seven `MachineControls` bits the original's key table is sampled into;
+  buttons into the `MachineControls` bits the original's key table is sampled into;
 * `InputRouter` applies the original's `FUN_00059A05` keyboard-axis ramp (step
   `min(delta_scale << 2, 0x4000)` toward ±0x4000, decay to 0 on release) with the step's
   `DeltaScale`; gamepad sticks are mapped to the two original joystick ports (the first two
   `Gamepad`/`Joystick` devices, with `JoystickCalibration` normalizing observed ranges, as modern
   devices are calibrated by the OS);
+* **the machine's controls (2026-12-21)**: `MachineHost.ApplyConfigurationWords` writes the two
+  binding records into guest RAM (0x492BA / 0x492CA) from the session's effective bindings
+  (`ControlBinding.MachineRecord`: a joystick binding keeps its joystick scheme, keyboard and mouse
+  run the guest's keyboard scheme; the seven key words are always the scan codes the plugin presses,
+  arrows + Space/Alt/Ctrl for player 1 and O/P/Q/A + M/X/Z for player 2).  The **keyboard scheme**
+  puts its direction keys into the guest key table and the guest itself ramps them with
+  `FUN_00059A05`; no direction keys are sent for a joystick scheme.  The **joystick schemes** read
+  the gameport at port 0x201: `RaceSession.SendAxes` hands the analog sample to `slip_set_axes`, the
+  plugin sets the gameport's axis timers (`runtime32.c`, `gameport_set_stick`: `REST` reads at
+  centre, 0..2*REST over the travel) and `gameport_calibrate` writes the guest's calibration block
+  at 0x1FBE8 (centre `REST+1`, ranges ±REST, both flags set), so the guest's own joystick branch
+  (`FUN_00059904` -> `FUN_000207BD`) normalises the counted reads straight back to the stick value:
+  proportional, with only the original's 0x400 deadzone and no ramp.  See
+  `docs/formats/configuration.md`;
 * **rebinding**: the Configuration screen's Controls / Player Controls dialogs transcribe the
   original key-code table and records into `slipstream-config.json`; `InputRouter.Rebind` /
   `SaveOverrides` / `ResetOverrides` / `Describe` remain available for the Input System action

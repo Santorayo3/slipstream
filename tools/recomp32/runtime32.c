@@ -586,6 +586,56 @@ static void opl_log_write(uint16_t port, uint8_t value)
     fwrite(rec, 1, sizeof(rec), g_opl_log);
 }
 
+/* ---- the gameport at 0x201 ------------------------------------------------------ */
+/* FUN_0002089a times each axis by writing 0x201 to trigger the four one-shots and counting
+ * reads of 0x201 while the axis's bit is still set.  The model counts in those reads, so a
+ * host stick produces the same count whatever the host's speed: an axis with a count of C
+ * is set for C reads, and FUN_0002089a's NEG turns it into the raw value C + 2.  The guest's
+ * calibration block (0x1FBE8, FUN_00020546/FUN_000207bd) then normalises the raw value; with
+ * the block gameport_calibrate writes (centre REST + 2, ranges ±REST) the result is the
+ * stick position the host set, ±0x4000.  With the counts at zero (the harness, whose host
+ * never sets a stick) and the buttons released, the port answers 0xF0 as it always did. */
+#define GAMEPORT_REST 400
+static volatile int g_joy_count[4];     /* reads an axis stays set after a trigger */
+static unsigned g_joy_left[4];          /* reads left of the current trigger */
+static unsigned g_joy_buttons = 0xf0u;  /* bits 4..7, active low: 1 = released */
+
+/* A stick position in the guest's own axis units (axis 1 positive right, axis 2 positive
+ * down; ±0x4000 is full deflection).  The centre reads REST, the ends 0 and 2*REST. */
+void gameport_set_stick(int port, int axis1, int axis2)
+{
+    int i = (port & 1) * 2;
+    int a[2];
+    a[0] = axis1;
+    a[1] = axis2;
+    for (int k = 0; k < 2; k++) {
+        long v = a[k], n;
+        if (v > 0x4000) v = 0x4000;
+        if (v < -0x4000) v = -0x4000;
+        n = v >= 0 ? (v * GAMEPORT_REST + 0x2000) / 0x4000
+                   : -((-v * GAMEPORT_REST + 0x2000) / 0x4000);
+        g_joy_count[i + k] = (int)(GAMEPORT_REST + n);
+    }
+}
+
+/* Marks both sticks calibrated and writes the ranges FUN_000207bd normalises with: centre
+ * REST + 1 and ±REST, the inverse of the raw value a stick produces.  (The raw value is one
+ * above the count: FUN_0002089a's counting loop calls host_poll, which delivers the frame's
+ * timer callback - FUN_0002090b reads 0x201 for the buttons once - during the loop.)  The
+ * guest reads the flags at 0x1FBE8 in its startup check (FUN_0004989c). */
+void gameport_calibrate(void)
+{
+    for (unsigned i = 0; i < 2; i++) {
+        g_mem[0x1fbe8u + i] = 1;
+        MEMW16(0x1fbea + i * 2u, (uint16_t)(0x10000 - GAMEPORT_REST));
+        MEMW16(0x1fbee + i * 2u, (uint16_t)GAMEPORT_REST);
+        MEMW16(0x1fbf2 + i * 2u, (uint16_t)(0x10000 - GAMEPORT_REST));
+        MEMW16(0x1fbf6 + i * 2u, (uint16_t)GAMEPORT_REST);
+        MEMW16(0x1fbfa + i * 2u, (uint16_t)(GAMEPORT_REST + 1));
+        MEMW16(0x1fbfe + i * 2u, (uint16_t)(GAMEPORT_REST + 1));
+    }
+}
+
 /* set by a host that steps the machine frame by frame (recomp32.h) */
 void (*g_frame_hook)(void);
 /* set by a host that must be able to stop the guest from any poll site (recomp32.h) */
@@ -614,7 +664,14 @@ uint8_t port_in(uint16_t port)
     else if (vga_has_port(port)) v = vga_in(port);  /* 0x3DA retrace, 0x3C7..0x3C9 DAC */
     else if (pit_has_port(port)) v = pit_in(port);  /* 0x40: the delay counter */
     else if (intr_has_port(port)) v = intr_in(port); /* 0x20/0x21, 0xA0/0xA1: the PICs */
-    else if (port == 0x201) v = 0xf0;               /* gameport: axes timed out, no buttons */
+    else if (port == 0x201) {
+        /* the gameport: every read counts against the axes a write triggered */
+        unsigned gv = g_joy_buttons & 0xf0u;
+        for (int i = 0; i < 4; i++) {
+            if (g_joy_left[i]) { gv |= 1u << i; g_joy_left[i]--; }
+        }
+        v = (uint8_t)gv;
+    }
     if (port == 0x3da || port == 0x3ba) {
         /* The guest's frame boundary: FUN_0002CB82 leaves its second loop on the first
          * read with the retrace bit set, so the rising edge of bit 3 is the moment every
@@ -637,6 +694,10 @@ void port_out(uint16_t port, uint8_t value)
     else if (vga_has_port(port)) vga_out(port, value);
     else if (pit_has_port(port)) pit_out(port, value);
     else if (intr_has_port(port)) intr_out(port, value);
+    else if (port == 0x201) {
+        /* a write triggers the four one-shots */
+        for (int i = 0; i < 4; i++) g_joy_left[i] = (unsigned)g_joy_count[i];
+    }
     port_trace_hit(1, port, value);
 }
 

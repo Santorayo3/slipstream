@@ -579,11 +579,16 @@ already makes for `SLIPSTRM.CFG`/`SLIPSTRM.SAV` - and prepares its own DOS folde
   words and the fastest-lap tables - none of them imported from the shipped `SLIPSTRM.CFG`) and
   rewrites the two 16-byte control records at block offsets 0x6D / 0x7D (image 0x492BA / 0x492CA)
   to the port's keyboard records (`ControlBinding.Player1KeyboardDefault`/`Player2Default`:
-  scheme 0, arrows, Space/Alt/Ctrl; and O/P/Q/A, M/X/Z).  **Without it the machine never steers**:
-  the image's record is Joystick 1, the guest reads its stick from port 0x201, the plugin answers
-  that port as "no joystick" (`runtime32.c`: `0xf0`), and the keyboard keys `MachineHost` sends
-  (Space/Alt/Ctrl/arrows, `apply_key_set`) are ignored by the guest's joystick-scheme branch
-  (`FUN_00059904` -> `FUN_000207BD`).  Measured in the editor 2026-12-21 with the prepared folder:
+  scheme 0, arrows, Space/Alt/Ctrl; and O/P/Q/A, M/X/Z).  With those records the bare boot has a
+  working keyboard scheme.  **Device schemes are the host's**: `MachineHost.ApplyConfigurationWords`
+  writes both records into guest RAM from the effective session bindings right after the open
+  (and again when the walk reaches the race), `ControlBinding.MachineRecord` keeping a joystick
+  binding's joystick scheme - the guest's joystick branch then reads the plugin's gameport model
+  at port 0x201 (docs/formats/configuration.md, "Machine-path controls and the gameport") instead
+  of the keyboard keys.  Before that model existed the port answered 0x201 as "no joystick"
+  (`0xf0`), the image's own record (Joystick 1) could not steer at all, and the keyboard records
+  here were the only way to move the craft - which routed a gamepad through the guest's keyboard
+  ramp (`FUN_00059A05`).  Measured in the editor 2026-12-21 with the prepared folder:
   the guest's record at 0x492BA reads `00 00 4B 00 4D 00 48 00 50 00 39 00 38 00 1D 00`, the sound
   flags `0x4AEB8..A` go from `01 00 00` to `01 01 01` once the race steps (bank installed, sound
   enabled, engine loops wanted), and `SetControls(Throttle|Fire|Right)` gives `[0x54420] = 0x4000`,

@@ -244,6 +244,13 @@ int  runtime_irq_state(int *out);
  * boot): interrupts are enabled at a frame boundary by construction. */
 void runtime_irq_reset(void);
 
+/* The gameport at 0x201 (runtime32.c).  gameport_set_stick puts one of the two sticks at a
+ * position in the guest's own axis units (±0x4000: axis 1 positive right, axis 2 positive
+ * down); gameport_calibrate marks both sticks calibrated in the guest's block at 0x1FBE8 and
+ * writes the ranges that normalise the counts the model produces back to that position. */
+void gameport_set_stick(int port, int axis1, int axis2);
+void gameport_calibrate(void);
+
 /* The 8253's programmed channel-0 divisor and its reload count (pit.c), for the same report. */
 unsigned pit_divisor_now(void);
 unsigned long long pit_wrap_count(void);

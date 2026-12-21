@@ -520,5 +520,162 @@ namespace Slipstream.PlayMode.Tests
             ContentRuntime.Shutdown();
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
         }
+
+        [UnityTest]
+        public IEnumerator TheGamepadStickReachesTheGuestAxesThroughTheGameportWithoutTheRamp()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            string fixture = Path.Combine(Path.GetTempPath(), "slipstream-gameport-practice-" +
+                                                            System.Guid.NewGuid().ToString("N").Substring(0, 8) + ".slips32");
+            string oldFixture = System.Environment.GetEnvironmentVariable("SLIP_RACE_FIXTURE");
+            System.Environment.SetEnvironmentVariable("SLIP_RACE_FIXTURE", fixture);
+
+            var settings = ConfigurationSettings.Defaults();
+            ConfigurationSettings.Use(settings);
+            OpenContent();
+            foreach (var device in InputSystem.devices)
+                if (device is Gamepad && device.enabled)
+                {
+                    InputSystem.DisableDevice(device);
+                    _disabledGamepads.Add(device);
+                }
+            var pad = InputSystem.AddDevice<Gamepad>();
+            _addedGamepads.Add(pad);
+
+            // The Practice fixture is produced from the program's own front end when it is missing.
+            string source = Path.GetDirectoryName(Archive());
+            Assert.IsTrue(MachineHost.StartFromFixture(Path.Combine(source, "SLIPSTRM.EXE"), source, fixture,
+                                                       RaceConfig.Practice(RaceSession.DefaultTrackId, 3)),
+                          MachineHost.Error);
+            yield return WaitUntil(() => MachineHost.Ready ||
+                                        (!MachineHost.Booting && MachineHost.Error.Length > 0),
+                                   "the practice fixture to boot");
+            Assert.IsTrue(MachineHost.Ready, "practice fixture boot: " + MachineHost.Error);
+            Assert.IsTrue(File.Exists(fixture), "the game wrote " + fixture);
+            MachineHost.Stop();
+            yield return null;
+
+            var bootstrap = GameBootstrap.Instance;
+            Assert.IsNotNull(bootstrap, "the bootstrap that carries the race across the scene load");
+            GameBootstrap.DeferSceneLoad = true;
+            try
+            {
+                bootstrap.StartRace("20_Race", RaceConfig.Practice(RaceSession.DefaultTrackId, 3));
+            }
+            finally
+            {
+                GameBootstrap.DeferSceneLoad = false;
+            }
+
+            var go = new GameObject("gameport machine test");
+            go.SetActive(false);
+            var session = go.AddComponent<RaceSession>();
+            session.Configure(RaceSession.DefaultTrackId, "", "racer0.art", "cars.mat", true);
+            session.ConfigureSource(RaceBootMode.SingleRace, true);
+            go.SetActive(true);
+
+            var runner = session.Runner;
+            Assert.IsNotNull(runner);
+            float until = Time.realtimeSinceStartup + 300f;
+            while (!session.PlayerAtStart && Time.realtimeSinceStartup < until)
+            {
+                runner.StepOnce();
+                yield return null;
+            }
+            if (!session.PlayerAtStart)
+            {
+                string status = session.Status;
+                Object.Destroy(go);
+                yield return null;
+                MachineHost.Stop();
+                ContentRuntime.Shutdown();
+                System.Environment.SetEnvironmentVariable("SLIP_RACE_FIXTURE", oldFixture);
+                Assert.Ignore("the machine did not reach the practice race: " + status);
+            }
+
+            // The image's default player-1 binding is Joystick 1: the guest record carries that
+            // scheme and the machine's delivery keys (Space/Alt/Ctrl), so FUN_00059904 reads the
+            // stick from the gameport (0x201) instead of the ramped direction keys.
+            byte[] record = session.Machine.Read(MachineHost.Player1ControlRecord, 16);
+            Assert.IsNotNull(record);
+            Assert.AreEqual(ControlBinding.SchemeJoystick1, record[0] | (record[1] << 8),
+                            "the guest's player-1 record is Joystick 1");
+            Assert.AreEqual(0x39, record[10] | (record[11] << 8), "accel is the delivered Space key");
+
+            // Half stick and South held: the axes reach [0x54420] at the stick's own value on the
+            // first frame that shows them (the keyboard's FUN_00059a05 ramp would build up over
+            // many frames) - pitch up is negative at [0x54422].  The host's expected value is what
+            // InputRouter samples for the same devices (the Input System's stick deadzone processor
+            // rescales 0.5 to about 0.514).
+            InputSystem.QueueStateEvent(pad,
+                new GamepadState { leftStick = new Vector2(0.5f, 0.5f) }.WithButton(GamepadButton.South));
+            yield return null;
+            var probeGo = new GameObject("host sample probe");
+            var probe = probeGo.AddComponent<InputRouter>();
+            yield return null;
+            var probeSample = probe.Sample();
+            Object.Destroy(probeGo);
+            Assert.Greater(probeSample.Yaw, 0x1000, "the stick is deflected well past the deadzone");
+            short yaw = 0, pitch = 0;
+            byte[] buttons = null;
+            until = Time.realtimeSinceStartup + 20f;
+            while (Time.realtimeSinceStartup < until)
+            {
+                runner.StepOnce();
+                yield return null;
+                byte[] axes = session.Machine.Read(0x54420, 4);
+                buttons = session.Machine.Read(0x54424, 2);
+                if (axes == null) continue;
+                yaw = (short)(axes[0] | (axes[1] << 8));
+                pitch = (short)(axes[2] | (axes[3] << 8));
+                if (yaw != 0 || pitch != 0) break;
+            }
+            // the gameport counts in reads: 1 count = 0x4000/400 = 41 units of the axis
+            int tolerance = 0x4000 / 400 + 1;
+            Assert.That(yaw, Is.InRange(probeSample.Yaw - tolerance, probeSample.Yaw + tolerance),
+                        "the guest's axis 1 follows the stick on its first frame (sample " + probeSample.Yaw + ", guest " + yaw + ")");
+            Assert.That(pitch, Is.InRange(-probeSample.Pitch - tolerance, -probeSample.Pitch + tolerance),
+                        "the guest's axis 2 follows the stick (up is negative) on its first frame");
+            Assert.IsNotNull(buttons);
+            Assert.AreNotEqual(0, buttons[0] & 2, "South is the fire button: [0x54424] bit 1");
+
+            InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = new Vector2(-1f, 0f) });
+            yield return null;
+            short before = yaw;
+            until = Time.realtimeSinceStartup + 20f;
+            while (Time.realtimeSinceStartup < until)
+            {
+                runner.StepOnce();
+                yield return null;
+                byte[] axes = session.Machine.Read(0x54420, 4);
+                if (axes == null) continue;
+                yaw = (short)(axes[0] | (axes[1] << 8));
+                if (yaw != before) break;
+            }
+            Assert.AreEqual(-0x4000, yaw, "full left is -0x4000");
+
+            InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = Vector2.zero });
+            yield return null;
+            until = Time.realtimeSinceStartup + 20f;
+            while (Time.realtimeSinceStartup < until)
+            {
+                runner.StepOnce();
+                yield return null;
+                byte[] axes = session.Machine.Read(0x54420, 4);
+                if (axes == null) continue;
+                if ((short)(axes[0] | (axes[1] << 8)) == 0 &&
+                    (short)(axes[2] | (axes[3] << 8)) == 0) break;
+            }
+            byte[] centred = session.Machine.Read(0x54420, 4);
+            Assert.AreEqual(0, (short)(centred[0] | (centred[1] << 8)), "the stick at rest reads 0");
+            Assert.AreEqual(0, (short)(centred[2] | (centred[3] << 8)));
+
+            Object.Destroy(go);
+            yield return null;
+            MachineHost.Stop();
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            System.Environment.SetEnvironmentVariable("SLIP_RACE_FIXTURE", oldFixture);
+        }
     }
 }

@@ -37,6 +37,8 @@ namespace Slipstream.Game
         static string _replay = "";
         static int _difficulty = ConfigurationSettings.DefaultDifficulty;
         static bool _damage = ConfigurationSettings.DefaultDamage;
+        static ControlBinding _controls1;
+        static ControlBinding _controls2;
 
         static OriginalMachine _preview;
         static Thread _previewThread;
@@ -70,6 +72,10 @@ namespace Slipstream.Game
         public const uint DifficultyOverride = 0x47234;
         /// <summary>[0x47238]: Damage override; -1 reads <see cref="DamageGlobal"/>.</summary>
         public const uint DamageOverride = 0x47238;
+        /// <summary>[0x492BA]: player 1's control record (8 words, scheme first) - FUN_00059869 reads it every frame.</summary>
+        public const uint Player1ControlRecord = 0x492BA;
+        /// <summary>[0x492CA]: player 2's control record.</summary>
+        public const uint Player2ControlRecord = 0x492CA;
 
         static readonly byte[] MinusOne = { 0xff, 0xff, 0xff, 0xff };
 
@@ -211,6 +217,8 @@ namespace Slipstream.Game
                 _replay = replayPath ?? "";
                 _difficulty = settings.difficulty;
                 _damage = settings.damage;
+                _controls1 = InputRouter.ResolveControl(settings.controls1);
+                _controls2 = InputRouter.ResolveControl(settings.controls2);
                 _log = LogPath();
                 _plugin = PluginPath();
                 var thread = new Thread(Boot) { IsBackground = true, Name = "slipstream machine" };
@@ -303,13 +311,31 @@ namespace Slipstream.Game
             bool written = machine.WriteWord(DifficultyGlobal, (ushort)difficulty) &&
                            machine.WriteWord(DamageGlobal, (ushort)(_damage ? 1 : 0)) &&
                            machine.Write(DifficultyOverride, MinusOne, 4) &&
-                           machine.Write(DamageOverride, MinusOne, 4);
+                           machine.Write(DamageOverride, MinusOne, 4) &&
+                           machine.Write(Player1ControlRecord,
+                                         ControlBinding.MachineRecord(_controls1, 1).ToRecordBytes(), 16) &&
+                           machine.Write(Player2ControlRecord,
+                                         ControlBinding.MachineRecord(_controls2, 2).ToRecordBytes(), 16);
             if (!written)
             {
-                error = "machine: cannot write Difficulty/Damage into guest RAM";
+                error = "machine: cannot write Difficulty/Damage and the control records into guest RAM";
                 return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// The effective binding this session started with (device fallback applied): the
+        /// scheme the guest's control records carry, and the record the race loop samples.
+        /// </summary>
+        public static ControlBinding Player1Controls
+        {
+            get { lock (Gate) return _controls1; }
+        }
+
+        public static ControlBinding Player2Controls
+        {
+            get { lock (Gate) return _controls2; }
         }
 
         static void Boot()

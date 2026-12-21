@@ -230,6 +230,12 @@ SLIP_API void slip_set_controls(unsigned controls);
  * second binding record's keys (0x492CA: O/P/Q/A the axes, M/X/Z the buttons). */
 SLIP_API void slip_set_controls2(unsigned controls);
 
+/* The two sticks' positions, the analog axes a joystick-scheme record reads: ±0x4000 in the
+ * host's units (yaw positive right, pitch positive up), for player 1 and player 2.  The guest
+ * reads them from the gameport at port 0x201 (FUN_000207bd, docs/formats/configuration.md);
+ * the keyboard scheme ignores them and runs its own ramp (FUN_00059a05) on its key words. */
+SLIP_API void slip_set_axes(int yaw1, int pitch1, int yaw2, int pitch2);
+
 /* A key tap, for the keys the game reads out of its own key table rather than as a control
  * bit - the view table's function keys (0x42CAB: F1..F5 = scans 0x3B..0x3F for player 1,
  * F6..F10 = 0x40..0x44 for player 2).  FUN_00043EA3 tests the scan with FUN_000204F5, which

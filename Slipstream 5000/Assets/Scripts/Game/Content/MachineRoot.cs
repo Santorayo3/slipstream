@@ -195,17 +195,7 @@ namespace Slipstream.Game
 
         static void WriteRecord(byte[] block, int offset, ControlBinding binding)
         {
-            int at = offset;
-            ushort[] words =
-            {
-                (ushort)binding.scheme, (ushort)binding.left, (ushort)binding.right, (ushort)binding.up,
-                (ushort)binding.down, (ushort)binding.accel, (ushort)binding.fire, (ushort)binding.select,
-            };
-            foreach (ushort word in words)
-            {
-                block[at++] = (byte)(word & 0xFF);
-                block[at++] = (byte)(word >> 8);
-            }
+            Array.Copy(binding.ToRecordBytes(), 0, block, offset, 16);
         }
 
         /// <summary>The folder a content source names: the folder itself, or the folder of a file source.</summary>

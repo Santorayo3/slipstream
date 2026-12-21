@@ -475,12 +475,40 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     runs the original's sticky-axis ramp (`FUN_00059A05`, `InputAxisRamp`): both axes advance by
     `min([0x12D70] << 2, 0x4000)` per sample toward ±0x4000 while the direction key is held and
     decay by the same step to 0 when released, with the frame's `DeltaScale` passed by
-    `RaceSession` (`Sample(frame.DeltaScale)`).  Joystick axes deliberately stay on the port's
-    normalized-range calibration (`JoystickCalibration`): the DOS raw gameport calibration is not
-    ported (modern devices are calibrated by the OS), which is why the two Calibrate Joystick
-    buttons are omitted from the Controls panel.  Modern gamepads map all four face buttons
-    (`buttonSouth/East/West/North` as B1/B2/B3/B4) and their four shoulder/trigger controls to the
-    extra binding codes.
+    `RaceSession` (`Sample(frame.DeltaScale)`).  Joystick axes stay on the port's normalized-range
+    calibration (`JoystickCalibration`; modern devices are calibrated by the OS, which is why the
+    two Calibrate Joystick buttons are omitted from the Controls panel); they are **not ramped**.
+    Modern gamepads map all four face buttons (`buttonSouth/East/West/North` as B1/B2/B3/B4) and
+    their four shoulder/trigger controls to the extra binding codes.
+  * **Machine-path controls and the gameport (2026-12-21)**: the original machine reads its two
+    records every frame (`FUN_00059869` at `0x59874`/`0x598d3`), so `MachineHost.ApplyConfigurationWords`
+    writes them into guest RAM (`0x492BA`/`0x492CA`) from the session's effective bindings:
+    `ControlBinding.MachineRecord` keeps a joystick binding's joystick scheme (Joystick 1/2) and
+    maps Keyboard/Mouse to the guest's keyboard scheme, with the seven key words always the scan
+    codes the plugin presses (`g_player1_keys`: arrows + Space/Alt/Ctrl; `g_player2_keys`: O/P/Q/A +
+    M/X/Z).  The **keyboard scheme** gets those direction keys pressed and the guest ramps its own
+    axes with `FUN_00059A05`; a **joystick scheme** reads the gameport at port `0x201` (the image's
+    own P1 record is Joystick 1): `FUN_00059904` scheme 1/2 calls `FUN_000207BD`, which calls
+    `FUN_0002089A` to trigger the axis one-shots (a write to `0x201`) and count the reads of
+    `0x201` while an axis bit stays set.  The plugin models that port (`runtime32.c`):
+    `gameport_set_stick(port, axis1, axis2)` sets each axis's timer in reads (`GAMEPORT_REST` = 400
+    at centre, 0..800 over the travel; axis 1 positive right, axis 2 positive down) from
+    `slip_set_axes`, which `RaceSession.SendAxes` calls with the analog sample (yaw, pitch with
+    pitch positive up, so the plugin negates pitch).  `gameport_calibrate` marks both sticks
+    calibrated in the guest's block at `0x1FBE8` and writes centre `REST+1` with ranges `±REST`
+    (the raw value `FUN_0002089A` returns is the count + 1: its loop calls `host_poll`, which
+    delivers the frame's timer callback - `FUN_0002090B` reads `0x201` for the buttons - once
+    during the loop), so `FUN_000207BD` normalises the counted reads back to the host's stick
+    value: proportional, immediate, with only the original's `0x400` deadzone.  Measured in the
+    harness: yaw 2048/4096/8192/12288/±16384 in gives 2048/4096/8192/12288/±16384 at `[0x54420]`
+    (pitch up 0x2000 gives `[0x54422]` -8192), 0x100 gives 0, one frame each; the keyboard
+    record still ramps (0 -> 3668 -> 7336 on consecutive frames).
+
+    The **machine folder's `SLIPSTRM.CFG`** still carries the keyboard records
+    (`MachineRoot.BuildMachineConfig`): it is what the bare boot reads, and the host's written
+    records replace it in RAM right after `slip_machine_open`/`slip_machine_open_state` (and again
+    when the front-end walk reaches the race, because the guest's startup check `FUN_0004989C`
+    reloads the CFG block).
 * **Language everywhere (2026-12-17)**: the saved language word is global through `Localisation`.
   `ConfigurationSettings.NotifyChanged()` reaches the Start/Race menus (`mainmenu.st<n>`), Vehicle
   Select (`ch_team.st<n>`), View descriptions (`viewcar.st<n>`), Choose Track title (`chtrack.st<n>`)

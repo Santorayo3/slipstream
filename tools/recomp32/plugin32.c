@@ -449,7 +449,12 @@ static int machine_open_common(const char *exe_path, const char *res_root, char 
      * editor could not reach a race).  It goes before machine_prepare() because every
      * device model samples this clock while it initialises. */
     host_set_clock(0, 0);
+    gameport_set_stick(0, 0, 0);
+    gameport_set_stick(1, 0, 0);
     if (!machine_prepare(res_root)) { set_error("the machine did not boot"); goto failed; }
+    /* the boot's own auto-calibration (FUN_00020546 at 0x1FD97) reads the sticks at rest;
+     * the block is then put to the model's own ranges so the counts come back unchanged */
+    gameport_calibrate();
     g_frame_hook = plugin_frame_hook;
     g_poll_hook = plugin_poll_hook;
     InterlockedExchange(&g_park, 1);
@@ -527,6 +532,8 @@ int slip_machine_open_state(const char *exe_path, const char *res_root,
         set_error("slip_machine_open_state: the fixture did not apply completely");
         goto failed;
     }
+    /* the fixture's own block is whatever was recorded from; the model's ranges go back */
+    gameport_calibrate();
     if (!st.entry) {
         state_free(&st);
         set_error("slip_machine_open_state: the fixture names no entry");
@@ -1607,6 +1614,16 @@ void slip_set_controls(unsigned controls)
 void slip_set_controls2(unsigned controls)
 {
     InterlockedExchange(&g_want2, (LONG)controls);
+}
+
+/* The two sticks, in the host's own units (±0x4000: yaw positive right, pitch positive
+ * up).  They go to the gameport the guest's joystick schemes read (port 0x201); the guest's
+ * axis 2 is positive down, as its keyboard's up key ramps it negative, so pitch turns over
+ * here.  The keyboard scheme never reads the gameport. */
+void slip_set_axes(int yaw1, int pitch1, int yaw2, int pitch2)
+{
+    gameport_set_stick(0, yaw1, -pitch1);
+    gameport_set_stick(1, yaw2, -pitch2);
 }
 
 int slip_tap_key(int scan)

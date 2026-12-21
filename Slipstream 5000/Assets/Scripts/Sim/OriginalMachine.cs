@@ -152,6 +152,9 @@ namespace Slipstream.Sim
         [DllImport(Dll, EntryPoint = "slip_set_controls2", CallingConvention = CallingConvention.Cdecl)]
         static extern void SetControls2Native(uint controls);
 
+        [DllImport(Dll, EntryPoint = "slip_set_axes", CallingConvention = CallingConvention.Cdecl)]
+        static extern void SetAxesNative(int yaw1, int pitch1, int yaw2, int pitch2);
+
         [DllImport(Dll, EntryPoint = "slip_tap_key", CallingConvention = CallingConvention.Cdecl)]
         static extern int TapKeyNative(int scan);
 
@@ -670,6 +673,15 @@ namespace Slipstream.Sim
 
         /// <summary>Player 2's controls (the split-screen race), read from the second binding record.</summary>
         public void SetControls2(MachineControls controls) => SetControls2Native((uint)controls);
+
+        /// <summary>
+        /// The two sticks' positions for the joystick schemes, ±0x4000 in the host's units
+        /// (yaw positive right, pitch positive up): player 1's and player 2's.  The guest reads
+        /// them from the gameport (port 0x201) through its own joystick branch; a keyboard-scheme
+        /// record ignores them and ramps its direction keys instead.
+        /// </summary>
+        public void SetAxes(int yaw1, int pitch1, int yaw2, int pitch2) =>
+            SetAxesNative(yaw1, pitch1, yaw2, pitch2);
 
         /// <summary>
         /// Taps one key of the original's own key table (<c>slip_tap_key</c>): the make code goes in

@@ -1174,15 +1174,17 @@ namespace Slipstream.Game
         void StepOriginal(in SimFrame frame)
         {
             var sample = _input != null ? _input.Sample(frame.DeltaScale) : default;
-            _machine.SetControls(ControlsOf(sample));
+            _machine.SetControls(ControlsOf(sample, KeysForGuest(MachineHost.Player1Controls)));
             SendFreeCameraKeys();
+            var second = default(InputSample);
             if (_splitScreen)
             {
                 // FUN_00059869 reads the second binding record (0x492CA) into [0x5442C..0x54430]
                 // whenever [0x543DF] names a second player (docs/formats/records.md)
-                var second = _input != null ? _input.SampleSecond(frame.DeltaScale) : default;
-                _machine.SetControls2(ControlsOf(second));
+                second = _input != null ? _input.SampleSecond(frame.DeltaScale) : default;
+                _machine.SetControls2(ControlsOf(second, KeysForGuest(MachineHost.Player2Controls)));
             }
+            SendAxes(sample, second);
 
             if (_simBaseMs < 0) _simBaseMs = frame.Milliseconds;
             long target = (long)_guestBaseMs + (long)(frame.Milliseconds - (uint)_simBaseMs);
@@ -1727,19 +1729,47 @@ namespace Slipstream.Game
         /// <summary>The history's <paramref name="index"/>-th frame, oldest first.</summary>
         RaceState FrameAt(int index) => _frames[(_frameHead + index) % _frames.Length];
 
+        /// <summary>True when the player's guest record runs the keyboard scheme: only that one
+        /// turns the directions into keys and ramps them (FUN_00059a05); a joystick scheme reads
+        /// the gameport instead (<see cref="SendAxes"/>).</summary>
+        static bool KeysForGuest(ControlBinding binding) =>
+            binding == null || ControlBinding.MachineScheme(binding.scheme) == ControlBinding.SchemeKeyboard;
+
+        /// <summary>
+        /// The gameport sticks: a joystick-scheme record reads its axes through FUN_000207bd,
+        /// so the host's analog sample goes to whichever stick the player's record names.  The
+        /// keyboard scheme never reads the gameport.
+        /// </summary>
+        void SendAxes(in InputSample first, in InputSample second)
+        {
+            var c1 = MachineHost.Player1Controls;
+            var c2 = _splitScreen ? MachineHost.Player2Controls : null;
+            int s1 = ControlBinding.MachineScheme(c1 != null ? c1.scheme : ControlBinding.SchemeKeyboard);
+            int s2 = c2 != null ? ControlBinding.MachineScheme(c2.scheme) : ControlBinding.SchemeKeyboard;
+            int yaw1 = 0, pitch1 = 0, yaw2 = 0, pitch2 = 0;
+            if (s1 == ControlBinding.SchemeJoystick1) { yaw1 = first.Yaw; pitch1 = first.Pitch; }
+            else if (s1 == ControlBinding.SchemeJoystick2) { yaw2 = first.Yaw; pitch2 = first.Pitch; }
+            if (s2 == ControlBinding.SchemeJoystick1) { yaw1 = second.Yaw; pitch1 = second.Pitch; }
+            else if (s2 == ControlBinding.SchemeJoystick2) { yaw2 = second.Yaw; pitch2 = second.Pitch; }
+            _machine.SetAxes(yaw1, pitch1, yaw2, pitch2);
+        }
+
         /// <summary>The player's controls as the keys the original reads (GameplayConstants bits).</summary>
-        static MachineControls ControlsOf(in InputSample sample)
+        static MachineControls ControlsOf(in InputSample sample, bool directions)
         {
             var c = MachineControls.None;
             if (sample.IsDown(GameplayConstants.ButtonThrottle)) c |= MachineControls.Throttle;
             if (sample.IsDown(GameplayConstants.ButtonFire)) c |= MachineControls.Fire;
             if (sample.IsDown(GameplayConstants.ButtonSelectWeapon)) c |= MachineControls.Select;
-            // The machine's guest runs its own FUN_00059A05 ramp from the keys, so hand it the
-            // held directions rather than the already-ramped axis values.
-            if (sample.Right) c |= MachineControls.Right;
-            if (sample.Left) c |= MachineControls.Left;
-            if (sample.Up) c |= MachineControls.Up;
-            if (sample.Down) c |= MachineControls.Down;
+            // The keyboard scheme's guest runs its own FUN_00059A05 ramp from the direction
+            // keys; a joystick scheme takes the stick from the gameport, so no keys go in.
+            if (directions)
+            {
+                if (sample.Right) c |= MachineControls.Right;
+                if (sample.Left) c |= MachineControls.Left;
+                if (sample.Up) c |= MachineControls.Up;
+                if (sample.Down) c |= MachineControls.Down;
+            }
             return c;
         }
 
