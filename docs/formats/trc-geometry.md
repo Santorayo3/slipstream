@@ -260,9 +260,15 @@ drawer), so two coincident panels of one box are separated by *which of them com
 per-panel fact, and the same material pair can be ordered both ways in different boxes (CAN's
 `TRNCFloor1`/`TRNCFloor2` overlap 6 times one way and 5 the other; the bank lies before the floor in box
 `0x4842` and after it in box `0x1134`).  So `TrackMeshBuilder` writes each panel's index into the mesh
-(`TEXCOORD1.x`, `TrackMeshBuilder.PaintChannel`) and the track shaders lean the fragment towards the
-camera by `index * LayerDepthBias` in the depth they write (`SV_Depth`, in NDC units); the depth test
-then resolves a coincident pair exactly as the file paints it.
+(`TEXCOORD1.x`, `TrackMeshBuilder.PaintChannel`) and the track shaders subtract `index * LayerDepthBias`
+from the fragment's interpolated view depth before projecting it to `SV_Depth`; the depth test then
+resolves a coincident pair exactly as the file paints it.  The lean is in **world units**, not NDC:
+one pool unit is 1/1024 = 0.0009766 world units, and `LayerDepthBias` is 0.001 so one paint step clears
+a one-pool-unit discrepancy.  CAN box 0x4e06 panel 7 (`WaterTRRF`) has one corner one pool unit above the
+bank (`TRNCBank`, panel 11, painted four steps later); the old 1e-6 NDC step happened to shrink below that
+pool unit at close range and let the water clip triangular holes through the bank texture, while growing
+to a much larger world offset at distance.  A world depth lean is fixed at every distance and stays
+well below `SpanQuadsLean`.
 
 The lean must be *towards* the camera, and on a reversed-Z target that means *adding* to the stored
 depth - the first version subtracted and pushed the later panel behind the earlier one, which is what

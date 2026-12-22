@@ -1997,6 +1997,43 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void PaintOrderStepClearsTheCanWaterBankOnePoolUnitOffset()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            // CAN box 0x4e06 lists water panel 7 (`WaterTRRF`) before the bank panel 11 (`TRNCBank`).
+            // The bank is flat at y = 16.000, while one water vertex sits one pool unit higher
+            // (0.0009766 world).  The original paints the later bank over the water; the port's paint
+            // step must be larger than that one-unit slope or the water cuts through the bank.
+            var graph = TrackSlotGraph.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+            var scenery = TrackScenery.Parse(Entry("CAN", ".TRD"), "CAN.TRD").Value;
+            var offsets = TrackMeshBuilder.BoxOffsets(graph, scenery);
+            var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT").Value;
+            var geometry = TrackGeometry.Parse(Entry("CAN", ".TRC"), offsets, "CAN.TRC", materials).Value;
+
+            TrackSlot boxSlot = default;
+            bool found = false;
+            foreach (var slot in TrackMeshBuilder.Placements(graph, scenery))
+                if (slot.BoxOffset == 0x4e06) { boxSlot = slot; found = true; break; }
+            Assert.IsTrue(found, "CAN places box 0x4e06");
+            var box = geometry.Boxes[0x4e06];
+            TrackPanel water = box.PanelAt(7), bank = box.PanelAt(11);
+            Assert.AreEqual("WaterTRRF", materials.Materials[water.MaterialIndex].Name);
+            Assert.AreEqual("TRNCBank", materials.Materials[bank.MaterialIndex].Name);
+
+            double bankY = boxSlot.Origin.Y + box.Pool.Vertices[bank.Indices[0]].WorldY;
+            double maxWaterOffset = 0;
+            foreach (int index in water.Indices)
+            {
+                double waterY = boxSlot.Origin.Y + box.Pool.Vertices[index].WorldY;
+                maxWaterOffset = System.Math.Max(maxWaterOffset, waterY - bankY);
+            }
+            Assert.Greater(maxWaterOffset, 0.0, "the water is tilted one pool unit above the bank");
+            Assert.Greater(TrackMeshBuilder.LayerDepthBias, maxWaterOffset,
+                           "one paint step must clear the one-pool-unit water corner");
+        }
+
+        [Test]
         public void TheDecalDetectionFollowsThePanelGeometry()
         {
             if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");

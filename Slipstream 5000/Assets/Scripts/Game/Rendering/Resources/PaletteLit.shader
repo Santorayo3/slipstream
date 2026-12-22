@@ -63,10 +63,12 @@ Shader "Slipstream/PaletteLit"
         // (`ShpMeshBuilder`); the track panels keep both sides, as their walker draws them.
         _Cull ("Cull mode (0 off, 1 front, 2 back)", Float) = 0
         _Ambient ("Ambient", Range(0,1)) = 0.62
-        // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
+        // How far one step of the mesh's paint order leans towards the camera in view depth, in world units
         // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
-        // the order the original's drawer paints them in; the fragment shader adds it to its output depth.
-        _LayerDepthBias ("Layer depth bias per paint step", Float) = 0
+        // the order the original's drawer paints them in; the fragment shader subtracts it from its view
+        // depth before projecting, like `_ViewDepthBias`, so the bias is a fixed world distance and cannot
+        // grow with distance the way an NDC offset did.
+        _LayerDepthBias ("Layer depth bias per paint step (world units)", Float) = 0
         // The same lean for a surface that must clear a *world* gap instead of a paint step: the
         // ceiling lights sit on a roof panel's bilinear surface while the panel is drawn as a fan of its
         // corners, so the two differ by up to 0.008 world units.  A world distance is the right unit - an
@@ -186,22 +188,23 @@ Shader "Slipstream/PaletteLit"
                 return o;
             }
 
-            // The device depth for a fragment `recess` world units further from the eye (positive) or
-            // leaned `layerLean` NDC units towards it at `viewDepth`.  `UNITY_MATRIX_P` is the GPU
-            // projection the rasterizer uses, so the formula matches SV_Position's own depth; the
-            // world distance is subtracted from the interpolated view depth (not from clip z) and is
-            // therefore exact even where the triangle crosses the eye.  A fragment at or behind the
-            // near plane clamps to the nearest depth, where the original's paint order still wins.
+            // The device depth for a fragment `recess` world units further from the eye (positive) and
+            // leaned `_ViewDepthBias` / `layerLean` world units towards it at `viewDepth`.
+            // `UNITY_MATRIX_P` is the GPU projection the rasterizer uses, so the formula matches
+            // SV_Position's own depth; the world distances are subtracted from the interpolated view depth
+            // (not from clip z) and are therefore exact even where the triangle crosses the eye.  A
+            // fragment at or behind the near plane clamps to the nearest depth, where the original's
+            // paint order still wins.
             float SlipTrackDepth (float viewDepth, float recess, float layerLean)
             {
-                float leaned = max(viewDepth - _ViewDepthBias + recess, 1e-3);
+                float leaned = max(viewDepth - _ViewDepthBias - layerLean + recess, 1e-3);
                 float z = UNITY_MATRIX_P._m33 > 0.5
                     ? UNITY_MATRIX_P._m22 * -leaned + UNITY_MATRIX_P._m23
                     : -UNITY_MATRIX_P._m22 + UNITY_MATRIX_P._m23 / leaned;
                 #if defined(UNITY_REVERSED_Z)
-                return saturate(z + layerLean);
+                return saturate(z);
                 #else
-                return saturate(z * 0.5 + 0.5 - layerLean * 0.5);
+                return saturate(z * 0.5 + 0.5);
                 #endif
             }
 

@@ -392,15 +392,21 @@ namespace Slipstream.Game
         public const float DirectionScale = 1f / 16384f;
 
         /// <summary>
-        /// How far one step of the paint order leans towards the camera *in the depth buffer*, in NDC units.
+        /// How far one step of the paint order leans towards the camera, in **world units of view depth**.
         /// The original has no depth buffer: two coincident surfaces are settled by which panel is painted
         /// last, and the mesh reproduces that by carrying each panel's index in its box's panel list (the
         /// order `FUN_00039ACA` draws them in) in <see cref="PaintChannel"/> and leaning the fragment by
-        /// that index in the depth test.  A later panel can sit a hair *below* the one before it in the file
-        /// - CAN's water is 1/1024 above its floor in places - so an equal-depth test alone would reject it.
-        /// No vertex moves: the mesh keeps the original's positions exactly.
+        /// that index in the depth test.  No vertex moves: the mesh keeps the original's positions exactly.
+        ///
+        /// One pool unit is 1/1024 = 0.0009766 world units.  CAN box 0x4e06 puts its water panel 7 one
+        /// pool unit above the bank panel 11 at one corner (the water's sixth vertex), and the bank is
+        /// painted later: a step smaller than a pool unit let the tilted water win at close range and cut
+        /// triangular holes through the bank texture.  The lean is subtracted from interpolated view depth
+        /// before projection rather than added in NDC: an NDC step shrank below one pool unit at close
+        /// range and grew into a multi-unit world offset at distance.  At 0.001 a single paint step clears
+        /// one pool unit and a whole box's indices stay well below <see cref="SpanQuadsLean"/>.
         /// </summary>
-        public const float LayerDepthBias = 1e-6f;
+        public const float LayerDepthBias = 0.001f;
 
         /// <summary>
         /// How far the ceiling-light quads lean towards the camera, in **world units** - not in paint steps,

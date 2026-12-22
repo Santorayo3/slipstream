@@ -22,10 +22,11 @@ Shader "Slipstream/PaletteTexturedLit"
         // .SHP shapes carry their coplanar-order depth step in TEXCOORD2.y in mesh units; the vertex
         // shader scales it by the object's scale.  Track panels carry world units and leave this 0.
         _RecessInMeshUnits ("Panel recess is in mesh units", Range(0,1)) = 0
-        // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
+        // How far one step of the mesh's paint order leans towards the camera in view depth, in world units
         // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
-        // the order the original's drawer paints them in; the fragment shader adds it to its output depth.
-        _LayerDepthBias ("Layer depth bias per paint step", Float) = 0
+        // the order the original's drawer paints them in; the fragment shader subtracts it from its view
+        // depth before projecting, so the bias is a fixed world distance and cannot grow with distance.
+        _LayerDepthBias ("Layer depth bias per paint step (world units)", Float) = 0
         // Track meshes carry a placed panel id in TEXCOORD2.x; the global panel texture's g says whether
         // the current view mask draws that box (TrackVisibility).
         _UsePanelData ("Use per-panel visibility", Range(0,1)) = 0
@@ -121,17 +122,17 @@ Shader "Slipstream/PaletteTexturedLit"
 
             // The device depth for a fragment `recess` world units further from the eye (the
             // TrackMeshBuilder.DuplicatePanelRecess of an earlier duplicate panel) and leaned
-            // `layerLean` NDC units towards it at `viewDepth`.
+            // `layerLean` world units towards it at `viewDepth` (the same rule as PaletteLit).
             float SlipTrackDepth (float viewDepth, float recess, float layerLean)
             {
-                float leaned = max(viewDepth + recess, 1e-3);
+                float leaned = max(viewDepth - layerLean + recess, 1e-3);
                 float z = UNITY_MATRIX_P._m33 > 0.5
                     ? UNITY_MATRIX_P._m22 * -leaned + UNITY_MATRIX_P._m23
                     : -UNITY_MATRIX_P._m22 + UNITY_MATRIX_P._m23 / leaned;
                 #if defined(UNITY_REVERSED_Z)
-                return saturate(z + layerLean);
+                return saturate(z);
                 #else
-                return saturate(z * 0.5 + 0.5 - layerLean * 0.5);
+                return saturate(z * 0.5 + 0.5);
                 #endif
             }
 
