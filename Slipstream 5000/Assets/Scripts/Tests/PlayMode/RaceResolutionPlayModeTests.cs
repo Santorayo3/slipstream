@@ -46,6 +46,8 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(480, renderer.VirtualHeight);
             Assert.AreEqual(medium.x, renderer.Texture.width);
             Assert.AreEqual(medium.y, renderer.Texture.height);
+            Assert.AreEqual(Mathf.Max(1, QualitySettings.antiAliasing), renderer.Texture.antiAliasing,
+                            "the virtual race texture takes the Quality setting's MSAA");
             Assert.AreSame(renderer.Texture, cam1.targetTexture);
             Assert.AreSame(renderer.Texture, cam2.targetTexture, "the split screen's second camera is invisible in one player but wired too");
             Assert.AreSame(renderer.Texture, renderer.PresentedTexture);

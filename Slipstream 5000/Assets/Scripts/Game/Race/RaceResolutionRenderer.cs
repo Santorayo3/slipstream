@@ -156,7 +156,7 @@ namespace Slipstream.Game
                 wrapMode = TextureWrapMode.Clamp,
                 useMipMap = false,
                 autoGenerateMips = false,
-                antiAliasing = 1,
+                antiAliasing = Mathf.Max(1, QualitySettings.antiAliasing),
             };
             texture.Create();
             return texture;

@@ -381,6 +381,8 @@ namespace Slipstream.PlayMode.Tests
             foreach (var view in Object.FindObjectsByType<BestDriversModelView>(FindObjectsSortMode.None))
                 if (view.Vehicle == 0 && view.Texture == craftImage.texture) craftView = view;
             Assert.IsNotNull(craftView, "RACER0.SHP is the first entry's vehicle");
+            Assert.AreEqual(Mathf.Max(1, QualitySettings.antiAliasing), craftView.Texture.antiAliasing,
+                            "the craft window's texture takes the Quality setting's MSAA");
             Assert.IsTrue(craftView.Visible, "the craft is being drawn");
             Assert.AreEqual(Quaternion.identity, craftView.Camera.transform.rotation,
                             "the window's camera looks straight down the view axis");

@@ -121,6 +121,8 @@ namespace Slipstream.Tests
             Assert.AreEqual(90, mirror.Texture.width);
             Assert.AreEqual(47, mirror.Texture.height);
             Assert.AreEqual(FilterMode.Point, mirror.Texture.filterMode);
+            Assert.AreEqual(Mathf.Max(1, QualitySettings.antiAliasing), mirror.Texture.antiAliasing,
+                            "the monitor's texture takes the Quality setting's MSAA");
 
             // native policy: the texture is resized in place, still on the projection's 90:47 grid
             mirror.OriginalResolution = false;

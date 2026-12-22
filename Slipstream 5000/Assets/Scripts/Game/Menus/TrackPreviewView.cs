@@ -477,7 +477,7 @@ namespace Slipstream.Game
                     name = "track preview",
                     filterMode = FilterMode.Point,
                     wrapMode = TextureWrapMode.Clamp,
-                    antiAliasing = 1,
+                    antiAliasing = Mathf.Max(1, QualitySettings.antiAliasing),
                 };
             }
 
@@ -489,7 +489,7 @@ namespace Slipstream.Game
                 _camera.clearFlags = CameraClearFlags.SolidColor;
                 _camera.backgroundColor = Color.black;
                 _camera.allowHDR = false;
-                _camera.allowMSAA = false;
+                _camera.allowMSAA = true;
                 _camera.useOcclusionCulling = false;
                 _camera.nearClipPlane = Near;
                 _camera.farClipPlane = Far;

@@ -185,6 +185,8 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsNotNull(model, "the view has a model");
             Assert.IsTrue(model.Visible, "the model is showing");
             Assert.IsNotNull(model.Texture, "the model has a render texture");
+            Assert.AreEqual(Mathf.Max(1, QualitySettings.antiAliasing), model.Texture.antiAliasing,
+                            "the View panel's texture takes the Quality setting's MSAA");
 
             for (int i = 0; i < 5; i++) yield return null;
 

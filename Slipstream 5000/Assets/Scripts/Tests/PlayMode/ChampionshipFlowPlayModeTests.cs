@@ -147,6 +147,8 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsNotNull(preview.View);
             Assert.IsTrue(preview.View.Ready, preview.View.Problem);
             Assert.IsNotNull(preview.View.Texture);
+            Assert.AreEqual(Mathf.Max(1, QualitySettings.antiAliasing), preview.View.Texture.antiAliasing,
+                            "the preview's off-screen 3D target takes the Quality setting's MSAA");
             Assert.IsNotNull(preview.View.Cameras);
             Assert.AreEqual(preview.View.Texture, controller.CurrentPreview.View.Texture);
 

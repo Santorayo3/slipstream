@@ -364,7 +364,7 @@ namespace Slipstream.Game
                     name = "track globe",
                     filterMode = FilterMode.Point,
                     wrapMode = TextureWrapMode.Clamp,
-                    antiAliasing = 1,
+                    antiAliasing = Mathf.Max(1, QualitySettings.antiAliasing),
                 };
             }
 
@@ -376,7 +376,7 @@ namespace Slipstream.Game
                 _camera.clearFlags = CameraClearFlags.SolidColor;
                 _camera.backgroundColor = new Color(0f, 0f, 0f, 0f);   // the starfield shows through
                 _camera.allowHDR = false;
-                _camera.allowMSAA = false;
+                _camera.allowMSAA = true;
                 _camera.useOcclusionCulling = false;
                 _camera.nearClipPlane = Near;
                 _camera.farClipPlane = Far;

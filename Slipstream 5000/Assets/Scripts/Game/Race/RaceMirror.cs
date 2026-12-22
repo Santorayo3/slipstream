@@ -494,7 +494,7 @@ namespace Slipstream.Game
                 wrapMode = TextureWrapMode.Clamp,
                 useMipMap = false,
                 autoGenerateMips = false,
-                antiAliasing = 1,
+                antiAliasing = Mathf.Max(1, QualitySettings.antiAliasing),
             };
             _texture.Create();
             if (mirror != null) mirror.targetTexture = _texture;
@@ -525,7 +525,7 @@ namespace Slipstream.Game
             mirror.aspect = Aspect;
             mirror.cullingMask = view.cullingMask;
             mirror.allowHDR = false;
-            mirror.allowMSAA = false;
+            mirror.allowMSAA = true;
             mirror.useOcclusionCulling = false;
             mirror.depth = view.depth;
             _cameraConfigured = true;
