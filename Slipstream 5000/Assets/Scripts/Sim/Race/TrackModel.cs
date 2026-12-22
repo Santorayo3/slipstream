@@ -50,6 +50,13 @@ namespace Slipstream.Sim
         /// <summary>Slot record size, 0x22 bytes (docs/formats/track.md).</summary>
         public const int SlotBytes = 0x22;
 
+        /// <summary>
+        /// The first eight bytes of the refuel tunnel's surface name: `FUN_0003d568` compares the
+        /// material's first dword with "REFU" (`0x55464552`) and the second with "EL 3"
+        /// (`0x33204c45`), i.e. the runtime name's prefix "REFUEL 3".
+        /// </summary>
+        public const string RefuelNamePrefix = "REFUEL 3";
+
         static readonly IReadOnlyList<TrackPortal> NoPortals = new TrackPortal[0];
 
         readonly TrackSlotGraph _graph;
@@ -58,14 +65,19 @@ namespace Slipstream.Sim
         readonly Dictionary<int, TrackSlot> _slots;
         readonly Dictionary<int, IReadOnlyList<TrackPortal>> _portals;
 
-        TrackModel(string name, TrackSlotGraph graph, TrackBoxTable boxes, TrackGeometry geometry)
+        TrackModel(string name, TrackSlotGraph graph, TrackBoxTable boxes, TrackGeometry geometry,
+                   int refuelSlot, TrackSlot refuelRecord)
         {
             Name = name;
             _graph = graph;
             _boxes = boxes;
             _geometry = geometry;
-            _slots = new Dictionary<int, TrackSlot>(graph.Slots.Count);
+            RefuelSlot = refuelSlot;
+            _slots = new Dictionary<int, TrackSlot>(graph.Slots.Count + 1);
             foreach (var slot in graph.Slots) _slots[slot.Offset] = slot;
+            // the refuel slot is named by a group slot run, not necessarily by the driving graph; keep
+            // its record so Contains/TryGetSlot/TryGetBoxGeometry can answer for it
+            if (refuelSlot != 0) _slots[refuelRecord.Offset] = refuelRecord;
             _portals = BuildPortals(graph.Slots, geometry);
         }
 
@@ -132,8 +144,20 @@ namespace Slipstream.Sim
         /// <summary>The .TRD header's last slot, 0x1EB2 on CAN (where a race spawns the player).</summary>
         public int LastSlot => _graph.Last;
 
+        /// <summary>
+        /// The refuel tunnel's slot offset (`FUN_0003d568`), or 0 when the track has none.  The
+        /// original scans the group table's slot runs (the +0x04 runs, not the scenery trees) and
+        /// keeps the slot whose box's first panel list names the material "REFUEL 3" - CHICAGO's is
+        /// 0x1A42.  The vehicle update (`FUN_00035e53`) repairs a craft whose driver record sits in
+        /// this slot, and the slot draw (`FUN_0003d8c0`) spawns the lightning bolts around it.
+        /// </summary>
+        public int RefuelSlot { get; }
+
         /// <summary>Every slot reachable from the first or last slot, ordered by offset.</summary>
         public IReadOnlyList<TrackSlot> Slots => _graph.Slots;
+
+        /// <summary>The parsed geometry (pool, panel lists and material name table).</summary>
+        public TrackGeometry Geometry => _geometry;
 
         /// <summary>The lap the reader walks: the first slot's chain, closed when it returns.</summary>
         public TrackRoute Route => _graph.WalkRoute();
@@ -156,14 +180,82 @@ namespace Slipstream.Sim
             var validate = graph.Value.Validate(trc.Length);
             if (!validate.Ok) throw new InvalidOperationException(validate.Problem.ToString());
 
+            var groups = TrackGroupTable.Parse(trd, name + ".trd");
             var offsets = new List<int>();
             foreach (var slot in graph.Value.Slots)
                 if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset)) offsets.Add(slot.BoxOffset);
+            if (groups.Ok)
+            {
+                foreach (var group in groups.Value.Groups)
+                {
+                    if (group.SlotRunOffset == 0) continue;
+                    int count = U16(trd, group.SlotRunOffset);
+                    int at = group.SlotRunOffset + 2;
+                    for (int i = 0; i < count; i++, at += TrackGroupTable.SlotRecordBytes)
+                    {
+                        var slot = TrackSlotGraph.ReadSlot(trd, at);
+                        if (slot.BoxOffset != 0 && !offsets.Contains(slot.BoxOffset))
+                            offsets.Add(slot.BoxOffset);
+                    }
+                }
+            }
             var geometry = TrackGeometry.Parse(trc, offsets, name + ".trc");
             if (!geometry.Ok) throw new InvalidOperationException(geometry.Problem.ToString());
 
-            return new TrackModel(name, graph.Value, boxes.Value, geometry.Value);
+            TrackSlot refuelRecord = default(TrackSlot);
+            int refuel = groups.Ok ? FindRefuelSlot(trd, groups.Value, geometry.Value, out refuelRecord) : 0;
+            return new TrackModel(name, graph.Value, boxes.Value, geometry.Value, refuel, refuelRecord);
         }
+
+        /// <summary>
+        /// `FUN_0003d568`: walks the group table's slot runs and keeps the last slot whose box's
+        /// first panel list (list A, not the scenery list) carries a material whose runtime name
+        /// begins with <see cref="RefuelNamePrefix"/>.  The panel word is the .TRC material key
+        /// here, so the name comes from <see cref="TrackGeometry.NameRecords"/>; the original reads
+        /// the same name from the .MAT runtime table after the loader's remap.
+        /// </summary>
+        static int FindRefuelSlot(byte[] trd, TrackGroupTable table, TrackGeometry geometry,
+                                  out TrackSlot found)
+        {
+            found = default(TrackSlot);
+            int foundOffset = 0;
+            foreach (var group in table.Groups)
+            {
+                if (group.SlotRunOffset == 0) continue;
+                int count = U16(trd, group.SlotRunOffset);
+                int at = group.SlotRunOffset + 2;
+                for (int i = 0; i < count; i++, at += TrackGroupTable.SlotRecordBytes)
+                {
+                    TrackSlot slot = TrackSlotGraph.ReadSlot(trd, at);
+                    TrackBoxGeometry box;
+                    if (slot.BoxOffset == 0 || !geometry.Boxes.TryGetValue(slot.BoxOffset, out box)) continue;
+                    for (int p = 0; p < box.Panels.Count; p++)
+                    {
+                        if (!NamesRefuel(geometry, box.Panels[p].MaterialIndex & 0x7FFF)) continue;
+                        found = slot;
+                        foundOffset = slot.Offset;
+                        break;
+                    }
+                }
+            }
+            return foundOffset;
+        }
+
+        static bool NamesRefuel(TrackGeometry geometry, int materialKey)
+        {
+            for (int i = 0; i < geometry.NameRecords.Count; i++)
+            {
+                TrackNameRecord record = geometry.NameRecords[i];
+                if (record.MaterialKey != materialKey) continue;
+                string name = record.Name;
+                return name.Length >= RefuelNamePrefix.Length &&
+                       string.Compare(name, 0, RefuelNamePrefix, 0, RefuelNamePrefix.Length,
+                                      StringComparison.OrdinalIgnoreCase) == 0;
+            }
+            return false;
+        }
+
+        static int U16(byte[] b, int o) => b[o] | (b[o + 1] << 8);
 
         /// <summary>
         /// FUN_00038524: first the six bounds (in the slot's own frame), then every panel of the

@@ -379,6 +379,17 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   one-pixel lines, positive turn about camera +Z) and the `FUN_0003DB46` flame record is identified
   as the shot's own queued tracer segment (`0x3D4B7`/`0x3E26C`, `+0x2C` bit 31, `+0x30` zero),
   drawn at its second endpoint.
+* **Refuel tunnel lightning** is drawn (2026-12-21): `TrackModel.RefuelSlot` transcribes
+  `FUN_0003d568` (the group-run slot whose first panel list names `REFUEL 3`, CHICAGO `0x1A42`) and
+  `RaceRefuelEffect` transcribes `FUN_0003d8c0`/`FUN_00035aae`/`FUN_0003db46` - eight bolts per
+  craft in the slot, alternating the `lasr`/`lasl` mounts, 14.8926 units long, clipped to the slot,
+  eight zigzag quads each, palette `0x40..0x4F`, with a local copy of the `FUN_0003667b` LFSR
+  (seed `0x5A4A`) so the guest's RNG is not consumed.  `RaceSession` exposes the laser mounts and a
+  per-original-frame `FrameSerial`.  Presentation choices: the `0x40` half-width is floored to one
+  original row and the quads keep the Tracer shader's depth test.  Owed: the refuel slot's panel
+  shade override (`FUN_0001abd1(0x40, 0x4F)`) and its slot light (`[0x3d560]`) are not presented,
+  and the split screen's second view would need its own bolt set.  See
+  [race-screen.md](./race-screen.md) section 19.
 * **Race music theme changes**: the original's 10-second `FUN_00051F85`/`0x59366` sequence jump is
   implemented — `RaceMusic` carries the four per-song theme arrays (0x59366..) and the rank table
   (0x59112), and `RaceSession.SyncRaceMusic` reads `[0x59312]`/`[0x5930a]` after adoption and every

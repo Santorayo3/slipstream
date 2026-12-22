@@ -1,4 +1,4 @@
-// The weapons' tracers (docs/race-screen.md section 7.4).
+// The weapons' tracers and the refuel tunnel's lightning (docs/race-screen.md sections 7.4 and 19).
 //
 // The original queues a line per shot in FUN_0003D4B7's draw queue and paints it into the 320x200
 // frame with the two inks of its word (0xFD00FE: the red rows above and below a yellow core).  The
@@ -7,6 +7,7 @@
 // and depth-tested against the track the way any other surface is - which is what lets a wall in
 // front of a shot hide it.  It is two-sided (`Cull Off`): the stripe is built in the current view's
 // own plane, and an opponent shooting across the view or past the eye must never be seen edge-on.
+// The refuel tunnel's bolts (RaceRefuelEffect) use the same material for their view-plane ribbons.
 Shader "Slipstream/Tracer"
 {
     SubShader

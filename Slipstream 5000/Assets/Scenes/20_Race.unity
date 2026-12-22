@@ -15168,6 +15168,7 @@ GameObject:
   - component: {fileID: 1995913918}
   - component: {fileID: 1995913917}
   - component: {fileID: 1995913916}
+  - component: {fileID: 1995913921}
   m_Layer: 0
   m_Name: Race
   m_TagString: Untagged
@@ -15240,6 +15241,21 @@ Transform:
   - {fileID: 937531402}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1995913921
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1995913915}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: adfc89524b468bb43b506f6ac39950b3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.RaceRefuelEffect
+  session: {fileID: 201703096}
+  view: {fileID: 696552528}
+  paletteId: 
 --- !u!1 &2003722188
 GameObject:
   m_ObjectHideFlags: 0

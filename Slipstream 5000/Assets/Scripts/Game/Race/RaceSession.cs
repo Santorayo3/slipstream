@@ -193,6 +193,8 @@ namespace Slipstream.Game
         /// <summary>One craft root per live entity record (records 0..19), null when there is none.</summary>
         Transform[] _crafts;
         Transform[] _craftHeads;
+        Transform[] _craftLasersLeft;
+        Transform[] _craftLasersRight;
         Renderer[][] _craftRenderers;
         CraftShadow[] _craftShadows;
         readonly Transform[] _cockpits = new Transform[3];       // the players' `head` anchors, index 1/2
@@ -208,6 +210,13 @@ namespace Slipstream.Game
         /// and rebuilt inside each one) can subscribe instead of sampling LateUpdate.
         /// </summary>
         public event Action OriginalFrameAdvanced;
+
+        /// <summary>
+        /// How many original frames have been recorded into the history.  Increments once per frame
+        /// (machine, trace or fallback), so a presentation that changes its own random picture once
+        /// per original frame can watch this instead of subscribing to the event.
+        /// </summary>
+        public int FrameSerial { get; private set; }
 
         /// <summary>Where this state comes from.</summary>
         public RaceSource Source => _source;
@@ -247,6 +256,21 @@ namespace Slipstream.Game
 
         /// <summary>Player <paramref name="player"/>'s (1 or 2) cockpit anchor, for that player's camera.</summary>
         public Transform CockpitAnchorFor(int player) => _cockpits[player];
+
+        /// <summary>The craft root of entity record <paramref name="entity"/>, or null.</summary>
+        public Transform CraftOf(int entity) =>
+            _crafts != null && entity >= 0 && entity < _crafts.Length ? _crafts[entity] : null;
+
+        /// <summary>
+        /// The craft's laser mount anchor: the model's `lasl` (left) or `lasr` (right) node, which is
+        /// the `FUN_00011d36` lookup the refuel bolts start from (`FUN_0003d8c0`).  Null until the
+        /// craft exists or on a model without that mount.
+        /// </summary>
+        public Transform LaserMountOf(int entity, bool left)
+        {
+            Transform[] mounts = left ? _craftLasersLeft : _craftLasersRight;
+            return mounts != null && entity >= 0 && entity < mounts.Length ? mounts[entity] : null;
+        }
 
         /// <summary>True when this race is the split-screen two-player race ([0x543F4] = 1).</summary>
         public bool IsSplitScreen => _splitScreen;
@@ -1005,6 +1029,8 @@ namespace Slipstream.Game
             {
                 _crafts = new Transform[EntityRecordTable.Records];
                 _craftHeads = new Transform[EntityRecordTable.Records];
+                _craftLasersLeft = new Transform[EntityRecordTable.Records];
+                _craftLasersRight = new Transform[EntityRecordTable.Records];
                 _craftRenderers = new Renderer[EntityRecordTable.Records][];
                 _craftShadows = new CraftShadow[EntityRecordTable.Records];
             }
@@ -1032,6 +1058,8 @@ namespace Slipstream.Game
 
                 _crafts[entity] = go.transform;
                 _craftHeads[entity] = FindAnchor(go.transform, "head");
+                _craftLasersLeft[entity] = FindAnchor(go.transform, "lasl");
+                _craftLasersRight[entity] = FindAnchor(go.transform, "lasr");
                 _craftRenderers[entity] = go.GetComponentsInChildren<Renderer>(true);
                 // the vehicle shadow: the model's bank-2 silhouette (docs/race-screen.md,
                 // "The vehicle shadows"); a model without one simply has none
@@ -1700,6 +1728,7 @@ namespace Slipstream.Game
             }
             _current.CopyTo(_frames[slot]);
             _frameMs[slot] = ms;
+            FrameSerial++;
 
             // The presentation's delay is one original frame plus a margin, so the render moment
             // always has a frame after it to interpolate towards.  It follows slowly: a delay that

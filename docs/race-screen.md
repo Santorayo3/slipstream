@@ -725,6 +725,7 @@ correction was caught.
 | the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a **stripe of world geometry** per shot from the position its body stored last frame to its live position: three rows of the original's 200-row view - red above and below a yellow core (both bytes of the ink word `0xFD00FE`) - at the render's own resolution, two-sided and depth-tested by `Slipstream/Tracer`, so the track hides a shot behind it and a shot crossing the view is never edge-on; both ends are blended between the two original frames around the render moment (`RaceSession.PresentedFrames`, `FrameTimeline`), so the bolt slides at the render's frame rate instead of stepping at the machine's; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices.  Still owed: the distance-scaled streak (the queue entry's size field, applied at flush) |
 | the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the **two crossed camera-facing bars** the vanish bursts are (`0x28253`, turned positively about the camera's local +Z by the low word of `+0x30`, coloured by the high word); every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes - identified as the head of the shot's own queued tracer segment (`0x3DB46`), drawn at its second endpoint.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, burst crosses, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
+| the refuel tunnel's lightning | implemented (§19) — `TrackModel.RefuelSlot` (`FUN_0003d568`, the group-run slot whose first panel list names `REFUEL 3`) and `RaceRefuelEffect` (`FUN_0003d8c0`/`FUN_00035aae`/`FUN_0003db46`): eight bolts per craft in the slot from the `lasr`/`lasl` mounts, 14.8926 units long, clipped to the slot, eight zigzag quads each in the palette's `0x40..0x4F` inks, with a local copy of the `FUN_0003667b` LFSR.  The `0x40` half-width is floored to one original row and the quads keep the Tracer shader's depth test.  Owed: the slot's panel shade override (`FUN_0001abd1(0x40, 0x4F)`) and its slot light (`[0x3d560]`) |
 | rear-view mirror and weapons monitor box | implemented (§14) — `RaceMirror` renders the shared box's scene into a `RenderTexture`: the main view's eye turned 180° about its up axis for Rear Monitor, or the active player-fired monitored shot's own pose and `TIME.FNT` weapon name for Weapons Monitor.  The scene carries the box, its one-pixel frame and the centred label at (210,99)-(301,147) anchored bottom-right; both General options gate it live |
 | view mask, underwater far clip and fog | implemented (§17) — `RaceAtmosphere` follows the current box layer mask, fills the underwater background with the `UnderSea` palette colour, applies the 14.89-unit far clip and the decoded fog curve per panel/face in `PaletteLit`/`PaletteTexturedLit`, and toggles scenery by its mask bit |
 | virtual render resolution (`RaceResolutionRenderer`) | implemented — the Configuration screen's Detail/Resolution setting leaves the 3D cameras on the display at High, or renders them into a full-screen `RenderTexture` 480 px (Medium) / 240 px (Low) high with the display's aspect ratio and shows it on a presenter canvas behind the HUD.  The display resolution, the HUD and `RaceMirror`'s own texture are unchanged; the split-screen camera rectangles split the same virtual frame |
@@ -733,6 +734,8 @@ correction was caught.
 **Still owed by the port (inventory 2026-12-20).**
 
 * the **weapon tracer's** distance-scaled streak size (section 7.4) remains;
+* the **refuel slot's** panel shade override `FUN_0001abd1(0x40, 0x4F)` and its slot light
+  `[0x3d560]` (section 19);
 * the **attract race HUD**: the original returns immediately from `FUN_000453B8` and suppresses
   the gauges when `[0x43233]` bit 0 is set; no port code reads `[0x43233]`;
 * the **split-screen divider** `0x4322F` (section 5, table above);
@@ -1975,3 +1978,102 @@ asset references: `Shader.Find("Unlit/Color")` returned null there, the material
 palette shader (which samples a LUT the shadow has no palette for) and the **shadows were white in
 the build** (found 2026-12-16).  The Editor had always found `Unlit/Color` and looked right.
 `VehicleShadowTests.TheShadowMaterialIsTheProjectsOwnUnlitBlack` pins the shader's presence.
+
+## 19. The refuel tunnel's lightning
+
+The refuel tunnel is the one track slot the vehicle update treats as a repair bay, and the slot's
+own draw covers the craft in it with a burst of zigzag polygons.
+
+**Which slot is the tunnel (`FUN_0003d568`).**  At track load the routine walks the group table's
+slot runs (the `+0x04` runs, not the scenery trees) and, for every slot's box, walks the **first**
+panel list (`box+0x04`).  For each panel it resolves the material word through the 0x54-byte
+runtime material table (`FUN_0001a0f5`, the `.MAT` records the loader uppercased) and compares its
+first eight bytes with `0x55464552` (`"REFU"`) and `0x33204c45` (`"EL 3"`): the surface named
+`REFUEL 3`.  The last slot that matches is kept in `[0x3d55c]` (and its light is set up at
+`[0x3d560]`).  The shipped tracks and their refuel slots: CHICAGO `0x1A42`, HAWAII `0x1CC`, TOKYO
+`0x1796`, NORWAY `0xB5E`, CAVE `0x26E`, CAN `0x390`, AMAZON `0x122E`, LONDON `0x147C`, EGYPT
+`0xAAE`, NEWYORK `0x35F4`.  The repair itself is `FUN_00050dd5`'s call to `FUN_00035e53`: a driver
+whose record's current slot (`+0x28`) equals `[0x3d55c]` has its engine/control damage reduced and
+its turbo topped up.
+
+**Spawning the bolts (`FUN_0003d8c0`).**  The slot draw `FUN_00039aca` calls this routine for the
+refuel slot while `[0x3d564]` is clear.  It walks the slot's occupant list; for every active entity
+(`[entity+0xa0] & 4`) it queues **eight** line entries in the 0x34-byte draw queue (`FUN_0003d524`).
+Each bolt starts at the craft's laser mount node (`FUN_00011d36` with the tag `lasr` or `lasl` and
+parent `main`) and runs `0xEE480` (16.16 world units, 14.8926) along a direction drawn from the
+game's LFSR `FUN_0003667b` (the 16-bit state at `0x36693`, reset to `0x5A4A`: `t = state + 1;
+carry = t & 1; t >>= 1; if (carry) t ^= 0xB400; state = t`).  The mount alternates from `lasr`
+first (`[0x3dacc]` starts 0 and is XORed with -1 before the test), so the order is
+`lasr, lasl, lasr, lasl, ...`.  Five draws are made per bolt: the first two are dead (they only
+advance the LFSR), the third is a full `0..0xFFFF` pitch about the view's horizontal right axis
+(`FUN_00022b40`, 0x4000 = 90 degrees), the fourth and fifth give a yaw of `+/-((r >> 4))` about the
+up axis (`FUN_00022c11`), and `FUN_00023003` orthonormalises.  The basis starts as the view
+camera's horizontal forward: `FUN_0002723a` copies the view's matrix (`[0x26628] + view + 0x48`),
+`FUN_000231f4` extracts its yaw and `FUN_00022bd9` builds the yaw-only basis, so the bolt
+direction is that basis' row 2 after the pitch and yaw.
+
+**Clipping to the slot (`FUN_00035aae`).**  The segment is passed to the slot clipper.  If the
+start is in no slot, or the end is still in the start's slot, it is kept whole.  Otherwise the
+clipper walks the start slot's first panel list (skipping `flags & 0x40`): for a panel the ray
+enters (`dot(dir, normal) < -0x10` in 2.14) it intersects the ray with the panel plane, tests the
+hit inside the convex polygon (`FUN_00036cec`), pushes the hit `0x3D0` (0.0149 world units) back
+along the panel normal and returns it; when no panel takes the hit, `FUN_0003eeb4` bisects the
+segment twelve times and returns the last point still inside the slot.  The clipped endpoint is
+what the draw uses, so the bolt stops at the tunnel wall rather than running 14.9 units through it.
+
+**Drawing the bolt (`FUN_0003db46`, branch `+0x28 != 0`).**  The draw transforms the segment to
+view space (`FUN_0002227b`), normalises its direction (`FUN_000223b0`) and **rejects** it when the
+view-space z exceeds `0x3FFD` (0.99982, 2.14).  `FUN_000226b6` builds a basis from the direction:
+row 0 is `normalize(view-forward x dir)` (the constant vector is `(0, 0, -1)`, and the negated
+cross `(0,0,-1) x dir` is `forward x dir`), row 1 is `row 0 x dir`.  `FUN_000193c3` tests the
+view-space start
+against row 1; if it is on the positive side, `FUN_00022d61(0x8000)` rotates the basis 180 degrees
+about the direction; a start exactly on the plane is rejected after the flip.  The ink is
+`0x40 + (rng & 0xF)` - palette indices `0x40..0x4F`, CHICAGO's blue-white ramp.  The segment is
+then cut into **eight** pieces (`delta = (end - start) >> 3`), and for each piece the current joint
+is the previous joint plus delta plus a jitter along row 0 of `((rng >> 5) + 0x200)` in 16.16
+(0x200..0x9FF = 0.0078..0.0390 world units), with the sign alternating positive first (the toggle
+at `[0x3e1cc]` is NOTed before the bit-15 test).  Each piece is filled as a four-corner polygon
+(`FUN_00019f33`) of half-width `0x40` (0.00098) in view space: `prev -/+ row0*0x40` and
+`cur -/+ row0*0x40`, with the bolt's ink.  The draw is a 2D polygon fill after the 3D scene, with
+no depth test.
+
+**The port.**  `TrackModel.RefuelSlot` (`Sim/Race/TrackModel.cs`) transcribes `FUN_0003d568`: it
+walks `TrackGroupTable`'s slot runs, looks up the first-list panels' material keys in
+`TrackGeometry.NameRecords` and keeps the last slot whose name starts `REFUEL 3` (the `.TRC` name
+table carries the same uppercase name as the `.MAT` runtime entry).  `TrackModel.Parse` also adds
+the group-run boxes to the parsed geometry and keeps the refuel slot's record, so `Contains` and
+`TryGetBoxGeometry` answer for it even when the driving graph does not name it.
+
+`RaceRefuelEffect` (`Game/Race/RaceRefuelEffect.cs`) presents the picture.  `RaceSession` now keeps
+the `lasl`/`lasr` mount anchors (`LaserMountOf`) and a `FrameSerial` that increments per original
+frame.  Each original frame the effect regenerates the bolts of every driver record whose
+`State.Drivers.Slot(r)` equals `TrackModel.RefuelSlot` (the machine's own slot word, so the same
+drivers the original's occupant list holds), using a local copy of the `FUN_0003667b` LFSR seeded
+`0x5A4A` and consuming the five direction draws, the ink draw and the eight jitter draws in the
+original's order; the presentation never touches the guest's RNG, which the machine has already
+advanced.  `BoltDirection` transcribes the yaw basis, the pitch about row 0 and the yaw about row
+1; `ClipToSlot` transcribes `FUN_00035aae`/`FUN_0003eeb4` (panel intersection, point-in-polygon,
+`0x3D0` skin, twelve bisections); `Ribbon` transcribes `FUN_0003db46` (the `0x3FFD` reject, the
+row-1 flip, the eight pieces, the alternating jitter and the four-corner quads).  The quads are
+world-space geometry in the view's plane, drawn with the `Slipstream/Tracer` material and coloured
+from the track palette's `0x40..0x4F` entries.
+
+Two presentation choices are Tier B.  The original's `0x40` half-width is sub-pixel beyond a
+fraction of a unit (the original's span filler lights every pixel a polygon touches), so each end's
+half-width is lifted to at least half an original 200-row row (`RaceEffects.RowSize`), like the
+port's other primitives.  The original paints the bolt after the 3D pass with no depth test; the
+port keeps the Tracer shader's `ZTest LEqual`, which hides the part beyond the tunnel wall the same
+way the slot clip already shortens it.  The effect is regenerated once per original frame (the
+original's own cadence) and rebuilt from the current craft and camera pose every render frame, so
+the bolts follow the interpolated craft.
+
+Tests: `RefuelEffectTests` (the `REFUEL 3` slot on CHICAGO and all ten tracks, the LFSR sequence,
+the constants and mount order, the direction rotations, the ribbon's reject/width/jitter and the
+slot clip) and `RefuelEffectPlayModeTests` (a running CHICAGO race with the player's record put in
+the refuel slot gets eight bolts and a filled mesh, and loses them outside it).
+
+Still owed: the refuel slot's draw also overrides its panels' shade to the `0x40..0x4F` range
+(`FUN_0001abd1(0x40, 0x4f)`) and pulses the slot light (`[0x3d560]`, `FUN_0003667b`); neither is
+presented yet.  The split-screen second view would need its own bolt set (the original runs the
+slot draw per view); the port draws the main view's.
