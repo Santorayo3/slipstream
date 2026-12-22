@@ -29,6 +29,13 @@ Shader "Slipstream/PaletteTexturedLit"
         // Track meshes carry a placed panel id in TEXCOORD2.x; the global panel texture's g says whether
         // the current view mask draws that box (TrackVisibility).
         _UsePanelData ("Use per-panel visibility", Range(0,1)) = 0
+        // The moving doors are clipped by a plane through the record's fixed point (+0x18) with
+        // normal (0x0 - the stored motion axis): the original sets this plane in 0x3C22A before
+        // drawing the quad, so the part sliding through the tunnel wall/ceiling is cut off exactly
+        // where the wall is (FUN_0003C22A -> 0x21DC8 / 0x18CF4).  The plane is (nx, ny, nz,
+        // -dot(n, point)) in world coordinates; zero disables it for ordinary surfaces.
+        _SlipClipActive ("Door clip plane active", Range(0,1)) = 0
+        _SlipClipPlane ("Door clip plane (xyz normal, w)", Vector) = (0,0,0,0)
     }
     SubShader
     {
@@ -58,6 +65,8 @@ Shader "Slipstream/PaletteTexturedLit"
             fixed4 _Tint;
             float _Ambient;
             float _UsePanelData;
+            float _SlipClipActive;
+            float4 _SlipClipPlane;
             sampler2D _SlipPanelData;
             float _SlipPanelWidth;
 
@@ -84,6 +93,7 @@ Shader "Slipstream/PaletteTexturedLit"
                 float2 panel : TEXCOORD3;
                 float viewDepth : TEXCOORD4;
                 float paint : TEXCOORD5;
+                float3 worldPos : TEXCOORD6;
                 UNITY_FOG_COORDS(2)
             };
 
@@ -104,6 +114,7 @@ Shader "Slipstream/PaletteTexturedLit"
                 o.panel = float2(v.panel.x, v.panel.y * recessScale);
                 o.viewDepth = -viewPos.z;
                 o.paint = v.paint.x;
+                o.worldPos = mul(UNITY_MATRIX_M, float4(v.vertex.xyz, 1.0)).xyz;
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
@@ -133,6 +144,8 @@ Shader "Slipstream/PaletteTexturedLit"
                         float2((i.panel.x + 0.5) / max(_SlipPanelWidth, 1.0), 0.5)).g;
                     clip(visible - 0.5);
                 }
+                if (_SlipClipActive > 0.5)
+                    clip(dot(i.worldPos, _SlipClipPlane.xyz) + _SlipClipPlane.w);
                 fixed4 tex = tex2D(_MainTex, i.uv);
                 // The original's blitter skips a pixel whose index is the sprite's transparent one
                 // (docs/formats/spr.md, header +0x08; 0xFFFF means the picture is opaque).  SpriteTexture

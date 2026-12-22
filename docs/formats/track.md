@@ -83,6 +83,10 @@ names the run of slots that group covers.  330 groups and 1 206 slot records in 
 | `+0x08 != 0` | `FUN_000378ad` draws that one `.SHP` object through `FUN_00037931` - the record at `+0x08 + 2` |
 | `+0x04 != 0` | `FUN_000378ad` draws the one slot at `+0x04 + 2` through `FUN_00039a6e` |
 
+The group `+0x04` slot run can contain more than the one slot the scenery drawer uses.  The moving
+door scan `FUN_0003C324` visits **every** record in every group's run and scans each from its box;
+the port's `TrackDoorTable` does the same ([doors.md](doors.md)).
+
 A group whose `+0x02` is 0 draws nothing at all.  The tree:
 
 ```

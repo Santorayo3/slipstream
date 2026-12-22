@@ -298,6 +298,13 @@ compared with the original game.  Older "owed" paragraphs elsewhere in this docu
 format docs are kept as history; where they conflict with the code, this section wins.  Serial /
 Modem / Network is the only whole mode still out of scope, but it is not the only gap.
 
+**Closed since the inventory:** moving track doors are implemented (CHICAGO 1, EGYPT 2, HAWAII 2,
+LONDON 1, TOKYO 5).  `TrackDoorTable` transcribes `FUN_0003C324`'s group-run panel scan and the
+record geometry; `RaceDoors` reads the original machine's live door table and object pool (and
+falls back to the transcribed `FUN_0003BF86` motion when no machine runs), renders the DOORS
+texture per door, and is attached by `RaceSession.ShowTrackObject`.  See
+[formats/doors.md](./formats/doors.md).
+
 ### Missing modes and screens
 
 * **Serial / Modem / Network two-player modes.**  Their rows are removed from `Two Players`
@@ -366,6 +373,17 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
 
 ### Race presentation, input and audio
 
+* **Moving track doors** are presented (2026-12-22): `TrackDoorTable` (`Assets/Scripts/Content/TrackDoors.cs`)
+  transcribes `FUN_0003C324`'s scan of every group-run slot's first panel list for flag bit `0x20`
+  and builds the record geometry (half extents, 2.14 basis, motion axis, two stops), and
+  `RaceDoors` (`Assets/Scripts/Game/Race/RaceDoors.cs`) reads the live door table at
+  `0x339A4`/`0x339A6` and each scene object's position and matrix from the pool `[0x26628]` each
+  frame, scales the quad with `FUN_0003C813`'s template extents (swapped when `motionY == 0` and
+  quantized to 1/64), and applies `FUN_0003C22A`'s clip plane through record `+0x18` with normal
+  `-storedAxis`; the transcription `RaceDoors.StepMotion` covers traces/fallback without a
+  machine.  The original machine keeps running the animation and collision.  See
+  [formats/doors.md](./formats/doors.md).  The static track builder still skips the same panels
+  through its existing `flags & 0x05` gate.
 * **Free-camera movement keys** are delivered (2026-12-20): `FreeZoomIn`..`FreeFast` carry numpad
   +/- , Insert/Delete, Page Up/Down and left Shift as held keys (`OriginalMachine.HoldKey` ->
   `slip_hold_key`, bit 1 of the guest key table that `FUN_00020514` tests), so the machine's own

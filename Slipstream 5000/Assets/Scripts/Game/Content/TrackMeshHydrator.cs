@@ -39,6 +39,8 @@ namespace Slipstream.Game
         public Mesh BuiltMesh { get; private set; }
         public IReadOnlyList<TrackMeshGroup> Groups { get; private set; }
         public TrackMeshResult Built { get; private set; }
+        /// <summary>The moving-door table `FUN_0003C324` scans from the track's groups and geometry.</summary>
+        public TrackDoorTable Doors { get; private set; }
         public MaterialFile Materials { get; private set; }
         public PaletteFile Palette { get; private set; }
         /// <summary>The "UnderSea" material's base palette index (HAWAII: 164), or -1 when absent.</summary>
@@ -139,6 +141,7 @@ namespace Slipstream.Game
 
         protected override void OnContent(ContentId id, byte[] bytes)
         {
+            Doors = null;
             var graph = TrackSlotGraph.Parse(bytes, id.FileName);
             if (!graph.Ok)
             {
@@ -181,13 +184,36 @@ namespace Slipstream.Game
                 return;
             }
 
-            var geometry = TrackGeometry.Parse(trcBytes, TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value),
-                                               TrackId(id, ".trc"), materials.Value);
+            // The door scan walks every slot of every group's slot run, so its boxes are parsed too
+            // even when neither the driving graph nor the one-slot scenery walker names them.
+            var boxOffsets = TrackMeshBuilder.BoxOffsets(graph.Value, scenery.Value);
+            var doorBoxes = TrackDoorTable.BoxOffsets(bytes, id.FileName);
+            if (doorBoxes.Ok)
+            {
+                foreach (int offset in doorBoxes.Value)
+                    if (!boxOffsets.Contains(offset)) boxOffsets.Add(offset);
+            }
+            else
+            {
+                Debug.LogWarning("TrackMeshHydrator: " + doorBoxes.Problem + " on " + name, this);
+            }
+            var geometry = TrackGeometry.Parse(trcBytes, boxOffsets, TrackId(id, ".trc"), materials.Value);
             if (!geometry.Ok)
             {
                 LastProblem = geometry.Problem;
                 Debug.LogError("TrackMeshHydrator: " + geometry.Problem + " on " + name, this);
                 return;
+            }
+
+            var doors = TrackDoorTable.Parse(bytes, geometry.Value, id.FileName);
+            if (doors.Ok)
+            {
+                Doors = doors.Value;
+            }
+            else
+            {
+                Doors = null;
+                Debug.LogWarning("TrackMeshHydrator: " + doors.Problem + " on " + name, this);
             }
 
             var built = TrackMeshBuilder.Build(graph.Value, geometry.Value, materials.Value, palette.Value,

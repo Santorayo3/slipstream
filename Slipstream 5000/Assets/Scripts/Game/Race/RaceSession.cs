@@ -751,6 +751,10 @@ namespace Slipstream.Game
             }
 
             trackObject.ShowTrack(name.ToLowerInvariant() + ".trd");
+
+            var doors = trackObject.GetComponent<RaceDoors>();
+            if (doors == null) doors = trackObject.gameObject.AddComponent<RaceDoors>();
+            doors.Configure(this, trackObject);
         }
 
         // ---------------------------------------------------------------- the original machine

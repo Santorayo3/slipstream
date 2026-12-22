@@ -4,10 +4,10 @@ The `.TRC` is the track's second half.  [track.md](./track.md) covers the box ta
 (`slot+0x02`) and what the containment test reads; this page is the geometry **after** the bounds: the
 vertices a box owns and the panels drawn in it - and the mesh the two of them become.
 
-**Status: container, pools, both panel layouts, the panel's material index and the two gate bits of the
-flag byte (0x01 shell, 0x04 wall/lid) are decoded and proved; one panel word (`+0x09`), the rest of the
-flag bits and one panel of the shipped data are not** (measured, not guessed - see "What is not
-decoded").
+**Status: container, pools, both panel layouts, the panel's material index, the two gate bits of the
+flag byte (0x01 shell, 0x04 wall/lid) and the door bit (0x20) are decoded and proved; one panel word
+(`+0x09`), the rest of the flag bits and one panel of the shipped data are not** (measured, not
+guessed - see "What is not decoded").
 
 ## Where it starts: the header is 0x0A bytes, the word at +0x06 points at the box table
 
@@ -77,7 +77,8 @@ A panel:
 +0x02 i16  normal x  \
 +0x04 i16  normal y   >  a unit vector in 1/16384 (0x4000 = 1.0); NORWAY panel 0 = (-16375, 475, -198)
 +0x06 i16  normal z  /
-+0x08 u8   flags      (0x01,0x02,0x04,0x08,0x0A,0x0C,0x1C,0x21,0x40,0x42,0x81,0x82,0x88 all occur)
++0x08 u8   flags      (0x01,0x02,0x04,0x08,0x0A,0x0C,0x1C,0x21,0x40,0x42,0x81,0x82,0x88 all occur;
+                        bit 0x20 marks a moving door panel - see [doors.md](doors.md))
 +0x09 u8   the fill mode (0x00 = the panel's own polygon, then the modes below: the strip family,
                         the girder, the ceiling lights and the wire/cage modes)
 +0x0A u16  material:  the index of the track's .MAT record the panel is drawn with
