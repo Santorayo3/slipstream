@@ -729,6 +729,18 @@ active input handler; uGUI and TextMesh Pro are installed.
   14): the camera is the main view's eye turned 180 degrees about its own up axis, the projection is
   the original's fixed 64-pixel focal in a 90x47 texture, and the box and `Rear` label are the
   original's own rectangle (210,99)-(301,147).
+* **Water reflection (experiment, Tier B, 2026-12-22)**: `WaterReflection` renders the race view
+  mirrored across the river's plane into a half-resolution `RenderTexture`, and the water
+  materials' `PaletteTexturedLit` branch (`_WaterReflection`) samples it at the pixel's screen
+  position with a Fresnel weight and a small ripple.  The mirror pass discards the water panels and
+  clips surfaces below the plane (`_SlipWaterClip` in `PaletteLit` / `PaletteTexturedLit`).  It is
+  enabled on the five flat-water tracks (`CAN`, `AMAZON`, `LONDON`, `NORWAY`, `HAWAII`; the planes
+  are y = 16, 0, 23.71, 0 and 18.10 for the volcano crater), added by `RaceSession.ShowTrackObject`;
+  `WaterReflection` turns a water group off when its panels are more than one unit off the track's
+  plane (LONDON's sewer) and the shader drops vertical water panels (NORWAY's waterfall), while the
+  other five tracks and the baked Editor materials keep the plain water panels.  The Configuration screen's Detail / **Reflections** row
+  (`ConfigurationSettings.reflections`, default On) turns the mirror pass on and off live; removing
+  the component and the shader branch reverts it completely.
 * **Track and ships**: hydrated meshes from `.TRC`/`.TRK`/`.SHP`, `MeshFilter` + our shaders.
   Static batching for track geometry; GPU instancing for repeated scenery.
 * **Sprites**: `.SPR`/`.ST*`/`.ART` decoded into RGBA textures (or palette textures + LUT) and

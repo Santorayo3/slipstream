@@ -128,6 +128,8 @@ Shader "Slipstream/PaletteLit"
             float _SlipShapeOffset;
             sampler2D _SlipShapeData;
             float _SlipShapeWidth;
+            float _SlipWaterClip;
+            float _SlipWaterPlaneY;
 
             struct appdata
             {
@@ -158,6 +160,7 @@ Shader "Slipstream/PaletteLit"
                 float2 panel : TEXCOORD3;
                 float viewDepth : TEXCOORD4;
                 float2 shade : TEXCOORD5;
+                float3 worldPos : TEXCOORD6;
                 UNITY_FOG_COORDS(1)
             };
 
@@ -184,6 +187,7 @@ Shader "Slipstream/PaletteLit"
                 o.panel = float2(v.panel.x, v.panel.y * recessScale);
                 o.shade = v.shade;
                 o.viewDepth = -viewPos.z;
+                o.worldPos = mul(UNITY_MATRIX_M, float4(v.vertex.xyz, 1.0)).xyz;
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
@@ -211,6 +215,9 @@ Shader "Slipstream/PaletteLit"
             fixed4 frag (v2f i, out float outDepth : SV_Depth) : SV_Target
             {
                 outDepth = SlipTrackDepth(i.viewDepth, i.panel.y, _LayerDepthBias * i.paint.x);
+                // Water reflection pass (WaterReflection): cut away the geometry below the river plane
+                // so the canyon floor and walls under the water do not occlude the reflected view.
+                if (_SlipWaterClip > 0.5) clip(i.worldPos.y - _SlipWaterPlaneY);
                 float4 panelData = float4(0.0, 1.0, -1.0, -1.0);
                 float panelFog = 0.0;
                 if (_UsePanelData > 0.5)

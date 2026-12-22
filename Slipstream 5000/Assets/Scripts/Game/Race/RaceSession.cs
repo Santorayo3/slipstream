@@ -752,6 +752,21 @@ namespace Slipstream.Game
 
             trackObject.ShowTrack(name.ToLowerInvariant() + ".trd");
 
+            // Water reflection experiment (Tier B, docs/unity-plan.md): the flat-water tracks (CAN,
+            // AMAZON, LONDON, NORWAY, HAWAII) reflect their water plane; other tracks keep the plain
+            // water panels for now.  The component computes the plane once the hydrator's build has filled Built.
+            var reflection = trackObject.GetComponent<WaterReflection>();
+            if (WaterReflection.IsEnabledTrack(name))
+            {
+                if (reflection == null) reflection = trackObject.gameObject.AddComponent<WaterReflection>();
+                reflection.TrackObject = trackObject;
+                reflection.enabled = true;
+            }
+            else if (reflection != null)
+            {
+                reflection.enabled = false;
+            }
+
             var doors = trackObject.GetComponent<RaceDoors>();
             if (doors == null) doors = trackObject.gameObject.AddComponent<RaceDoors>();
             doors.Configure(this, trackObject);

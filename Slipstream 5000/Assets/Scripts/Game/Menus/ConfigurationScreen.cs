@@ -29,8 +29,9 @@
 //     Ok      (100,169)-(195,187) BUT1 centred at y 174
 //     title   (100,10)-(220,28)   TITL centred at y 15
 //
-//   Detail (FUN_000475d2's layout, reduced to the port's single Resolution row)
+//   Detail (FUN_000475d2's layout, with the port's two setting rows)
 //     row 1 Resolution        label at (31, 46)   value centred 190..281 at y 47
+//     row 2 Reflections       label at (31, 66)   value centred 190..281 at y 67
 //     Ok      (100,169)-(195,187)  BUT1
 //     title   (100,10)-(220,28)    TITL
 //
@@ -122,7 +123,7 @@ namespace Slipstream.Game
         public const int GeneralTitleRow = 7;
 
         /// <summary>The row the button routine skips in the Detail hit table (the title).</summary>
-        public const int DetailTitleRow = 3;
+        public const int DetailTitleRow = 4;
 
         /// <summary>The row the button routine skips in the Difficulty hit table (the title).</summary>
         public const int DifficultyTitleRow = 4;
@@ -346,20 +347,21 @@ namespace Slipstream.Game
         public static readonly int[] GeneralLeft = { -1, -1, -1, -1, -1, -1 };
         public static readonly int[] GeneralRight = { -1, -1, -1, -1, -1, -1 };
 
-        /// <summary>Detail hit table: the single Resolution row, Ok, then the title.  The original
-        /// FUN_000475d2's eight-row table is reduced to these three boxes.</summary>
+        /// <summary>Detail hit table: the Resolution and Reflections rows, Ok, then the title.  The
+        /// original FUN_000475d2's eight-row table is reduced to these four boxes.</summary>
         public static readonly int[][] DetailRects =
         {
             new[] { 25, 43, 281, 59 },
+            new[] { 25, 63, 281, 79 },
             new[] { 100, 169, 195, 187 },
             new[] { 100, 10, 220, 28 },
         };
 
-        // Detail option list: Resolution, then Ok (a single column).
-        public static readonly int[] DetailUp = { -1, 0 };
-        public static readonly int[] DetailDown = { 1, -1 };
-        public static readonly int[] DetailLeft = { -1, -1 };
-        public static readonly int[] DetailRight = { -1, -1 };
+        // Detail option list: Resolution, Reflections, then Ok (a single column).
+        public static readonly int[] DetailUp = { -1, 0, 1 };
+        public static readonly int[] DetailDown = { 1, 2, -1 };
+        public static readonly int[] DetailLeft = { -1, -1, -1 };
+        public static readonly int[] DetailRight = { -1, -1, -1 };
 
         /// <summary>Difficulty hit table 0x48234: Level, Damage, Ok, then the title.</summary>
         public static readonly int[][] DifficultyRects =
@@ -426,8 +428,8 @@ namespace Slipstream.Game
         [Tooltip("The General panel's seven Buttons: five rows, Ok, title.")]
         [SerializeField] Row[] generalRows = new Row[7];
 
-        [Tooltip("The Detail panel's three Buttons: Resolution, Ok, title.")]
-        [SerializeField] Row[] detailRows = new Row[3];
+        [Tooltip("The Detail panel's four Buttons: Resolution, Reflections, Ok, title.")]
+        [SerializeField] Row[] detailRows = new Row[4];
 
         [Tooltip("The Difficulty panel's four Buttons: Level, Damage, Ok, title.")]
         [SerializeField] Row[] difficultyRows = new Row[4];
@@ -810,7 +812,7 @@ namespace Slipstream.Game
                 _detailNormal[i] = _art.BodySprite(false, DetailRects[i], "detail " + (i + 1) + " body");
                 _detailHover[i] = _art.BodySprite(true, DetailRects[i], "detail " + (i + 1) + " hover");
                 DressRow(detailRows[i], _art, Panel.Detail, i + 1);
-                if (i == 0) PlaceDetailRow(detailRows[i], DetailRects[i]);
+                if (i < 2) PlaceDetailRow(detailRows[i], DetailRects[i]);
                 else PlaceRootLabel(detailRows[i], DetailRects[i]);
             }
 
@@ -1289,9 +1291,10 @@ namespace Slipstream.Game
             SetLabel(generalRows, 6, general, "TITL", "General");
 
             var detail = _art.Table("detail", _settings.language);
-            SetDetailLabel(detailRows, 0, ConfigurationArt.ResolutionLabel);
-            SetLabel(detailRows, 1, detail, "BUT1", "Ok");
-            SetLabel(detailRows, 2, detail, "TITL", "Detail");
+            SetDetailLabel(detailRows, 0, ConfigurationArt.ResolutionLabelFor(_settings.language));
+            SetDetailLabel(detailRows, 1, ConfigurationArt.ReflectionsLabelFor(_settings.language));
+            SetLabel(detailRows, 2, detail, "BUT1", "Ok");
+            SetLabel(detailRows, 3, detail, "TITL", "Detail");
 
             var diff = _art.Table("diff", _settings.language);
             SetLabel(difficultyRows, 0, diff, "CAT1", "Level:");
@@ -1449,7 +1452,8 @@ namespace Slipstream.Game
                 SetValue(generalRows, 3, OffOn(general, _settings.trackMap));
                 SetValue(generalRows, 4, ConfigurationArt.SpeedLabel(_settings.speedDisplay));
             }
-            SetValue(detailRows, 0, ConfigurationArt.ResolutionName(_settings.resolution));
+            SetValue(detailRows, 0, ConfigurationArt.ResolutionName(_settings.resolution, _settings.language));
+            SetValue(detailRows, 1, ConfigurationArt.ReflectionName(_settings.reflections, _settings.language));
             SetValue(difficultyRows, 0, LevelName(diff, _settings.difficulty));
             SetValue(difficultyRows, 1, OffOn(diff, _settings.damage));
             SetValue(soundRows, 0, OffOn(sound, _settings.soundEffects));
@@ -1895,9 +1899,13 @@ namespace Slipstream.Game
                         CommitSettings();
                         return;
                     case 2:
-                        ShowRoot();
+                        _settings.reflections = !_settings.reflections;
+                        CommitSettings();
                         return;
                     case 3:
+                        ShowRoot();
+                        return;
+                    case 4:
                         return;                             // title, inert
                 }
                 return;
@@ -2227,12 +2235,12 @@ namespace Slipstream.Game
         public static int ControlConflictRowAt(float x, float y) => RowAt(ControlConflictRects, x, y);
 
         /// <summary>Which option-list item a hit row is: root row 2..7 -> item 0..5, General row 1..6 -> 0..5,
-        /// Detail row 1..2 -> item 0..1, Difficulty row 1..3 -> item 0..2, Sound row 1..5 -> item 0..4,
+        /// Detail row 1..3 -> item 0..2, Difficulty row 1..3 -> item 0..2, Sound row 1..5 -> item 0..4,
         /// Controls row 1..6 -> item 0..5, Player Controls row 1..10 -> item 0..9.</summary>
         public static int ItemForRow(Panel panel, int hitRow)
         {
             if (panel == Panel.Root) return hitRow >= 2 && hitRow <= 7 ? hitRow - 2 : -1;
-            if (panel == Panel.Detail) return hitRow >= 1 && hitRow <= 2 ? hitRow - 1 : -1;
+            if (panel == Panel.Detail) return hitRow >= 1 && hitRow <= 3 ? hitRow - 1 : -1;
             if (panel == Panel.Difficulty) return hitRow >= 1 && hitRow <= 3 ? hitRow - 1 : -1;
             if (panel == Panel.Sound) return hitRow >= 1 && hitRow <= 5 ? hitRow - 1 : -1;
             if (panel == Panel.Controls) return hitRow >= 1 && hitRow <= 4 ? hitRow - 1 : -1;
@@ -2251,7 +2259,7 @@ namespace Slipstream.Game
             switch (panel)
             {
                 case Panel.Root: return 6;
-                case Panel.Detail: return 2;
+                case Panel.Detail: return 3;
                 case Panel.Difficulty: return 3;
                 case Panel.Sound: return 5;
                 case Panel.Controls: return 4;

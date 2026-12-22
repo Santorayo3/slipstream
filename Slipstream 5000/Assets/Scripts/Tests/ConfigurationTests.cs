@@ -120,33 +120,39 @@ namespace Slipstream.Tests
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.General, 5, 0, 1), "Ok is last");
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.General, 0, -1, 0), "no left/right");
 
-            CollectionAssert.AreEqual(new[] { -1, 0 }, ConfigurationScreen.DetailUp);
-            CollectionAssert.AreEqual(new[] { 1, -1 }, ConfigurationScreen.DetailDown);
+            CollectionAssert.AreEqual(new[] { -1, 0, 1 }, ConfigurationScreen.DetailUp);
+            CollectionAssert.AreEqual(new[] { 1, 2, -1 }, ConfigurationScreen.DetailDown);
             Assert.AreEqual(0, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 1), "Resolution");
-            Assert.AreEqual(1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 2), "Ok");
-            Assert.AreEqual(-1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 3), "the title is not an item");
+            Assert.AreEqual(1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 2), "Reflections");
+            Assert.AreEqual(2, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 3), "Ok");
+            Assert.AreEqual(-1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 4), "the title is not an item");
             Assert.AreEqual(1, ConfigurationScreen.RowForItem(ConfigurationScreen.Panel.Detail, 0));
             Assert.AreEqual(2, ConfigurationScreen.RowForItem(ConfigurationScreen.Panel.Detail, 1));
-            Assert.AreEqual(1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 0, 0, 1), "Resolution down = Ok");
-            Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 1, 0, 1), "Ok is last");
+            Assert.AreEqual(1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 0, 0, 1), "Resolution down = Reflections");
+            Assert.AreEqual(2, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 1, 0, 1), "Reflections down = Ok");
+            Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 2, 0, 1), "Ok is last");
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 0, -1, 0), "no left/right");
         }
 
         [Test]
-        public void TheDetailPanelHasTheSingleResolutionRow()
+        public void TheDetailPanelHasResolutionAndReflectionsRows()
         {
-            Assert.AreEqual(3, ConfigurationScreen.DetailRects.Length);
+            Assert.AreEqual(4, ConfigurationScreen.DetailRects.Length);
             CollectionAssert.AreEqual(new[] { 25, 43, 281, 59 }, ConfigurationScreen.DetailRects[0]);
-            CollectionAssert.AreEqual(new[] { 100, 169, 195, 187 }, ConfigurationScreen.DetailRects[1]);
-            CollectionAssert.AreEqual(new[] { 100, 10, 220, 28 }, ConfigurationScreen.DetailRects[2]);
+            CollectionAssert.AreEqual(new[] { 25, 63, 281, 79 }, ConfigurationScreen.DetailRects[1]);
+            CollectionAssert.AreEqual(new[] { 100, 169, 195, 187 }, ConfigurationScreen.DetailRects[2]);
+            CollectionAssert.AreEqual(new[] { 100, 10, 220, 28 }, ConfigurationScreen.DetailRects[3]);
 
-            Assert.AreEqual(1, ConfigurationScreen.DetailRowAt(25f, 43f));
-            Assert.AreEqual(1, ConfigurationScreen.DetailRowAt(281f, 59f));
-            Assert.AreEqual(2, ConfigurationScreen.DetailRowAt(147f, 178f), "Ok");
-            Assert.AreEqual(3, ConfigurationScreen.DetailRowAt(160f, 20f), "title");
-            Assert.AreEqual(0, ConfigurationScreen.DetailRowAt(100f, 70f), "there is only one option row");
+            Assert.AreEqual(1, ConfigurationScreen.DetailRowAt(25f, 43f), "Resolution");
+            Assert.AreEqual(1, ConfigurationScreen.DetailRowAt(281f, 59f), "Resolution");
+            Assert.AreEqual(2, ConfigurationScreen.DetailRowAt(100f, 70f), "Reflections");
+            Assert.AreEqual(2, ConfigurationScreen.DetailRowAt(281f, 79f), "Reflections");
+            Assert.AreEqual(3, ConfigurationScreen.DetailRowAt(147f, 178f), "Ok");
+            Assert.AreEqual(4, ConfigurationScreen.DetailRowAt(160f, 20f), "title");
+            Assert.AreEqual(3, ConfigurationScreen.OptionCount(ConfigurationScreen.Panel.Detail));
 
             Assert.AreEqual("Resolution:", ConfigurationArt.ResolutionLabel);
+            Assert.AreEqual("Reflections:", ConfigurationArt.ReflectionsLabel);
             Assert.AreEqual("High", ConfigurationArt.ResolutionName(0));
             Assert.AreEqual("Medium", ConfigurationArt.ResolutionName(1));
             Assert.AreEqual("Low", ConfigurationArt.ResolutionName(2));
@@ -155,6 +161,33 @@ namespace Slipstream.Tests
             Assert.AreEqual(1, ConfigurationSettings.NextResolution(0), "High -> Medium");
             Assert.AreEqual(2, ConfigurationSettings.NextResolution(1), "Medium -> Low");
             Assert.AreEqual(0, ConfigurationSettings.NextResolution(2), "Low -> High");
+        }
+
+        [Test]
+        public void TheDetailRowsAndValuesAreLocalisedInAllThreeLanguages()
+        {
+            Assert.AreEqual("Resolution:", ConfigurationArt.ResolutionLabelFor(0));
+            Assert.AreEqual("Résolution:", ConfigurationArt.ResolutionLabelFor(1));
+            Assert.AreEqual("Auflösung:", ConfigurationArt.ResolutionLabelFor(2));
+            Assert.AreEqual("Reflections:", ConfigurationArt.ReflectionsLabelFor(0));
+            Assert.AreEqual("Réflexions:", ConfigurationArt.ReflectionsLabelFor(1));
+            Assert.AreEqual("Reflexionen:", ConfigurationArt.ReflectionsLabelFor(2));
+
+            CollectionAssert.AreEqual(new[] { "High", "Medium", "Low" }, ConfigurationArt.ResolutionNamesByLanguage[0]);
+            Assert.AreEqual("Haute", ConfigurationArt.ResolutionName(0, 1));
+            Assert.AreEqual("Moyenne", ConfigurationArt.ResolutionName(1, 1));
+            Assert.AreEqual("Basse", ConfigurationArt.ResolutionName(2, 1));
+            Assert.AreEqual("Hoch", ConfigurationArt.ResolutionName(0, 2));
+            Assert.AreEqual("Mittel", ConfigurationArt.ResolutionName(1, 2));
+            Assert.AreEqual("Niedrig", ConfigurationArt.ResolutionName(2, 2));
+            Assert.AreEqual("Basse", ConfigurationArt.ResolutionName(9, 1), "out-of-range clamps");
+
+            Assert.AreEqual("Off", ConfigurationArt.ReflectionName(false, 0));
+            Assert.AreEqual("On", ConfigurationArt.ReflectionName(true, 0));
+            Assert.AreEqual("Off", ConfigurationArt.ReflectionName(false, 1));
+            Assert.AreEqual("On", ConfigurationArt.ReflectionName(true, 1));
+            Assert.AreEqual("Aus", ConfigurationArt.ReflectionName(false, 2));
+            Assert.AreEqual("Ein", ConfigurationArt.ReflectionName(true, 2));
         }
 
         [Test]
@@ -261,6 +294,7 @@ namespace Slipstream.Tests
             Assert.IsTrue(settings.trackMap, "[0x492fe] = 1 (On)");
             Assert.AreEqual(1, settings.speedDisplay, "[0x492de] = 1 (km/h)");
             Assert.AreEqual(0, settings.resolution, "the port's Resolution defaults to High");
+            Assert.IsTrue(settings.reflections, "the port's Reflections default to On");
             Assert.AreEqual(1, settings.difficulty, "[0x492ea] = 1 (Normal)");
             Assert.IsTrue(settings.damage, "[0x492ee] = 1 (On)");
             Assert.IsTrue(settings.soundEffects, "[0x492e0] = 1 (On)");
@@ -355,6 +389,7 @@ namespace Slipstream.Tests
                 Assert.IsTrue(missing.trackMap);
                 Assert.AreEqual(1, missing.speedDisplay);
                 Assert.AreEqual(0, missing.resolution);
+                Assert.IsTrue(missing.reflections);
                 Assert.AreEqual(1, missing.difficulty);
                 Assert.IsTrue(missing.damage);
                 Assert.IsTrue(missing.soundEffects);
@@ -370,6 +405,7 @@ namespace Slipstream.Tests
                     trackMap = false,
                     speedDisplay = 0,
                     resolution = 2,
+                    reflections = false,
                     difficulty = 2,
                     damage = false,
                     soundEffects = false,
@@ -381,6 +417,7 @@ namespace Slipstream.Tests
                 Assert.IsTrue(File.Exists(path));
                 StringAssert.Contains("\"language\": 2", File.ReadAllText(path));
                 StringAssert.Contains("\"resolution\": 2", File.ReadAllText(path));
+                StringAssert.Contains("\"reflections\": false", File.ReadAllText(path));
                 StringAssert.Contains("\"difficulty\": 2", File.ReadAllText(path));
                 StringAssert.Contains("\"damage\": false", File.ReadAllText(path));
                 StringAssert.Contains("\"soundEffects\": false", File.ReadAllText(path));
@@ -395,6 +432,7 @@ namespace Slipstream.Tests
                 Assert.IsFalse(loaded.trackMap);
                 Assert.AreEqual(0, loaded.speedDisplay);
                 Assert.AreEqual(2, loaded.resolution);
+                Assert.IsFalse(loaded.reflections);
                 Assert.AreEqual(2, loaded.difficulty);
                 Assert.IsFalse(loaded.damage);
                 Assert.IsFalse(loaded.soundEffects);
@@ -415,6 +453,7 @@ namespace Slipstream.Tests
                 Assert.AreEqual(1, partial.language);
                 Assert.IsTrue(partial.weaponsMonitor);
                 Assert.IsTrue(partial.trackMap);
+                Assert.IsTrue(partial.reflections);
                 Assert.AreEqual(1, partial.difficulty);
                 Assert.IsTrue(partial.damage);
                 Assert.IsTrue(partial.soundEffects);
@@ -1031,6 +1070,9 @@ namespace Slipstream.Tests
                 Assert.IsTrue(asset.characterLookupTable.TryGetValue('é', out TMP_Character accent),
                               "U+00E9 resolves to the glyph at code 0x82");
                 Assert.AreEqual(TmpFontBuilder.AtlasRect(font, 0x82), accent.glyph.glyphRect);
+                Assert.IsTrue(asset.characterLookupTable.TryGetValue('ö', out TMP_Character umlaut),
+                              "U+00F6 resolves to the glyph at code 0x94 (Auflösung)");
+                Assert.AreEqual(TmpFontBuilder.AtlasRect(font, 0x94), umlaut.glyph.glyphRect);
                 Assert.IsTrue(asset.characterLookupTable.TryGetValue('O', out _), "ASCII still resolves");
             }
             finally

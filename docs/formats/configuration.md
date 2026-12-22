@@ -8,9 +8,9 @@ routine `FUN_0005609f`, and `FUN_0005b84e`'s hit test over a count-prefixed tabl
 
 Status: **decoded and implemented for the root, General, Difficulty, Sound and Controls panels**
 (General 2026-12-16, Difficulty 2026-12-19, Sound 2026-12-19, Controls 2026-12-20); the **Detail
-panel is implemented as the port's Resolution option** (2026-12-17) using `FUN_000475d2`'s layout
-instead of its six graphics rows.  The port omits the two Calibrate Joystick buttons.  The current
-gaps are listed under "Still owed" below.
+panel is implemented as the port's Resolution and Reflections options** (Resolution 2026-12-17,
+Reflections 2026-12-22) using `FUN_000475d2`'s layout instead of its six graphics rows.  The port
+omits the two Calibrate Joystick buttons.  The current gaps are listed under "Still owed" below.
 
 ## What the screen loads
 
@@ -244,8 +244,8 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     `CNFBLOCK` Image lives in `Root`; `Player Controls` also carries ten dark-red `Highlight`
     Images (`0x37`) and the `CONBLOCK` Image, and the calibration/conflict layers carry
     scene-authored backdrop Images (`CONTROLS.SPR`/`JOYCAL.SPR` assigned at run time), title and
-    message labels, and their Ok rows.  Under `Detail` the three Buttons are the Resolution row,
-    Ok and title; under `Difficulty` the four Buttons are Row 1 Level, Row 2 Damage, Ok and title;
+    message labels, and their Ok rows.  Under `Detail` the four Buttons are the Resolution row,
+    the Reflections row, Ok and title; under `Difficulty` the four Buttons are Row 1 Level, Row 2 Damage, Ok and title;
     under `Sound` the six Buttons are Row 1 Sound Effects, Row 2 Engine Sounds, Row 3 Speech,
     Row 4 Music, Ok and title; under `Controls` the five Buttons are Player 1 Controls, Player 2
     Controls, Reverse Accelerator, Ok and title (the original Calibrate Joystick 1/2 buttons are
@@ -269,9 +269,12 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     direct `OpenConfiguration()` resumes the race after unload.  That path calls `SetFromRace(true)`:
     `[0x47230] = 0`, so Difficulty is locked and `CNFBLOCK` is shown.  See
     [pause-menu.md](./pause-menu.md).
-  * The race presentation consumes all five values live, both while racing and while a paused race
-    is covered by the configuration overlay:
+  * The race presentation consumes the configured values live, both while racing and while a paused
+    race is covered by the configuration overlay:
     * `speedDisplay` (`[0x492DE]`) drives `RaceHud.kilometres` (715/mph or 444/km/h).
+    * `resolution` drives `RaceResolutionRenderer` (the Detail section below).
+    * `reflections` (the port's Detail row, default true) drives `WaterReflection.ReflectionActive`:
+      Off stops the mirror pass and drops the water shader's reflection branch, On resumes it.
     * `trackMap` (`[0x492FE]`) gates `RaceMinimap` at the race loop's own test (`0x58B52`); Off
       clears and hides the map texture and On redraws it.
     * `rearMonitor` (`[0x492DA]`) and `weaponsMonitor` (`[0x492DC]`) drive `RaceMirror`'s shared
@@ -295,6 +298,7 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     "trackMap": true,
     "speedDisplay": 1,
     "resolution": 0,
+    "reflections": true,
     "difficulty": 1,
     "damage": true,
     "soundEffects": true,
@@ -321,7 +325,7 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
   `trackMap` 1, `speedDisplay` 1, `difficulty` 1 Normal, `damage` 1 On, `soundEffects` 1 On,
   `engineSounds` 1 Quiet, `speech` 1 On, `music` 1 Quiet, `controls2` the record at `0x492CA`
   = Keyboard / O P Q A / M X Z, `reverseAccelerator` 0 Off) plus the port's `resolution` 0
-  (High) and its default Player 1 gamepad buttons: Joystick 1, arrows (as the record at
+  (High), `reflections` true (On) and its default Player 1 gamepad buttons: Joystick 1, arrows (as the record at
   `0x492BA`), Accelerate 137 = J1RT (right trigger, `ControlBinding.DefaultPlayer1Accel`),
   Shoot 130 = J1B1 (south button, `DefaultPlayer1Fire`), Select 131 = J1B2 (east button,
   `DefaultPlayer1Select`) - the image record's own J1B1/J1B2/S (`ControlBinding.ImagePlayer1*`
@@ -333,20 +337,31 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
   `engineSounds` and `music` to 0..2, each record scheme to 0..3, unknown key/button codes to the
   keyboard defaults, and calibration ranges to `[-1, 1]` (an out-of-range value returns to its
   default).
-* **Detail panel (port's Resolution option, 2026-12-17)**: the original's `FUN_000475d2` loop and
-  `FUN_000476a5` draw have eight hit rectangles at `0x478d2` and six graphics rows with labels
-  `CAT1`..`CAT6` and values from `OFF`/`TEX`/`WIN`/`SHA` tags in `DETAIL.ST<lang>`.  The port keeps
-  the panel's title and Ok button and uses its first row (25,43)-(281,59) for one option of our own:
-  - label **`Resolution:`** (code constant; the original tables have no such tag) at (31, 46);
-  - value centred in original `FUN_000476a5`'s value box 190..281 at y 47:
-    **`High`** (`0`), **`Medium`** (`1`), **`Low`** (`2`);
-  - clicking the row cycles High -> Medium -> Low -> High, saves immediately and raises
-    `ConfigurationSettings.Changed`;
+* **Detail panel (port's Resolution and Reflections options, 2026-12-17 / 2026-12-22)**: the
+  original's `FUN_000475d2` loop and `FUN_000476a5` draw have eight hit rectangles at `0x478d2` and
+  six graphics rows with labels `CAT1`..`CAT6` and values from `OFF`/`TEX`/`WIN`/`SHA` tags in
+  `DETAIL.ST<lang>`.  The port keeps the panel's title and Ok button and uses its first two rows
+  (25,43)-(281,59) and (25,63)-(281,79) for two options of our own:
+  - row 1 label **`Resolution:`** at (31, 46) and value centred in original `FUN_000476a5`'s value
+    box 190..281 at y 47: **`High`** (`0`), **`Medium`** (`1`), **`Low`** (`2`); clicking the row
+    cycles High -> Medium -> Low -> High;
+  - row 2 label **`Reflections:`** at (31, 66) and value in the same value box at y 67:
+    **`Off`** (`false`) / **`On`** (`true`, the default); clicking the row toggles it.  This is the
+    water reflection experiment's switch ([unity-plan.md](../unity-plan.md) section 4) on the five
+    flat-water tracks (CAN, AMAZON, LONDON, NORWAY, HAWAII): `WaterReflection` reads
+    `ConfigurationSettings.reflections` every frame, so the change takes effect live, including
+    from the race's pause menu;
+  - the two labels and their values are the port's own strings (the original tables have no such
+    tags) in all three languages - English `Resolution:` / `Reflections:` / `High` `Medium` `Low` /
+    `Off` `On`, French `Résolution:` / `Réflexions:` / `Haute` `Moyenne` `Basse` / `Off` `On`, and
+    German `Auflösung:` / `Reflexionen:` / `Hoch` `Mittel` `Niedrig` / `Aus` `Ein`
+    (`ConfigurationArt.ResolutionLabelFor`, `ReflectionsLabelFor`, `ResolutionName`, `ReflectionName`);
+  - every change saves immediately and raises `ConfigurationSettings.Changed`;
   - Ok is the original (100,169)-(195,187) `BUT1` row and returns to the root; Escape does the same;
   - the title (100,10)-(220,28) and Ok label come from `DETAIL.ST<lang>` (`TITL` = Detail / Détail /
     Details, `BUT1` = Ok / Ok / OK).
-  The other five original rows are not built, so the panel's hit table and option list have three
-  and two entries respectively (`ConfigurationScreen.DetailRects`, `DetailUp`/`DetailDown`).
+  The other four original rows are not built, so the panel's hit table and option list have four
+  and three entries respectively (`ConfigurationScreen.DetailRects`, `DetailUp`/`DetailDown`).
   The setting's rendering effect is **virtual resolution only** - the display resolution never
   changes:
   - **High** (0): nothing; the race's 3D cameras render straight to the display as before;
@@ -518,7 +533,7 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
 
 ## Still owed
 
-* `Detail` (`FUN_000475d2`) is built as the port's single-option Resolution panel above; the
+* `Detail` (`FUN_000475d2`) is built as the port's Resolution and Reflections panel above; the
   original's six graphics settings are not transcribed.
 * **Difficulty and Damage reach the original machine; the C# fallback's contact caller is still
   owed.**  `MachineHost` captures `ConfigurationSettings.difficulty`/`damage` on the main thread

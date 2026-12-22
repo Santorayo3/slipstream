@@ -37,6 +37,12 @@ Shader "Slipstream/PaletteTexturedLit"
         // -dot(n, point)) in world coordinates; zero disables it for ordinary surfaces.
         _SlipClipActive ("Door clip plane active", Range(0,1)) = 0
         _SlipClipPlane ("Door clip plane (xyz normal, w)", Vector) = (0,0,0,0)
+        // Water reflection experiment (Tier B): the planar reflection WaterReflection renders into
+        // the global _SlipWaterReflectionTex.  0 keeps the ordinary textured panel.
+        _WaterReflection ("Water planar reflection", Range(0,1)) = 0
+        _WaterReflectionStrength ("Water reflection strength", Range(0,1)) = 0.85
+        _WaterDistortion ("Water reflection ripple distortion", Range(0,0.03)) = 0.003
+        _WaterReflectionTint ("Water reflection tint", Color) = (0.82, 0.92, 1, 1)
     }
     SubShader
     {
@@ -70,6 +76,14 @@ Shader "Slipstream/PaletteTexturedLit"
             float4 _SlipClipPlane;
             sampler2D _SlipPanelData;
             float _SlipPanelWidth;
+            float _WaterReflection;
+            float _WaterReflectionStrength;
+            float _WaterDistortion;
+            fixed4 _WaterReflectionTint;
+            sampler2D _SlipWaterReflectionTex;
+            float _SlipWaterReflectionActive;
+            float _SlipWaterClip;
+            float _SlipWaterPlaneY;
 
             struct appdata
             {
@@ -95,6 +109,7 @@ Shader "Slipstream/PaletteTexturedLit"
                 float viewDepth : TEXCOORD4;
                 float paint : TEXCOORD5;
                 float3 worldPos : TEXCOORD6;
+                float4 screenPos : TEXCOORD7;
                 UNITY_FOG_COORDS(2)
             };
 
@@ -116,6 +131,7 @@ Shader "Slipstream/PaletteTexturedLit"
                 o.viewDepth = -viewPos.z;
                 o.paint = v.paint.x;
                 o.worldPos = mul(UNITY_MATRIX_M, float4(v.vertex.xyz, 1.0)).xyz;
+                o.screenPos = ComputeScreenPos(o.pos);
                 UNITY_TRANSFER_FOG(o, o.pos);
                 return o;
             }
@@ -139,6 +155,14 @@ Shader "Slipstream/PaletteTexturedLit"
             fixed4 frag (v2f i, out float outDepth : SV_Depth) : SV_Target
             {
                 outDepth = SlipTrackDepth(i.viewDepth, i.panel.y, _LayerDepthBias * i.paint);
+                // The mirror pass (WaterReflection): the water panels are double-sided and would cover
+                // the whole reflection, so they are dropped; everything below the river plane is cut
+                // away so the banks and canyon floor do not occlude the reflected view.
+                if (_SlipWaterClip > 0.5)
+                {
+                    if (_WaterReflection > 0.5) discard;
+                    clip(i.worldPos.y - _SlipWaterPlaneY);
+                }
                 if (_UsePanelData > 0.5)
                 {
                     float visible = tex2D(_SlipPanelData,
@@ -160,6 +184,31 @@ Shader "Slipstream/PaletteTexturedLit"
                 // the vertex colour is the .MAT record's RGB (0..255 stored as 0..1 by the builder)
                 fixed3 shade = saturate(i.color.rgb);
                 fixed4 c = fixed4(tex.rgb * shade * lit * _Tint.rgb, tex.a * _Tint.a);
+                if (_WaterReflection > 0.5 && _SlipWaterReflectionActive > 0.5)
+                {
+                    // Planar reflection: the water pixel's own screen position looks up the mirrored
+                    // view (a point on the river plane projects to the same pixel in both cameras),
+                    // with a small ripple and a Fresnel weight.  The texture's blue band is the water;
+                    // the brown bank fringe painted into the picture stays unreflected.
+                    float3 viewDir = normalize(_WorldSpaceCameraPos - i.worldPos);
+                    float3 normal = normalize(i.worldNormal);
+                    float ndv = saturate(abs(dot(normal, viewDir)));
+                    float fresnel = 0.18 + 0.82 * pow(1.0 - ndv, 3.0);
+                    float waterMask = saturate((tex.b - tex.r) * 8.0);
+                    // a vertical waterfall panel (NORWAY) shares the water picture but is not a
+                    // horizontal mirror surface
+                    float planar = saturate(abs(normal.y));
+                    float2 screenUV = i.screenPos.xy / max(i.screenPos.w, 1e-4);
+                    float rippleA = sin(i.worldPos.x * 1.7 + _Time.y * 1.1) +
+                                    0.5 * sin(i.worldPos.z * 2.3 - _Time.y * 0.7);
+                    float rippleB = cos(i.worldPos.z * 2.1 + _Time.y * 0.9) +
+                                    0.5 * sin(i.worldPos.x * 2.9 - _Time.y * 1.3);
+                    float2 uv = screenUV +
+                                float2(rippleA, rippleB) * _WaterDistortion * (0.25 + 0.75 * waterMask);
+                    float3 reflected = tex2D(_SlipWaterReflectionTex, saturate(uv)).rgb;
+                    float amount = saturate(fresnel * _WaterReflectionStrength * waterMask * planar);
+                    c.rgb = lerp(c.rgb, reflected * _WaterReflectionTint.rgb, amount);
+                }
                 UNITY_APPLY_FOG(i.fogCoord, c);
                 return c;
             }

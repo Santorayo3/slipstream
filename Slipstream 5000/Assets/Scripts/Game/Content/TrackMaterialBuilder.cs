@@ -58,6 +58,17 @@ namespace Slipstream.Game
                     // step, not a rank of its own.
                     material.SetFloat("_LayerDepthBias", TrackMeshBuilder.LayerDepthBias);
                     material.SetFloat("_UsePanelData", 1f);
+                    // Water reflection experiment (Tier B): the flat-water tracks' water surfaces get
+                    // the planar-reflection branch (WaterReflection turns off groups off the track's
+                    // plane); with it off the shader is the plain textured panel.
+                    if (WaterReflection.IsEnabledTrack(trackName) &&
+                        WaterReflection.IsWaterMaterial(group.MaterialName))
+                    {
+                        material.SetFloat("_WaterReflection", 1f);
+                        material.SetFloat("_WaterReflectionStrength", WaterReflection.DefaultStrength);
+                        material.SetFloat("_WaterDistortion", WaterReflection.DefaultDistortion);
+                        material.SetColor("_WaterReflectionTint", WaterReflection.DefaultTint);
+                    }
                     built[i] = material;
                     continue;
                 }

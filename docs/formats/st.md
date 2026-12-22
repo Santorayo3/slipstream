@@ -27,7 +27,8 @@ weapon/turbo names and the garage panel's English words are not `.ST` content an
 **Not implemented:** the four link tables (`2PLAYER`, `LINKSET`, `CONNECT`, `WAITING`) belong to
 the serial/modem/network screens the port omits, and `CWL` is the "Enter Code" screen (also not
 built, see [mainmenu.md](./mainmenu.md)).  `DETAIL.ST<n>` supplies the title and Ok of the port's
-Resolution stand-in; its six original rows are not implemented.
+Detail panel (its Resolution and Reflections rows use the port's own three-language strings); its
+six original graphics rows are not implemented.
 
 ## Layout
 

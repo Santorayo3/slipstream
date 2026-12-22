@@ -191,7 +191,7 @@ namespace Slipstream.PlayMode.Tests
                 Assert.IsTrue(screen.RootPanelShowing);
                 Assert.IsFalse(screen.GeneralPanelShowing);
 
-                // --- Detail (root hit row 4) carries the single Resolution option
+                // --- Detail (root hit row 4) carries the Resolution and Reflections rows
                 screen.Point(60f, 70f);
                 Assert.AreEqual(4, screen.HoveredRow, "the pointer is over Detail");
                 screen.ConfirmHovered();
@@ -200,9 +200,11 @@ namespace Slipstream.PlayMode.Tests
                 Assert.IsFalse(screen.RootPanelShowing);
                 Assert.IsFalse(screen.GeneralPanelShowing);
                 Assert.AreEqual("Resolution:", screen.DetailLabelText(0));
-                Assert.AreEqual("Ok", screen.DetailLabelText(1));
-                Assert.AreEqual("Detail", screen.DetailLabelText(2));
+                Assert.AreEqual("Reflections:", screen.DetailLabelText(1));
+                Assert.AreEqual("Ok", screen.DetailLabelText(2));
+                Assert.AreEqual("Detail", screen.DetailLabelText(3));
                 Assert.AreEqual("High", screen.DetailValueText(0));
+                Assert.AreEqual("On", screen.DetailValueText(1));
 
                 // --- clicking the Resolution row cycles High -> Medium -> Low -> High and saves
                 screen.Point(100f, 50f);
@@ -222,9 +224,39 @@ namespace Slipstream.PlayMode.Tests
                 Assert.AreEqual("High", screen.DetailValueText(0));
                 StringAssert.Contains("\"resolution\": 0", File.ReadAllText(savePath));
 
+                // --- clicking the Reflections row toggles On -> Off -> On and saves
+                screen.Point(100f, 70f);
+                Assert.AreEqual(2, screen.HoveredRow);
+                screen.ConfirmHovered();
+                Assert.IsFalse(settings.reflections);
+                Assert.AreEqual("Off", screen.DetailValueText(1));
+                StringAssert.Contains("\"reflections\": false", File.ReadAllText(savePath));
+                screen.ConfirmHovered();
+                Assert.IsTrue(settings.reflections);
+                Assert.AreEqual("On", screen.DetailValueText(1));
+                StringAssert.Contains("\"reflections\": true", File.ReadAllText(savePath));
+
+                // --- the two rows and their values follow the language
+                settings.language = 1;
+                screen.UseSettings(settings, savePath);
+                Assert.AreEqual("Résolution:", screen.DetailLabelText(0));
+                Assert.AreEqual("Réflexions:", screen.DetailLabelText(1));
+                Assert.AreEqual("Haute", screen.DetailValueText(0));
+                Assert.AreEqual("On", screen.DetailValueText(1));
+                settings.language = 2;
+                screen.UseSettings(settings, savePath);
+                Assert.AreEqual("Auflösung:", screen.DetailLabelText(0));
+                Assert.AreEqual("Reflexionen:", screen.DetailLabelText(1));
+                Assert.AreEqual("Hoch", screen.DetailValueText(0));
+                Assert.AreEqual("Ein", screen.DetailValueText(1));
+                settings.language = 0;
+                screen.UseSettings(settings, savePath);
+                Assert.AreEqual("Resolution:", screen.DetailLabelText(0));
+                Assert.AreEqual("Reflections:", screen.DetailLabelText(1));
+
                 // --- Ok returns to the root; Escape also leaves the Detail panel for the root
                 screen.Point(150f, 178f);
-                Assert.AreEqual(2, screen.HoveredRow, "the pointer is over Ok");
+                Assert.AreEqual(3, screen.HoveredRow, "the pointer is over Ok");
                 screen.ConfirmHovered();
                 Assert.AreEqual(ConfigurationScreen.Panel.Root, screen.CurrentPanel);
                 Assert.IsFalse(screen.DetailPanelShowing);

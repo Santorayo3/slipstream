@@ -2821,5 +2821,98 @@ namespace Slipstream.Tests
                 UnityEngine.Object.DestroyImmediate(built.Mesh);
             }
         }
+
+        [Test]
+        public void TheCanRiverIsAFlatMirrorPlaneAt16()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var built = BuildTrack("CAN", true);
+            try
+            {
+                var materials = MaterialFile.Parse(Entry("CAN", ".MAT"), "CAN.MAT");
+                Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+                Assert.IsTrue(WaterReflection.TryFindWaterPlane(built, materials.Value, out float planeY),
+                              "CAN's river panels give a mirror plane");
+                Assert.AreEqual(16f, planeY, 0.01f, "the river surface is y = 16");
+                Assert.IsTrue(WaterReflection.IsWaterMaterial("WaterTRRF"));
+                Assert.IsTrue(WaterReflection.IsWaterMaterial("WaterDTRRF"));
+                Assert.IsTrue(WaterReflection.IsEnabledTrack("can.trd"));
+                Assert.IsTrue(WaterReflection.IsEnabledTrack("amazon.trd"));
+                Assert.IsTrue(WaterReflection.IsEnabledTrack("london.trd"));
+                Assert.IsTrue(WaterReflection.IsEnabledTrack("norway.trd"));
+                Assert.IsTrue(WaterReflection.IsEnabledTrack("hawaii.trd"));
+                Assert.IsFalse(WaterReflection.IsEnabledTrack("tokyo.trd"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(built.Mesh);
+            }
+        }
+
+        [Test]
+        public void TheOtherFlatRiverTracksFindTheirMirrorPlanes()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            string[] tracks = { "AMAZON", "LONDON", "NORWAY", "HAWAII" };
+            float[] planes = { 0f, 23.71f, 0f, 18.102f };
+            for (int i = 0; i < tracks.Length; i++)
+            {
+                var built = BuildTrack(tracks[i], true);
+                try
+                {
+                    var materials = MaterialFile.Parse(Entry(tracks[i], ".MAT"), tracks[i] + ".MAT");
+                    Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+                    Assert.IsTrue(WaterReflection.TryFindWaterPlane(built, materials.Value, out float planeY),
+                                  tracks[i] + " has a horizontal water plane");
+                    Assert.AreEqual(planes[i], planeY, 0.05f, tracks[i] + " water plane");
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(built.Mesh);
+                }
+            }
+        }
+
+        [Test]
+        public void TheEnabledTracksWaterMaterialsGetTheReflectionBranch()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            var palette = PaletteFile.ParseTrackPalette(Entry("CAN", ".PAL"), "CAN.PAL");
+            Assert.IsTrue(palette.Ok, palette.Problem?.ToString());
+            var water = new TrackMeshGroup(30, "WaterTRRF", 166, "canwat3.spr");
+            var road = new TrackMeshGroup(3, "TrackFloor1", 4, "canfl12.spr");
+            byte[] Read(string id)
+            {
+                ContentId parsed;
+                return ContentId.TryParse(id, out parsed) ? Entry(parsed.Name, parsed.Extension) : null;
+            }
+
+            foreach (string track in new[] { "CAN.TRD", "AMAZON.TRD", "LONDON.TRD", "NORWAY.TRD", "HAWAII.TRD" })
+            {
+                var built = TrackMaterialBuilder.Build(new[] { water, road }, palette.Value, track, Read);
+                try
+                {
+                    Assert.AreEqual(1f, built[0].GetFloat("_WaterReflection"), track + " water reflects");
+                    Assert.AreEqual(0f, built[1].GetFloat("_WaterReflection"), track + " road does not");
+                }
+                finally
+                {
+                    foreach (var material in built) UnityEngine.Object.DestroyImmediate(material);
+                }
+            }
+
+            var other = TrackMaterialBuilder.Build(new[] { water }, palette.Value, "CAVE.TRD", Read);
+            try
+            {
+                Assert.AreEqual(0f, other[0].GetFloat("_WaterReflection"), "tracks without a flat river stay plain");
+            }
+            finally
+            {
+                foreach (var material in other) UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
     }
 }

@@ -19,9 +19,10 @@
 //   reverseAccel    [0x493E8]  0 = Off, 1 = On       (FUN_00049a40, toggled in FUN_0004827E)
 //   joystick cal.   [0x493CE]  [0x493DA]  the two calibrated device records (FUN_00020546)
 //
-// The port's Detail panel replaces the original's six graphics rows with one setting of its own:
+// The port's Detail panel replaces the original's six graphics rows with two settings of its own:
 //
-//   resolution 0 = High (native display), 1 = Medium (480 px high), 2 = Low (240 px high).
+//   resolution 0 = High (native display), 1 = Medium (480 px high), 2 = Low (240 px high)
+//   reflections 0 = Off, 1 = On (the water reflection experiment, CAN's river surface)
 //
 // This port also writes them to a JSON file.  The file lives beside the executable in a player (the
 // parent of Application.dataPath, which is the `_Data` folder inside it), so the whole build folder
@@ -48,6 +49,7 @@ namespace Slipstream.Game
         public const bool DefaultTrackMap = true;
         public const int DefaultSpeedDisplay = 1;
         public const int DefaultResolution = 0;
+        public const bool DefaultReflections = true;
         public const int DefaultDifficulty = 1;
         public const bool DefaultDamage = true;
         public const bool DefaultSoundEffects = true;
@@ -62,6 +64,7 @@ namespace Slipstream.Game
         public bool trackMap = DefaultTrackMap;
         public int speedDisplay = DefaultSpeedDisplay;
         public int resolution = DefaultResolution;
+        public bool reflections = DefaultReflections;
         public int difficulty = DefaultDifficulty;
         public bool damage = DefaultDamage;
         public bool soundEffects = DefaultSoundEffects;
@@ -211,6 +214,7 @@ namespace Slipstream.Game
             trackMap = DefaultTrackMap;
             speedDisplay = DefaultSpeedDisplay;
             resolution = DefaultResolution;
+            reflections = DefaultReflections;
             difficulty = DefaultDifficulty;
             damage = DefaultDamage;
             soundEffects = DefaultSoundEffects;
