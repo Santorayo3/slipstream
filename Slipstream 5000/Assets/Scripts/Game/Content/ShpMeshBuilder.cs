@@ -98,9 +98,10 @@ namespace Slipstream.Game
         public int CoincidentFaces { get; }
 
         /// <summary>
-        /// How many faces were stepped back because their plane already carried an earlier face - one
-        /// surface authored as several pieces, which otherwise fight in a depth buffer
-        /// (<see cref="ShpMeshBuilder.PlaneToleranceWords"/>).
+        /// How many faces were depth-stepped back because their plane already carried an earlier face -
+        /// one surface authored as several pieces, which otherwise fight in a depth buffer
+        /// (<see cref="ShpMeshBuilder.PlaneToleranceWords"/>).  The step is carried in TEXCOORD2.y and
+        /// applied in the shader; no vertex moves.
         /// </summary>
         public int RecessedFaces { get; }
     }
@@ -130,10 +131,12 @@ namespace Slipstream.Game
         public const float PlaneToleranceWords = 4f;
 
         /// <summary>
-        /// How far each later face of one plane group steps back, in pool words - more than a depth quantum
-        /// at any scale the port draws a craft at, and 0.03 % of `RACER0`'s length, so the step itself is
-        /// invisible.  The first face of a group therefore wins the depth test, which is what the original's
-        /// painter shows: it draws a mesh's faces in face-table order.
+        /// How far each later face of one plane group steps back in the depth test, in the `.SHP`'s
+        /// stored vertex units (scaled by <see cref="VertexScale"/> to mesh units, then by the object's
+        /// scale).  3 units is 3/64 of a mesh unit, 0.03 % of `RACER0`'s length, so the step itself is
+        /// invisible.  It is a depth-buffer offset carried in TEXCOORD2.y, never a vertex move, so
+        /// coplanar polygons stay connected.  The first face of a group therefore wins the depth test,
+        /// which is what the original's painter shows: it draws a mesh's faces in face-table order.
         /// </summary>
         public const float StackStepWords = 3f;
 
@@ -181,15 +184,16 @@ namespace Slipstream.Game
             // in the mesh - it is the backdrop of a vent - but the two are one plane and z-fight.  Worse, one
             // plane can carry several of them (`RACER0`'s tail: a `REDMETAL` lining at x = 1055 and an
             // `INTAKES` panel on the very same plane, under skins of yet another outline, some of them only
-            // a fraction of a pool word apart).  Every such group is therefore *ordered*: the faces of one
-            // plane step back by StackStepWords each, in face order, so no two are at one depth any more and
-            // the earliest face of the group wins - which is what the original's painter, drawing a mesh's
-            // faces in that same order with no depth buffer, shows.
-            var recess = new Vector3[shape.Faces.Count];
+            // a fraction of a pool word apart).  Every such group is therefore *ordered*: each later face
+            // steps back by StackStepWords in the depth test, in face order, so no two are at one depth any
+            // more and the earliest face of the group wins - which is what the original's painter, drawing a
+            // mesh's faces in that same order with no depth buffer, shows.  The step goes into TEXCOORD2.y
+            // and is applied to the fragment depth by the shaders; moving the vertices instead would tear
+            // coplanar adjacent panels apart and show the background through the seams.
+            var recess = new float[shape.Faces.Count];
             int recessed = 0;
             {
                 var byPlane = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-                var canonical = new Dictionary<string, Vector3>(StringComparer.Ordinal);
                 for (int f = 0; f < shape.Faces.Count; f++)
                 {
                     if (!drawn[f]) continue;
@@ -208,7 +212,6 @@ namespace Slipstream.Game
                     {
                         list = new List<int>();
                         byPlane[plane] = list;
-                        canonical[plane] = n;
                     }
                     list.Add(f);
                 }
@@ -216,36 +219,10 @@ namespace Slipstream.Game
                 foreach (var plane in byPlane)
                 {
                     if (plane.Value.Count < 2) continue;
-                    var n = canonical[plane.Key];
-
-                    // which way out of the solid this plane faces: away from the mesh's own centre
-                    var centre = Vector3.zero;
-                    foreach (int f in plane.Value)
-                    {
-                        var face = shape.Faces[f];
-                        foreach (int index in face.Indices)
-                        {
-                            var v = shape.Vertices[index];
-                            centre += new Vector3(v.X, v.Y, v.Z);
-                        }
-                    }
-                    centre /= plane.Value.Count;
-                    var spot = Vector3.zero;
-                    {
-                        var face = shape.Faces[plane.Value[0]];
-                        foreach (int index in face.Indices)
-                        {
-                            var v = shape.Vertices[index];
-                            spot += new Vector3(v.X, v.Y, v.Z);
-                        }
-                        spot /= face.Indices.Length;
-                    }
-                    if (Vector3.Dot(n, spot - centre) < 0f) n = -n;
-
                     // the faces of one plane step back in face order, so the earliest one is nearest
                     for (int rank = 1; rank < plane.Value.Count; rank++)
                     {
-                        recess[plane.Value[rank]] = -n * (StackStepWords * rank);
+                        recess[plane.Value[rank]] = StackStepWords * rank * VertexScale;
                         recessed++;
                     }
                 }
@@ -308,8 +285,10 @@ namespace Slipstream.Game
             var positions = new Vector3[corners];
             var normals = new Vector3[corners];
             var uvs = new Vector2[corners];
-            // x = the drawn face's index in face order; the track fog samples a per-face depth factor
-            // with it (`PaletteLit`'s `_ShipLit` path, `FUN_0001cce9`'s per-face `FUN_00019354`).
+            // x = the drawn face's index in face order (the track fog samples a per-face depth factor
+            // with it, `PaletteLit`'s `_ShipLit` path - `FUN_0001cce9`'s per-face `FUN_00019354`);
+            // y = the face's depth step behind earlier faces on the same plane, in mesh units (the
+            // shaders scale it by the object scale and add it to the view depth)
             var faces = new Vector2[corners];
             var colors = new Color32[corners];
             for (int i = 0; i < corners; i++) colors[i] = new Color32(255, 255, 255, 255);
@@ -330,9 +309,6 @@ namespace Slipstream.Game
                     var vertex = shape.Vertices[face.Indices[v]];
                     positions[at] = new Vector3(vertex.X * VertexScale, vertex.Y * VertexScale,
                                                 vertex.Z * VertexScale);
-                    // a face that shares its plane with an earlier one steps back, so only one of them is
-                    // at the plane and they stop fighting (RecessFraction)
-                    if (recess[f] != Vector3.zero) positions[at] += recess[f] * VertexScale;
 
                     var normal = face.VertexNormals != null ? face.VertexNormals[v] : face.Normal;
                     normals[at] = new Vector3(normal.X * DirectionScale, normal.Y * DirectionScale,
@@ -346,7 +322,7 @@ namespace Slipstream.Game
                     else uvs[at] = Vector2.zero;
 
                     cornerGroups[at] = face.TextureCoordinates != null ? groupOfFace[f] : -1;
-                    faces[at] = new Vector2(faceId, 0f);
+                    faces[at] = new Vector2(faceId, recess[f]);
                     at++;
                 }
 

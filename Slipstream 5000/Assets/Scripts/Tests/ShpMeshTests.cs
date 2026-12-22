@@ -425,6 +425,67 @@ namespace Slipstream.Tests
             }
         }
 
+        /// <summary>
+        /// Coplanar ordering is a depth step in TEXCOORD2.y, not a vertex move: every corner stays at
+        /// its pooled position so adjacent polygons stay connected (moving later faces back tore seams
+        /// into the hull).
+        /// </summary>
+        [Test]
+        public void CoplanarOrderingStepsDepthWithoutMovingVertices()
+        {
+            string archive = Archive();
+            if (archive == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+            var materials = MaterialFile.Parse(Entry("CARS", ".MAT"), "CARS.MAT");
+            Assert.IsTrue(materials.Ok, materials.Problem?.ToString());
+
+            foreach (string name in new[] { "RACER0", "RACER5", "RACER8J0" })
+            {
+                var shape = ShpFile.Parse(Entry(name, ".SHP"), name + ".SHP");
+                Assert.IsTrue(shape.Ok, shape.Problem?.ToString());
+                var built = ShpMeshBuilder.Build(shape.Value, materials.Value, name + ".SHP");
+                try
+                {
+                    var seen = new Dictionary<string, Vector3>();
+                    int corner = 0;
+                    int stepped = 0;
+                    foreach (var face in shape.Value.Faces)
+                    {
+                        if (face.Hidden) continue;
+                        var ids = (int[])face.Indices.Clone();
+                        Array.Sort(ids);
+                        string key = string.Join(",", ids);
+                        var normal = new Vector3(face.Normal.X, face.Normal.Y, face.Normal.Z);
+                        Vector3 first;
+                        if (seen.TryGetValue(key, out first))
+                        {
+                            if (Vector3.Dot(normal, first) > 0f) continue;
+                        }
+                        else seen[key] = normal;
+
+                        float step = built.Mesh.uv3[corner].y;
+                        if (step > 0f) stepped++;
+                        for (int v = 0; v < face.VertexCount; v++)
+                        {
+                            var source = shape.Value.Vertices[face.Indices[v]];
+                            var expected = new Vector3(source.X, source.Y, source.Z) * ShpMeshBuilder.VertexScale;
+                            Assert.Less((built.Mesh.vertices[corner + v] - expected).magnitude, 1e-6f,
+                                        name + " corner " + (corner + v) + " stays at its pool vertex");
+                            Assert.AreEqual(step, built.Mesh.uv3[corner + v].y, 1e-6f,
+                                            "the whole face carries one depth step");
+                        }
+                        corner += face.VertexCount;
+                    }
+                    Assert.AreEqual(built.Mesh.vertexCount, corner);
+                    Assert.AreEqual(built.RecessedFaces, stepped);
+                    if (name == "RACER0") Assert.Greater(stepped, 0, "RACER0 still orders its shared planes");
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(built.Mesh);
+                }
+            }
+        }
+
         [Test]
         public void PaletteLutIsA256x1PointTexture()
         {

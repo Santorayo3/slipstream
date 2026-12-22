@@ -134,8 +134,9 @@ Shader "Slipstream/PaletteLit"
                 fixed4 color : COLOR;
                 // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
                 float4 paint : TEXCOORD1;
-                // x = the placed panel's id in TrackMeshResult.PanelInstances, y = its depth recess in
-                // world units (0 unless it is an earlier duplicate of another slot's polygon)
+                // x = the placed panel's id in TrackMeshResult.PanelInstances (or the .SHP face id);
+                // y = its depth recess: world units on track panels, mesh units on .SHP shapes (scaled
+                // by the object's scale in vert before SlipTrackDepth adds it)
                 float2 panel : TEXCOORD2;
                 // x = flat-fill shade, y = slot diffuse shade, both 2.14 (TrackShading)
                 float2 shade : TEXCOORD3;
@@ -173,7 +174,12 @@ Shader "Slipstream/PaletteLit"
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
                 o.paint = v.paint;
-                o.panel = v.panel;
+                // .SHP shapes carry their coplanar-order depth step in mesh units; track panels carry
+                // world units.  The model matrix supplies the shape's current scale.
+                float recessScale = _ShipLit > 0.5
+                    ? length(float3(UNITY_MATRIX_M._m00, UNITY_MATRIX_M._m10, UNITY_MATRIX_M._m20))
+                    : 1.0;
+                o.panel = float2(v.panel.x, v.panel.y * recessScale);
                 o.shade = v.shade;
                 o.viewDepth = -viewPos.z;
                 UNITY_TRANSFER_FOG(o, o.pos);

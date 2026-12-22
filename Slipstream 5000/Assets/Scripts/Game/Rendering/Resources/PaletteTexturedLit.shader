@@ -19,6 +19,9 @@ Shader "Slipstream/PaletteTexturedLit"
         // uploads those pixels with alpha 0 and the fragment is dropped below this cutoff, exactly as the
         // original's blitter skips them.  -1 keeps every pixel (used to compare a frame with and without).
         _Cutoff ("Alpha cutoff", Float) = 0.5
+        // .SHP shapes carry their coplanar-order depth step in TEXCOORD2.y in mesh units; the vertex
+        // shader scales it by the object's scale.  Track panels carry world units and leave this 0.
+        _RecessInMeshUnits ("Panel recess is in mesh units", Range(0,1)) = 0
         // How far one step of the mesh's paint order leans towards the camera in the depth buffer, in NDC
         // (TrackMeshBuilder.LayerDepthBias).  A panel's step is its index in its box's panel list, which is
         // the order the original's drawer paints them in; the fragment shader adds it to its output depth.
@@ -50,6 +53,7 @@ Shader "Slipstream/PaletteTexturedLit"
             sampler2D _MainTex;
             float4 _MainTex_ST;
             float _Cutoff;
+            float _RecessInMeshUnits;
             float _LayerDepthBias;
             fixed4 _Tint;
             float _Ambient;
@@ -65,8 +69,9 @@ Shader "Slipstream/PaletteTexturedLit"
                 fixed4 color : COLOR;
                 // x = the panel's index in its box's panel list (TrackMeshBuilder.PaintChannel)
                 float4 paint : TEXCOORD1;
-                // x = the placed panel's id in TrackMeshResult.PanelInstances, y = its depth recess in
-                // world units (0 unless it is an earlier duplicate of another slot's polygon)
+                // x = the placed panel's id in TrackMeshResult.PanelInstances (or the .SHP face id);
+                // y = its depth recess: world units on track panels, mesh units on .SHP shapes (scaled
+                // by the object's scale in vert before SlipTrackDepth adds it)
                 float2 panel : TEXCOORD2;
             };
 
@@ -93,7 +98,10 @@ Shader "Slipstream/PaletteTexturedLit"
                 o.uv = TRANSFORM_TEX(v.uv, _MainTex);
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.color = v.color;
-                o.panel = v.panel;
+                float recessScale = _RecessInMeshUnits > 0.5
+                    ? length(float3(UNITY_MATRIX_M._m00, UNITY_MATRIX_M._m10, UNITY_MATRIX_M._m20))
+                    : 1.0;
+                o.panel = float2(v.panel.x, v.panel.y * recessScale);
                 o.viewDepth = -viewPos.z;
                 o.paint = v.paint.x;
                 UNITY_TRANSFER_FOG(o, o.pos);

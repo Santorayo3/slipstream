@@ -74,6 +74,7 @@ namespace Slipstream.Game
                         hideFlags = HideFlags.DontSave,
                     };
                     textured.SetTexture("_MainTex", texture);
+                    textured.SetFloat("_RecessInMeshUnits", 1f);
                     // the .SPR already carries the palette's own shading, so no light term is added; the
                     // cutoff stays at the shader's default, so a picture with a transparent index
                     // (CHICAGO's bridge, CHICBRI3.SPR, index 0) is cut out as the blitter does

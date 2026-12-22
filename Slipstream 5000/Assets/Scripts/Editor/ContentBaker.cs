@@ -1182,6 +1182,7 @@ namespace Slipstream.Editor
                     var textured = new Material(texturedShader) { name = name };
                     textured.SetTexture("_MainTex", texture);
                     textured.SetFloat("_Ambient", 1f);
+                    textured.SetFloat("_RecessInMeshUnits", 1f);
                     textured.SetFloat(ShpMaterialBuilder.CullProperty, ShpMaterialBuilder.BackFaceCull);
                     string label = name + " [" + member.Value.Value + "]";
                     string path = ContentPaths.BakedPath("Materials", paletteId.Value, materialId.Value,

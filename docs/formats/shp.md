@@ -260,12 +260,16 @@ an `INTAKES` panel at x = 1055 with a `REDMETAL` lining on the *very same* plane
 another outline, and some of those planes are only a third of a pool word apart (`RACER0` faces 20 vs 89,
 95 vs 101, 99 vs 183), which cannot be told apart by their vertex set.  They all stay - the lining is the
 dark backdrop of an opening - but the group is *ordered*: every face after the first of one plane steps
-back by `StackStepWords` (3 pool words, 0.03 % of the craft, more than a depth quantum at any scale the
-port draws at), so the earliest face of the group wins the depth test.  The original has no depth buffer
-at all (its sort tree is an ordering, not a z test - see the sort tree above), so a coplanar overlap is
-settled by its own tree order; the step is the port's deterministic stand-in for that.  Measured: 51 such
-faces on `RACER0` (35 of them before the two-sided pairs were kept), 8 on `RACER8J0`, 8 on `RACER8`.
-`ShpMeshResult.RecessedFaces`; `ShpMeshTests.APlaneCarriedBySeveralFacesIsOrdered` holds it.
+back by `StackStepWords` in the depth test, so the earliest face of the group wins (the original has no
+depth buffer at all; its sort tree is an ordering, not a z test - see the sort tree above - and a coplanar
+overlap is settled by its own tree order; the step is the port's deterministic stand-in for that).  The
+step is carried per face in TEXCOORD2.y and added to the fragment depth by `PaletteLit` /
+`PaletteTexturedLit`; the vertices themselves are never moved, so coplanar adjacent panels keep their
+shared edges and no seam shows the background (moving the faces back tore `RACER5`'s top deck and side
+panels apart).  `StackStepWords` is in the `.SHP`'s stored vertex units, so one step is 3/64 of a mesh
+unit (0.03 % of `RACER0`'s length).  Measured: 51 such faces on `RACER0`, 8 on `RACER8J0`, 8 on `RACER8`,
+37 on `RACER5`.  `ShpMeshResult.RecessedFaces`; `ShpMeshTests.APlaneCarriedBySeveralFacesIsOrdered` and
+`CoplanarOrderingStepsDepthWithoutMovingVertices` hold it.
 
 **The axes are the game's own, and they are read out of the code.**  Nothing is mirrored any more:
 
