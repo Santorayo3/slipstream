@@ -103,6 +103,11 @@ namespace Slipstream.PlayMode.Tests
             garage.SetVisible(true);
             Assert.AreEqual(750, garage.Cash);
 
+            var priceLabel = garage.transform.Find("Screen/Grid/Price").GetComponent<TMPro.TMP_Text>();
+            Assert.IsNotNull(priceLabel, "the grid's price line");
+            Assert.IsTrue(priceLabel.GetComponent<TmpFontHydrator>().SolidInk,
+                          "the original stamps the price as solid ink (StampedSolid, 0xFC/0xFD)");
+
             garage.Point(63f, 90f);                      // row 1: Weapons
             garage.Tick(0f, true, false);
             Assert.AreEqual(VehicleLoadoutScreen.Stage.Pods, garage.Phase);
@@ -116,6 +121,9 @@ namespace Slipstream.PlayMode.Tests
             garage.Point(superFrag.x, superFrag.y);
             Assert.AreEqual(2, garage.HoveredTile);
             Assert.AreEqual(800, garage.HoveredPrice(), "the displayed price is the middle price");
+            Assert.AreEqual("$800", priceLabel.text);
+            Assert.AreEqual(new Color32(255, 0, 0, 255), (Color32)priceLabel.color,
+                            "$800 cannot be afforded with $750: palette 0xFD red");
             garage.Tick(0.3f, true, false);
             Assert.AreEqual(VehicleLoadoutScreen.Stage.Weapons, garage.Phase,
                             "$750 cannot buy an $800 weapon");
@@ -127,10 +135,79 @@ namespace Slipstream.PlayMode.Tests
             garage.Point(ambler.x, ambler.y);
             Assert.AreEqual(5, garage.HoveredTile);
             Assert.AreEqual(750, garage.HoveredPrice(), "Ambler's middle price is $750");
+            Assert.AreEqual("$750", priceLabel.text);
+            Assert.AreEqual(new Color32(0, 255, 0, 255), (Color32)priceLabel.color,
+                            "$750 is affordable: palette 0xFC green");
             garage.Tick(0f, true, false);
             Assert.AreEqual(VehicleLoadoutScreen.Stage.Menu, garage.Phase, "$750 buys the $750 weapon");
             Assert.AreEqual(6, garage.WeaponIn(0));
             Assert.AreEqual(0, garage.Cash);
+            garage.SetVisible(false);
+        }
+
+        [UnityTest]
+        public IEnumerator TheMouseHoversAndSelectsCancelInEveryGrid()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            _settings = ScriptableObject.CreateInstance<ContentSettings>();
+            _settings.SetPaths(Archive(), Path.Combine(Path.GetTempPath(), "slipstream-garage-cancel-" +
+                                                              System.Guid.NewGuid().ToString("N").Substring(0, 8)));
+            var opened = ContentRuntime.Initialize(_settings);
+            Assert.IsTrue(opened.Ok, opened.Problem?.ToString());
+
+            var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
+            Assert.IsNotNull(loading);
+            while (!loading.isDone) yield return null;
+            yield return null;
+            _scene = SceneManager.GetSceneByName("11_Menus");
+
+            var controller = Object.FindFirstObjectByType<MenuController>();
+            Assert.IsNotNull(controller);
+            yield return WaitUntil(() => !controller.Transitioning && controller.CurrentMenu != null &&
+                                        controller.CurrentMenu.name == "Start Menu",
+                                   "the Start Menu");
+            controller.enabled = false;
+
+            var garage = FindInScene<VehicleLoadoutScreen>(_scene);
+            Assert.IsNotNull(garage);
+            Assert.IsTrue(garage.Ready, garage.Problem);
+            garage.Reset();
+            garage.SetVisible(true);
+
+            // Weapons: row 1 -> Left Pod -> the grid; its last tile is a twelfth cell (Cancel),
+            // not part of the eleven weapon cells.
+            garage.Point(63f, 90f);
+            garage.Tick(0f, true, false);
+            garage.Point(63f, 120f);
+            garage.Tick(0.3f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Weapons, garage.Phase);
+            int[] cancel = GarageArt.Cells(GarageGrid.Weapons)[GarageArt.WeaponCancelCell];
+            garage.Point((cancel[0] + cancel[2]) * 0.5f, (cancel[1] + cancel[3]) * 0.5f);
+            Assert.AreEqual(11, garage.HoveredTile, "the weapons grid's Cancel cell is hoverable");
+            garage.Tick(0.3f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Menu, garage.Phase, "clicking it cancels");
+
+            // Turbo: row 2 opens its grid directly; the sixth cell (bottom-right) is Cancel.
+            garage.Point(63f, 120f);
+            garage.Tick(0f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Turbos, garage.Phase);
+            int[] turboCancel = GarageArt.Cells(GarageGrid.Turbos)[Garage.Turbos.Length];
+            garage.Point((turboCancel[0] + turboCancel[2]) * 0.5f, (turboCancel[1] + turboCancel[3]) * 0.5f);
+            Assert.AreEqual(Garage.Turbos.Length, garage.HoveredTile, "the turbo grid's Cancel cell is hoverable");
+            garage.Tick(0.3f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Menu, garage.Phase, "clicking it cancels");
+
+            // Systems: row 3 opens its grid; the fourth cell is Exit.
+            garage.Point(63f, 150f);
+            garage.Tick(0f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Systems, garage.Phase);
+            int[] exit = GarageArt.Cells(GarageGrid.Systems)[VehicleLoadoutScreen.Systems.Length];
+            garage.Point((exit[0] + exit[2]) * 0.5f, (exit[1] + exit[3]) * 0.5f);
+            Assert.AreEqual(VehicleLoadoutScreen.Systems.Length, garage.HoveredTile,
+                            "the systems grid's Exit cell is hoverable");
+            garage.Tick(0.3f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Menu, garage.Phase, "clicking it exits");
             garage.SetVisible(false);
         }
 

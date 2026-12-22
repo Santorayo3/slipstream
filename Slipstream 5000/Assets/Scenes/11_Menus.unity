@@ -20384,12 +20384,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.TmpFontHydrator
   fontId: results.fnt
-  paletteId: garagea.spr
+  paletteId: 
   text: 
   stringTableId: 
   stringKey: 
   runtimePath: 0
-  solidInk: 0
+  solidInk: 1
 --- !u!222 &1087456691
 CanvasRenderer:
   m_ObjectHideFlags: 0

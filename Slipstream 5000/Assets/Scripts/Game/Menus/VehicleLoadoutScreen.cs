@@ -427,9 +427,7 @@ namespace Slipstream.Game
             }
 
             int columns = _stage == Stage.Turbos ? 3 : 4;
-            int tiles = _stage == Stage.Weapons ? Garage.Weapons.Length
-                      : _stage == Stage.Turbos ? Garage.Turbos.Length + 1
-                      : Systems.Length + 1;
+            int tiles = TileCount(_stage);
             int tile = _hoveredTile;
             int nextTile;
             if (tile < 0 || tile >= tiles)
@@ -539,9 +537,7 @@ namespace Slipstream.Game
                      : _stage == Stage.Turbos ? GarageGrid.Turbos
                      : GarageGrid.Systems;
             GarageArt.PanelOrigin(kind, out int originX, out int originY);
-            int count = kind == GarageGrid.Weapons ? Garage.Weapons.Length - 1
-                      : kind == GarageGrid.Turbos ? Garage.Turbos.Length + 1
-                      : Systems.Length + 1;
+            int count = TileCount(_stage);
 
             for (int i = 0; i < count; i++)
             {
@@ -553,6 +549,12 @@ namespace Slipstream.Game
 
             return -1;
         }
+
+        /// <summary>The number of clickable tiles in a grid, including its Cancel / Exit cell.</summary>
+        static int TileCount(Stage stage) =>
+            stage == Stage.Weapons ? Garage.Weapons.Length
+          : stage == Stage.Turbos ? Garage.Turbos.Length + 1
+          : Systems.Length + 1;
 
         /// <summary>
         /// The price can be paid: the original's 0x4C3B2 / 0x4C603 / 0x4C8C2 tests skip the cash
@@ -723,9 +725,7 @@ namespace Slipstream.Game
                 return true;
             }
             if (_hoveredTile >= 0) return false;
-            int tiles = _stage == Stage.Weapons ? Garage.Weapons.Length
-                      : _stage == Stage.Turbos ? Garage.Turbos.Length + 1
-                      : Systems.Length + 1;
+            int tiles = TileCount(_stage);
             if (tiles <= 0) return false;
             _hoveredTile = 0;
             Refresh();

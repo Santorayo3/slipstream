@@ -386,7 +386,11 @@ The tiles are **data**, not arithmetic: each grid's loop walks a table of eight-
 
 The price is drawn with palette index **0xFC** when the cash covers it and **0xFD** when it does not
 (`MOV EAX,0xfc` / `0xfd` before the colour call), so the port takes the two colours out of GARAGEA's own
-palette instead of inventing green and red.  The systems grid's fourth cell is the `EXIT` tag ("Exit"),
+palette instead of inventing green and red.  The price label's `TmpFontHydrator` is `solidInk`: the
+original stamps the price with the solid-colour blitter, so its atlas is a white mask and the label
+tint is the palette colour; the ordinary palette-resolved atlas would carry RESULTS.FNT's single `0x3A`
+index through GARAGEA (dark red) and multiply the green/red tint nearly to black in a player build.
+The systems grid's fourth cell is the `EXIT` tag ("Exit"),
 not `CANC` - which is why the port labels it *Exit* - and its three upgrade cells are the panel's own
 names, with a fitted mark blitted 24 px left and 18 px up from the points at `0x4C444`
 (`(54,138)`, `(122,138)`, `(190,138)`): `GARGOT.SPR` (a tick, 40x34, index 0 transparent) at screen
