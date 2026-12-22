@@ -216,10 +216,11 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// 0x577c5: the lip-sync slot is spawned only when the language is English ([0x492e8] == 0);
-        /// the English voice is the one the animation was authored against.
+        /// The original's 0x577c5 spawns the lip-sync slot only in English ([0x492e8] == 0); the port
+        /// spawns the language-independent face stream in every language so the reporter moves their
+        /// mouth over the localised voice-over too.
         /// </summary>
-        public static bool SpawnsLipSync(int language) => Localisation.Clamp(language) == 0;
+        public static bool SpawnsLipSync(int language) => true;
 
         /// <summary>
         /// The Championship round's track: [0x543FE] (1 for the first round) indexes the same

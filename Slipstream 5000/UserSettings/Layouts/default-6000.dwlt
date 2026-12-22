@@ -1967,13 +1967,13 @@ MonoBehaviour:
   m_OverrideSceneCullingMask: 6917529027641081856
   m_SceneIsLit: 1
   m_SceneLighting: 1
-  m_2DMode: 0
+  m_2DMode: 1
   m_isRotationLocked: 0
   m_PlayAudio: 0
   m_AudioPlay: 0
   m_DebugDrawModesUseInteractiveLightBakingData: 0
   m_Position:
-    m_Target: {x: 69.08833, y: 16.68276, z: 53.541748}
+    m_Target: {x: 798.85754, y: 434.33685, z: -3.9036639}
     speed: 2
     m_Value: {x: 69.08833, y: 16.68276, z: 53.541748}
   m_RenderMode: 0
@@ -2021,15 +2021,15 @@ MonoBehaviour:
     m_GridAxis: 1
     m_gridOpacity: 0.5
   m_Rotation:
-    m_Target: {x: -0.15182711, y: 0.8441683, z: -0.40591067, w: -0.31571668}
+    m_Target: {x: 0, y: 0, z: 0, w: 1}
     speed: 2
     m_Value: {x: -0.1518186, y: 0.84412104, z: -0.40588793, w: -0.31569898}
   m_Size:
-    m_Target: 0.11842025
+    m_Target: 430.47916
     speed: 2
     m_Value: 0.11842025
   m_Ortho:
-    m_Target: 0
+    m_Target: 1
     speed: 2
     m_Value: 0
   m_CameraSettings:
@@ -2045,7 +2045,7 @@ MonoBehaviour:
     m_FarClip: 10000
     m_DynamicClip: 1
     m_OcclusionCulling: 0
-  m_LastSceneViewRotation: {x: -0.08717229, y: 0.89959055, z: -0.21045254, w: -0.3726226}
+  m_LastSceneViewRotation: {x: -0.15182711, y: 0.8441683, z: -0.40591067, w: -0.31571668}
   m_LastSceneViewOrtho: 0
   m_Viewpoint:
     m_SceneView: {fileID: 19}

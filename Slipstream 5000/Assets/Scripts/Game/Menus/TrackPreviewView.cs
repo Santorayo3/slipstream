@@ -555,8 +555,9 @@ namespace Slipstream.Game
                 ? _track.Built.PanelInstances.Count : 0;
             int width = Mathf.NextPowerOfTwo(Mathf.Max(1, count));
             var colors = new Color[width];
+            // .b/.a = -1 means no refuel-slot shade override (PaletteLit treats >= 0 as the override)
             for (int i = 0; i < width; i++)
-                colors[i] = i < count ? new Color(0f, 1f, 0f, 1f) : new Color(0f, 0f, 0f, 1f);
+                colors[i] = i < count ? new Color(0f, 1f, -1f, -1f) : new Color(0f, 0f, -1f, -1f);
             _panelTexture = new Texture2D(width, 1, TextureFormat.RGBAFloat, false, true)
             {
                 name = "Track preview panel data",

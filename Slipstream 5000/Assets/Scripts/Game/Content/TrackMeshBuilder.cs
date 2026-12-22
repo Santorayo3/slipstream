@@ -34,6 +34,8 @@ namespace Slipstream.Game
         public const int Scale = 0x4000;
         public const int AmbientBase = 0x1000;   // [0x33E48], set by FUN_00034CAA
         public const int DiffuseBase = 0x4000;   // [0x33E4C], set by FUN_00034CAA
+        public const int RefuelBase = 0x40;      // FUN_0001abd1(0x40, 0x4F) on the refuel slot
+        public const int RefuelTop = 0x4F;
 
         static void Normalize(ref int ambient, ref int diffuse)
         {
@@ -103,6 +105,12 @@ namespace Slipstream.Game
             if (delta <= 0) return baseIndex;
             return baseIndex + (int)(((long)delta * shade) >> 14);
         }
+
+        /// <summary>
+        /// The shade-ramp index while `FUN_0001abd1(0x40, 0x4F)` is installed: every ramp lookup
+        /// maps straight onto palette 0x40..0x4F instead of the material record's own colour family.
+        /// </summary>
+        public static int RefuelIndex(int shade) => ShadeIndex(RefuelBase, RefuelTop, shade);
 
         /// <summary>
         /// A span/pass steps one ramp entry from the flat or diffuse index.  Below the ramp's base the
@@ -309,7 +317,8 @@ namespace Slipstream.Game
     public sealed class TrackPanelInstance
     {
         public TrackPanelInstance(int id, int slotIndex, int slotOffset, int boxOffset, int boxVisibility,
-                                  int panelIndex, int panelOffset, int materialIndex, bool textured, Vector3[] corners)
+                                  int panelIndex, int panelOffset, int materialIndex, bool textured, int normalY,
+                                  Vector3[] corners)
         {
             Id = id;
             SlotIndex = slotIndex;
@@ -320,6 +329,7 @@ namespace Slipstream.Game
             PanelOffset = panelOffset;
             MaterialIndex = materialIndex;
             IsTextured = textured;
+            NormalY = normalY;
             Corners = corners ?? new Vector3[0];
         }
 
@@ -333,6 +343,8 @@ namespace Slipstream.Game
         public int PanelOffset { get; }
         public int MaterialIndex { get; }
         public bool IsTextured { get; }
+        /// <summary>The panel normal's Y component in 2.14 fixed point (the flat-fill shade term).</summary>
+        public int NormalY { get; }
         /// <summary>The panel's main polygon corners in world units, in file order.</summary>
         public IReadOnlyList<Vector3> Corners { get; }
     }
@@ -1118,7 +1130,8 @@ namespace Slipstream.Game
                     }
                     panelInstances.Add(new TrackPanelInstance(panelId, slotIndex, slot.Offset, box.BoxOffset,
                                                               box.Visibility, panelIndex, panel.Offset, material,
-                                                              groupTextures[group] != null, panelCornerPositions));
+                                                              groupTextures[group] != null, panel.NormalY,
+                                                              panelCornerPositions));
                     int first = at;
                     if (lights != null)
                     {

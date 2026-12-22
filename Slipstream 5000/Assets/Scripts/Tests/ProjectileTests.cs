@@ -2,7 +2,8 @@
 // per-frame body is 0x5C481, and it is drawn as a tracer from the position stored for it last frame
 // to the position it has now, in the ink word 0xFD00FE (the red rows above and below a yellow core) -
 // which is why the sprite pass never draws one.  The port draws that line as a stripe of world
-// geometry: three rows of the original's 200-row view, at the render's own resolution.
+// geometry with the original's fixed 16.16 view-space half-widths (0xA0 outer, 0x3C core), so it
+// narrows with distance and is occluded by the track like any other world geometry.
 using NUnit.Framework;
 using Slipstream.Game;
 using Slipstream.Sim;
@@ -68,80 +69,75 @@ namespace Slipstream.Tests
         [Test]
         public void TheTracerIsARedStripeAroundAYellowCore()
         {
-            // the original's tracer is three rows of its 200-row frame: red above and below a yellow
-            // one, and the port's stripe keeps those fractions of the view's height at any depth
-            Assert.AreEqual(3f / 200f, RaceProjectiles.LineWidthFraction, 1e-7f, "three rows of 200");
-            Assert.AreEqual(1f / 200f, RaceProjectiles.CoreWidthFraction, 1e-7f, "the yellow row");
+            // 0x3db46 offsets the red quad by -0xA0/+0xA0 and the yellow core by -0x3C/+0x3C
+            Assert.AreEqual(0xA0, RaceProjectiles.OuterHalfWidth);
+            Assert.AreEqual(0x3C, RaceProjectiles.CoreHalfWidth);
+            Assert.AreEqual(0xA0 / 65536f, RaceProjectiles.OuterHalfWidthWorld, 1e-9f);
+            Assert.AreEqual(0x3C / 65536f, RaceProjectiles.CoreHalfWidthWorld, 1e-9f);
 
             var corners = new Vector3[4];
-            const float fov = 68f;
-            Assert.IsTrue(RaceProjectiles.Band(new Vector3(0f, 0f, 10f), new Vector3(2f, 0f, 10f), fov,
-                                               RaceProjectiles.LineWidthFraction, corners),
+            Assert.IsTrue(RaceProjectiles.Band(new Vector3(0f, 0f, 10f), new Vector3(2f, 0f, 10f),
+                                               RaceProjectiles.OuterHalfWidthWorld, corners),
                           "a shot that has moved gives a band");
 
-            // the band is perpendicular to the line on screen: a horizontal line gives a vertical band
-            float half = RaceProjectiles.HalfWidth(10f, fov, RaceProjectiles.LineWidthFraction);
-            Assert.AreEqual(0f, corners[0].x, 1e-4f);
-            Assert.AreEqual(-half, corners[0].y, 1e-5f);
-            Assert.AreEqual(half, corners[1].y, 1e-5f);
-            Assert.AreEqual(2f, corners[2].x, 1e-4f);
-            Assert.AreEqual(10f, corners[3].z, 1e-5f, "the band keeps the endpoints' own depth");
+            // row0 = normalize(viewForward x dir): a horizontal shot gets a vertical band, of the
+            // original's fixed world width (it does not grow with depth)
+            float half = RaceProjectiles.OuterHalfWidthWorld;
+            Assert.AreEqual(0f, corners[0].x, 1e-6f);
+            Assert.AreEqual(-half, corners[0].y, 1e-6f);
+            Assert.AreEqual(half, corners[1].y, 1e-6f);
+            Assert.AreEqual(2f, corners[2].x, 1e-6f);
+            Assert.AreEqual(10f, corners[3].z, 1e-6f, "the band keeps the endpoints' own depth");
 
-            // the view's height at depth 10 is 2 * 10 * tan(fov/2), and the stripe is 3/200 of it
-            float height = 2f * 10f * Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
-            Assert.AreEqual(height * RaceProjectiles.LineWidthFraction, 2f * half, 1e-5f);
-            // the core is a third of the stripe
-            Assert.AreEqual(RaceProjectiles.HalfWidth(10f, fov, RaceProjectiles.CoreWidthFraction),
-                            half / 3f, 1e-5f);
-            // the width grows with the distance, so the stripe stays three rows of the picture
-            Assert.AreEqual(2f * half,
-                            RaceProjectiles.HalfWidth(20f, fov, RaceProjectiles.LineWidthFraction), 1e-5f);
-
-            Assert.IsFalse(RaceProjectiles.Band(new Vector3(1f, 2f, 5f), new Vector3(1f, 2f, 5f), fov,
-                                                RaceProjectiles.LineWidthFraction, corners),
+            Assert.IsTrue(RaceProjectiles.Band(new Vector3(0f, 0f, 20f), new Vector3(2f, 0f, 20f),
+                                               RaceProjectiles.OuterHalfWidthWorld, corners));
+            Assert.AreEqual(-half, corners[0].y, 1e-6f,
+                            "the half-width is the same world offset at any depth");
+            Assert.IsFalse(RaceProjectiles.Band(new Vector3(1f, 2f, 5f), new Vector3(1f, 2f, 5f),
+                                                RaceProjectiles.OuterHalfWidthWorld, corners),
                            "a shot that has not moved yet has no stripe");
         }
 
         /// <summary>
-        /// The stripe's edge is square to the line **the view projects**, not to the difference of the
-        /// two view-space positions.  A shot flies away from the eye, so its ends sit at different
-        /// depths: `to.xy - from.xy` can be exactly zero while the streak still runs across the screen
-        /// from the muzzle to the sight, and offsetting the edge by that vector sheared the stripe -
-        /// its thickness shrank with the angle between the two directions and its tilt was unrelated
-        /// to the camera's roll.  Rolling the camera is a rotation of the view-space ends about z, and
-        /// the stripe has to turn with it.
+        /// The offsets are applied in view space at each endpoint's own depth, so the projected streak
+        /// narrows as the shot flies away - the original's distance scaling.  Because row0 is the cross
+        /// of the view forward and the shot direction, rolling the camera turns the band with it, and a
+        /// shot straight down the view axis uses the original's `0x211bc` identity fallback (row0 = right).
         /// </summary>
         [Test]
-        public void TheStripesEdgeIsSquareToTheProjectedLineAndRollsWithTheView()
+        public void TheStripeNarrowsWithDistanceAndRollsWithTheView()
         {
             var corners = new Vector3[4];
-            const float fov = 68f;
-            var from = new Vector3(0.5f, 0f, 2f);      // a shot straight away from the eye, off to one side
-            var to = new Vector3(0.5f, 0f, 4f);
-            Assert.IsTrue(RaceProjectiles.Band(from, to, fov, RaceProjectiles.LineWidthFraction, corners),
-                          "a receding shot is a band like any other");
+            var from = new Vector3(0f, 0f, 2f);
+            var to = new Vector3(0f, 0f, 4f);
+            Assert.IsTrue(RaceProjectiles.Band(from, to, RaceProjectiles.OuterHalfWidthWorld, corners),
+                          "a shot straight away from the eye still gets a band");
             for (int i = 0; i < 4; i++)
-                Assert.AreEqual(0.5f, corners[i].x, 1e-5f, "the offset is across the line, not along it");
+                Assert.AreEqual(RaceProjectiles.OuterHalfWidthWorld * ((i == 1 || i == 2) ? 1f : -1f),
+                                corners[i].x, 1e-6f,
+                                "the zero-cross fallback offsets along the view's right axis");
+            Assert.AreEqual(from.z, corners[0].z, 1e-6f);
+            Assert.AreEqual(to.z, corners[2].z, 1e-6f);
 
             System.Func<Vector3, Vector2> project = v => new Vector2(v.x / v.z, v.y / v.z);
-            Vector2 along = (project(to) - project(from)).normalized;
-            Vector2 across = Vector2.zero;
-            for (int end = 0; end < 2; end++)
-            {
-                Vector3 a = corners[end * 2], b = corners[end * 2 + 1];
-                Vector2 edge = project(b) - project(a);
-                if (end == 0) across = edge.normalized;
-                Assert.AreEqual(0f, Vector2.Dot(edge.normalized, along), 1e-5f, "square to the line on screen");
-                Assert.AreEqual(2f * Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) * RaceProjectiles.LineWidthFraction,
-                                edge.magnitude, 1e-5f, "three rows of the view at any depth");
-            }
+            float nearWidth = (project(corners[1]) - project(corners[0])).magnitude;
+            float farWidth = (project(corners[3]) - project(corners[2])).magnitude;
+            Assert.AreEqual(2f * RaceProjectiles.OuterHalfWidthWorld / 2f, nearWidth, 1e-6f);
+            Assert.AreEqual(nearWidth * 0.5f, farWidth, 1e-6f,
+                            "the fixed world width projects half as wide at twice the depth");
 
-            // roll the camera 30 degrees: the ends turn about the view axis and the stripe turns with them
+            var sideFrom = new Vector3(0f, 0f, 10f);
+            var sideTo = new Vector3(2f, 0f, 10f);
+            Assert.IsTrue(RaceProjectiles.Band(sideFrom, sideTo, RaceProjectiles.OuterHalfWidthWorld, corners));
+            Vector2 across = (project(corners[1]) - project(corners[0])).normalized;
+            Assert.AreEqual(0f, across.x, 1e-5f, "a horizontal shot's band is vertical");
+
+            // roll the view 30 degrees: the endpoints and row0 turn about the view axis together
             Quaternion roll = Quaternion.Euler(0f, 0f, 30f);
-            Assert.IsTrue(RaceProjectiles.Band(roll * from, roll * to, fov, RaceProjectiles.LineWidthFraction,
-                                               corners));
+            Assert.IsTrue(RaceProjectiles.Band(roll * sideFrom, roll * sideTo,
+                                               RaceProjectiles.OuterHalfWidthWorld, corners));
             Vector2 rolled = (project(corners[1]) - project(corners[0])).normalized;
-            Assert.AreEqual(0f, Vector2.Dot(rolled, across) - Mathf.Cos(30f * Mathf.Deg2Rad), 1e-4f,
+            Assert.AreEqual(Mathf.Cos(30f * Mathf.Deg2Rad), Vector2.Dot(rolled, across), 1e-4f,
                             "the stripe follows the camera's bank");
         }
 
@@ -162,12 +158,14 @@ namespace Slipstream.Tests
                 Assert.Ignore("no graphics device to draw with");
 
             const float eyeY = 5000f;
+            const float eyeZ = -0.2f;                  // close enough for the fixed 0.0049-unit band to show
             var cameraObject = new GameObject("tracer test camera");
             var camera = cameraObject.AddComponent<Camera>();
-            camera.transform.position = new Vector3(-300f, eyeY, -5f);   // looking down +z
+            camera.transform.position = new Vector3(-300f, eyeY, eyeZ);   // looking down +z
             camera.transform.rotation = Quaternion.identity;
             camera.fieldOfView = 60f;
             camera.aspect = 1f;
+            camera.nearClipPlane = 0.01f;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Color.black;
 
@@ -191,9 +189,12 @@ namespace Slipstream.Tests
                 if (Bright(pixels[y * size + column])) rows++;
             for (int x = 0; x < size; x++)
                 if (Bright(pixels[middle * size + x])) columns++;
-            Assert.Greater(columns, 16, "the stripe is drawn");
-            // three rows of the original's 200-row picture, at the render's own resolution
-            Assert.AreEqual(size * RaceProjectiles.LineWidthFraction, rows, 2f, "three rows of 200");
+            Assert.Greater(columns, 8, "the stripe is drawn");
+            // fixed world width at the shot's depth, projected through the camera's 60-degree view
+            float depth = -eyeZ;
+            float viewHeight = 2f * depth * Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            Assert.AreEqual(size * (2f * RaceProjectiles.OuterHalfWidthWorld) / viewHeight, rows, 2f,
+                            "the band is the original's fixed 0xA0 world half-width");
 
             // and the yellow row is inside the red ones
             int bottom = -1, top = -1;
@@ -207,12 +208,12 @@ namespace Slipstream.Tests
             bool core = false;
             for (int y = bottom; y <= top; y++)
                 if (pixels[y * size + column].g > edge.g) core = true;
-            Assert.IsTrue(core, "the yellow core is inside the red rows");
+            Assert.IsTrue(core, "the yellow core is inside the red band");
 
             // the track's surface, between the eye and the shot (the eye is at z - 5, the shot at z 0)
             var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            wall.transform.position = new Vector3(-300f, eyeY, -3f);
-            wall.transform.localScale = new Vector3(10f, 10f, 0.1f);
+            wall.transform.position = new Vector3(-300f, eyeY, eyeZ + 0.1f);
+            wall.transform.localScale = new Vector3(10f, 10f, 0.01f);
             var wallMaterial = new Material(Shader.Find("Unlit/Color"));
             if (wallMaterial.HasProperty("_Color")) wallMaterial.color = Color.green;
             wall.GetComponent<MeshRenderer>().sharedMaterial = wallMaterial;

@@ -282,6 +282,31 @@ namespace Slipstream.Game
         /// </summary>
         public bool IsAttract => _attract;
 
+        /// <summary>`[0x43233]`: screen flags, written by `FUN_00043B4A` (bit 0 = no text HUD / gauges).</summary>
+        public const uint ScreenFlagsAddress = 0x43233u;
+
+        /// <summary>
+        /// The machine's `[0x43233]` screen flags.  The preview `FUN_00057a79` passes 1 to
+        /// `FUN_00043B4A` (no HUD), while the race loop `FUN_000586f2` passes 0 at `0x58947`; with no
+        /// machine the flag is clear.
+        /// </summary>
+        public int ScreenFlags
+        {
+            get
+            {
+                var raw = _machine != null ? _machine.Read(ScreenFlagsAddress, 4) : null;
+                if (raw != null && raw.Length == 4)
+                    return raw[0] | (raw[1] << 8) | (raw[2] << 16) | (raw[3] << 24);
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// True while `[0x43233]` bit 0 suppresses `FUN_000453B8`'s text HUD and `FUN_00044557`'s
+        /// bars/weapon display.  `RaceHud` honours it; the race loop itself clears the bit.
+        /// </summary>
+        public bool NoHud => (ScreenFlags & 1) != 0;
+
         /// <summary>The track graph (null when the content source could not be read).</summary>
         public TrackModel Track => _track;
 

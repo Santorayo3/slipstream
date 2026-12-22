@@ -29,6 +29,7 @@ namespace Slipstream.Game
 
         RaceMirror _mirror;
         Camera _mirrorCamera;
+        RaceRefuelEffect _refuel;
 
         CameraClearFlags _baseFlags;
         Color _baseBackground;
@@ -143,6 +144,14 @@ namespace Slipstream.Game
                 trackObject = FindFirstObjectByType<TrackMeshHydrator>(FindObjectsInactive.Include);
             if (_mirror == null) _mirror = FindFirstObjectByType<RaceMirror>();
             if (_mirror != null) _mirrorCamera = _mirror.MirrorCamera;
+            if (_refuel == null)
+            {
+                RaceRefuelEffect[] effects = FindObjectsByType<RaceRefuelEffect>(FindObjectsInactive.Exclude,
+                                                                                 FindObjectsSortMode.None);
+                for (int i = 0; i < effects.Length; i++)
+                    if (effects[i].View == viewCamera) { _refuel = effects[i]; break; }
+                if (_refuel == null && effects.Length > 0) _refuel = effects[0];
+            }
             if (session == null || viewCamera == null) return;
 
             SaveCamera();
@@ -271,7 +280,7 @@ namespace Slipstream.Game
                 wrapMode = TextureWrapMode.Clamp,
                 hideFlags = HideFlags.HideAndDontSave,
             };
-            for (int i = 0; i < width; i++) _panelColors[i] = new Color(0f, 1f, 0f, 1f);
+            for (int i = 0; i < width; i++) _panelColors[i] = new Color(0f, 1f, -1f, -1f);
             _panelTexture.SetPixelData(_panelColors, 0);
             _panelTexture.Apply(false, false);
             _lastPanelSource = null;
@@ -305,11 +314,23 @@ namespace Slipstream.Game
                 CollectPortalSlots(camera, portalSlots);
             }
             int count = _panels != null ? _panels.Count : 0;
+            int refuelSlot = session != null && session.Track != null ? session.Track.RefuelSlot : 0;
+            MaterialFile materials = trackObject != null ? trackObject.Materials : null;
+            int refuelAmbient = 0, refuelDiffuse = 0;
+            bool refuelLight = false;
+            if (refuelSlot != 0 && session.Track.TryGetSlot(refuelSlot, out TrackSlot slotRecord))
+            {
+                int light = _refuel != null && _refuel.RefuelOccupied
+                    ? _refuel.RefuelLight
+                    : slotRecord.Flags;
+                TrackShading.SlotLight(light, out refuelAmbient, out refuelDiffuse);
+                refuelLight = true;
+            }
             for (int i = 0; i < _panelColors.Length; i++)
             {
                 if (i >= count)
                 {
-                    _panelColors[i] = new Color(0f, 0f, 0f, 1f);
+                    _panelColors[i] = new Color(0f, 0f, -1f, -1f);
                     continue;
                 }
                 TrackPanelInstance panel = _panels[i];
@@ -327,7 +348,17 @@ namespace Slipstream.Game
                     }
                     fog = UnderwaterFog.Factor(minDepth);
                 }
-                _panelColors[i] = new Color(fog, visible ? 1f : 0f, 0f, 1f);
+                float flatShade = -1f, diffuseShade = -1f;
+                if (refuelLight && panel.SlotOffset == refuelSlot)
+                {
+                    MaterialRecord record = default(MaterialRecord);
+                    if (materials != null && panel.MaterialIndex >= 0 &&
+                        panel.MaterialIndex < materials.Materials.Count)
+                        record = materials.Materials[panel.MaterialIndex];
+                    flatShade = TrackShading.FlatFillShade(record, panel.NormalY, refuelAmbient, refuelDiffuse);
+                    diffuseShade = refuelDiffuse;
+                }
+                _panelColors[i] = new Color(fog, visible ? 1f : 0f, flatShade, diffuseShade);
             }
             _panelTexture.SetPixelData(_panelColors, 0);
             _panelTexture.Apply(false, false);

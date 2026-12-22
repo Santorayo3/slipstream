@@ -42,9 +42,16 @@
 // port keeps the Tracer shader's depth test (ZTest LEqual), which hides the part beyond the
 // tunnel wall the way the slot clip already shortens it.
 //
-// The machine runs the original FUN_0003d8c0/FUN_0003db46 itself, so the presentation must not
-// consume the guest's RNG (FUN_0003667b, the 16-bit LFSR at 0x36693 seeded 0x5A4A); this component
-// keeps its own copy of the LFSR and advances it once per bolt in the original's order.
+// FUN_00039aca also draws the refuel slot's own light: when an active craft makes [0x3d560] non-zero
+// it takes one FUN_0003667b draw (& 0x3FFF) for the slot's panels, and while the slot is drawn
+// FUN_0001abd1(0x40, 0x4F) overrides every panel's shade ramp to palette 0x40..0x4F.  The machine
+// runs these itself, so the presentation must not consume the guest's RNG (FUN_0003667b, the 16-bit
+// LFSR at 0x36693 seeded 0x5A4A); this component keeps its own copy and follows the original's
+// order: all of the spawn's five-draw directions first, then the slot-light draw, then only the
+// entries that survive the draw's view checks consume their ink and eight jitter draws.
+//
+// In the split screen the original runs the slot draw per view, so a second effect on player 2's
+// camera draws that half's own bolts (see ApplyViewIsolation).
 using System.Collections.Generic;
 using Slipstream.Content;
 using Slipstream.Sim;
@@ -158,9 +165,14 @@ namespace Slipstream.Game
 
         BoltRng _rng = new BoltRng(FirstRngState);
         int _generatedSerial = -1;
+        Camera _isolatedCamera;
+        int _savedCullingMask;
+        bool _maskSaved;
 
         readonly List<Bolt> _boltPool = new List<Bolt>();
+        readonly List<Bolt> _candidatePool = new List<Bolt>();
         int _boltCount;
+        int _candidateCount;
 
         readonly Color32[] _inks = new Color32[InkCount];
         bool _colours;
@@ -192,6 +204,18 @@ namespace Slipstream.Game
             get => paletteId;
             set => paletteId = value;
         }
+
+        /// <summary>
+        /// The slot light `FUN_00039ACA` draws for the refuel slot this frame (`FUN_0003667b` &amp;
+        /// 0x3FFF), or 0 when the slot is empty.
+        /// </summary>
+        public int RefuelLight { get; private set; }
+
+        /// <summary>
+        /// True when `FUN_0003d8c0` found an active craft in the refuel slot (`[0x3d560] != 0`):
+        /// the slot panels take the pulsing light and the bolts are lit.
+        /// </summary>
+        public bool RefuelOccupied { get; private set; }
 
         /// <summary>The mount tag of bolt <paramref name="index"/>: the original's order is lasr, lasl, ...</summary>
         public static string MountTag(int index) => (index & 1) == 0 ? "lasr" : "lasl";
@@ -374,10 +398,12 @@ namespace Slipstream.Game
             if (view == null) view = Camera.main != null ? Camera.main : FindFirstObjectByType<Camera>();
             if (session == null || session.State == null || session.Track == null || view == null)
             {
+                RestoreViewIsolation();
                 Hide();
                 return;
             }
 
+            ApplyViewIsolation();
             if (_generatedSerial != session.FrameSerial)
             {
                 _generatedSerial = session.FrameSerial;
@@ -387,12 +413,55 @@ namespace Slipstream.Game
         }
 
         /// <summary>
+        /// In the split screen the original runs the slot draw once per view, so each half has its
+        /// own bolt picture.  The port's second effect lives on player 2's camera; each effect puts
+        /// its world-space ribbons on its own unused layer and removes the other view's layer from
+        /// its camera's mask, so player 1's quads do not appear in player 2's half and vice versa.
+        /// </summary>
+        void ApplyViewIsolation()
+        {
+            bool split = session != null && session.IsSplitScreen && view != null;
+            if (!split)
+            {
+                RestoreViewIsolation();
+                if (_boltObject != null && _boltObject.layer != 0) _boltObject.layer = 0;
+                return;
+            }
+
+            RaceCamera raceCamera = view.GetComponent<RaceCamera>();
+            int player = raceCamera != null ? raceCamera.Player : 1;
+            int layer = player >= 2 ? 31 : 30;
+            if (_boltObject != null && _boltObject.layer != layer) _boltObject.layer = layer;
+            if (!_maskSaved || _isolatedCamera != view)
+            {
+                RestoreViewIsolation();
+                _isolatedCamera = view;
+                _savedCullingMask = view.cullingMask;
+                _maskSaved = true;
+            }
+            int own = 1 << layer;
+            int other = 1 << (layer == 30 ? 31 : 30);
+            int wanted = (_savedCullingMask | own) & ~other;
+            if (view.cullingMask != wanted) view.cullingMask = wanted;
+        }
+
+        void RestoreViewIsolation()
+        {
+            if (_maskSaved && _isolatedCamera != null) _isolatedCamera.cullingMask = _savedCullingMask;
+            _maskSaved = false;
+            _isolatedCamera = null;
+        }
+
+        /// <summary>
         /// Once per original frame: the bolts of every craft whose driver record is in the refuel
         /// slot, with the direction, ink and jitter draws in FUN_0003d8c0/FUN_0003db46's own order.
         /// </summary>
         void Regenerate()
         {
             _boltCount = 0;
+            _candidateCount = 0;
+            RefuelOccupied = false;
+            RefuelLight = 0;
             int refuel = session.Track.RefuelSlot;
             if (refuel == 0 || view == null) return;
             EnsureColours();
@@ -403,19 +472,19 @@ namespace Slipstream.Game
             Vector3 forward = view.transform.forward;
             float baseYaw = Mathf.Atan2(forward.x, forward.z);
 
+            // FUN_0003d8c0: first every active occupant's eight directions (five draws each); the
+            // queue entries are only drawn later, after FUN_00039ACA's slot-light draw.
             for (int r = 0; r < records; r++)
             {
                 if (state.Drivers.Slot(r) != refuel) continue;
                 int entity = RaceSimulation.EntityIndexOf(state.Drivers.EntityHandle(r));
                 Transform craft = session.CraftOf(entity);
                 if (craft == null || !craft.gameObject.activeInHierarchy) continue;
+                RefuelOccupied = true;
 
                 for (int i = 0; i < BoltsPerCraft; i++)
                 {
                     bool left = (i & 1) == 1;
-                    Transform mount = session.LaserMountOf(entity, left);
-                    Vector3 start = mount != null ? mount.position : craft.position;
-
                     // five draws: two dead, pitch (full circle), yaw magnitude and its sign
                     _rng.Next();
                     _rng.Next();
@@ -423,19 +492,36 @@ namespace Slipstream.Game
                     int yawWord = _rng.Next() >> 4;
                     bool negative = (_rng.Next() & 0x8000) != 0;
                     float yaw = (negative ? -yawWord : yawWord) * (2f * Mathf.PI / 65536f);
-                    Vector3 dir = BoltDirection(baseYaw, pitch, yaw);
 
-                    Vector3 startView = toView.MultiplyPoint3x4(start);
-                    Vector3 endView = toView.MultiplyPoint3x4(start + dir * BoltLengthWorld);
-                    if (!Accepts(startView, endView)) continue;
-
-                    Bolt bolt = BoltAt(_boltCount++);
-                    bolt.Entity = entity;
-                    bolt.Left = left;
-                    bolt.Direction = dir;
-                    bolt.Ink = InkBase + (_rng.Next() & 0x0F);
-                    for (int j = 0; j < SegmentsPerBolt; j++) bolt.Jitter[j] = _rng.Next();
+                    Bolt candidate = CandidateAt(_candidateCount++);
+                    candidate.Entity = entity;
+                    candidate.Left = left;
+                    candidate.Direction = BoltDirection(baseYaw, pitch, yaw);
                 }
+            }
+
+            // FUN_00039ACA: the refuel slot's panel light is one LFSR draw per occupied frame.
+            if (RefuelOccupied) RefuelLight = _rng.Next() & 0x3FFF;
+
+            // FUN_0003db46's queue draw: only an entry that survives the view checks consumes its
+            // ink and eight jitter draws (0x3df2f / 0x193c3 return before 0x3dfe4).
+            for (int c = 0; c < _candidateCount; c++)
+            {
+                Bolt candidate = _candidatePool[c];
+                Transform craft = session.CraftOf(candidate.Entity);
+                if (craft == null || !craft.gameObject.activeInHierarchy) continue;
+                Transform mount = session.LaserMountOf(candidate.Entity, candidate.Left);
+                Vector3 start = mount != null ? mount.position : craft.position;
+                Vector3 startView = toView.MultiplyPoint3x4(start);
+                Vector3 endView = toView.MultiplyPoint3x4(start + candidate.Direction * BoltLengthWorld);
+                if (!Accepts(startView, endView)) continue;
+
+                Bolt bolt = BoltAt(_boltCount++);
+                bolt.Entity = candidate.Entity;
+                bolt.Left = candidate.Left;
+                bolt.Direction = candidate.Direction;
+                bolt.Ink = InkBase + (_rng.Next() & 0x0F);
+                for (int j = 0; j < SegmentsPerBolt; j++) bolt.Jitter[j] = _rng.Next();
             }
         }
 
@@ -443,6 +529,12 @@ namespace Slipstream.Game
         {
             while (_boltPool.Count <= index) _boltPool.Add(new Bolt());
             return _boltPool[index];
+        }
+
+        Bolt CandidateAt(int index)
+        {
+            while (_candidatePool.Count <= index) _candidatePool.Add(new Bolt());
+            return _candidatePool[index];
         }
 
         /// <summary>The draw's rejection and basis orientation (0x3df2f and 0x193c3).</summary>
@@ -522,6 +614,16 @@ namespace Slipstream.Game
             }
 
             EnsureMesh();
+            if (session != null && session.IsSplitScreen && view != null)
+            {
+                RaceCamera raceCamera = view.GetComponent<RaceCamera>();
+                int layer = raceCamera != null && raceCamera.Player >= 2 ? 31 : 30;
+                if (_boltObject.layer != layer) _boltObject.layer = layer;
+            }
+            else if (_boltObject.layer != 0)
+            {
+                _boltObject.layer = 0;
+            }
             _boltMesh.Clear();
             _boltMesh.SetVertices(_vertices);
             _boltMesh.SetColors(_coloursList);
@@ -579,7 +681,10 @@ namespace Slipstream.Game
             _boltFilter.sharedMesh = _boltMesh;
         }
 
-        /// <summary>How many bolts the last Regenerate spawned.</summary>
+        /// <summary>How many queue entries `FUN_0003d8c0` spawned in the last Regenerate.</summary>
+        public int SpawnedBoltCount => _candidateCount;
+
+        /// <summary>How many spawned bolts survived `FUN_0003db46`'s view checks and were drawn.</summary>
         public int BoltCount => _boltCount;
 
         /// <summary>The mesh the last Build filled, for a test or a tool.</summary>
@@ -588,8 +693,14 @@ namespace Slipstream.Game
         /// <summary>How many quads the last Build left in the mesh.</summary>
         public int QuadCount => _vertices.Count / 4;
 
+        void OnDisable()
+        {
+            RestoreViewIsolation();
+        }
+
         void OnDestroy()
         {
+            RestoreViewIsolation();
             if (_boltObject != null) Destroy(_boltObject);
             if (_boltMesh != null) Destroy(_boltMesh);
             if (_boltMaterial != null) Destroy(_boltMaterial);

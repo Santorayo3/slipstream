@@ -119,6 +119,28 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual("Cancel", vehicle.PanelLabelText(1));
             Assert.AreEqual("Vue", vehicle.PanelLabelText(2));
 
+            // German track introduction: the localised caption draws with Speech on, and the
+            // language-independent lip-sync stream is spawned over the German voice
+            var intro = FindInScene<TrackIntroScreen>(scene);
+            Assert.IsNotNull(intro, "the track introduction is in the scene");
+            Assert.IsTrue(intro.Ready, intro.Problem);
+            settings.language = 2;
+            settings.speech = true;
+            ConfigurationSettings.NotifyChanged();
+            yield return null;
+            Assert.IsTrue(intro.Open(6, false, out var introProblem), introProblem?.ToString());
+            intro.SetVisible(true);
+            for (int i = 0; i < 20 && intro.CaptionTag == null; i++) intro.Tick(0.1f, false);
+            Assert.IsNotNull(intro.CaptionTag, "the German introduction reaches its first caption");
+            Assert.IsFalse(string.IsNullOrEmpty(intro.CaptionText), "the German caption text is present");
+            Assert.Greater(intro.CaptionLineCount, 0, "the German caption is drawn with Speech on");
+            Assert.IsTrue(Localisation.TryReadTable("COLINT", 2, out var introTable, out _));
+            Assert.IsTrue(introTable.TryGet(intro.CaptionTag, out string expectedCaption));
+            Assert.AreEqual(expectedCaption, intro.CaptionText);
+            Assert.GreaterOrEqual(intro.Face.ActiveSlots, 2,
+                                  "the lip-sync slot runs beside the idle blink in German");
+            intro.SetVisible(false);
+
             var unload = SceneManager.UnloadSceneAsync(scene);
             if (unload != null) while (!unload.isDone) yield return null;
             ContentRuntime.Shutdown();

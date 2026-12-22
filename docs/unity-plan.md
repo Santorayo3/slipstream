@@ -346,12 +346,17 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
 * **An ISO alone cannot run the machine**: content extraction accepts an ISO, but the machine
   looks for `SLIPSTRM.EXE` in a source folder
   ([RaceSession.cs](../Slipstream%205000/Assets/Scripts/Game/Race/RaceSession.cs)).
-* **Attract race HUD**: the original suppresses HUD text and gauges when `[0x43233]` bit 0 is
-  set; no port code reads `[0x43233]`, so the attract race draws the full HUD
-  ([race-screen.md](./race-screen.md)).
+* **No-text-HUD flag `0x43233` bit 0** (2026-12-21): `RaceSession.ScreenFlags`/`NoHud` reads it and
+  `RaceHud` hides the text HUD, damage bars, weapon display and turbo lamp on it, as
+  `FUN_000453B8` and `FUN_00044557` do; the console art, view name and comment stay.  Corrected
+  finding: the race loop passes EBX=0 at `0x58947`, so the attract race does *not* suppress the
+  HUD; only the preview `FUN_00057a79` passes 1 to `FUN_00043B4A`.
 * **Escape at the main menu** is inert: the original runs the `0x5592F` cleanup and returns to
   its front-end loop at `0x557BD` ([formats/mainmenu.md](./formats/mainmenu.md)).
-* **Split-screen divider `0x4322F`** is not drawn ([race-screen.md](./race-screen.md)).
+* **Split-screen divider art `0x4322F`** is deliberately not drawn: the black bars/divider added
+  on 2026-12-21 were removed again on 2026-12-22 because they looked bad
+  ([race-screen.md](./race-screen.md)).  A second `RaceRefuelEffect` on `Player 2 Camera` draws
+  player 2's own tunnel bolts, isolated from the main view by layers 30/31.
 * **After-race `*IN1` report entry point** (`FUN_000573B7` with `EBX = 1` from the results path)
   and the `[0x53FD8]` round override are not built/decoded
   ([formats/track-intro.md](./formats/track-intro.md)).
@@ -374,11 +379,13 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   the `0x2000` damping budget and fixed `0xFC00` pitch, the `0x34CED` track-clearance clamp, and
   the viewport-centre damage/speed jitter `0x42DBC`/`0x42DBE` (`(rnd & 7) - 3` pixels) are applied
   in `RaceCamera`; `0x2000` is the damping budget, not a random shake (`0x44DFE` has no random call).
-* **Weapon tracer**: the queue entry's distance-scaled streak size is not read; the port draws a
-  fixed three-row stripe.  The turned burst's shape and sense are now measured (two crossed
-  one-pixel lines, positive turn about camera +Z) and the `FUN_0003DB46` flame record is identified
-  as the shot's own queued tracer segment (`0x3D4B7`/`0x3E26C`, `+0x2C` bit 31, `+0x30` zero),
-  drawn at its second endpoint.
+* **Weapon tracer** (2026-12-21): `FUN_0003db46`'s branch `+0x28 == 0` offsets the red quad by
+  `-/+0xA0` and the yellow core by `-/+0x3C` in 16.16 view space along
+  `normalize(viewForward x dir)`, which is a fixed world width that narrows with distance;
+  `RaceProjectiles` now uses those widths and the `0x211bc` right-axis fallback.  The turned
+  burst's shape and sense are measured (two crossed one-pixel lines, positive turn about camera +Z)
+  and the `FUN_0003DB46` flame record is the shot's own queued tracer segment
+  (`0x3D4B7`/`0x3E26C`, `+0x2C` bit 31, `+0x30` zero), drawn at its second endpoint.
 * **Refuel tunnel lightning** is drawn (2026-12-21): `TrackModel.RefuelSlot` transcribes
   `FUN_0003d568` (the group-run slot whose first panel list names `REFUEL 3`, CHICAGO `0x1A42`) and
   `RaceRefuelEffect` transcribes `FUN_0003d8c0`/`FUN_00035aae`/`FUN_0003db46` - eight bolts per
@@ -386,9 +393,10 @@ Modem / Network is the only whole mode still out of scope, but it is not the onl
   eight zigzag quads each, palette `0x40..0x4F`, with a local copy of the `FUN_0003667b` LFSR
   (seed `0x5A4A`) so the guest's RNG is not consumed.  `RaceSession` exposes the laser mounts and a
   per-original-frame `FrameSerial`.  Presentation choices: the `0x40` half-width is floored to one
-  original row and the quads keep the Tracer shader's depth test.  Owed: the refuel slot's panel
-  shade override (`FUN_0001abd1(0x40, 0x4F)`) and its slot light (`[0x3d560]`) are not presented,
-  and the split screen's second view would need its own bolt set.  See
+  original row and the quads keep the Tracer shader's depth test.  The slot's light pulse
+  (`FUN_00039aca`'s LFSR draw when `[0x3d560]` is set) and panel shade override
+  (`FUN_0001abd1(0x40, 0x4F)`) are in `RaceRefuelEffect`/`RaceAtmosphere`/`PaletteLit`, and the
+  split screen's second view has its own `RaceRefuelEffect` on `Player 2 Camera`.  See
   [race-screen.md](./race-screen.md) section 19.
 * **Race music theme changes**: the original's 10-second `FUN_00051F85`/`0x59366` sequence jump is
   implemented — `RaceMusic` carries the four per-song theme arrays (0x59366..) and the rank table
@@ -2344,8 +2352,7 @@ Player 2's Start Race now publishes `RaceConfig.SplitScreen(...)` and loads `20_
   READY line); `RaceSight` maps its camera-local projection through the camera's rect and reads
   the owner's record; `RaceAtmosphere` unions the two views' masks for the scenery objects and
   re-points the per-panel shader data per camera; `RaceMinimap`, `RaceMirror` and `RaceComments`
-  stand down in a split race (`0x58B32`).  Still owed: the
-  split-screen divider (`0x4322F`).
+  stand down in a split race (`0x58B32`); `Player 2 Camera` carries its own `RaceRefuelEffect`.
 * `SplitScreenTests` (EditMode) pins the two viewports, the console rows, the `+0x02` records and
   the per-owner weapon lookup; `InputTests` pins the P2 keys; `TwoPlayerFlowPlayModeTests` asserts
   the published split config (`GameBootstrap.DeferSceneLoad` keeps the single-mode scene load out
@@ -2387,7 +2394,10 @@ the original's Practice branch (`FUN_000557B6` at `0x55A16`) end to end.
   garage flow is built: the authored `Track Introduce` and `Track Preview` canvases in
   `11_Menus.unity`, the `TrackIntroScript` / `FaceAnimScript` / `AnnotationFile` readers,
   `FaceAnimator` interpreter, `TrackIntroArt`, `TrackPreviewView` and `TrackPreviewScreen`;
-  `docs/formats/track-intro.md` and `docs/formats/track-preview.md` are the records.  The
+  `docs/formats/track-intro.md` and `docs/formats/track-preview.md` are the records.  The track
+  introduction shows its localised caption and runs the lip-sync face stream in every language
+  (2026-12-22; the original hides non-English captions with Speech On and gates the lip-sync slot
+  to English).  The
   preview's flight and `FUN_0003bd0d` progress are the original machine's, running from a
   preview fixture captured at `FUN_00057a79`'s entry (`MachineHost.StartPreview`).
   The series after the race is now implemented too (2026-12-19): `ChampionshipSeries`

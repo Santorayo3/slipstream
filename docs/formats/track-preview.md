@@ -61,7 +61,7 @@ highlight alone would leave the player without a pointer to aim (2026-12-21).
   `0x593A6` with model handle `RACER0.ART` to create the entity.  The entity record is the only
   craft on screen.
 * **View mode:** `EAX = track`, `EBX = 1`, `CALL 0x43B4A` loads the track's `.CAM` into `0x42E1C`
-  and sets `[0x43233] = 1` (the no-HUD/attract flag).  Because bit 0 is set, `0x43B4A` calls
+  and sets `[0x43233] = 1` (the no-HUD flag; the race loop clears it).  Because bit 0 is set, `0x43B4A` calls
   `0x44054(0x3E)`; `0x3E` is F4 and selects **view mode 6 = TV camera** (`0x45197`), which picks a
   `.CAM` station nearest the craft and aims it with `FUN_0002260A` (the same basis
   `RaceCamera.FinishedBasis` implements).

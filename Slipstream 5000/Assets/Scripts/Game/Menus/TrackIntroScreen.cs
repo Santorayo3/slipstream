@@ -6,7 +6,7 @@
 // in the box below it (x 184..308, band y 127..196, SMALL.FNT in inks 0x84 and 0x8d).
 //
 // The script runs in real milliseconds: wait 500 ms, caption EC01 with the EC01.SMP voice, spawn
-// the lip-sync stream (English only), then swap the caption on the timed kind-5 records until the
+// the lip-sync stream (every language in the port), then swap the caption on the timed kind-5 records until the
 // voice has finished and the kind-3 record ends the screen.  Enter or the mouse button exits at
 // any time (0x5787b).  The scene authors every image and TMP line; the screen only binds the
 // archive's pixels and text, as the other front-end screens do.
@@ -168,11 +168,10 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// 0x5766e: the caption is skipped when the selected language is not English (0), the
-        /// machine has a sound card, and Speech is On.  With Speech Off - or in English - it draws.
+        /// The original's 0x5766e hides the caption for non-English languages while Speech is on; the
+        /// port always draws the localised caption so the German/French reporter is readable too.
         /// </summary>
-        public static bool CaptionAllowed(int language, bool speechEnabled) =>
-            language == 0 || !speechEnabled;
+        public static bool CaptionAllowed(int language, bool speechEnabled) => true;
 
         /// <summary>Re-reads the current caption in the selected language.</summary>
         public bool RefreshLanguage()
@@ -439,7 +438,7 @@ namespace Slipstream.Game
                         StartVoice(step.Tag);
                         break;
 
-                    case 4: // the lip-sync animation stream
+                    case 4: // the lip-sync animation stream (every language in the port)
                         if (TrackIntro.SpawnsLipSync(Localisation.Language) && step.FaceLength > 0 &&
                             _scriptBytes != null && step.FaceOffset + step.FaceLength <= _scriptBytes.Length)
                         {

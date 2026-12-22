@@ -303,12 +303,12 @@ namespace Slipstream.Tests
             Assert.AreEqual(0x3000 / 32767f, RaceAudio.EngineVolumeFor(1));
             Assert.AreEqual(0x6000 / 32767f, RaceAudio.EngineVolumeFor(2));
 
-            // 0x5766e: captions disappear only for non-English with speech on
-            Assert.IsTrue(TrackIntroScreen.CaptionAllowed(0, true));
-            Assert.IsTrue(TrackIntroScreen.CaptionAllowed(0, false));
-            Assert.IsFalse(TrackIntroScreen.CaptionAllowed(1, true));
-            Assert.IsFalse(TrackIntroScreen.CaptionAllowed(2, true));
-            Assert.IsTrue(TrackIntroScreen.CaptionAllowed(1, false));
+            // the port draws the track intro's localised caption in every language, Speech on or off
+            for (int language = 0; language < Localisation.LanguageCount; language++)
+            {
+                Assert.IsTrue(TrackIntroScreen.CaptionAllowed(language, true), "caption in language " + language);
+                Assert.IsTrue(TrackIntroScreen.CaptionAllowed(language, false), "caption with speech off " + language);
+            }
         }
 
         [Test]

@@ -67,7 +67,12 @@ namespace Slipstream.PlayMode.Tests
             session.State.Drivers.SetSlot(record, refuel);
             yield return null;                              // the effect regenerates for this frame
 
-            Assert.AreEqual(RaceRefuelEffect.BoltsPerCraft, fx.BoltCount, "eight bolts per craft in the slot");
+            Assert.AreEqual(RaceRefuelEffect.BoltsPerCraft, fx.SpawnedBoltCount, "eight queue entries per craft");
+            Assert.AreEqual(RaceRefuelEffect.BoltsPerCraft - 1, fx.BoltCount,
+                            "the fourth direction (pitch 199, yaw -6) is within 0x3FFD of view forward and rejected");
+            Assert.IsTrue(fx.RefuelOccupied, "the slot light is drawn while the slot is occupied");
+            Assert.AreEqual(603, fx.RefuelLight,
+                            "the LFSR's 41st draw (after the 40 direction draws) & 0x3FFF");
             Assert.Greater(fx.QuadCount, 0, "the ribbons are in the mesh");
             Assert.IsNotNull(fx.BoltMesh);
             Assert.Greater(fx.BoltMesh.vertexCount, 0);
@@ -76,7 +81,9 @@ namespace Slipstream.PlayMode.Tests
             // and the next frame without the slot has no bolts
             runner.StepOnce();
             yield return null;
+            Assert.AreEqual(0, fx.SpawnedBoltCount, "outside the refuel slot no entries are queued");
             Assert.AreEqual(0, fx.BoltCount, "outside the refuel slot the bolts are gone");
+            Assert.IsFalse(fx.RefuelOccupied, "the refuel slot light is no longer drawn");
             Assert.AreEqual(0, fx.QuadCount);
 
             Object.Destroy(go);

@@ -250,8 +250,10 @@ of that palette and it is byte-identical to STARS'.  The caption inks are palett
 The caption is drawn at `0x5764f`..`0x5770c` when the tag `[0x57928]` is nonzero and the language
 gate passes (`language == 0 || [0x54084] == 0 || [0x492e4] == 0`).  `[0x492e4]` is the Sound
 panel's **Speech** setting (`SOUND.ST<lang>`, see [configuration.md](./configuration.md)); in the
-port `[0x54084]` (digital audio present) is always nonzero, so `TrackIntroScreen.CaptionAllowed`
-draws the caption when the language is English or Speech is Off:
+port `[0x54084]` (digital audio present) is always nonzero.  The original hides the caption for
+non-English languages while Speech is On; the **port deliberately always draws the localised
+caption** (`TrackIntroScreen.CaptionAllowed` returns true) so German/French players can read the
+translated text over the voice-over:
 
 1. select the font `[0x54382]` = **SMALL.FNT** (`0x2a5fd`);
 2. `0x2a631(mode = 2, gutter = -1, left = 0xB8 = 184, right = 0x134 = 308)` - centred lines, 125
@@ -286,8 +288,10 @@ is 130, the first line starts at x = 189 in the dark box and 190 in the highligh
 * Kind 5 only changes the caption; the current voice (if any) keeps playing.
 * Kind 3 waits until the voice handle reports finished (`0x114e4` nonzero); the port uses
   `AudioSource.isPlaying` as that report.
-* The embedded lip-sync slot is spawned only in English (`0x577c5`, language index 0).  The idle
-  face always runs.
+* The original spawns the embedded lip-sync slot only in English (`0x577c5`, language index 0);
+  the port spawns the same language-independent face stream in **every** language
+  (`TrackIntro.SpawnsLipSync` returns true) so German/French voice-overs also move the mouth.  The
+  idle face always runs.
 
 ## 8. What the port implements
 
@@ -300,8 +304,10 @@ is 130, the first line starts at x = 189 in the dark box and 190 in the highligh
   archive with the STARS palette.
 * `TrackIntroScreen` - the scene-authored canvas's component: `SetUp`, `Open`, the script timeline,
   captions, face binding, voice AudioSource, globe (`TrackGlobeView`), and the skip/complete outcome.
-  Speech Off gates the kind-2 voice and (for non-English) the caption at `0x5766e` via
-  `CaptionAllowed`; the same setting stops a playing voice live.
+  Speech Off gates the kind-2 voice; captions are drawn in every language whether Speech is On or
+  Off (a deliberate port deviation from the original's `0x5766e` gate), and the lip-sync stream is
+  spawned in every language rather than English only (`SpawnsLipSync`).  The same Speech setting
+  stops a playing voice live.
 * `MenuController` - the Championship branch from the Race Type row (`championshipRow = 2`) through
   the showroom to `OpenChampionshipIntro` (`ChampionshipRound` default 1), then to the intro; when
   the intro finishes or is skipped it opens the track preview (`Stage.Preview`), then the IN1

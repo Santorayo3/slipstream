@@ -202,13 +202,16 @@ Shader "Slipstream/PaletteLit"
             fixed4 frag (v2f i, out float outDepth : SV_Depth) : SV_Target
             {
                 outDepth = SlipTrackDepth(i.viewDepth, i.panel.y, _LayerDepthBias * i.paint.x);
+                float4 panelData = float4(0.0, 1.0, -1.0, -1.0);
                 float panelFog = 0.0;
                 if (_UsePanelData > 0.5)
                 {
-                    float2 data = tex2D(_SlipPanelData,
-                        float2((i.panel.x + 0.5) / max(_SlipPanelWidth, 1.0), 0.5)).rg;
-                    clip(data.y - 0.5);
-                    panelFog = data.x * _SlipFogActive;
+                    // .rg = min-corner fog / visibility; .ba = the refuel slot's dynamic flat/diffuse
+                    // shades (FUN_00039ACA re-lights that slot every frame), or -1 for other panels.
+                    panelData = tex2D(_SlipPanelData,
+                        float2((i.panel.x + 0.5) / max(_SlipPanelWidth, 1.0), 0.5));
+                    clip(panelData.y - 0.5);
+                    panelFog = panelData.x * _SlipFogActive;
                 }
                 fixed4 lut;
                 if (_UseLightPulse > 0.5)
@@ -285,10 +288,17 @@ Shader "Slipstream/PaletteLit"
                         // The original's shade is built on the CPU in 2.14 (TrackShading): the flat fill
                         // uses FUN_0001CCE9's slot ambient/diffuse and material factors, a high mode's
                         // passes use the slot's diffuse shade (FUN_0001A1C8).  The index is the truncated
-                        // ramp blend base + ((top-base)*shade >> 14) (0x1A313..0x1A321).
-                        float rawShade = _FlatShadeSource > 0.5 ? i.shade.x : i.shade.y;
+                        // ramp blend base + ((top-base)*shade >> 14) (0x1A313..0x1A321).  While the refuel
+                        // slot is drawn FUN_0001abd1(0x40,0x4F) replaces the record's ramp endpoints for
+                        // every shade index; panelData.ba carries that slot's per-frame flat/diffuse shade.
+                        bool refuelOverride = panelData.b >= 0.0;
+                        float rawShade = _FlatShadeSource > 0.5
+                            ? (refuelOverride ? panelData.b : i.shade.x)
+                            : (refuelOverride ? panelData.a : i.shade.y);
                         float shade = rawShade * (1.0 - saturate(panelFog)) / 16384.0;
-                        index = floor(_PaletteIndex + (_PaletteTop - _PaletteIndex) * shade + 1e-4);
+                        float rampBase = refuelOverride ? 64.0 : _PaletteIndex;
+                        float rampTop = refuelOverride ? 79.0 : _PaletteTop;
+                        index = floor(rampBase + (rampTop - rampBase) * shade + 1e-4);
                         if (_NoiseMask > 0.5)
                         {
                             // Fill mode 4 (FUN_000312D4): the flat colour is FUN_0001CCE9's truncated
@@ -298,15 +308,15 @@ Shader "Slipstream/PaletteLit"
                         }
                         else
                         {
-                            index = clamp(index, _PaletteIndex, _PaletteTop);
+                            index = clamp(index, rampBase, rampTop);
                             if (abs(_PaletteOffset) > 0.5)
                             {
                                 // FUN_0001A98C (low span, flat source) returns record B below the base and
                                 // has no upper clamp; FUN_0001A1C8 (high pass, diffuse source) clamps at
                                 // the top as well.
                                 index += _PaletteOffset;
-                                if (index < _PaletteIndex) index = _PaletteBelow;
-                                else if (index > _PaletteTop && _FlatShadeSource < 0.5) index = _PaletteTop;
+                                if (index < rampBase) index = _PaletteBelow;
+                                else if (index > rampTop && _FlatShadeSource < 0.5) index = rampTop;
                                 index = clamp(index, 0.0, 255.0);
                             }
                         }

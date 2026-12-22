@@ -419,7 +419,8 @@ cutscene is deliberately skipped in the startup flow, which uses the executable'
 [../video.md](../video.md)).  The `2PLAYER` (baud/port), `LINKSET` (address/IRQ/dial), `CONNECT`
 and `WAITING` tables
 belong to the unimplemented link modes; `FUN_0004DB5F` is their text-entry screen, not a garage
-grid ([garage.md](./garage.md) section 1).  The attract race draws the HUD and gauges the
-original suppresses while `[0x43233]` bit 0 is set ([../race-screen.md](../race-screen.md)
-section 6).  Escape at the main menu is inert in the port: the original runs the `0x5592F`
+grid ([garage.md](./garage.md) section 1).  The attract race draws the HUD and gauges: `FUN_000586f2`
+passes EBX=0 to `FUN_00043B4A` at `0x58947`, clearing `[0x43233]` (the no-text-HUD flag is only set
+by the preview `FUN_00057a79`; [../race-screen.md](../race-screen.md) section 6).  Escape at the
+main menu is inert in the port: the original runs the `0x5592F`
 cleanup and returns to its front-end loop at `0x557BD`.

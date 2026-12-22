@@ -264,6 +264,10 @@ namespace Slipstream.PlayMode.Tests
             try
             {
                 Assert.IsTrue(view.SetUp(6, out ContentProblem problem), problem?.ToString());
+                var panelData = Shader.GetGlobalTexture("_SlipPanelData") as Texture2D;
+                Assert.IsNotNull(panelData, "the preview publishes a panel visibility table");
+                Assert.Less(panelData.GetPixel(0, 0).b, 0f,
+                            "preview panels must not enable the refuel shade override (b = -1)");
                 Assert.IsTrue(view.HasShadow, "the preview craft carries the race's vehicle shadow");
                 Assert.IsNotEmpty(view.ShadowMesh, "the shadow mesh comes from the model's bank 2");
                 view.AttachMachine(MachineHost.CurrentPreview);

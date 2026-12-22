@@ -560,6 +560,7 @@ namespace Slipstream.Game
             if (!_coloursApplied) ApplyColours();
 
             bool finishedView = view != null && view.Mode == RaceViewMode.FinishedPosition;
+            bool noHud = session.NoHud;
 
             // lap number is kept for the diagnostic status line below
             int lapNumber = drivers.Lap(record);
@@ -580,11 +581,23 @@ namespace Slipstream.Game
                 SetText(finishedPosition, "Finished Position " + (drivers.Rank(record) & 0x7fff));
                 SetVisible(finishedPosition, true);
             }
+            else if (noHud)
+            {
+                // FUN_000453B8 returns immediately while [0x43233] bit 0 is set (the no-text-HUD flag).
+                SetVisible(clock, false);
+                SetVisible(bestLap, false);
+                SetVisible(lap, false);
+                SetVisible(speed, false);
+                SetVisible(rank, false);
+                SetVisible(countdown, false);
+                SetVisible(finishedPosition, false);
+            }
             else
             {
                 SetVisible(finishedPosition, false);
 
                 // clock: the record's +0x0E, formatted by FUN_00017DB4 (docs/race-screen.md 6.1)
+                SetVisible(clock, true);
                 SetText(clock, FormatClock(drivers.LapMs(record)));
 
                 // best lap: the second clock, drawn only when 0x456BC is not -1
@@ -600,6 +613,7 @@ namespace Slipstream.Game
 
                 // speed: FUN_00052014's value over the divisor, then the unit glyph (':' is the SPEED font's
                 // "mph" glyph, ';' its "km/h")
+                SetVisible(speed, true);
                 int divisor = kilometres ? KilometreDivisor : MilesDivisor;
                 SetText(speed, (session.PlayerSpeedOf(player) / divisor) + (kilometres ? ";" : ":"));
 
@@ -612,9 +626,26 @@ namespace Slipstream.Game
                 if (countdownValue != 0) SetText(countdown, "Prepare to Race " + (char)('0' + countdownValue));
             }
 
-            // the two bars, percent of the 16.16 damage fields
-            SetBar(barEngine, drivers.EngineDamage(record));
-            SetBar(barControl, drivers.ControlDamage(record));
+            if (!noHud)
+            {
+                // the two bars, percent of the 16.16 damage fields
+                SetVisible(barEngine, true);
+                SetVisible(barControl, true);
+                SetBar(barEngine, drivers.EngineDamage(record));
+                SetBar(barControl, drivers.ControlDamage(record));
+                SetWeapon(state);
+                SetVisible(weaponName, true);
+            }
+            else
+            {
+                // FUN_00044557 returns before both the damage bars and FUN_000521E4's weapon display.
+                SetVisible(barEngine, false);
+                SetVisible(barControl, false);
+                SetVisible(weaponName, false);
+                SetVisible(weaponState, false);
+                SetVisible(weaponBar, false);
+                SetVisible(turboLamp, false);
+            }
 
             // the view name: FUN_00044654 draws the table entry's string while the machine's timer
             // [0x42E04]/[0x42E06] is non-zero (it is 0 for the finished-position view, whose handover
@@ -624,9 +655,8 @@ namespace Slipstream.Game
             if (viewNameShown) SetText(viewName, view.ViewName);
 
             SetConsoles(session.PlayerConsoleIndexOf(player));
-            SetWeapon(state);
             SetComment();
-            if (IsSplit) SetSplitTurboLamp();
+            if (IsSplit && !noHud) SetSplitTurboLamp();
 
             if (showStatus && status != null)
             {

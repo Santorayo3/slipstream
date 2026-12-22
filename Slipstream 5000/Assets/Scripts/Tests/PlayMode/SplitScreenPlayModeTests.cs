@@ -157,6 +157,9 @@ namespace Slipstream.PlayMode.Tests
             }
             Assert.IsNotNull(one, "player 1's camera is active");
             Assert.IsNotNull(two, "the split screen switches the second camera on");
+            RaceRefuelEffect refuelTwo = two.GetComponent<RaceRefuelEffect>();
+            Assert.IsNotNull(refuelTwo, "player 2's view carries its own refuel-bolt effect");
+            Assert.AreEqual(two, refuelTwo.View, "the second effect draws into player 2's camera");
             Rect top = RaceCamera.ViewportRect(true, 1), bottom = RaceCamera.ViewportRect(true, 2);
             Assert.AreEqual(top.x, one.rect.x, 1e-5f);
             Assert.AreEqual(top.y, one.rect.y, 1e-5f);

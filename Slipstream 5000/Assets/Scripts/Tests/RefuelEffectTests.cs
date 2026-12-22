@@ -90,6 +90,21 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheRefuelSlotShadeOverrideMapsOntoPalette40To4F()
+        {
+            // FUN_0001abd1(0x40, 0x4F): the ramp endpoints become 0x40 and 0x4F
+            Assert.AreEqual(0x40, TrackShading.RefuelBase);
+            Assert.AreEqual(0x4F, TrackShading.RefuelTop);
+            Assert.AreEqual(0x40, TrackShading.RefuelIndex(0));
+            Assert.AreEqual(0x4F, TrackShading.RefuelIndex(TrackShading.Scale));
+            Assert.AreEqual(0x47, TrackShading.RefuelIndex(TrackShading.Scale / 2));
+            // the refuel panel lookup uses the slot's own light word (or the pulsing one)
+            int ambient, diffuse;
+            TrackShading.SlotLight(0x4000, out ambient, out diffuse);
+            Assert.That(TrackShading.RefuelIndex(diffuse), Is.InRange(0x40, 0x4F));
+        }
+
+        [Test]
         public void TheBoltRngIsTheGames16BitLfsr()
         {
             // FUN_0003667b: t = state + 1; carry = t & 1; t >>= 1; if (carry) t ^= 0xB400

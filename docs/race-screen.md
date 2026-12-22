@@ -15,7 +15,7 @@ what it needs out of the entity and driver records each frame.
 
 | Global | Type | Meaning | Set by |
 |---|---|---|---|
-| `0x43233` | dword | screen flags, bit 0 = "no text HUD" (attract/demo); also gates the POS sprite load | `FUN_00043B4A` arg EBX (`0x43B4F`) |
+| `0x43233` | dword | screen flags, bit 0 = "no text HUD" (the preview passes 1; the race loop passes 0); also gates the POS sprite load | `FUN_00043B4A` arg EBX (`0x43B4F`) |
 | `0x42DAE` | word | view mode, player 1 | `0x43BEB` (0), key handler `0x43ED8`, `0x44072`, `0x441A2` (1), `0x44211` (2) |
 | `0x42DB0` | word | view mode, player 2 | same, second player's keys |
 | `0x42E04` / `0x42E06` | word | view-name message timer, P1/P2 (set to `0x1770`) | `0x446B7`, `0x44079`, `0x43EDF` |
@@ -177,7 +177,9 @@ The original draws inside the rectangle only: in the machine's own framebuffer t
 views (the 20-row console art at each viewport's bottom covers rows 80..99 and 180..199 across all
 312 columns).  The port's cameras ignore the rectangle and fill the screen - the whole screen in one
 player, the upper and lower halves in the split screen (`RaceCamera.ViewportRect`) - while the HUD
-keeps the table's rows and columns.
+keeps the table's rows and columns.  The split-screen frame art the original leaves around the
+views (columns 0..3 / 0x13C..0x13F and row 0x64) is **deliberately not drawn** in the port: a
+scene-authored version was removed again on 2026-12-22 because it looked bad.
 
 The `0x20` row is the branch of the **cockpit-overlay flag**, not the state a race is drawn in:
 `FUN_00044812` tests `FUN_00049E67`, which returns the word at `0x492FC` â€” zero in the image, and
@@ -217,7 +219,14 @@ The `0x42DFC == 0` guard then draws the gauges (Â§7) and, when `0x43233` bit 0
 
 ## 6. HUD text and bars (`FUN_000453B8`)
 
-Returns immediately when `0x43233` bit 0 is set (attract mode).  All coordinates are 320Ã—200 pixels,
+Returns immediately when `0x43233` bit 0 is set (the no-text-HUD flag); `FUN_00044557` likewise
+returns before its damage bars and `FUN_000521E4` weapon display.  `RaceSession.NoHud` reads the
+bit from the machine and `RaceHud` hides the text HUD, bars, weapon display and turbo lamp while
+keeping the console art, view name and comment.  **Correction (2026-12-21):** the preview
+`FUN_00057a79` passes EBX=1 to `FUN_00043B4A` (so its flag is set), but the race loop
+`FUN_000586f2` passes EBX=0 at `0x58947`; the attract race therefore draws the HUD and gauges like
+any other race, and only the preview suppresses them.  All
+coordinates are 320Ã—200 pixels,
 y down; `x0,y0,x1,y1` are the viewport of Â§4 and the rows below use `x0 + dx`, `x1 + dx`, `y0 + dy`.
 
 | element | asset | colour | position | value |
@@ -410,37 +419,26 @@ The blit offsets, the sprite ids, the sizes, the blink and the turbo gate are th
 **What the port implements.**  `RaceProjectiles` draws one tracer per shot record - from the
 position the shot body stored for it last frame (the vehicle block's `+0xC/+0x10/+0x14`, entity
 `+0x6C/+0x70/+0x74`) to where the record is now - as a **stripe of world geometry** in the view's own
-plane.  The stripe is three rows of the original's 200-row frame - red (0xFD) above and below a
-yellow core (0xFE), both bytes of the ink word at once, which is the picture the 320x200 frame paints.
-`LineWidthFraction`/`CoreWidthFraction` are those fractions of the view's height, so the original's
-three rows survive any resolution and any field of view as a smooth polygon instead of an upscaled
-pixel run; the two bolts a volley carries converge on the sight because the records do.  It is drawn
-The stripe's edge is offset **square to the line as the view projects it** (`x/z`, `y/z`), not to the
-difference of the two view-space positions: a shot flies away from the eye, so its ends sit at
-different depths, and `to.xy - from.xy` can be exactly zero while the streak still crosses the screen
-from the muzzle to the sight.  Offsetting by that vector sheared the stripe - its apparent thickness
-shrank with the angle between the two directions and its tilt had nothing to do with the camera's
-roll, which is what a banked cockpit view showed (`RaceProjectiles.Band`,
-`ProjectileTests.TheStripesEdgeIsSquareToTheProjectedLineAndRollsWithTheView`); ends behind the eye are
-clipped at the near plane.  It is drawn
-by `Slipstream/Tracer` - unlit, vertex-coloured, two-sided (`Cull Off`), `ZTest LEqual`, no depth
-write - so the track occludes it like anything else and a shot crossing the view is never seen
-edge-on; a 320x200 picture on the HUD canvas could be neither sharp at native resolution nor hidden by
-a wall, which is why it is no longer one.  **Both ends are blended on the render clock**:
-`RaceSession.PresentedFrames` hands over the same two original frames the craft's pose is blended
-from (`FrameTimeline`), and the head and the tail are lerped between them by its alpha, so the stripe
-slides at the render's frame rate instead of stepping at the machine's 71-114 ms frame.  The record
-set is the pool itself: the sim contract now carries **64** entity records, because a ten-car race
-uses about forty (head, ten cars, fourteen pickups, shots, exhaust puffs) and the earlier 20-record
-window hid every shot - and five of the pickups.  Measured after the change: `stateShots=8
-guestShots=8`.
-
-**Still owed.**  The original's queue entry also carries the size the renderer scales the streak with,
-which `FUN_000383F8`/`FUN_0003A99B` apply at flush time; until that size is read the port's stripe is
-the three rows the original's screen shows rather than a distance-scaled streak.  The hit ink's role
-is read as the two inks of one stripe (0xFD edges, 0xFE core); the separate per-shot flag at
-`0x5C656`/`0x5C65C` is a temporary in the shot body and is not in the record, so the port does not
-switch an ink on it.
+plane.  The widths are `FUN_0003db46`'s own: the outer red quad is offset along
+`row0 = normalize(viewForward x dir)` by `-/+0xA0` and the yellow core by `-/+0x3C` in 16.16 world
+units (`OuterHalfWidth`/`CoreHalfWidth`), which makes the projected streak narrow with distance -
+the original's distance-scaled streak; when `viewForward x dir` is zero the original's `0x211bc`
+identity fallback uses the view's right axis.  The hit ink's role is read as the two inks of one
+stripe (`0xFD` edges, `0xFE` core); the separate per-shot flag at `0x5C656`/`0x5C65C` is a temporary
+in the shot body and is not in the record, so the port does not switch an ink on it.  Ends behind the
+eye are clipped at the near plane.  It is drawn by `Slipstream/Tracer` - unlit, vertex-coloured,
+two-sided (`Cull Off`), `ZTest LEqual`, no depth write - so the track occludes it like anything else
+and a shot crossing the view is never seen edge-on; a 320x200 picture on the HUD canvas could be
+neither sharp at native resolution nor hidden by a wall, which is why it is no longer one.  **Both
+ends are blended on the render clock**: `RaceSession.PresentedFrames` hands over the same two
+original frames the craft's pose is blended from (`FrameTimeline`), and the head and the tail are
+lerped between them by its alpha, so the stripe slides at the render's frame rate instead of
+stepping at the machine's 71-114 ms frame.  The record set is the pool itself: the sim contract now
+carries **64** entity records, because a ten-car race uses about forty (head, ten cars, fourteen
+pickups, shots, exhaust puffs) and the earlier 20-record window hid every shot - and five of the
+pickups.  Measured after the change: `stateShots=8 guestShots=8`.  Tests:
+`ProjectileTests` pins the fixed widths, the distance scaling, the right-axis fallback, the roll,
+the occlusion and the frame blending.
 
 ### 7.4 The projectiles
 
@@ -722,23 +720,18 @@ correction was caught.
 | console sprites `CON<n>_TN1` / `CON<n>_BN1` / `CONS_EXT` | implemented (Â§5) |
 | minimap | implemented (Â§13) â€” `RaceMinimap` reads the `.TRD` cell table and draws the outline, the finish square and one marker per racer into a 320x200 texture on the `HUD` canvas (transparent until a race starts, so the Editor shows the UI unobstructed); the projection, the per-track centre/distance and the marker shape are the original's, and `MinimapTests` projects the CAN centreline of a recorded frame onto the original's own ink (>= 90 % of it lands there).  Opponent markers come from the driver records' entity handles, not the `+0xA0` flag - that flag lives in the entity list the sim contract does not carry (Â§13.4).  Gated live by the General Track map setting (Â§14) |
 | weapon sight (neutral `NSIGHT`, blinking `TSIGHT*` lock) | implemented (Â§7.3) - both sprites, the blit offsets, the turbo and `+0x2C` weapon gates and the blink; the lock follows the machine's own target word at entity `+0x7C`, so it shows exactly when the original's aim scan would hit something.  Drawn in the cockpit view only (`FUN_000522C0`'s one caller, `FUN_00044AF1`), so the chase / TV / external / rear views and the attract race draw neither sprite |
-| the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a **stripe of world geometry** per shot from the position its body stored last frame to its live position: three rows of the original's 200-row view - red above and below a yellow core (both bytes of the ink word `0xFD00FE`) - at the render's own resolution, two-sided and depth-tested by `Slipstream/Tracer`, so the track hides a shot behind it and a shot crossing the view is never edge-on; both ends are blended between the two original frames around the render moment (`RaceSession.PresentedFrames`, `FrameTimeline`), so the bolt slides at the render's frame rate instead of stepping at the machine's; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices.  Still owed: the distance-scaled streak (the queue entry's size field, applied at flush) |
+| the weapons' projectiles (a shot = record body `0x5C481`, drawn as a tracer) and its impact flash | implemented (§7.4, §7.6) - `RaceProjectiles` draws a **stripe of world geometry** per shot from the position its body stored last frame to its live position: red above and below a yellow core (both bytes of the ink word `0xFD00FE`), offset along `row0 = normalize(viewForward x dir)` by the original's fixed 16.16 half-widths `0xA0` and `0x3C` so it narrows with distance, two-sided and depth-tested by `Slipstream/Tracer`, so the track hides a shot behind it and a shot crossing the view is never edge-on; both ends are blended between the two original frames around the render moment (`RaceSession.PresentedFrames`, `FrameTimeline`), so the bolt slides at the render's frame rate instead of stepping at the machine's; the sim contract now carries 64 entity records so shots (and all 14 pickups) are in the state.  **The impact flashes the `Fire*.SPR` family** (`FUN_00035DF3`, the family's only consumer, half-size `0xA00`, frame index `0x35DF1`) at the point a shot record ends its flight, for a presentation duration of a third of a second and never dropped in the pass that created it (the original paints one 70 Hz frame).  Measured: `FUN_00035DF3` 28 vs 8 entries with and without the trigger, and the hit frame's blob in the machine's framebuffer carries `FIRE1.SPR`'s own palette indices. |
 | the weapons' effects: the impact, the crash burst, debris and smoke | implemented (§7.5, §7.6) - `RaceEffects` draws the three primitives the draw body names: the `.SHP` debris fragments in the record's own attitude (**both** model draw bodies: `0x1FB0C` for debris and `0x5C316` for the weapon's own model, i.e. the `FRAG.SHP` impact - that one was missing until 2026-12-12), the camera-facing sprite square (smoke, `SPARK`/`SPLASH`, `EXPL*`), and the **two crossed camera-facing bars** the vanish bursts are (`0x28253`, turned positively about the camera's local +Z by the low word of `+0x30`, coloured by the high word); every picture is resolved through the machine's own resource table (`GameResourceTable`) because a handle is a load-order slot.  The impact's *flash* is the `Fire*.SPR` sprite §7.6 describes - identified as the head of the shot's own queued tracer segment (`0x3DB46`), drawn at its second endpoint.  Measured: a shot hit creates debris (`R*FRG5x.SHP`) plus the `FRAG.SHP` model, and the craft's own track impact bursts 32 `SPARK` (or `SPLASH` on `"WATE"`) + 32 smoke + 6 debris at `0x50A64`.  Every primitive is lifted to at least one row of the original's 320x200 view, otherwise Unity's rasteriser drops it entirely.  Measured live after the fix: 3..15 fragments, burst crosses, 6 smoke sprites each exactly one row across, and `FRAG.SHP presented=True` |
 | the pickups: `BONUS*.SPR` billboards on the track table | implemented (Â§12) |
-| the refuel tunnel's lightning | implemented (§19) — `TrackModel.RefuelSlot` (`FUN_0003d568`, the group-run slot whose first panel list names `REFUEL 3`) and `RaceRefuelEffect` (`FUN_0003d8c0`/`FUN_00035aae`/`FUN_0003db46`): eight bolts per craft in the slot from the `lasr`/`lasl` mounts, 14.8926 units long, clipped to the slot, eight zigzag quads each in the palette's `0x40..0x4F` inks, with a local copy of the `FUN_0003667b` LFSR.  The `0x40` half-width is floored to one original row and the quads keep the Tracer shader's depth test.  Owed: the slot's panel shade override (`FUN_0001abd1(0x40, 0x4F)`) and its slot light (`[0x3d560]`) |
+| the refuel tunnel's lightning | implemented (§19) — `TrackModel.RefuelSlot` (`FUN_0003d568`, the group-run slot whose first panel list names `REFUEL 3`) and `RaceRefuelEffect` (`FUN_0003d8c0`/`FUN_00035aae`/`FUN_0003db46`): eight bolts per craft in the slot from the `lasr`/`lasl` mounts, 14.8926 units long, clipped to the slot, eight zigzag quads each in the palette's `0x40..0x4F` inks, with a local copy of the `FUN_0003667b` LFSR.  The `0x40` half-width is floored to one original row and the quads keep the Tracer shader's depth test.  The slot's draw also pulses its light (`FUN_00039aca`'s LFSR draw when `[0x3d560]` is set) and overrides its panels' shade ramp to `0x40..0x4F` (`FUN_0001abd1(0x40, 0x4F)`); the split screen has its own `RaceRefuelEffect` on player 2's camera, isolated to that view's layer |
 | rear-view mirror and weapons monitor box | implemented (§14) — `RaceMirror` renders the shared box's scene into a `RenderTexture`: the main view's eye turned 180° about its up axis for Rear Monitor, or the active player-fired monitored shot's own pose and `TIME.FNT` weapon name for Weapons Monitor.  The scene carries the box, its one-pixel frame and the centred label at (210,99)-(301,147) anchored bottom-right; both General options gate it live |
 | view mask, underwater far clip and fog | implemented (§17) — `RaceAtmosphere` follows the current box layer mask, fills the underwater background with the `UnderSea` palette colour, applies the 14.89-unit far clip and the decoded fog curve per panel/face in `PaletteLit`/`PaletteTexturedLit`, and toggles scenery by its mask bit |
 | virtual render resolution (`RaceResolutionRenderer`) | implemented — the Configuration screen's Detail/Resolution setting leaves the 3D cameras on the display at High, or renders them into a full-screen `RenderTexture` 480 px (Medium) / 240 px (Low) high with the display's aspect ratio and shows it on a presenter canvas behind the HUD.  The display resolution, the HUD and `RaceMirror`'s own texture are unchanged; the split-screen camera rectangles split the same virtual frame |
-| split-screen two players (`[0x543F4] = 1`) | implemented 2026-12-18 — §8.1 below; player 2's view keys (F6..F10) and index `0x42DB0` are read; owed: the split-screen divider (`0x4322F`) |
+| split-screen two players (`[0x543F4] = 1`) | implemented 2026-12-18 — §8.1 below; player 2's view keys (F6..F10) and index `0x42DB0` are read; the split-screen frame art is deliberately not drawn (removed 2026-12-22), and player 2's camera carries its own `RaceRefuelEffect` |
+| no-text-HUD flag (`0x43233` bit 0) | read by `RaceSession.NoHud`; `RaceHud` hides the text HUD, bars, weapon display and turbo lamp while keeping the console art, view name and comment.  The race loop clears the bit (0x58947), so the attract race shows the full HUD; the preview sets it |
 
-**Still owed by the port (inventory 2026-12-20).**
+**Still owed by the port (inventory 2026-12-21).**
 
-* the **weapon tracer's** distance-scaled streak size (section 7.4) remains;
-* the **refuel slot's** panel shade override `FUN_0001abd1(0x40, 0x4F)` and its slot light
-  `[0x3d560]` (section 19);
-* the **attract race HUD**: the original returns immediately from `FUN_000453B8` and suppresses
-  the gauges when `[0x43233]` bit 0 is set; no port code reads `[0x43233]`;
-* the **split-screen divider** `0x4322F` (section 5, table above);
 * the **race music 10-second theme jump** (`FUN_00051F85`, `0x59366`;
   [formats/hmp.md](./formats/hmp.md));
 * the **unverified sound triggers** and the open voice rules ([race-sounds.md](./race-sounds.md)
@@ -787,11 +780,13 @@ and the weapon name (`y1+1`, six rows) overlaps the charge bar (`y1+2..y1+4`) - 
 the bar first and the name after (`0x5C1A5`, `0x5C1AB`), so the console's children are ordered the
 same way in `20_Race.unity` and the name draws on top.
 
-Not transcribed: player 2's view keys (0x42DB0's second key row: the split screen lets player 2
-pick a view too) and the split-screen divider art.  The "who has finished" camera handover is
-implemented (§3 row 2, §8): each player's `RaceCamera` reads its own view index word (`0x42DAE` /
-`0x42DB0`) and, while it is 2, shows the finished-position camera; that player's `RaceHud` hides
-its HUD text and shows its own `Finished Position` line, with the viewports unchanged.
+The split-screen frame art is deliberately not drawn (the scene-authored black bars/divider were
+removed again on 2026-12-22 because they looked bad), and player 2's camera carries its own
+`RaceRefuelEffect`.  Player 2's view keys (F6..F10) are actions of the input asset delivered to
+the machine.  The "who has finished" camera handover is implemented (§3 row 2, §8): each player's
+`RaceCamera` reads its own view index word (`0x42DAE` / `0x42DB0`) and, while it is 2, shows the
+finished-position camera; that player's `RaceHud` hides its HUD text and shows its own
+`Finished Position` line, with the viewports unchanged.
 
 ## 9. The renderer's gate on a panel (the `Dummy` shells and the cell lids)
 
@@ -2050,14 +2045,27 @@ the `lasl`/`lasr` mount anchors (`LaserMountOf`) and a `FrameSerial` that increm
 frame.  Each original frame the effect regenerates the bolts of every driver record whose
 `State.Drivers.Slot(r)` equals `TrackModel.RefuelSlot` (the machine's own slot word, so the same
 drivers the original's occupant list holds), using a local copy of the `FUN_0003667b` LFSR seeded
-`0x5A4A` and consuming the five direction draws, the ink draw and the eight jitter draws in the
-original's order; the presentation never touches the guest's RNG, which the machine has already
-advanced.  `BoltDirection` transcribes the yaw basis, the pitch about row 0 and the yaw about row
-1; `ClipToSlot` transcribes `FUN_00035aae`/`FUN_0003eeb4` (panel intersection, point-in-polygon,
+`0x5A4A`.  The draws are in the original's order: all of the `FUN_0003d8c0` five-draw directions
+first (two dead, pitch, yaw, sign), then `FUN_00039aca`'s single slot-light draw (`& 0x3FFF`, exposed
+as `RefuelLight` while an active craft makes `RefuelOccupied` true), then `FUN_0003db46`'s per-entry
+draw: only an entry that passes the `0x3FFD`/row-1 view checks consumes the ink and eight jitter
+draws.  `BoltDirection` transcribes the yaw basis, the pitch about row 0 and the yaw about row 1;
+`ClipToSlot` transcribes `FUN_00035aae`/`FUN_0003eeb4` (panel intersection, point-in-polygon,
 `0x3D0` skin, twelve bisections); `Ribbon` transcribes `FUN_0003db46` (the `0x3FFD` reject, the
 row-1 flip, the eight pieces, the alternating jitter and the four-corner quads).  The quads are
 world-space geometry in the view's plane, drawn with the `Slipstream/Tracer` material and coloured
 from the track palette's `0x40..0x4F` entries.
+
+The slot's panels are lit while it is drawn: `RaceAtmosphere` computes each refuel-slot panel's
+flat/diffuse shade from `TrackShading.SlotLight` with `RefuelLight` when occupied (otherwise the
+slot's own `+0x20` word) and stores those raw 2.14 shades in the panel-data texture's `b`/`a`
+channels (`NormalY` is now carried by `TrackPanelInstance`).  `PaletteLit` sees the override flag and
+maps the shade straight onto `0x40 + 15 * shade >> 14` instead of the record's own ramp endpoints,
+which is `FUN_0001abd1(0x40, 0x4F)`'s effect.  In the split screen a second `RaceRefuelEffect` on
+`Player 2 Camera` draws player 2's own bolt picture; the two effects put their world-space meshes
+on separate unused layers (30/31) and remove the other view's layer from their camera's culling mask
+so neither half shows the other view's ribbons, and each camera's `RaceAtmosphere` follows its own
+effect's slot light.
 
 Two presentation choices are Tier B.  The original's `0x40` half-width is sub-pixel beyond a
 fraction of a unit (the original's span filler lights every pixel a polygon touches), so each end's
@@ -2069,11 +2077,8 @@ original's own cadence) and rebuilt from the current craft and camera pose every
 the bolts follow the interpolated craft.
 
 Tests: `RefuelEffectTests` (the `REFUEL 3` slot on CHICAGO and all ten tracks, the LFSR sequence,
-the constants and mount order, the direction rotations, the ribbon's reject/width/jitter and the
-slot clip) and `RefuelEffectPlayModeTests` (a running CHICAGO race with the player's record put in
-the refuel slot gets eight bolts and a filled mesh, and loses them outside it).
-
-Still owed: the refuel slot's draw also overrides its panels' shade to the `0x40..0x4F` range
-(`FUN_0001abd1(0x40, 0x4f)`) and pulses the slot light (`[0x3d560]`, `FUN_0003667b`); neither is
-presented yet.  The split-screen second view would need its own bolt set (the original runs the
-slot draw per view); the port draws the main view's.
+the constants and mount order, the shade-override range, the direction rotations, the ribbon's
+reject/width/jitter and the slot clip) and `RefuelEffectPlayModeTests` (a running CHICAGO race with
+the player's record put in the refuel slot queues eight entries, rejects the near-forward one,
+draws seven ribbons and takes the 41st LFSR draw as the slot light, then loses them outside it).
+`SplitScreenPlayModeTests` checks player 2's camera carries its own effect.

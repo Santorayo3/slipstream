@@ -5952,6 +5952,7 @@ GameObject:
   - component: {fileID: 729449883}
   - component: {fileID: 729449882}
   - component: {fileID: 729449881}
+  - component: {fileID: 729449884}
   m_Layer: 0
   m_Name: Player 2 Camera
   m_TagString: Untagged
@@ -6042,6 +6043,21 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &729449884
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 729449880}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: adfc89524b468bb43b506f6ac39950b3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Slipstream.Game::Slipstream.Game.RaceRefuelEffect
+  session: {fileID: 201703096}
+  view: {fileID: 729449882}
+  paletteId: 
 --- !u!1 &754055945
 GameObject:
   m_ObjectHideFlags: 0
@@ -7635,6 +7651,7 @@ MonoBehaviour:
   speed: {fileID: 2118192214}
   countdown: {fileID: 817067305}
   finishedPosition: {fileID: 621057673}
+  viewName: {fileID: 0}
   status: {fileID: 499283356}
   rank: {fileID: 1054021605}
   consoleTop: {fileID: 1982418049}
@@ -9229,6 +9246,7 @@ MonoBehaviour:
   speed: {fileID: 505942354}
   countdown: {fileID: 405196338}
   finishedPosition: {fileID: 2026376831}
+  viewName: {fileID: 0}
   status: {fileID: 580286809}
   rank: {fileID: 416845289}
   consoleTop: {fileID: 1954856301}

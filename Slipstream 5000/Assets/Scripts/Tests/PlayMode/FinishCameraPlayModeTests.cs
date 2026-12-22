@@ -107,6 +107,31 @@ namespace Slipstream.PlayMode.Tests
             int record = session.PlayerRecordOf(1);
             Assert.GreaterOrEqual(record, 0);
 
+            // the no-text-HUD flag [0x43233] bit 0: hides the text HUD and gauges, keeps the console
+            Assert.IsTrue(machine.Poke(machine.Polls, RaceSession.ScreenFlagsAddress, 4, 1));
+            for (int wait = 0; wait < 20 && !session.NoHud; wait++)
+            {
+                runner.StepOnce();
+                yield return null;
+                yield return new WaitForEndOfFrame();
+            }
+            Assert.IsTrue(session.NoHud, "the session reads the flag");
+            Assert.IsFalse(hud.Clock.gameObject.activeSelf, "the no-HUD flag hides the clock");
+            Assert.IsFalse(hud.BarEngine.gameObject.activeSelf, "the no-HUD flag hides the damage bars");
+            Assert.IsFalse(hud.WeaponName.gameObject.activeSelf, "the no-HUD flag hides the weapon display");
+            Assert.IsTrue(hud.ConsoleTop.gameObject.activeSelf, "the no-HUD flag keeps the console art");
+            Assert.IsTrue(machine.Poke(machine.Polls, RaceSession.ScreenFlagsAddress, 4, 0));
+            for (int wait = 0; wait < 20 && session.NoHud; wait++)
+            {
+                runner.StepOnce();
+                yield return null;
+                yield return new WaitForEndOfFrame();
+            }
+            Assert.IsFalse(session.NoHud, "clearing the flag restores the HUD");
+            Assert.IsTrue(hud.Clock.gameObject.activeSelf, "the clock is shown again");
+            Assert.IsTrue(hud.BarEngine.gameObject.activeSelf, "the bars are shown again");
+            Assert.IsTrue(hud.WeaponName.gameObject.activeSelf, "the weapon display is shown again");
+
             // the original's AI drives the player's craft, and the lap counter (+0x20) starts at the
             // race's own lap limit so the next start/finish crossing completes the last lap
             Assert.IsTrue(machine.Poke(machine.Polls, MachineHost.AiPlayerAddress, 2, 1));

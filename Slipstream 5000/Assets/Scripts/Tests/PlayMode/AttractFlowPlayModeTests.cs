@@ -178,6 +178,10 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsTrue(machine.Read(0x592D6u, word, 2));
             Assert.AreEqual(2, U16(word), "[0x592D6] is the setup's copy of the track id");
             Assert.AreEqual(4, session.PlayerConsoleIndexOf(1), "the console family follows [0x543F8] = 5");
+            Assert.IsTrue(machine.Read(0x43233u, dword, 4), "the screen flags are readable");
+            Assert.AreEqual(0, I32(dword) & 1,
+                            "the race loop writes 0 (XOR EBX,EBX at 0x58947), so attract draws the HUD");
+            Assert.IsFalse(session.NoHud, "the session reads the race's screen flags");
 
             // FUN_00058448's field: record 0 is the picked vehicle and the AI records are the
             // guest's shuffled vehicle table at 0x586C9 with the picked vehicle skipped in order.

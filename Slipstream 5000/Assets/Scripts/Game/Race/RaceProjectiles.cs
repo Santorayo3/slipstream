@@ -18,14 +18,15 @@
 // at once: red, yellow, red).  The pairs the two muzzles fire converge on the sight because the
 // records do.
 //
-// The stripe is world geometry, not a 320x200 picture.  The original's line is three rows of its
-// 200-row frame, so the stripe is LineWidthFraction of the view's height - with a CoreWidthFraction
-// yellow core - whatever resolution the port renders at (a smooth polygon instead of an upscaled
-// pixel run), and it is depth-tested against the track like the rest of the scene, so a wall in
-// front of a shot hides it.  A screen-space overlay can be neither.  Both ends are blended between
-// the two original frames the picture is drawn from (RaceSession.PresentedFrames, the same bracket
-// the craft's pose uses), so a bolt slides at the render's frame rate rather than stepping at the
-// machine's own 71-114 ms frame.
+// The stripe is world geometry, not a 320x200 picture.  The original's `0x3db46` builds the band in
+// view space: row0 is the normalized cross of the view forward and the shot's direction, and the two
+// quads are offset along it by +/-0xA0 (outer, ink 0xFD) and +/-0x3C (core, ink 0xFE) in 16.16
+// world units.  The offsets are not scaled by depth, so the streak narrows as it flies away - the
+// original's distance scaling - and it is depth-tested against the track like the rest of the scene,
+// so a wall in front of a shot hides it.  A screen-space overlay can be neither.  Both ends are
+// blended between the two original frames the picture is drawn from (RaceSession.PresentedFrames,
+// the same bracket the craft's pose uses), so a bolt slides at the render's frame rate rather than
+// stepping at the machine's own 71-114 ms frame.
 //
 // **The impact is a Fire*.SPR sprite** (docs/race-screen.md section 7.6).  The family is loaded once
 // per race by FUN_0004FB76 (0x4FC1E: the name "Fire*.SPR" at 0x4F13F, four frames, table 0x4F25E),
@@ -81,14 +82,20 @@ namespace Slipstream.Game
         public const float PositionScale = 1f / 65536f;
 
         /// <summary>
-        /// The stripe's full width: the original draws the tracer as three rows of its 200-row frame -
-        /// a red row above and below a yellow one - so the port's stripe is the same fraction of the
-        /// view's height at any resolution and any field of view.
+        /// `0x3db46`'s outer half-width: `MOV EAX,0xffffff60` / `MOV EAX,0xa0`, applied along the
+        /// view-space cross vector (row 0) to the two ends of the shot.  The value is 16.16 world
+        /// units, so the projected streak narrows with distance (the original's distance scaling).
         /// </summary>
-        public const float LineWidthFraction = 3f / 200f;
+        public const int OuterHalfWidth = 0xA0;
 
-        /// <summary>The yellow row in the middle of the three.</summary>
-        public const float CoreWidthFraction = 1f / 200f;
+        /// <summary>`0x3db46`'s core half-width: `-0x3c` / `+0x3c` in 16.16 world units.</summary>
+        public const int CoreHalfWidth = 0x3C;
+
+        /// <summary>The outer half-width in world units.</summary>
+        public const float OuterHalfWidthWorld = OuterHalfWidth / 65536f;
+
+        /// <summary>The yellow core's half-width in world units.</summary>
+        public const float CoreHalfWidthWorld = CoreHalfWidth / 65536f;
 
         /// <summary>
         /// How many of its own frame-lengths behind the newer frame's stored point a shot may be and
@@ -385,14 +392,14 @@ namespace Slipstream.Game
                     tail = Vector3.Lerp(StoredOf(older, record), tail, alpha);
                 }
 
-                // in the view's own plane the screen-space line is a band, at any distance
+                // the original's view-space band: fixed 16.16 world widths that narrow with distance
                 Vector3 fromView = toView.MultiplyPoint3x4(tail);
                 Vector3 toViewPoint = toView.MultiplyPoint3x4(head);
 
-                // the stripe, in the view's own plane: the red rows first, the yellow core over them
+                // the stripe, in the view's own plane: the red band first, the yellow core over it
                 // (one mesh, one submesh: the later triangles are the ones that win the blend)
-                AppendBand(fromView, toViewPoint, LineWidthFraction, _edgeInk);
-                AppendBand(fromView, toViewPoint, CoreWidthFraction, _ink);
+                AppendBand(fromView, toViewPoint, OuterHalfWidthWorld, _edgeInk);
+                AppendBand(fromView, toViewPoint, CoreHalfWidthWorld, _ink);
             }
 
             UploadStreaks();
@@ -410,9 +417,9 @@ namespace Slipstream.Game
                         entities.ShotFromZ(record) * PositionScale);
 
         /// <summary>Appends the camera-facing quad between two points of the view's own plane.</summary>
-        void AppendBand(Vector3 from, Vector3 to, float widthFraction, Color32 ink)
+        void AppendBand(Vector3 from, Vector3 to, float halfWidth, Color32 ink)
         {
-            if (!Band(from, to, view.fieldOfView, widthFraction, _band)) return;
+            if (!Band(from, to, halfWidth, _band)) return;
             int first = _streakVertices.Count;
             for (int i = 0; i < 4; i++)
             {
@@ -430,39 +437,32 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The four corners of the camera-facing band between two points of the view's own plane
-        /// (x right, y up, z forward), in the order from-left, from-right, to-right, to-left.  The
-        /// stripe follows the line **as the view sees it**: both ends are projected (`x/z`, `y/z`) and
-        /// the edge is offset perpendicular to that projected direction by <see cref="HalfWidth"/> of
-        /// each end's own depth, so the band covers `widthFraction` of the view's height at any
-        /// distance and any field of view - the original's rows - and stays square to the line on
-        /// screen whatever the camera's roll.
-        ///
-        /// The direction has to come from the *projection*: a shot flies away from the eye, so its two
-        /// ends sit at different depths and the difference of their view-space positions
-        /// (`to.xy - from.xy`) points somewhere else entirely - a shot straight down the line of sight
-        /// has no such difference at all while it crosses the screen from the muzzle to the sight.
-        /// Ends behind the eye are clipped at the near plane; false when the two points project to one
-        /// spot, which is a shot with no length on screen.
+        /// The four corners of the band between two points of the view's own plane (x right, y up,
+        /// z forward), in the order from-left, from-right, to-right, to-left.  `0x226b6` builds row 0
+        /// as `normalize(viewForward x dir)`; the two symmetric quads add `+/-halfWidth` along it to
+        /// each endpoint.  The offset is in 16.16 world units, so perspected projection makes the
+        /// streak shrink with distance; when the shot is parallel to the view axis the original's
+        /// zero-cross fallback `0x211bc` uses the identity, i.e. row 0 is the view's right axis.
+        /// Ends behind the eye are clipped at the near plane; false when the shot has not moved.
         /// </summary>
-        public static bool Band(Vector3 from, Vector3 to, float fieldOfView, float widthFraction,
-                                Vector3[] corners)
+        public static bool Band(Vector3 from, Vector3 to, float halfWidth, Vector3[] corners)
         {
+            Vector3 delta = to - from;
+            if (delta.sqrMagnitude < 1e-12f) return false;
+            Vector3 dir = delta.normalized;
+            Vector3 row0 = Vector3.Cross(Vector3.forward, dir);
+            if (row0.sqrMagnitude < 1e-12f) row0 = Vector3.right;
+            else row0.Normalize();
+
             const float near = NearPlane;
             if (from.z < near && to.z < near) return false;
             if (from.z < near) from = OnNearPlane(from, to, near);
             if (to.z < near) to = OnNearPlane(to, from, near);
 
-            var axis = new Vector2(to.x / to.z - from.x / from.z, to.y / to.z - from.y / from.z);
-            if (axis.sqrMagnitude < 1e-12f) return false;
-            axis.Normalize();
-            var normal = new Vector2(-axis.y, axis.x);
-            float fromHalf = HalfWidth(from.z, fieldOfView, widthFraction);
-            float toHalf = HalfWidth(to.z, fieldOfView, widthFraction);
-            corners[0] = new Vector3(from.x - normal.x * fromHalf, from.y - normal.y * fromHalf, from.z);
-            corners[1] = new Vector3(from.x + normal.x * fromHalf, from.y + normal.y * fromHalf, from.z);
-            corners[2] = new Vector3(to.x + normal.x * toHalf, to.y + normal.y * toHalf, to.z);
-            corners[3] = new Vector3(to.x - normal.x * toHalf, to.y - normal.y * toHalf, to.z);
+            corners[0] = from - row0 * halfWidth;
+            corners[1] = from + row0 * halfWidth;
+            corners[2] = to + row0 * halfWidth;
+            corners[3] = to - row0 * halfWidth;
             return true;
         }
 
@@ -476,14 +476,6 @@ namespace Slipstream.Game
             if (Mathf.Abs(depth) < 1e-9f) return ahead;
             return Vector3.Lerp(behind, ahead, Mathf.Clamp01((near - behind.z) / depth));
         }
-
-        /// <summary>
-        /// Half the band's width at a depth of the view: half the height of a perspective view at depth
-        /// z is `z * tan(fov/2)` world units, and the band is `widthFraction` of the whole height, so
-        /// its half-width is `z * tan(fov/2) * widthFraction`.
-        /// </summary>
-        public static float HalfWidth(float viewDepth, float fieldOfView, float widthFraction) =>
-            Mathf.Max(0f, viewDepth) * Mathf.Tan(fieldOfView * 0.5f * Mathf.Deg2Rad) * widthFraction;
 
         void EnsureColours()
         {

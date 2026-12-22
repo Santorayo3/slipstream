@@ -61,9 +61,9 @@ namespace Slipstream.Tests
             Assert.AreEqual("ec01.smp", TrackIntro.VoiceSampleId("EC01", 0));
             Assert.AreEqual("fc01.smp", TrackIntro.VoiceSampleId("EC01", 1));
             Assert.AreEqual("gc01.smp", TrackIntro.VoiceSampleId("EC01", 2));
-            Assert.IsTrue(TrackIntro.SpawnsLipSync(0), "the lip-sync stream is spawned in English only (0x577c5)");
-            Assert.IsFalse(TrackIntro.SpawnsLipSync(1));
-            Assert.IsFalse(TrackIntro.SpawnsLipSync(2));
+            Assert.IsTrue(TrackIntro.SpawnsLipSync(0), "the lip-sync stream is spawned in every language");
+            Assert.IsTrue(TrackIntro.SpawnsLipSync(1));
+            Assert.IsTrue(TrackIntro.SpawnsLipSync(2));
         }
 
         // ---------------------------------------------------------------- the face tables
