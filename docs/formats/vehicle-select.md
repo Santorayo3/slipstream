@@ -229,11 +229,13 @@ The craft centre is `(x + w / 2, y + h / 2)` of the FR1 rectangle (`0x45ec6`).
 
 `VehicleScreen` (one uGUI Canvas, `11_Menus.unity` → `Vehicle Select`; all its images and TMP lines
 are scene-authored children referenced by the component - `Background`, `Craft 1..10`, `Reserved`,
-`Title`, `Portrait`/`Slot 1..3`, `Model`, `Description 1..5`; `Vehicle Model View` lives under
+`Arrow`, `Title`, `Portrait`/`Slot 1..3`, `Model`, `Description 1..5`; `Vehicle Model View` lives under
 `Menu Flow`):
 
 * the showroom: `CH_TEAM.SPR`, the `TITL` / `PLY1` / `PLY2` title at `(0,10)` in ink `0x90`, ten
   crafts at their header rectangles, the `.ZON` hover, the 100 ms frame cycle, the ink-`0xFF` labels;
+  the port's gamepad selection marker is the `Arrow` image (`arrow.png`) centred above the hovered
+  craft and bobbing up and down endlessly, instead of the other screens' highlight boxes;
 * the grey fade of the showroom (`MenuGrey.shader`), the sixteen-frame zoom out of the craft's centre,
   the panel in colour with the portrait and the lit pictures composed into it, the four-record hit
   list, Cancel (mouse or Escape) reversing it all;

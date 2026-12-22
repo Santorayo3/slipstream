@@ -66,16 +66,34 @@ namespace Slipstream.PlayMode.Tests
             vehicle.Reset();
             yield return null;
 
-            // With a gamepad connected the showroom pre-selects the first craft; the amber box sits
-            // over its picture and under its text.
+            // With a gamepad connected the showroom pre-selects the first craft; the arrow sits above
+            // it and bobs up and down in an endless loop.
             Assert.IsTrue(vehicle.PreselectForGamepad(), "the showroom pre-selects the first craft");
             Assert.AreEqual(1, vehicle.HoverZone, "the first craft is pre-selected");
-            Assert.IsTrue(vehicle.Highlight.Visible);
-            Assert.AreSame(vehicle.transform.Find("Screen/Craft 1"), vehicle.Highlight.Image.transform.parent,
-                           "the box is over the craft's own picture");
-            Assert.AreEqual(GamepadUi.HighlightColour, (Color32)vehicle.Highlight.Image.color);
+            Assert.IsTrue(vehicle.ArrowVisible, "the arrow marks the pre-selected craft");
+            var arrow = vehicle.Arrow;
+            Assert.IsNotNull(arrow, "the scene's arrow image");
+            Assert.IsNotNull(arrow.sprite, "arrow.png is assigned");
+            Assert.AreSame(vehicle.transform.Find("Screen"), arrow.transform.parent, "the arrow is on the screen");
             var craft = vehicle.Art.Crafts[0];
-            Assert.AreEqual(new Vector2(craft.Width, craft.Height), vehicle.Highlight.Image.rectTransform.sizeDelta);
+            var arrowRect = arrow.rectTransform;
+            Assert.AreEqual(new Vector2(VehicleScreen.ArrowSize, VehicleScreen.ArrowSize), arrowRect.sizeDelta);
+            Assert.AreEqual(Mathf.RoundToInt(craft.X + craft.Width * 0.5f - VehicleScreen.ArrowSize * 0.5f),
+                            arrowRect.anchoredPosition.x, "the arrow is centred over the craft");
+            float baseY = -(craft.Y - VehicleScreen.ArrowSize);
+            Assert.AreEqual(baseY, arrowRect.anchoredPosition.y, "the arrow sits above the craft");
+            Assert.Greater(arrow.transform.GetSiblingIndex(),
+                           vehicle.transform.Find("Screen/Craft 1").GetSiblingIndex(),
+                           "the arrow draws above the crafts");
+
+            vehicle.Tick(VehicleScreen.ArrowBobPeriod * 0.25f, false, false);
+            Assert.AreEqual(baseY - VehicleScreen.ArrowBobAmplitude, arrowRect.anchoredPosition.y, 1f,
+                            "a quarter period puts the arrow at its lowest bob");
+            vehicle.Tick(VehicleScreen.ArrowBobPeriod * 0.5f, false, false);
+            Assert.AreEqual(baseY + VehicleScreen.ArrowBobAmplitude, arrowRect.anchoredPosition.y, 1f,
+                            "half a period later it is at its highest bob");
+            vehicle.Tick(VehicleScreen.ArrowBobPeriod * 0.25f, false, false);
+            Assert.AreEqual(baseY, arrowRect.anchoredPosition.y, 1f, "a full period loops back");
 
             // The gamepad walks the showroom's three rows (CH_TEAM's layout: top 10-9-5, middle
             // 7-6-8-4, bottom 2-1-3 by the measured FR1 rectangles, docs/formats/vehicle-select.md):
@@ -83,6 +101,11 @@ namespace Slipstream.PlayMode.Tests
             // row above/below nearest in x.
             vehicle.Navigate(-1, 0);
             Assert.AreEqual(2, vehicle.HoverZone, "left from 1 is 2, its neighbour on the bottom row");
+            var second = vehicle.Art.Crafts[1];
+            Assert.AreEqual(Mathf.RoundToInt(second.X + second.Width * 0.5f - VehicleScreen.ArrowSize * 0.5f),
+                            arrowRect.anchoredPosition.x, "the arrow follows to craft 2");
+            Assert.AreEqual(-(second.Y - VehicleScreen.ArrowSize), arrowRect.anchoredPosition.y,
+                            "and sits above it");
             vehicle.Navigate(-1, 0);
             Assert.AreEqual(2, vehicle.HoverZone, "the bottom row's left end holds");
             vehicle.Navigate(1, 0);
@@ -126,21 +149,14 @@ namespace Slipstream.PlayMode.Tests
             vehicle.Point(145, 136);
             Assert.AreEqual(1, vehicle.HoverZone, "the pointer is over craft 1");
             vehicle.Tick(0f, true, false);                     // confirm: the fade starts
+            Assert.IsFalse(vehicle.ArrowVisible, "the arrow hides once the craft is confirmed");
             for (int i = 0; i < 40 && vehicle.Phase != VehicleScreen.Stage.Panel; i++) vehicle.Tick(0.02f, false, false);
             Assert.AreEqual(VehicleScreen.Stage.Panel, vehicle.Phase, "the panel opened");
 
             Assert.AreEqual(-1, vehicle.HoverSlot);
             Assert.IsTrue(vehicle.PreselectForGamepad(), "the panel pre-selects Accept");
             Assert.AreEqual(0, vehicle.HoverSlot, "Accept is the first slot");
-            var slotBox = vehicle.Highlight;
-            Assert.IsTrue(slotBox.Visible);
-            var portrait = vehicle.transform.Find("Screen/Portrait");
-            Assert.AreSame(portrait, slotBox.Image.transform.parent, "the box scales with the portrait");
-            Assert.Less(slotBox.Image.transform.GetSiblingIndex(), portrait.Find("Slot 1").GetSiblingIndex(),
-                        "the box draws over the portrait and below the slot labels");
-            var accept = VehicleArt.PanelSlots[0];
-            Assert.AreEqual(new Vector2(accept.x, -accept.y), slotBox.Image.rectTransform.anchoredPosition);
-            Assert.AreEqual(new Vector2(accept.width, accept.height), slotBox.Image.rectTransform.sizeDelta);
+            Assert.IsFalse(vehicle.ArrowVisible, "the arrow marks only the showroom's craft");
 
             // Accept / Cancel / View are stacked (208,138/150/162), so Down/Up walk them and
             // left/right stay put.
@@ -150,8 +166,6 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(1, vehicle.HoverSlot, "down from Accept is Cancel");
             vehicle.Navigate(0, 1);
             Assert.AreEqual(2, vehicle.HoverSlot, "down from Cancel is View");
-            var view = VehicleArt.PanelSlots[2];
-            Assert.AreEqual(new Vector2(view.x, -view.y), slotBox.Image.rectTransform.anchoredPosition);
             vehicle.Navigate(0, 1);
             Assert.AreEqual(2, vehicle.HoverSlot, "nothing below View: the highlight stays");
             vehicle.Navigate(0, -1);
@@ -165,7 +179,7 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(2, vehicle.HoverSlot, "the pointer is over View");
             vehicle.Tick(0.02f, true, false);
             Assert.AreEqual(VehicleScreen.Stage.View, vehicle.Phase, "the view opened");
-            Assert.IsFalse(vehicle.Highlight.Visible, "no highlight box sits on the model preview");
+            Assert.IsFalse(vehicle.ArrowVisible, "no arrow sits on the model preview");
 
             var model = vehicle.ModelView;
             Assert.IsNotNull(model, "the view has a model");
@@ -211,7 +225,7 @@ namespace Slipstream.PlayMode.Tests
             // any key or click closes the panel and gives the portrait back (0x46d4f, 0x46117)
             vehicle.Tick(0f, true, false);
             Assert.AreEqual(VehicleScreen.Stage.Panel, vehicle.Phase, "the panel is back");
-            Assert.IsFalse(vehicle.Highlight.Visible, "the View's box is gone with its hover cleared");
+            Assert.IsFalse(vehicle.ArrowVisible, "the View's arrow is gone with its hover cleared");
             Assert.IsFalse(model.Visible, "the model is put away");
             Assert.IsNull(vehicle.ViewArt, "the view's pictures are released");
 
@@ -317,7 +331,7 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsTrue(vehicle.PointerOnCraft, "the table at 0x469BE names the craft's silhouette");
             Assert.AreEqual(0, vehicle.HoverSlot, "and its handler falls through to Accept");
             Assert.AreSame(bare, portrait.sprite, "but no lit button picture is drawn for it (0x4604D)");
-            Assert.IsFalse(vehicle.Highlight.Visible, "and the amber box stays off it");
+            Assert.IsFalse(vehicle.ArrowVisible, "and the arrow stays off it");
 
             vehicle.Point(record.x, record.y);               // inclusive edges (FUN_0005B84E)
             Assert.IsTrue(vehicle.PointerOnCraft, "the top-left corner is inside");

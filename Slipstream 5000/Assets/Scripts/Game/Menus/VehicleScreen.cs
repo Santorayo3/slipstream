@@ -48,6 +48,15 @@ namespace Slipstream.Game
         /// <summary>0x458da: the scripted idle timer's reload, 1000 ms ([0x46A90]).</summary>
         public const int IdleTimeoutMs = 1000;
 
+        /// <summary>arrow.png's own size: the selection arrow over the hovered craft.</summary>
+        public const int ArrowSize = 32;
+
+        /// <summary>How far the selection arrow bobs above and below its base row, in screen pixels.</summary>
+        public const float ArrowBobAmplitude = 3f;
+
+        /// <summary>Seconds for one full up-and-down loop of the selection arrow.</summary>
+        public const float ArrowBobPeriod = 1f;
+
         public enum Stage
         {
             Showroom,
@@ -69,6 +78,9 @@ namespace Slipstream.Game
 
         [Tooltip("CAR<n>P1.SPR - the craft the showroom was entered with ([0x457F4]); hidden when zero.")]
         [SerializeField] Image _reserved;
+
+        [Tooltip("arrow.png - the selection arrow drawn above the hovered craft in the showroom.")]
+        [SerializeField] Image _arrow;
 
         [Tooltip("The TITL / PLY1 / PLY2 title line (TEAMFONT, solid ink 0x90).")]
         [SerializeField] TMP_Text _titleText;
@@ -92,7 +104,6 @@ namespace Slipstream.Game
         VehicleArt _art;
         VehiclePanelArt _panel;
         VehicleViewArt _view;
-        UiHighlightBox _highlight;
         AudioSource _voice;
         Material _grey;
         Material _titleGrey;
@@ -104,6 +115,7 @@ namespace Slipstream.Game
         float _animationClock;
         float _titleClock;
         float _frameClock;
+        float _arrowClock;
         int _titleSide;
         int _idleIndex;
         int _idleTimer = IdleTimeoutMs;
@@ -159,8 +171,11 @@ namespace Slipstream.Game
         /// <summary>True while CAR&lt;n-1&gt;P1.SPR is drawn for <see cref="ReservedZone"/> (0x470E7).</summary>
         public bool ReservedVisible => _reserved != null && _reserved.gameObject.activeSelf;
 
-        /// <summary>The amber box behind the hovered craft's or slot's label (built on demand).</summary>
-        public UiHighlightBox Highlight => _highlight;
+        /// <summary>The selection arrow the showroom shows above the hovered craft.</summary>
+        public Image Arrow => _arrow;
+
+        /// <summary>True while the selection arrow is drawn.</summary>
+        public bool ArrowVisible => _arrow != null && _arrow.gameObject.activeSelf;
 
         /// <summary>
         /// Set when Escape is pressed in the showroom (0x45A76): FUN_000458C8 returns 0, so the mode
@@ -319,8 +334,8 @@ namespace Slipstream.Game
             }
 
             if (_background == null || _crafts == null || _crafts.Length < VehicleArt.CraftCount ||
-                _titleText == null || _portrait == null || _modelImage == null ||
-                _panelLabels == null || _panelLabels.Length < VehicleArt.ButtonCount ||
+                _arrow == null || _arrow.sprite == null || _titleText == null || _portrait == null ||
+                _modelImage == null || _panelLabels == null || _panelLabels.Length < VehicleArt.ButtonCount ||
                 _viewLines == null || _viewLines.Length < VehicleView.MaxLines || _modelView == null)
             {
                 problem = new ContentProblem(ContentError.MissingEntry,
@@ -388,6 +403,15 @@ namespace Slipstream.Game
                 if (_grey != null) _reserved.material = _grey;
                 _reserved.gameObject.SetActive(false);
             }
+
+            var arrowRect = (RectTransform)_arrow.transform;
+            arrowRect.anchorMin = new Vector2(0f, 1f);
+            arrowRect.anchorMax = new Vector2(0f, 1f);
+            arrowRect.pivot = new Vector2(0f, 1f);
+            arrowRect.sizeDelta = new Vector2(ArrowSize, ArrowSize);
+            _arrow.raycastTarget = false;
+            _arrow.preserveAspect = false;
+            _arrow.gameObject.SetActive(false);
             ClearPanelLabels();
             ClearViewLines();
             _panel = null;
@@ -425,6 +449,7 @@ namespace Slipstream.Game
             _titleClock = 0f;
             _titleSide = 0;
             _frameClock = 0f;
+            _arrowClock = 0f;
 
             // 0x458DA/0x458E3: the scripted idle state is set up once per entry into the screen -
             // the timer at 1000 ms, the flag and the pointer at its first word
@@ -446,7 +471,7 @@ namespace Slipstream.Game
             ReleasePanel();
             ApplyReserved();
             ApplyLevel();
-            RefreshHighlight();
+            RefreshArrow();
         }
 
         /// <summary>
@@ -474,11 +499,7 @@ namespace Slipstream.Game
             if (_canvas == null) _canvas = GetComponent<Canvas>();
             if (_canvas != null) _canvas.enabled = visible;
             Visible = visible;
-            if (_highlight != null)
-            {
-                if (visible) RefreshHighlight();
-                else _highlight.Hide();
-            }
+            RefreshArrow();
         }
 
         /// <summary>
@@ -495,6 +516,8 @@ namespace Slipstream.Game
         public void Tick(float deltaTime, bool confirm, bool cancel, bool pointerClick)
         {
             if (!Ready) return;
+
+            _arrowClock += deltaTime;
 
             switch (Phase)
             {
@@ -540,6 +563,8 @@ namespace Slipstream.Game
                     }
                     break;
             }
+
+            RefreshArrow();
         }
 
         /// <summary>Where the pointer is: the showroom's zone, or the panel's slot (0 = none).</summary>
@@ -588,7 +613,7 @@ namespace Slipstream.Game
             {
                 SetHoverSlot(0, false);
                 PointerOnCraft = true;
-                RefreshHighlight();
+                RefreshArrow();
                 return;
             }
 
@@ -882,7 +907,7 @@ namespace Slipstream.Game
         void SetHoverZone(int zone)
         {
             HoverZone = zone;
-            RefreshHighlight();
+            RefreshArrow();
         }
 
         void SetHoverSlot(int slot) => SetHoverSlot(slot, true);
@@ -898,7 +923,7 @@ namespace Slipstream.Game
                 int index = light && slot >= 0 && slot < _panel.Panels.Length - 1 ? slot + 1 : 0;
                 _portrait.sprite = _panel.Panels[index];
             }
-            RefreshHighlight();
+            RefreshArrow();
         }
 
         /// <summary>
@@ -1092,46 +1117,31 @@ namespace Slipstream.Game
         }
 
         /// <summary>
-        /// The amber box over the hovered craft (showroom) or slot button (panel), under the
-        /// slot's label.
+        /// Shows the selection arrow above the hovered craft in the showroom and hides it everywhere
+        /// else; the panel's hover is already drawn by its lit button pictures.
         /// </summary>
-        void RefreshHighlight()
+        void RefreshArrow()
         {
-            if (_highlight == null) _highlight = new UiHighlightBox();
-            if (!Ready || _art == null || _crafts == null || _panelLabels == null)
+            if (_arrow == null) return;
+
+            bool show = Ready && Visible && Phase == Stage.Showroom && _art != null && _crafts != null &&
+                        HoverZone >= 1 && HoverZone <= VehicleArt.CraftCount &&
+                        _crafts[HoverZone - 1] != null;
+            if (!show)
             {
-                _highlight.Hide();
+                if (_arrow.gameObject.activeSelf) _arrow.gameObject.SetActive(false);
                 return;
             }
 
-            if (Phase == Stage.Showroom)
-            {
-                if (HoverZone < 1 || HoverZone > VehicleArt.CraftCount || _crafts[HoverZone - 1] == null)
-                {
-                    _highlight.Hide();
-                    return;
-                }
-                var craft = _art.Crafts[HoverZone - 1];
-                _highlight.Show((RectTransform)_crafts[HoverZone - 1].transform, 0, 0, craft.Width, craft.Height);
-                return;
-            }
+            if (!_arrow.gameObject.activeSelf) _arrow.gameObject.SetActive(true);
 
-            if (Phase == Stage.Panel && HoverSlot >= 0 && HoverSlot < VehicleArt.ButtonCount &&
-                !PointerOnCraft && _portrait != null && _portrait.gameObject.activeSelf)
-            {
-                var label = _panelLabels[HoverSlot];
-                if (label == null || !label.gameObject.activeSelf)
-                {
-                    _highlight.Hide();
-                    return;
-                }
-                var slot = VehicleArt.PanelSlots[HoverSlot];
-                _highlight.Show((RectTransform)_portrait.transform, slot.x, slot.y, slot.width, slot.height,
-                                label.transform);
-                return;
-            }
-
-            _highlight.Hide();
+            var craft = _art.Crafts[HoverZone - 1];
+            var rect = (RectTransform)_arrow.transform;
+            int x = Mathf.RoundToInt(craft.X + craft.Width * 0.5f - ArrowSize * 0.5f);
+            int baseY = craft.Y - ArrowSize;
+            float phase = _arrowClock / ArrowBobPeriod * 2f * Mathf.PI;
+            int bob = Mathf.RoundToInt(Mathf.Sin(phase) * ArrowBobAmplitude);
+            rect.anchoredPosition = new Vector2(x, -(baseY + bob));
         }
 
         void SetCraftFrame(int index, int frame)
@@ -1227,7 +1237,7 @@ namespace Slipstream.Game
 
             PlayVoice(_view.Model.Voice);
             Phase = Stage.View;
-            RefreshHighlight();
+            RefreshArrow();
         }
 
         /// <summary>
@@ -1249,7 +1259,7 @@ namespace Slipstream.Game
                 _portrait.sprite = _panel.Panels[0];
                 BuildPanelLabels();
             }
-            RefreshHighlight();
+            RefreshArrow();
         }
 
         /// <summary>
@@ -1359,7 +1369,7 @@ namespace Slipstream.Game
             HoverSlot = -1;
             PointerOnCraft = false;
             FrontEnd()?.StopVehiclePanelSample();
-            RefreshHighlight();
+            RefreshArrow();
         }
         void ApplyLevel()
         {

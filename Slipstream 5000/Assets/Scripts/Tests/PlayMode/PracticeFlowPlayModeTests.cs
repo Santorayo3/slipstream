@@ -330,8 +330,8 @@ namespace Slipstream.PlayMode.Tests
             InputSystem.QueueStateEvent(gamepad, new GamepadState());
             var vehicle = controller.CurrentVehicle;
             yield return WaitUntil(() => vehicle.HoverZone == 1, "the showroom to pre-select craft 1");
-            Assert.IsTrue(vehicle.Highlight.Visible, "the first craft is highlighted without a press");
-            Assert.AreSame(vehicle.transform.Find("Screen/Craft 1"), vehicle.Highlight.Image.transform.parent);
+            Assert.IsTrue(vehicle.ArrowVisible, "the arrow marks the first craft without a press");
+            Assert.IsNotNull(vehicle.Arrow.sprite, "arrow.png is assigned");
 
             // East in the showroom is the Escape cancel: back to the Start Menu, then back in.
             InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.East));
@@ -359,7 +359,7 @@ namespace Slipstream.PlayMode.Tests
             yield return WaitUntil(() => vehicle.Phase == VehicleScreen.Stage.Panel, "the vehicle panel");
             InputSystem.QueueStateEvent(gamepad, new GamepadState());
             yield return WaitUntil(() => vehicle.HoverSlot == 0, "the panel to pre-select Accept");
-            Assert.IsTrue(vehicle.Highlight.Visible, "Accept is highlighted without a press");
+            Assert.IsFalse(vehicle.ArrowVisible, "the arrow marks only the showroom's craft");
 
             // East in the panel is the Escape cancel: back to the showroom, craft 1 hovering again.
             InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.East));
@@ -367,6 +367,7 @@ namespace Slipstream.PlayMode.Tests
             InputSystem.QueueStateEvent(gamepad, new GamepadState());
             yield return null;
             yield return WaitUntil(() => vehicle.HoverZone == 1, "the showroom craft to be pre-selected again");
+            Assert.IsTrue(vehicle.ArrowVisible, "the arrow is back over the craft");
 
             // North confirms the craft again, then Accept: Choose Track opens and pre-selects row 1.
             InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.North));

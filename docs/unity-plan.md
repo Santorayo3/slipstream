@@ -861,6 +861,11 @@ The Unity side:
   `0x80`), built on demand as a child of the option's own rect and inserted just before its label,
   so it draws above the button graphic and below the text (the row bitmap, the frame's body and
   edges, the slot pictures, the garage's row frames or tile cell, the track row, the portrait).
+  The vehicle showroom is the exception: instead of a highlight box, `arrow.png` is drawn above
+  the hovered craft (centred over it, with the arrow's bottom edge at the craft's top) and bobs up
+  and down by `VehicleScreen.ArrowBobAmplitude` with a `VehicleScreen.ArrowBobPeriod` loop; it is
+  hidden outside the showroom, and the panel's Accept / Cancel / View are marked by their own lit
+  button pictures.
   A pointer that is resting does not clear the pad's highlight; moving or clicking the mouse takes
   the hover back.  The Saved Game name entry is fully gamepad-driven: it opens pre-filled with
   `SaveGameScreen.DefaultNamePrefix` + the slot number ("Save1".."Save6") instead of the
