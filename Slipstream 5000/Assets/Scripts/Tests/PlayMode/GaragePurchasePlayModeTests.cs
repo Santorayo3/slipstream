@@ -68,7 +68,8 @@ namespace Slipstream.PlayMode.Tests
 
         static Vector2 CellCentre(GarageGrid kind, int tile)
         {
-            var cell = GarageArt.Cells(kind)[GarageArt.WeaponCellOfTile(tile)];
+            int index = kind == GarageGrid.Weapons ? GarageArt.WeaponCellOfTile(tile) : tile;
+            var cell = GarageArt.Cells(kind)[index];
             return new Vector2((cell[0] + cell[2]) * 0.5f, (cell[1] + cell[3]) * 0.5f);
         }
 
@@ -209,6 +210,156 @@ namespace Slipstream.PlayMode.Tests
             garage.Tick(0.3f, true, false);
             Assert.AreEqual(VehicleLoadoutScreen.Stage.Menu, garage.Phase, "clicking it exits");
             garage.SetVisible(false);
+        }
+
+        [UnityTest]
+        public IEnumerator TheTooltipExplainsTheHoveredItemAboveTheGrid()
+        {
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+            var configuration = ConfigurationSettings.Defaults();
+            ConfigurationSettings.Use(configuration);
+            _settings = ScriptableObject.CreateInstance<ContentSettings>();
+            _settings.SetPaths(Archive(), Path.Combine(Path.GetTempPath(), "slipstream-garage-tip-" +
+                                                              System.Guid.NewGuid().ToString("N").Substring(0, 8)));
+            var opened = ContentRuntime.Initialize(_settings);
+            Assert.IsTrue(opened.Ok, opened.Problem?.ToString());
+
+            var loading = SceneManager.LoadSceneAsync("11_Menus", LoadSceneMode.Additive);
+            Assert.IsNotNull(loading);
+            while (!loading.isDone) yield return null;
+            yield return null;
+            _scene = SceneManager.GetSceneByName("11_Menus");
+
+            var controller = Object.FindFirstObjectByType<MenuController>();
+            Assert.IsNotNull(controller);
+            yield return WaitUntil(() => !controller.Transitioning && controller.CurrentMenu != null &&
+                                        controller.CurrentMenu.name == "Start Menu",
+                                   "the Start Menu");
+            controller.enabled = false;
+
+            var garage = FindInScene<VehicleLoadoutScreen>(_scene);
+            Assert.IsNotNull(garage);
+            Assert.IsTrue(garage.Ready, garage.Problem);
+            garage.Reset();
+            garage.SetVisible(true);
+
+            var box = garage.TooltipBox;
+            var label = garage.TooltipLabel;
+            Assert.IsNotNull(box, "the scene's tooltip box");
+            Assert.IsNotNull(label, "the tooltip's text label");
+            Assert.AreEqual("tooltip_box", box.sprite.name);
+            Assert.AreEqual(new Vector2(VehicleLoadoutScreen.TooltipWidth, VehicleLoadoutScreen.TooltipHeight),
+                            box.rectTransform.sizeDelta, "the box stays at its native 162x31 pixels");
+            var tooltipHydrator = label.GetComponent<TmpFontHydrator>();
+            Assert.AreEqual(GarageArt.PanelFontId, tooltipHydrator.FontId, "the tooltip uses the weapon-name font");
+            Assert.AreSame(garage.transform.Find("Screen/Grid/Tile 1").GetComponent<TMPro.TMP_Text>().font,
+                           label.font, "the tooltip shares GARWEAP with the tile labels");
+            Assert.AreEqual(TMPro.TextAlignmentOptions.Center, label.alignment,
+                            "the tooltip text is vertically centred in the box");
+            Assert.IsFalse(garage.TooltipVisible, "the menu starts without a tooltip");
+
+            // Weapons: hovering a tile shows its action above the grid; Cancel hides it.
+            garage.Point(63f, 90f);
+            garage.Tick(0f, true, false);
+            garage.Point(63f, 120f);
+            garage.Tick(0.3f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Weapons, garage.Phase);
+            Vector2 superFrag = CellCentre(GarageGrid.Weapons, 2);
+            garage.Point(superFrag.x, superFrag.y);
+            Assert.AreEqual(2, garage.HoveredTile);
+            Assert.IsTrue(garage.TooltipVisible, "the tooltip appears over the hovered weapon");
+            Assert.AreEqual(Garage.WeaponDescription(3), garage.TooltipDescription);
+            StringAssert.Contains("SUPER FRAG", garage.TooltipDescription);
+            StringAssert.Contains("25% control damage", garage.TooltipDescription);
+            Assert.AreSame(garage.transform.Find("Screen/Grid"), box.transform.parent,
+                           "the tooltip sits above the grid selection box");
+            float gridWidth = ((RectTransform)garage.transform.Find("Screen/Grid")).rect.width;
+            Assert.AreEqual(new Vector2(Mathf.RoundToInt((gridWidth - VehicleLoadoutScreen.TooltipWidth) * 0.5f),
+                                        VehicleLoadoutScreen.TooltipHeight + VehicleLoadoutScreen.TooltipGap),
+                            box.rectTransform.anchoredPosition,
+                            "the native box is centred above the grid");
+            label.ForceMeshUpdate();
+            Assert.LessOrEqual(label.textInfo.lineCount, 4, "the description fits the box");
+            Assert.LessOrEqual(label.preferredHeight, label.rectTransform.rect.height + 0.01f,
+                               "the wrapped text stays inside the box's interior");
+
+            configuration.language = 1;
+            ConfigurationSettings.NotifyChanged();
+            yield return null;
+            Assert.AreEqual(Garage.WeaponDescription(3, 1), garage.TooltipDescription);
+            StringAssert.Contains("degats", garage.TooltipDescription);
+
+            configuration.language = 2;
+            ConfigurationSettings.NotifyChanged();
+            yield return null;
+            Assert.AreEqual(Garage.WeaponDescription(3, 2), garage.TooltipDescription);
+            StringAssert.Contains("Steuerungsschaden", garage.TooltipDescription);
+
+            configuration.language = 0;
+            ConfigurationSettings.NotifyChanged();
+            yield return null;
+            Assert.AreEqual(Garage.WeaponDescription(3), garage.TooltipDescription);
+
+            var cancel = GarageArt.Cells(GarageGrid.Weapons)[GarageArt.WeaponCancelCell];
+            garage.Point((cancel[0] + cancel[2]) * 0.5f, (cancel[1] + cancel[3]) * 0.5f);
+            Assert.AreEqual(11, garage.HoveredTile);
+            Assert.IsFalse(garage.TooltipVisible, "Cancel has no tooltip");
+            garage.Tick(0.3f, true, false);
+            Assert.AreEqual(VehicleLoadoutScreen.Stage.Menu, garage.Phase);
+
+            // Turbo: the hovered turbo's performance and duration are shown.
+            garage.Point(63f, 120f);
+            garage.Tick(0f, true, false);
+            Vector2 techTech = CellCentre(GarageGrid.Turbos, 4);
+            garage.Point(techTech.x, techTech.y);
+            Assert.AreEqual(4, garage.HoveredTile);
+            Assert.IsTrue(garage.TooltipVisible);
+            StringAssert.Contains("TECH TECH 301", garage.TooltipDescription);
+            StringAssert.Contains("+30%", garage.TooltipDescription);
+            Assert.AreEqual(Garage.TurboDescription(4), garage.TooltipDescription);
+            int[] turboCancel = GarageArt.Cells(GarageGrid.Turbos)[Garage.Turbos.Length];
+            garage.Point((turboCancel[0] + turboCancel[2]) * 0.5f, (turboCancel[1] + turboCancel[3]) * 0.5f);
+            Assert.IsFalse(garage.TooltipVisible, "turbo Cancel has no tooltip");
+            garage.Tick(0.3f, true, false);
+
+            // Systems: each upgrade explains itself; Exit hides the box.
+            garage.Point(63f, 150f);
+            garage.Tick(0f, true, false);
+            Vector2 charger = CellCentre(GarageGrid.Systems, 0);
+            garage.Point(charger.x, charger.y);
+            Assert.AreEqual(0, garage.HoveredTile);
+            Assert.IsTrue(garage.TooltipVisible);
+            StringAssert.Contains("CHARGER", garage.TooltipDescription);
+            Assert.AreEqual(Garage.SystemDescription(0), garage.TooltipDescription);
+            int[] exit = GarageArt.Cells(GarageGrid.Systems)[VehicleLoadoutScreen.Systems.Length];
+            garage.Point((exit[0] + exit[2]) * 0.5f, (exit[1] + exit[3]) * 0.5f);
+            Assert.IsFalse(garage.TooltipVisible, "Exit has no tooltip");
+            garage.Tick(0.3f, true, false);
+
+            for (int language = 0; language < Localisation.LanguageCount; language++)
+            {
+                for (int tile = 0; tile < 11; tile++)
+                    AssertTooltipFits(label, VehicleLoadoutScreen.TooltipFor(GarageGrid.Weapons, tile, language),
+                                      "weapon " + tile + " in language " + language);
+                for (int tile = 0; tile < Garage.Turbos.Length; tile++)
+                    AssertTooltipFits(label, VehicleLoadoutScreen.TooltipFor(GarageGrid.Turbos, tile, language),
+                                      "turbo " + tile + " in language " + language);
+                for (int tile = 0; tile < VehicleLoadoutScreen.Systems.Length; tile++)
+                    AssertTooltipFits(label, VehicleLoadoutScreen.TooltipFor(GarageGrid.Systems, tile, language),
+                                      "system " + tile + " in language " + language);
+            }
+
+            garage.SetVisible(false);
+        }
+
+        static void AssertTooltipFits(TMPro.TMP_Text label, string text, string what)
+        {
+            Assert.IsFalse(string.IsNullOrEmpty(text), what);
+            label.text = text;
+            label.ForceMeshUpdate();
+            Assert.LessOrEqual(label.textInfo.lineCount, 4, what + " wraps into more than 4 lines");
+            Assert.LessOrEqual(label.preferredHeight, label.rectTransform.rect.height + 0.01f,
+                               what + " is taller than the box's interior");
         }
 
         [UnityTest]

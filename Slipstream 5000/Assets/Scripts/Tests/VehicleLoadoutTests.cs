@@ -204,6 +204,73 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void EveryGridItemHasATooltipAndCancelExitDoNot()
+        {
+            // the weapon ids 1..11 (Blaster is not in the grid), the five turbos and the three systems
+            for (int tile = 0; tile < 11; tile++)
+            {
+                string tip = VehicleLoadoutScreen.TooltipFor(GarageGrid.Weapons, tile);
+                Assert.IsFalse(string.IsNullOrEmpty(tip), "weapon tile " + tile);
+                StringAssert.StartsWith(Garage.Weapons[tile + 1].Name.ToUpperInvariant(), tip);
+            }
+            Assert.IsNull(VehicleLoadoutScreen.TooltipFor(GarageGrid.Weapons, 11), "weapon Cancel");
+
+            for (int tile = 0; tile < Garage.Turbos.Length; tile++)
+            {
+                string tip = VehicleLoadoutScreen.TooltipFor(GarageGrid.Turbos, tile);
+                Assert.IsFalse(string.IsNullOrEmpty(tip), "turbo tile " + tile);
+                StringAssert.Contains(Garage.Turbos[tile].Name.ToUpperInvariant(), tip);
+                StringAssert.Contains("seconds", tip);
+            }
+            Assert.IsNull(VehicleLoadoutScreen.TooltipFor(GarageGrid.Turbos, Garage.Turbos.Length), "turbo Cancel");
+
+            for (int tile = 0; tile < VehicleLoadoutScreen.Systems.Length; tile++)
+            {
+                string tip = VehicleLoadoutScreen.TooltipFor(GarageGrid.Systems, tile);
+                Assert.IsFalse(string.IsNullOrEmpty(tip), "system tile " + tile);
+                StringAssert.StartsWith(VehicleLoadoutScreen.Systems[tile].ToUpperInvariant(), tip);
+            }
+            Assert.IsNull(VehicleLoadoutScreen.TooltipFor(GarageGrid.Systems, VehicleLoadoutScreen.Systems.Length),
+                          "systems Exit");
+        }
+
+        [Test]
+        public void EveryTooltipHasFrenchAndGermanTranslations()
+        {
+            for (int language = 0; language < Localisation.LanguageCount; language++)
+            {
+                for (int tile = 0; tile < 11; tile++)
+                    AssertTranslatedTooltip(GarageGrid.Weapons, tile, language, "weapon tile " + tile);
+                Assert.IsNull(VehicleLoadoutScreen.TooltipFor(GarageGrid.Weapons, 11, language), "weapon Cancel");
+
+                for (int tile = 0; tile < Garage.Turbos.Length; tile++)
+                    AssertTranslatedTooltip(GarageGrid.Turbos, tile, language, "turbo tile " + tile);
+                Assert.IsNull(VehicleLoadoutScreen.TooltipFor(GarageGrid.Turbos, Garage.Turbos.Length, language),
+                              "turbo Cancel");
+
+                for (int tile = 0; tile < VehicleLoadoutScreen.Systems.Length; tile++)
+                    AssertTranslatedTooltip(GarageGrid.Systems, tile, language, "system tile " + tile);
+                Assert.IsNull(VehicleLoadoutScreen.TooltipFor(GarageGrid.Systems, VehicleLoadoutScreen.Systems.Length,
+                                                              language), "systems Exit");
+            }
+        }
+
+        static void AssertTranslatedTooltip(GarageGrid kind, int tile, int language, string what)
+        {
+            string tip = VehicleLoadoutScreen.TooltipFor(kind, tile, language);
+            Assert.IsFalse(string.IsNullOrEmpty(tip), what + " in language " + language);
+            foreach (char c in tip)
+                Assert.IsTrue(c >= 32 && c <= 122,
+                              what + " in language " + language + " uses a glyph GARWEAP lacks: '" + c + "'");
+            if (language != 0)
+                Assert.AreNotEqual(VehicleLoadoutScreen.TooltipFor(kind, tile, 0), tip,
+                                   what + " is untranslated in language " + language);
+            if (language == 2)
+                Assert.AreNotEqual(VehicleLoadoutScreen.TooltipFor(kind, tile, 1), tip,
+                                   what + " repeats the French text in German");
+        }
+
+        [Test]
         public void TheSystemGridIsOneRowOfThreeUpgradesAndCancel()
         {
             // GARBOX4 is 289x76 with four cells side by side: the three upgrades and cancel

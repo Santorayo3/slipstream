@@ -58,6 +58,13 @@ namespace Slipstream.Game
         /// <summary>The click has to be released and pressed again before it counts, as on the picker.</summary>
         public const float RepeatSeconds = 0.25f;
 
+        /// <summary>tooltip_box.png's native size - never scaled (the box art is pixel-exact).</summary>
+        public const int TooltipWidth = 162;
+        public const int TooltipHeight = 31;
+
+        /// <summary>The gap between the tooltip's bottom edge and the grid's top edge.</summary>
+        public const int TooltipGap = 4;
+
         /// <summary>
         /// The panel's opening animation.  [0x4BECC] starts at 0 with the target [0x4BECE] = 0x4000
         /// (0x4BC3F, 0x4BC48) and rises by `(0x8000 * delta) >> 14` = 2·delta a frame (0x4BCBA-0x4BCF1),
@@ -119,6 +126,12 @@ namespace Slipstream.Game
         [SerializeField] TMP_Text[] tileTexts = new TMP_Text[12];
         [SerializeField] TMP_Text priceText;
 
+        [Header("Tooltip (above the grid)")]
+        [Tooltip("tooltip_box.png at its native 162x31 size.")]
+        [SerializeField] Image tooltipBox;
+        [Tooltip("The hovered item's description, in GARWEAP like the weapon names.")]
+        [SerializeField] TMP_Text tooltipText;
+
         [Header("The four rows (children of the screen)")]
         [SerializeField] TMP_Text[] rowTexts = new TMP_Text[4];
 
@@ -169,6 +182,16 @@ namespace Slipstream.Game
         /// <summary>The amber box behind the hovered row's or tile's label (built on demand).</summary>
         public UiHighlightBox Highlight => _highlight;
 
+        /// <summary>The tooltip box above the selection grid and its label.</summary>
+        public Image TooltipBox => tooltipBox;
+        public TMP_Text TooltipLabel => tooltipText;
+
+        /// <summary>True while the tooltip is shown for the hovered grid item.</summary>
+        public bool TooltipVisible => tooltipBox != null && tooltipBox.gameObject.activeInHierarchy;
+
+        /// <summary>The description currently shown, or null while the tooltip is hidden.</summary>
+        public string TooltipDescription => TooltipVisible && tooltipText != null ? tooltipText.text : null;
+
         /// <summary>The craft zone whose pictures the garage shows (1..10).</summary>
         public int Vehicle { get; private set; } = 1;
 
@@ -188,7 +211,7 @@ namespace Slipstream.Game
             Problem = null;
 
             if (screen == null || backdrop == null || overlay == null || panel == null || grid == null ||
-                labels == null)
+                labels == null || tooltipBox == null || tooltipBox.sprite == null || tooltipText == null)
             {
                 Problem = "the loadout screen's layers are not all assigned";
                 return false;
@@ -207,6 +230,30 @@ namespace Slipstream.Game
             backdrop.texture = _art.Backdrop.texture;
             overlay.texture = _art.Overlay.texture;
             if (hoverPatch != null) hoverPatch.texture = _art.BackdropTexture;
+
+            var tooltipRect = (RectTransform)tooltipBox.transform;
+            tooltipRect.anchorMin = new Vector2(0f, 1f);
+            tooltipRect.anchorMax = new Vector2(0f, 1f);
+            tooltipRect.pivot = new Vector2(0f, 1f);
+            tooltipRect.sizeDelta = new Vector2(TooltipWidth, TooltipHeight);
+            tooltipBox.raycastTarget = false;
+            tooltipBox.preserveAspect = false;
+            tooltipBox.gameObject.SetActive(false);
+
+            var textRect = tooltipText.rectTransform;
+            textRect.anchorMin = new Vector2(0f, 1f);
+            textRect.anchorMax = new Vector2(0f, 1f);
+            textRect.pivot = new Vector2(0f, 1f);
+            textRect.anchoredPosition = new Vector2(6f, -3f);
+            textRect.sizeDelta = new Vector2(TooltipWidth - 12f, TooltipHeight - 7f);
+            tooltipText.color = Color.white;
+            tooltipText.fontSize = GlyphHeight(GarageArt.PanelFontId, 6);
+            tooltipText.alignment = TextAlignmentOptions.Center;
+            tooltipText.textWrappingMode = TextWrappingModes.Normal;
+            tooltipText.overflowMode = TextOverflowModes.Overflow;
+            tooltipText.richText = false;
+            tooltipText.raycastTarget = false;
+            tooltipText.lineSpacing = 0f;
 
             Ready = true;
             Reset();
@@ -698,6 +745,7 @@ namespace Slipstream.Game
             RefreshGrid();
             RefreshRows();
             RefreshHighlight();
+            RefreshTooltip();
         }
 
         /// <summary>
@@ -867,6 +915,55 @@ namespace Slipstream.Game
             priceText.color = Garage.CanAfford(_cash, price)
                 ? (Color)_art.PaletteColour(0xFC)
                 : _art.PaletteColour(0xFD);
+        }
+
+        /// <summary>
+        /// The tooltip box above the grid: shown for the hovered item with its description, hidden
+        /// on Cancel / Exit and outside the grids.  The box keeps tooltip_box.png's native 162x31
+        /// pixels and is centred over the grid, just above its top edge.
+        /// </summary>
+        void RefreshTooltip()
+        {
+            if (tooltipBox == null || tooltipText == null) return;
+
+            bool showsGrid = _stage == Stage.Weapons || _stage == Stage.Turbos || _stage == Stage.Systems;
+            var kind = _stage == Stage.Weapons ? GarageGrid.Weapons
+                     : _stage == Stage.Turbos ? GarageGrid.Turbos
+                     : GarageGrid.Systems;
+            string description = showsGrid ? TooltipFor(kind, _hoveredTile, Localisation.Language) : null;
+            if (string.IsNullOrEmpty(description))
+            {
+                if (tooltipBox.gameObject.activeSelf) tooltipBox.gameObject.SetActive(false);
+                return;
+            }
+
+            if (tooltipText.text != description) tooltipText.text = description;
+
+            var box = (RectTransform)tooltipBox.transform;
+            float gridWidth = ((RectTransform)grid.transform).sizeDelta.x;
+            box.anchoredPosition = new Vector2(Mathf.RoundToInt((gridWidth - TooltipWidth) * 0.5f),
+                                               TooltipHeight + TooltipGap);
+            if (!tooltipBox.gameObject.activeSelf) tooltipBox.gameObject.SetActive(true);
+        }
+
+        /// <summary>The description for a grid tile, or null for Cancel / Exit and invalid tiles.</summary>
+        public static string TooltipFor(GarageGrid kind, int tile, int language = 0)
+        {
+            switch (kind)
+            {
+                case GarageGrid.Weapons:
+                    return tile >= 0 && tile < Garage.Weapons.Length - 1
+                        ? Garage.WeaponDescription(tile + 1, language)
+                        : null;
+                case GarageGrid.Turbos:
+                    return tile >= 0 && tile < Garage.Turbos.Length
+                        ? Garage.TurboDescription(tile, language)
+                        : null;
+                default:
+                    return tile >= 0 && tile < Systems.Length
+                        ? Garage.SystemDescription(tile, language)
+                        : null;
+            }
         }
 
         /// <summary>The four buttons' frames and their labels (CNFFONT at row top + 5).</summary>

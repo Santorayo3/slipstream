@@ -202,6 +202,15 @@ section 7.5 lists the one remaining drawing gap.
 * `Slipstream.Tests.VehicleLoadoutTests` - the row rectangles and their hit tests, the row and tile
   labels, the panel's row constants, the grid shapes, the pod pricing, and the archive's own string
   block (read from `SLIPCD.RES`).
+* the port's **item tooltips**: a `Tooltip` child of the grid (`tooltip_box.png` at its native
+  162x31 pixels, centred above the grid's top edge) with a vertically centred `GARWEAP.FNT` label,
+  the same face as the tile names. Hovering a weapon, turbo or system tile shows the action from
+  the game's own manual (`res/game/Manual.PDF`, "Weapons Info" / "Turbo Info" / "Targeting
+  Systems"), with the record's sight and round count where relevant; Cancel and Exit hide the
+  tooltip. The texts live in `Garage.WeaponDescription` / `TurboDescription` / `SystemDescription`
+  in English, French and German and follow the configured language; because `GARWEAP` covers only
+  characters 32..122, the translations use ASCII letters without accents or umlauts. The box is not
+  scaled and is hidden outside the grids.
 
 ### 7.1 The screen's strings are data
 

@@ -124,6 +124,159 @@ namespace Slipstream.Game
         /// <summary>The name of a weapon id, or null past the table (the cockpit's lookup does the same).</summary>
         public static string WeaponName(int id) => id >= 0 && id < Weapons.Length ? Weapons[id].Name : null;
 
+        static int ClampLanguage(int language) => language < 0 ? 0 : language > 2 ? 2 : language;
+
+        /// <summary>
+        /// The manual's action for each weapon (res/game/Manual.PDF, "Weapons Info"), condensed for
+        /// the garage tooltip in English, French and German. The round counts are the records' +0x1C
+        /// and the missing sights are the records' zero +0x2C (Smoker, Mini Mines). GARWEAP covers
+        /// only 32..122, so the translations use ASCII letters (no accents/umlauts).
+        /// </summary>
+        static readonly string[][] WeaponDescriptions =
+        {
+            new[]
+            {
+                "BLASTER: standard free cannon. 1% engine and control damage; briefly slows " +
+                "the target. Double effect on Hard.",
+                "DISRUPTER: reverses the target's steering controls. 1% engine and control " +
+                "damage. 8 rounds.",
+                "FRAG: explosive missile. 2% engine damage and 15% control damage. 3 rounds.",
+                "SUPER FRAG: more accurate seeker than Frag. 4% engine damage and 25% control " +
+                "damage. 3 rounds.",
+                "SEEKER: guided missile. 15% engine damage and 2% control damage. 3 rounds.",
+                "SUPER SEEKER: more accurate seeker. 25% engine damage and 4% control damage. " +
+                "4 rounds.",
+                "AMBLER: cuts the target's engines briefly. 1% engine and control damage. 3 rounds.",
+                "SCRAMBLER: guided missile that tracks around corners. 25% engine and control " +
+                "damage. 3 rounds.",
+                "HYPER NEURO: makes the target's steering hyper-sensitive. 1% engine and " +
+                "control damage. 3 rounds.",
+                "SMOKER: throws a smoke screen behind you - useful in tunnels. 3 rounds. " +
+                "No aim sight.",
+                "BOMBER: jams the target's accelerator on full. 1% engine and control damage. " +
+                "3 rounds.",
+                "MINI MINES: drops hovering air-mines. 10% engine and control damage. 8 rounds. " +
+                "No aim sight.",
+            },
+            new[]
+            {
+                "BLASTER: blaster standard inclus. 1% degats moteur et commandes; ralentit " +
+                "la cible. Effet double en mode Dur.",
+                "DISRUPTER: inverse les commandes du joystick de la cible. 1% degats moteur " +
+                "et commandes. 8 munitions.",
+                "FRAG: missile explosif. 2% degats moteur et 15% degats commandes. 3 munitions.",
+                "SUPER FRAG: plus precis que le Frag. 4% degats moteur et 25% degats commandes. " +
+                "3 munitions.",
+                "SEEKER: missile guide. 15% degats moteur et 2% degats commandes. 3 munitions.",
+                "SUPER SEEKER: plus precis que le Seeker. 25% degats moteur et 4% degats " +
+                "commandes. 4 munitions.",
+                "AMBLER: bloque brievement le moteur de la cible. 1% degats moteur et " +
+                "commandes. 3 munitions.",
+                "SCRAMBLER: missile guide qui suit la cible dans les virages. 25% degats " +
+                "moteur et commandes. 3 munitions.",
+                "HYPER NEURO: rend la direction de la cible hyper-sensible. 1% degats moteur " +
+                "et commandes. 3 munitions.",
+                "SMOKER: cree un ecran de fumee derriere vous - utile en tunnel. 3 munitions. " +
+                "Sans viseur.",
+                "BOMBER: bloque l'accelerateur de la cible a fond. 1% degats moteur et " +
+                "commandes. 3 munitions.",
+                "MINI MINES: mines aeriennes flottantes. 10% degats moteur et commandes. " +
+                "8 munitions. Sans viseur.",
+            },
+            new[]
+            {
+                "BLASTER: kostenlose Standardkanone. 1% Motor- und Steuerungsschaden; bremst " +
+                "das Ziel kurz. Doppelte Wirkung auf Schwer.",
+                "DISRUPTER: kehrt die Steuerung des Ziels um. 1% Motor- und " +
+                "Steuerungsschaden. 8 Schuss.",
+                "FRAG: Explosivrakete. 2% Motor- und 15% Steuerungsschaden. 3 Schuss.",
+                "SUPER FRAG: genauer als Frag. 4% Motor- und 25% Steuerungsschaden. 3 Schuss.",
+                "SEEKER: Lenkrakete. 15% Motor- und 2% Steuerungsschaden. 3 Schuss.",
+                "SUPER SEEKER: genauer als Seeker. 25% Motor- und 4% Steuerungsschaden. 4 Schuss.",
+                "AMBLER: stoppt den Motor des Ziels kurz. 1% Motor- und Steuerungsschaden. 3 Schuss.",
+                "SCRAMBLER: Lenkrakete, folgt dem Ziel um Kurven. 25% Motor- und " +
+                "Steuerungsschaden. 3 Schuss.",
+                "HYPER NEURO: macht die Steuerung des Ziels hyperempfindlich. 1% Motor- und " +
+                "Steuerungsschaden. 3 Schuss.",
+                "SMOKER: Nebelwand hinter dem Fahrzeug - gut in Tunneln. 3 Schuss. Kein Visier.",
+                "BOMBER: blockiert das Gaspedal des Ziels auf Vollgas. 1% Motor- und " +
+                "Steuerungsschaden. 3 Schuss.",
+                "MINI MINES: schwebende Luftminen. 10% Motor- und Steuerungsschaden. 8 Schuss. " +
+                "Kein Visier.",
+            },
+        };
+
+        public static string WeaponDescription(int id, int language = 0) =>
+            id >= 0 && id < WeaponDescriptions[0].Length
+                ? WeaponDescriptions[ClampLanguage(language)][id]
+                : null;
+
+        /// <summary>
+        /// The turbo table's boost, as the manual's "Turbo Info" gives it: the record's +0x1C factor
+        /// is the performance increase (0x4666 = +10%, ...) and +0x20 is the duration decay (0x1000
+        /// = 4 s).
+        /// </summary>
+        static readonly string[][] TurboDescriptions =
+        {
+            new[]
+            {
+                "DELPHINE INJECTION: turbo thrust +10% for 4 seconds.",
+                "COROLIS DYNAMIC: turbo thrust +15% for 5 seconds.",
+                "DUAL DERWENT: turbo thrust +20% for 6 seconds.",
+                "CLERIC QUINN: turbo thrust +25% for 8 seconds.",
+                "TECH TECH 301: turbo thrust +30% for 16 seconds.",
+            },
+            new[]
+            {
+                "DELPHINE INJECTION: poussee turbo +10% pendant 4 secondes.",
+                "COROLIS DYNAMIC: poussee turbo +15% pendant 5 secondes.",
+                "DUAL DERWENT: poussee turbo +20% pendant 6 secondes.",
+                "CLERIC QUINN: poussee turbo +25% pendant 8 secondes.",
+                "TECH TECH 301: poussee turbo +30% pendant 16 secondes.",
+            },
+            new[]
+            {
+                "DELPHINE INJECTION: Turbo-Schub +10% fuer 4 Sekunden.",
+                "COROLIS DYNAMIC: Turbo-Schub +15% fuer 5 Sekunden.",
+                "DUAL DERWENT: Turbo-Schub +20% fuer 6 Sekunden.",
+                "CLERIC QUINN: Turbo-Schub +25% fuer 8 Sekunden.",
+                "TECH TECH 301: Turbo-Schub +30% fuer 16 Sekunden.",
+            },
+        };
+
+        public static string TurboDescription(int index, int language = 0) =>
+            index >= 0 && index < TurboDescriptions[0].Length
+                ? TurboDescriptions[ClampLanguage(language)][index]
+                : null;
+
+        /// <summary>The three targeting systems' effects: the manual's descriptions and the mask bits at +0x46.</summary>
+        static readonly string[][] SystemDescriptions =
+        {
+            new[]
+            {
+                "CHARGER: faster weapon recharge - fire again sooner.",
+                "TARGETTER: doubles your aiming cone, making targets easier to hit.",
+                "LOADER: doubles the rounds your weapons carry when bought (max 9).",
+            },
+            new[]
+            {
+                "CHARGER: recharge d'arme plus rapide - tirez plus vite.",
+                "TARGETTER: double le cone de visee, cibles plus faciles a toucher.",
+                "LOADER: double les munitions des armes achetees (max 9).",
+            },
+            new[]
+            {
+                "CHARGER: schnellere Waffenaufladung - schneller feuern.",
+                "TARGETTER: verdoppelt den Zielkegel, Ziele leichter treffen.",
+                "LOADER: verdoppelt die Munition gekaufter Waffen (max 9).",
+            },
+        };
+
+        public static string SystemDescription(int index, int language = 0) =>
+            index >= 0 && index < SystemDescriptions[0].Length
+                ? SystemDescriptions[ClampLanguage(language)][index]
+                : null;
+
         /// <summary>A weapon's record, for the caller that has an id from a driver record.</summary>
         public static bool TryWeapon(int id, out Weapon weapon)
         {
