@@ -1,0 +1,239 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Slipstream 5000",
+  "repo": "Santorayo3/slipstream",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Slipstream 5000 game files folder (SLIPCD.RES, SLIPSTRM.EXE, HMIDRV.386 and HMIMDRV.386)",
+      "help": "The original game's folder, such as your GOG install folder, or any folder holding those four files. Put INTRO.GDV in the same folder to see the original intro.",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "SLIPCD.RES" }
+    }
+  ],
+  "start": {
+    "program": ["Slipstream.exe"],
+    "args": ["--game={input:game}", "-logFile", "{data}/Player.log"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "json",
+      "file": [{ "path": "{data}/slipstream-config.json" }],
+      "new": {
+        "rearMonitor": "false",
+        "weaponsMonitor": "true",
+        "language": "0",
+        "trackMap": "true",
+        "speedDisplay": "1",
+        "resolution": "0",
+        "reflections": "true",
+        "aspectRatio": "0",
+        "difficulty": "1",
+        "damage": "true",
+        "soundEffects": "true",
+        "engineSounds": "1",
+        "speech": "true",
+        "music": "1",
+        "reverseAccelerator": "false"
+      }
+    }
+  ],
+  "saves": [
+    "{data}/SLIPSTRM.SAV",
+    "{data}/slipstream-records.json",
+    "{data}/slipstream-config.json"
+  ],
+  "folders": {
+    "saves": [{ "path": "{data}" }],
+    "logs": [{ "path": "{data}" }],
+    "cache": [{ "path": "{data}/cache" }]
+  },
+  "settings": [
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "General",
+      "help": "The language of the game's menus, captions and speech.",
+      "choices": [
+        { "label": "English", "set": { "language": "0" } },
+        { "label": "Francais", "set": { "language": "1" } },
+        { "label": "Deutsch", "set": { "language": "2" } }
+      ],
+      "defaults": { "language": "0" }
+    },
+    {
+      "id": "rear_monitor",
+      "label": "Rear Monitor",
+      "group": "General",
+      "help": "Shows the rear-view mirror on the race screen.",
+      "choices": [
+        { "label": "Off", "set": { "rearMonitor": "false" } },
+        { "label": "On", "set": { "rearMonitor": "true" } }
+      ],
+      "defaults": { "rearMonitor": "false" }
+    },
+    {
+      "id": "weapons_monitor",
+      "label": "Weapons Monitor",
+      "group": "General",
+      "help": "Shows the weapon you fired in the race monitor while its shot is flying.",
+      "choices": [
+        { "label": "Off", "set": { "weaponsMonitor": "false" } },
+        { "label": "On", "set": { "weaponsMonitor": "true" } }
+      ],
+      "defaults": { "weaponsMonitor": "true" }
+    },
+    {
+      "id": "track_map",
+      "label": "Track Map",
+      "group": "General",
+      "help": "Shows the track map on the race screen.",
+      "choices": [
+        { "label": "Off", "set": { "trackMap": "false" } },
+        { "label": "On", "set": { "trackMap": "true" } }
+      ],
+      "defaults": { "trackMap": "true" }
+    },
+    {
+      "id": "speed_display",
+      "label": "Speed Display",
+      "group": "General",
+      "help": "Shows your speed in miles per hour or kilometres per hour.",
+      "choices": [
+        { "label": "mph", "set": { "speedDisplay": "0" } },
+        { "label": "km/h", "set": { "speedDisplay": "1" } }
+      ],
+      "defaults": { "speedDisplay": "1" }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Picture",
+      "help": "High draws at your display's resolution. Medium and Low draw the race at 480 or 240 lines and scale it up, as the original did.",
+      "choices": [
+        { "label": "High", "set": { "resolution": "0" } },
+        { "label": "Medium", "set": { "resolution": "1" } },
+        { "label": "Low", "set": { "resolution": "2" } }
+      ],
+      "defaults": { "resolution": "0" }
+    },
+    {
+      "id": "reflections",
+      "label": "Reflections",
+      "group": "Picture",
+      "help": "Reflects the track's surroundings in its water.",
+      "choices": [
+        { "label": "Off", "set": { "reflections": "false" } },
+        { "label": "On", "set": { "reflections": "true" } }
+      ],
+      "defaults": { "reflections": "true" }
+    },
+    {
+      "id": "aspect_ratio",
+      "label": "Aspect Ratio",
+      "group": "Picture",
+      "help": "Wide uses your whole display. 4:3 frames the race in the original's 4:3 view.",
+      "choices": [
+        { "label": "Wide", "set": { "aspectRatio": "0" } },
+        { "label": "4:3", "set": { "aspectRatio": "1" } }
+      ],
+      "defaults": { "aspectRatio": "0" }
+    },
+    {
+      "id": "difficulty",
+      "label": "Difficulty",
+      "group": "Race",
+      "help": "How hard the computer opponents race.",
+      "choices": [
+        { "label": "Easy", "set": { "difficulty": "0" } },
+        { "label": "Normal", "set": { "difficulty": "1" } },
+        { "label": "Hard", "set": { "difficulty": "2" } }
+      ],
+      "defaults": { "difficulty": "1" }
+    },
+    {
+      "id": "damage",
+      "label": "Damage",
+      "group": "Race",
+      "help": "Lets crashes and weapon hits damage your craft.",
+      "choices": [
+        { "label": "Off", "set": { "damage": "false" } },
+        { "label": "On", "set": { "damage": "true" } }
+      ],
+      "defaults": { "damage": "true" }
+    },
+    {
+      "id": "sound_effects",
+      "label": "Sound Effects",
+      "group": "Sound",
+      "help": "The engine, weapon and track sounds.",
+      "choices": [
+        { "label": "Off", "set": { "soundEffects": "false" } },
+        { "label": "On", "set": { "soundEffects": "true" } }
+      ],
+      "defaults": { "soundEffects": "true" }
+    },
+    {
+      "id": "engine_sounds",
+      "label": "Engine Sounds",
+      "group": "Sound",
+      "help": "The volume of the engine sounds.",
+      "choices": [
+        { "label": "Off", "set": { "engineSounds": "0" } },
+        { "label": "Quiet", "set": { "engineSounds": "1" } },
+        { "label": "Normal", "set": { "engineSounds": "2" } }
+      ],
+      "defaults": { "engineSounds": "1" }
+    },
+    {
+      "id": "speech",
+      "label": "Speech",
+      "group": "Sound",
+      "help": "Plays the spoken race comments and other voices.",
+      "choices": [
+        { "label": "Off", "set": { "speech": "false" } },
+        { "label": "On", "set": { "speech": "true" } }
+      ],
+      "defaults": { "speech": "true" }
+    },
+    {
+      "id": "music",
+      "label": "Music",
+      "group": "Sound",
+      "help": "The volume of the background music.",
+      "choices": [
+        { "label": "Off", "set": { "music": "0" } },
+        { "label": "Quiet", "set": { "music": "1" } },
+        { "label": "Normal", "set": { "music": "2" } }
+      ],
+      "defaults": { "music": "1" }
+    },
+    {
+      "id": "reverse_accelerator",
+      "label": "Reverse Accelerator",
+      "group": "Controls",
+      "help": "The original's reversed accelerator: it inverts the accelerator control.",
+      "choices": [
+        { "label": "Off", "set": { "reverseAccelerator": "false" } },
+        { "label": "On", "set": { "reverseAccelerator": "true" } }
+      ],
+      "defaults": { "reverseAccelerator": "false" }
+    }
+  ],
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Saves",
+      "help": "Your saved games, best-lap records and settings.",
+      "open": "saves"
+    },
+    {
+      "id": "cache",
+      "label": "Content cache",
+      "help": "Game data extracted from your copy. Clearing it makes the next start read your files again.",
+      "clear": "cache/content"
+    }
+  ]
+}
