@@ -90,6 +90,9 @@ namespace Slipstream.PlayMode.Tests
 
             var controller = Object.FindFirstObjectByType<MenuController>();
             Assert.IsNotNull(controller);
+            Assert.IsNotNull(controller.CurrentLoadout, "the garage is in the scene");
+            Assert.IsFalse(controller.CurrentLoadout.GetComponent<Canvas>().enabled,
+                           "the authored garage canvas starts disabled");
 
             controller.ConfirmRow(0);                                   // One Player -> Race Type
             yield return WaitMenu(controller, "Race Type");
@@ -235,6 +238,8 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreEqual(RaceBootMode.Championship, controller.SelectedMode);
 
             var garage = controller.CurrentLoadout;
+            Assert.IsTrue(garage.GetComponent<Canvas>().enabled,
+                          "the garage canvas is enabled when the garage opens");
             var bootstrap = GameBootstrap.Instance;
             Assert.IsNotNull(bootstrap);
             Assert.IsNotNull(bootstrap.Championship, "the showroom craft started the series");

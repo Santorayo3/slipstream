@@ -137,6 +137,7 @@ namespace Slipstream.Game
 
         GarageArt _art;
         Stage _stage = Stage.Menu;
+        Canvas _canvas;
         GameObject _root;
         UiHighlightBox _highlight;
 
@@ -224,8 +225,8 @@ namespace Slipstream.Game
                 return false;
             }
 
-            var canvas = GetComponentInParent<Canvas>();
-            _root = canvas != null ? canvas.gameObject : gameObject;
+            _canvas = GetComponentInParent<Canvas>(true);
+            _root = _canvas != null ? _canvas.gameObject : gameObject;
 
             backdrop.texture = _art.Backdrop.texture;
             overlay.texture = _art.Overlay.texture;
@@ -366,8 +367,15 @@ namespace Slipstream.Game
         public void SetVisible(bool visible)
         {
             Visible = visible;
-            // The black surround sits beside the 320x200 rect, not inside it: hiding only the rect left a
-            // full-screen black image on top of the menus, which is a black screen on Play.
+            // The authored canvas is disabled in 11_Menus so the full-screen black surround does
+            // not cover the other screens while editing; the Canvas component is what shows the
+            // screen, like every other menu canvas.
+            if (_canvas == null) _canvas = GetComponentInParent<Canvas>(true);
+            if (_canvas != null)
+            {
+                _canvas.enabled = visible;
+                return;
+            }
             var target = _root != null ? _root : screen != null ? screen.gameObject : gameObject;
             if (target != null) target.SetActive(visible);
         }
