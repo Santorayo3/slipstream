@@ -211,9 +211,16 @@ namespace Slipstream.Game
             ResolveColours();
             Dress();
 
-            if (title.label != null) ScreenText.Place(title.label, 0f, LabelTop,
-                RaceResultsModel.TitleRect[2] - RaceResultsModel.TitleRect[0], GlyphHeight,
-                ScreenText.AlignCentre);
+            // 0x5A92B selects RESULTSA.FNT before the framed boxes, so the title and button
+            // labels use the same font as the AI rows (0x5AD12).
+            TMP_FontAsset uiFont = ScreenFonts.Build(FontA, BackdropId);
+            if (title.label != null)
+            {
+                if (uiFont != null) title.label.font = uiFont;
+                ScreenText.Place(title.label, 0f, LabelTop,
+                    RaceResultsModel.TitleRect[2] - RaceResultsModel.TitleRect[0], GlyphHeight,
+                    ScreenText.AlignCentre);
+            }
 
             for (int i = 0; i < 2; i++)
             {
@@ -235,6 +242,7 @@ namespace Slipstream.Game
                 }
 
                 int[] rect = RaceResultsModel.ButtonRects[i];
+                if (uiFont != null) frame.label.font = uiFont;
                 ScreenText.Place(frame.label, 0f, LabelTop, rect[2] - rect[0], GlyphHeight,
                                  ScreenText.AlignCentre);
             }

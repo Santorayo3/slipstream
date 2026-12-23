@@ -343,7 +343,8 @@ Arguments: `EAX` = track id, `ESI` = `0x54444` (the `u16` count and the `0x4E`-b
 ### 2.2 The screen
 
 1. `0x5A92B` blits `RACERES.SPR` at (0,0), selects colour `0xFFFF` (each glyph's own palette
-   indices) and the font `RESULTSA.FNT`.
+   indices) and the font `RESULTSA.FNT`.  The port's `RaceResults.SetUp` assigns the font built by
+   `ScreenFonts` to the title and button labels, and `FillRows` picks RESULTSA/B per row.
 2. `0x5A8A7`.. - the **announcement**: the player's record (the one whose `+0x02` is 0), rank
    `word[+0x24]`.  Rank 1 picks `FUN_000242C0(2)`'s 0 or 1 and takes `dword[0x5ACB4 + 4*EAX]`
    (0 = `EM28a`, 1 = `EM28c`); every other rank takes `dword[0x5ACBC + 4*rank]`, the table

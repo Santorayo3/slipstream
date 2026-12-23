@@ -192,6 +192,12 @@ namespace Slipstream.PlayMode.Tests
             Assert.AreNotSame(rows[0].name.font, rows[1].name.font,
                               "an AI row is drawn in RESULTSA, a human row in RESULTSB");
             Assert.AreSame(rows[0].name.font, rows[2].name.font);
+            Assert.AreSame(rows[0].name.font, title.label.font,
+                           "the title is drawn in the globally selected RESULTSA");
+            Assert.AreSame(title.label.font, buttons[0].label.font);
+            Assert.AreSame(title.label.font, buttons[1].label.font);
+            Assert.AreNotSame(TMP_Settings.defaultFontAsset, title.label.font,
+                              "the labels are not left in TMP's default font");
 
             // the hover swaps the button interior (RACERESD -> RACERES) and the hit test is inclusive
             var dim0 = buttons[0].body.sprite;

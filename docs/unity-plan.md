@@ -2577,7 +2577,8 @@ The tail of a Single Race is read and transcribed (`docs/formats/results.md`): t
   `RaceResultsModel` holds the table's rules (rows by rank, the names at `0x54E98`, `MM'SS"hh`
   from `FUN_00017DB4`, AI rows in RESULTSA, the announcement ids and WIN/LOSE.HMP).
   Fonts: `FontPaletteTable` now names RACERES.SPR for RESULTSA/B and BESTBACK.SPR for BESTDRV
-  (rebaked); the two results fonts are built per screen by `ScreenFonts`.
+  (rebaked); the two results fonts are built per screen by `ScreenFonts`, which `RaceResults`
+  assigns to its title, button and row labels (the baked font is stripped in the player).
 * **Best-lap book** - `FastLapBook` (`Game/Race/FastLapBook.cs`): the ten 3-entry tables with the
   shipped defaults, `Record` = `FUN_000422EC`, `TryUnlock` = the `0x5A82F` step on the ladder at
   `0x54E1A`, saved to `slipstream-records.json` beside `slipstream-config.json`.
