@@ -107,6 +107,32 @@ namespace Slipstream.Game
     }
 
     /// <summary>
+    /// FUN_00059904's mouse-scheme branch (0x5999C..0x599E3): the motion counters FUN_000200B0
+    /// drains from [0x1FBC8]/[0x1FBCA] move the two axes by <c>dx &lt;&lt; 5</c> and
+    /// <c>dy &lt;&lt; 6</c>, clamped to ±0x4000 as signed 16-bit values.  Unlike the keyboard
+    /// scheme (FUN_00059A05) there is no ramp or return to centre: the deflection holds until
+    /// the mouse moves back.  The original adds into 16-bit registers, so the sum wraps mod
+    /// 65536 before the clamp.
+    /// </summary>
+    public static class OriginalMouseAxis
+    {
+        public const int YawShift = 5;
+        public const int PitchShift = 6;
+        public const int FullScale = InputAxisRamp.FullScale;
+
+        public static int Yaw(int axis, int dx) => Step(axis, dx, YawShift);
+        public static int Pitch(int axis, int dy) => Step(axis, dy, PitchShift);
+
+        public static int Step(int axis, int counts, int shift)
+        {
+            int moved = unchecked((short)(axis + (counts << shift)));
+            if (moved > FullScale) return FullScale;
+            if (moved < -FullScale) return -FullScale;
+            return moved;
+        }
+    }
+
+    /// <summary>
     /// Input mapping - Tier B (docs/unity-plan.md, D3).  The *sampling rule* is Tier A: the
     /// simulation reads one sample per step, taken before the step runs, and never reads the
     /// device more often than that.  **Which control maps to which action lives in the asset**
@@ -122,7 +148,9 @@ namespace Slipstream.Game
     /// Roll         E/Q (+ right stick)              - the port's own vehicle model; the original
     ///                                                 has no roll key, the craft banks with the turn
     /// Pause        Escape (+ start)
-    /// Point, Click, MouseDelta                      - the mouse, for the menus
+    /// Point, Click                 - the mouse, for the menus
+    /// MouseDelta                   - &lt;Mouse&gt;/delta, consumed once per Mouse-scheme sample
+    ///                                                 while the vehicle is in player control
     /// CockpitView, CycleView                        - the race screen's view keys (0x43EA3): the
     ///                                                 table's F1..F5 (player 1) and F6..F10 (player 2),
     ///                                                 delivered to the machine as key taps
@@ -135,6 +163,7 @@ namespace Slipstream.Game
     /// screen only has to call it; the overrides persist as the asset's own json until the original's
     /// profile key table is transcribed (docs/unity-plan.md section 6).
     /// </summary>
+    [DefaultExecutionOrder(-200)]                 // accumulates the mouse delta before the runner's -100 step
     [DisallowMultipleComponent]
     public sealed class InputRouter : MonoBehaviour
     {
@@ -143,6 +172,13 @@ namespace Slipstream.Game
 
         /// <summary>The action map the race screen reads.</summary>
         public const string MapName = "Race";
+
+        /// <summary>
+        /// Port preference for the Mouse scheme: negates the Y counts so pushing the mouse
+        /// forward pitches the nose up (the original adds dy &lt;&lt; 6 with positive dy down).
+        /// The axis scale itself is the original's, unchanged.
+        /// </summary>
+        public const bool InvertMouseY = true;
 
         public const string ActionThrottle = "Throttle";
         public const string ActionFire = "Fire";
@@ -213,20 +249,83 @@ namespace Slipstream.Game
         readonly int[] _mousePitch = new int[2];
         readonly int[] _axisYaw = new int[2];
         readonly int[] _axisPitch = new int[2];
+        Vector2 _mouseMotion;
+        Vector2 _mouseRemainder;
 
         /// <summary>The frame's <c>[0x12D70]</c> used by the sticky axes; defaults to one retrace.</summary>
         public uint DeltaScale { get; set; } = SimulationClock.DeltaScaleOf(SimulationClock.MinDelta);
 
-        /// <summary>Zeros the sticky axes (FUN_00059A05's state block 0x54438 / 0x5443C).</summary>
+        /// <summary>
+        /// True while the vehicle is actually in the player's control: a live race past the start
+        /// countdown, not paused or in a menu, and not the attract/AI demo or a replay.
+        /// <see cref="Race/RaceSession"/> keeps this in step; while false the mouse belongs to the
+        /// pointer or the countdown is gating the drive, so no motion is accumulated or sampled.
+        /// </summary>
+        public bool MouseControlActive { get; set; } = true;
+
+        /// <summary>
+        /// Accumulates the mouse's motion counts between samples, the way the original's
+        /// driver callbacks (FUN_00020068) add INT 33h 0Bh's counters into [0x1FBC8]/[0x1FBCA]
+        /// and FUN_000200B0 drains them once per race frame.  Runs before SimulationRunner
+        /// (DefaultExecutionOrder -200), so a step sees its own frame's motion; a render frame
+        /// that runs no step keeps the counts for the step that does.  Motion is taken only while
+        /// <see cref="MouseControlActive"/> holds.
+        /// </summary>
+        void Update()
+        {
+            if (!MouseControlActive) return;
+            var mouse = Mouse.current;
+            if (mouse == null) return;
+            Vector2 delta = mouse.delta.ReadValue();
+            if (delta.x != 0f || delta.y != 0f) _mouseMotion += delta;
+        }
+
+        /// <summary>Drops unconsumed mouse motion (the original's FUN_000200B0 on pause/resume).</summary>
+        public void ClearMouseMotion()
+        {
+            _mouseMotion = Vector2.zero;
+            _mouseRemainder = Vector2.zero;
+        }
+
+        /// <summary>Zeros the Mouse scheme's held deflection and any unconsumed motion.</summary>
+        public void ResetMouseAxes()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                _mouseYaw[i] = 0;
+                _mousePitch[i] = 0;
+            }
+            _mouseMotion = Vector2.zero;
+            _mouseRemainder = Vector2.zero;
+        }
+
+        Vector2 ConsumeMouseMotion()
+        {
+            Vector2 motion = _mouseMotion;
+            _mouseMotion = Vector2.zero;
+            return motion;
+        }
+
+        /// <summary>True when a player's effective record is the original's Mouse scheme (3).</summary>
+        public bool MouseSchemeInUse(bool splitScreen = false)
+        {
+            var settings = ConfigurationSettings.EnsureLoaded();
+            var first = ResolveControl(settings.controls1);
+            if (first != null && first.scheme == ControlBinding.SchemeMouse) return true;
+            if (!splitScreen) return false;
+            var second = ResolveControl(settings.controls2);
+            return second != null && second.scheme == ControlBinding.SchemeMouse;
+        }
+
+        /// <summary>Zeros the sticky axes (FUN_00059A05's state block 0x54438 / 0x5443C) and the mouse deflection.</summary>
         public void ResetAxes()
         {
             for (int i = 0; i < 2; i++)
             {
                 _axisYaw[i] = 0;
                 _axisPitch[i] = 0;
-                _mouseYaw[i] = 0;
-                _mousePitch[i] = 0;
             }
+            ResetMouseAxes();
         }
 
         public InputSample Current { get; private set; }
@@ -546,15 +645,14 @@ namespace Slipstream.Game
             DeltaScale = deltaScale;
             EnsureActions();
             var settings = ConfigurationSettings.EnsureLoaded();
-            Vector2 mouse = ReadPointerDelta();
-            Current = SampleBinding(settings.controls1, 0, true, Axis(Find(ActionRoll)), mouse, settings, deltaScale);
+            Current = SampleBinding(settings.controls1, 0, true, Axis(Find(ActionRoll)), settings, deltaScale);
             return Current;
         }
 
         public InputSample Sample(in SimFrame frame) => Sample(frame.DeltaScale);
 
         InputSample SampleBinding(ControlBinding configured, int player, bool includePause, int roll,
-                                  Vector2 pointerDelta, ConfigurationSettings settings, uint deltaScale)
+                                  ConfigurationSettings settings, uint deltaScale)
         {
             var joystick1 = JoystickPresent(0);
             var joystick2 = JoystickPresent(1);
@@ -565,6 +663,7 @@ namespace Slipstream.Game
 
             int yaw = 0;
             int pitch = 0;
+            int mouseX = 0, mouseY = 0;
             bool keyLeft = false, keyRight = false, keyUp = false, keyDown = false;
             switch (binding.scheme)
             {
@@ -602,19 +701,37 @@ namespace Slipstream.Game
                 }
                 case ControlBinding.SchemeMouse:
                 {
-                    Vector2 delta = Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero;
-                    _mouseYaw[player] = Mathf.Clamp(
-                        _mouseYaw[player] + Mathf.RoundToInt(delta.x * 512f),
-                        -GameplayConstants.AxisFullScale, GameplayConstants.AxisFullScale);
-                    _mousePitch[player] = Mathf.Clamp(
-                        _mousePitch[player] + Mathf.RoundToInt(delta.y * 512f),
-                        -GameplayConstants.AxisFullScale, GameplayConstants.AxisFullScale);
+                    // Only the player's own driving takes the Mouse scheme: during the countdown,
+                    // the pause popup, the Configuration overlay and the results the pointer
+                    // drives the UI (the original's countdown gate 0x51169 zeroes the axes and
+                    // the pause freezes the race loop).
+                    if (!MouseControlActive)
+                    {
+                        ClearMouseMotion();
+                        yaw = 0;
+                        pitch = 0;
+                        mouseX = 0;
+                        mouseY = 0;
+                        break;
+                    }
+                    // FUN_00059904 scheme 3 (0x5999C): drain the motion counters once, move each
+                    // axis by its shifted count and clamp to ±0x4000; no ramp, no centring.
+                    // The original counts are used at their own scale; InvertMouseY is the
+                    // port's one preference.  The fractional count carries to the next sample.
+                    Vector2 motion = ConsumeMouseMotion();
+                    if (InvertMouseY) motion.y = -motion.y;
+                    motion += _mouseRemainder;
+                    mouseX = Mathf.RoundToInt(motion.x);
+                    mouseY = Mathf.RoundToInt(motion.y);
+                    _mouseRemainder = motion - new Vector2(mouseX, mouseY);
+                    _mouseYaw[player] = OriginalMouseAxis.Yaw(_mouseYaw[player], mouseX);
+                    _mousePitch[player] = OriginalMouseAxis.Pitch(_mousePitch[player], mouseY);
                     yaw = _mouseYaw[player];
                     pitch = _mousePitch[player];
                     keyLeft = yaw < -InputSample.DirectionDeadzone;
                     keyRight = yaw > InputSample.DirectionDeadzone;
-                    keyUp = pitch > InputSample.DirectionDeadzone;
-                    keyDown = pitch < -InputSample.DirectionDeadzone;
+                    keyUp = pitch < -InputSample.DirectionDeadzone;
+                    keyDown = pitch > InputSample.DirectionDeadzone;
                     break;
                 }
             }
@@ -626,16 +743,8 @@ namespace Slipstream.Game
             if (settings.reverseAccelerator) buttons ^= GameplayConstants.ButtonThrottle;
             if (includePause && PauseHeld()) buttons |= GameplayConstants.ButtonPause;
 
-            return new InputSample(yaw, pitch, roll, buttons,
-                                   Mathf.RoundToInt(pointerDelta.x), Mathf.RoundToInt(pointerDelta.y),
+            return new InputSample(yaw, pitch, roll, buttons, mouseX, mouseY,
                                    keyLeft, keyRight, keyUp, keyDown);
-        }
-
-        Vector2 ReadPointerDelta()
-        {
-            InputAction delta = Find(ActionMouseDelta);
-            if (delta != null) return delta.ReadValue<Vector2>();
-            return Mouse.current != null ? Mouse.current.delta.ReadValue() : Vector2.zero;
         }
 
         static bool HeldCode(int code)
@@ -688,7 +797,7 @@ namespace Slipstream.Game
             DeltaScale = deltaScale;
             EnsureActions();
             var settings = ConfigurationSettings.EnsureLoaded();
-            Second = SampleBinding(settings.controls2, 1, false, 0, Vector2.zero, settings, deltaScale);
+            Second = SampleBinding(settings.controls2, 1, false, 0, settings, deltaScale);
             return Second;
         }
 

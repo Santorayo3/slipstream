@@ -519,7 +519,7 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     (`ControlCodes.TryKey`), up to two `Gamepad`/`Joystick` devices mapped to original ports 1/2
     (`InputRouter.JoystickDevice(0/1)`, `buttonSouth`/`buttonEast`/`buttonWest`/`buttonNorth`
     as JnB1/JnB2/JnB3/JnB4, `leftShoulder`/`rightShoulder` as JnLB/JnRB,
-    `leftTrigger`/`rightTrigger` as JnLT/JnRT), Mouse-scheme relative axes, and Reverse
+    `leftTrigger`/`rightTrigger` as JnLT/JnRT), Mouse-scheme relative axes (below), and Reverse
     Accelerator XORing button bit 0 on each player's mask.  The existing `InputSystem_Actions`
     map still supplies Roll, Pause, mouse pointer/delta and the view keys.  The keyboard scheme
     runs the original's sticky-axis ramp (`FUN_00059A05`, `InputAxisRamp`): both axes advance by
@@ -533,14 +533,14 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
   * **Machine-path controls and the gameport (2026-12-21)**: the original machine reads its two
     records every frame (`FUN_00059869` at `0x59874`/`0x598d3`), so `MachineHost.ApplyConfigurationWords`
     writes them into guest RAM (`0x492BA`/`0x492CA`) from the session's effective bindings:
-    `ControlBinding.MachineRecord` keeps a joystick binding's joystick scheme (Joystick 1/2) and
-    maps Keyboard/Mouse to the guest's keyboard scheme, with the seven key words always the scan
-    codes the plugin presses (`g_player1_keys`: arrows + Space/Alt/Ctrl; `g_player2_keys`: O/P/Q/A +
-    M/X/Z).  The **keyboard scheme** gets those direction keys pressed and the guest ramps its own
-    axes with `FUN_00059A05`; a **joystick scheme** reads the gameport at port `0x201` (the image's
-    own P1 record is Joystick 1): `FUN_00059904` scheme 1/2 calls `FUN_000207BD`, which calls
-    `FUN_0002089A` to trigger the axis one-shots (a write to `0x201`) and count the reads of
-    `0x201` while an axis bit stays set.  The plugin models that port (`runtime32.c`):
+    `ControlBinding.MachineRecord` keeps each binding's own scheme (Keyboard, Joystick 1/2 or
+    Mouse), with the seven key words always the scan codes the plugin presses (`g_player1_keys`:
+    arrows + Space/Alt/Ctrl; `g_player2_keys`: O/P/Q/A + M/X/Z).  The **keyboard scheme** gets
+    those direction keys pressed and the guest ramps its own axes with `FUN_00059A05`; a
+    **joystick scheme** reads the gameport at port `0x201` (the image's own P1 record is
+    Joystick 1): `FUN_00059904` scheme 1/2 calls `FUN_000207BD`, which calls `FUN_0002089A` to
+    trigger the axis one-shots (a write to `0x201`) and count the reads of `0x201` while an axis
+    bit stays set.  The plugin models that port (`runtime32.c`):
     `gameport_set_stick(port, axis1, axis2)` sets each axis's timer in reads (`GAMEPORT_REST` = 400
     at centre, 0..800 over the travel; axis 1 positive right, axis 2 positive down) from
     `slip_set_axes`, which `RaceSession.SendAxes` calls with the analog sample (yaw, pitch with
@@ -553,6 +553,48 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     harness: yaw 2048/4096/8192/12288/±16384 in gives 2048/4096/8192/12288/±16384 at `[0x54420]`
     (pitch up 0x2000 gives `[0x54422]` -8192), 0x100 gives 0, one frame each; the keyboard
     record still ramps (0 -> 3668 -> 7336 on consecutive frames).
+
+    The **mouse scheme (3)** is the original's own branch, `FUN_00059904` at
+    `0x5999C..0x599E3`, and it is driven through the guest's own counters rather than the
+    keyboard ramp.  The timer hook `FUN_00020068` calls `INT 33h` `AX=0Bh` and adds the returned
+    counts into `[0x1FBC8]`/`[0x1FBCA]`; each race frame `FUN_00059904` drains them with
+    `FUN_000200B0` (an `XCHG` with zero), then does `axis1 += dx << 5`, `axis2 += dy << 6`
+    in 16-bit registers and clamps each signed result to `±0x4000` (`0xC000`/`0x4000`).  There
+    is **no ramp and no return to centre**: the deflection stays where the mouse left it, and
+    only moving the mouse back reduces it.  Axis 2 is positive down, so in the original mouse
+    down pitches the nose down.  The port's `InputRouter` accumulates `Mouse.current.delta`
+    every host frame (`DefaultExecutionOrder(-200)`, before the runner's `-100` step) so no
+    motion is lost on a render frame that runs no step; a Mouse-scheme sample drains the counts
+    once (`ConsumeMouseMotion`), applies the port's `InputRouter.InvertMouseY = true` preference
+    (negates the Y counts, so mouse down pitches the nose up; the original leaves Y un-inverted),
+    carries the fractional count to the next sample, and uses the counts at the original's own
+    scale; `OriginalMouseAxis` applies the same shifts and clamp for the trace/transcribed path.
+    On the machine path
+    `RaceSession.FeedMouseMotion` **adds** the scaled, inverted counts to `[0x1FBC8]`/`[0x1FBCA]`
+    while the guest is parked between steps, exactly as `FUN_00020068` adds each timer tick's
+    counts; the race frame's drain happens only once every 71-114 ms (five to eight 70 Hz steps),
+    so `FUN_00059904` sees the motion of every step in between rather than just the last one.
+    The guest's own scheme-3 branch then does the arithmetic.  Because the scheme reads relative motion
+    and holds the deflection, `RaceSession.SyncRuntimeState` hides and locks the OS pointer
+    (`Cursor.lockState = Locked`, `Cursor.visible = false`) while the race is running, releasing
+    it for the mouse-driven pause popup, Configuration overlay and results screen (the
+    original's pointer bracket: pausing calls `FUN_00020104` at `0x58DC4`, which draws the
+    software pointer, and resuming calls `FUN_00020111` at `0x58D93`, which erases it).
+    The port also gates the Mouse scheme to player control: `RaceSession.PlayerInControl` is
+    true only for a live race past its countdown (`[0x54408] == 0`), not paused, not in the
+    pause/Configuration/results screens, and not the attract/AI demo or a replay.
+    `InputRouter.MouseControlActive` follows it, so while false `Update` does not accumulate
+    `Mouse.current.delta` and a Mouse-scheme sample reports centred axes and no counts; the
+    pointer can then work the pause and options menus without steering.  On the transition
+    into control (after the countdown reaches zero, or on resuming from pause where the
+    original drains the counters with `FUN_000200B0` at `0x58D9D`)
+    `RaceSession.SyncMouseControl` calls `InputRouter.ResetMouseAxes` and zeros the parked
+    guest's Mouse-scheme state block (`0x54438`/`0x5443C`), live axes (`0x54420`/`0x5442C`) and
+    motion counters (`[0x1FBC8]`/`[0x1FBCA]`) for the Mouse-scheme record.  Clearing the held
+    deflection there is the port's rule (the original's setup `FUN_0005983D` clears the
+    blocks and its countdown gate `0x51169` zeroes the axes it passes on, while its resume
+    only drains the counters); it keeps motion made during the countdown or while a menu was
+    open from veering the craft at the start or after resuming.
 
     The **machine folder's `SLIPSTRM.CFG`** still carries the keyboard records
     (`MachineRoot.BuildMachineConfig`): it is what the bare boot reads, and the host's written

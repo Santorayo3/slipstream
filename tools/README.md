@@ -2902,6 +2902,23 @@ and the **axis state block** `0x54438`:
    `[0x54420]` = axis 1, `[0x54422]` = axis 2, `[0x54424]` = button mask - which are the only
    writes to those three words in a race.
 
+**Scheme 3 (Mouse)** is the branch at `FUN_00059904` `0x5999C..0x599E3` and does not use the
+ramp.  The timer hook `FUN_00020068` calls `INT 33h` `AX=0Bh` and adds the counts to
+`[0x1FBC8]`/`[0x1FBCA]`; the branch calls `FUN_000200B0` (`XCHG` with zero - the drain), then
+adds `dx << 5` to the state block's axis 1 and `dy << 6` to axis 2 in 16-bit registers and
+clamps each signed word to `±0x4000` (`0xC000`/`0x4000`).  There is no decay and no return to
+centre: the deflection holds until the mouse moves back, and axis 2 positive is down.  The race
+setup `FUN_0005983D` (called by `FUN_000586F2`) clears both state blocks (`0x54438`/`0x5443C`)
+and drains the counters, and the pause popup's resume path calls the same drain at `0x58D9D`.
+The popup's pointer bracket is the same pair: entering pause calls `FUN_00020104` at `0x58DC4`
+(software pointer on, `[0x1FBB5] = 1`, drawn by the timer hook at `0x1FE9D` via `0x32DA1`) and
+returning to the race calls `FUN_00020111` at `0x58D93` (pointer off, `0x32D6B` restores the
+pixels under it).  The port gates the Mouse scheme to `RaceSession.PlayerInControl` (past the
+countdown, not paused/menus/attract/AI/replay), so pointer motion in those states is neither
+accumulated nor sampled, and clears the host and parked guest mouse axes/counters on entering
+control so countdown or menu motion cannot veer the start; that clearing is the port's rule
+(see `docs/formats/configuration.md`).
+
 `FUN_000512D9` reads them (`[0x543F4] = 0`: player 1 at `0x54420`, player 2 at `0x5442C`) and
 returns the **control triple** `(buttons, axis 1, axis 2)`; the per-record drive (`0x511xx`)
 clears bit 0 when `[0x53FF4] != 0` (`0x51156`), and while the start countdown `[0x54408]` is

@@ -678,5 +678,127 @@ namespace Slipstream.PlayMode.Tests
             ConfigurationSettings.Use(ConfigurationSettings.Defaults());
             System.Environment.SetEnvironmentVariable("SLIP_RACE_FIXTURE", oldFixture);
         }
+
+        [UnityTest]
+        public IEnumerator ThePracticeRaceDrawsTheTimerSpawnedDroneTargets()
+        {
+            string fixture = MachineHost.FixturePath(RaceBootMode.Practice);
+            if (string.IsNullOrEmpty(fixture) || !File.Exists(fixture))
+                Assert.Ignore("no Practice fixture at " + fixture);
+            if (Archive() == null) Assert.Ignore("no res/game copy here");
+
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            OpenContent();
+
+            var bootstrap = GameBootstrap.Instance;
+            Assert.IsNotNull(bootstrap, "the bootstrap that carries the race across the scene load");
+            GameBootstrap.DeferSceneLoad = true;
+            try
+            {
+                bootstrap.StartRace("20_Race", RaceConfig.Practice(RaceSession.DefaultTrackId, 3));
+            }
+            finally
+            {
+                GameBootstrap.DeferSceneLoad = false;
+            }
+
+            var go = new GameObject("practice drone test");
+            go.SetActive(false);
+            var session = go.AddComponent<RaceSession>();
+            session.Configure(RaceSession.DefaultTrackId, "", "racer0.art", "cars.mat", true);
+            session.ConfigureSource(RaceBootMode.SingleRace, true);
+            go.SetActive(true);
+
+            var runner = session.Runner;
+            Assert.IsNotNull(runner);
+            float until = Time.realtimeSinceStartup + 300f;
+            while (!session.PlayerAtStart && Time.realtimeSinceStartup < until)
+            {
+                runner.StepOnce();
+                yield return null;
+            }
+            if (!session.PlayerAtStart)
+            {
+                string status = session.Status;
+                Object.Destroy(go);
+                yield return null;
+                MachineHost.Stop();
+                ContentRuntime.Shutdown();
+                ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+                Assert.Ignore("the machine did not reach the practice race: " + status);
+            }
+
+            var drones = go.GetComponent<RaceDrones>();
+            Assert.IsNotNull(drones, "the race session owns the DRONE presenter");
+            Assert.AreSame(session, drones.Session);
+
+            // FUN_0004A291 spawns the first target about a second into the race; run the original
+            // until one exists and the presenter's LateUpdate has placed it.
+            until = Time.realtimeSinceStartup + 60f;
+            while (drones.VisibleCount == 0 && Time.realtimeSinceStartup < until)
+            {
+                for (int i = 0; i < 20 && drones.VisibleCount == 0; i++) runner.StepOnce();
+                yield return null;
+            }
+            Assert.Greater(drones.VisibleCount, 0, "the practice race's timer-spawned DRONE is drawn");
+
+            // Freeze the runner and let RaceDrones' LateUpdate place the current machine state:
+            // the test reads the machine record below, so an Update step between the visible
+            // check and the read would compare this frame's record with last frame's object.
+            runner.enabled = false;
+            yield return null;
+
+            // The record and the object are the same entity: read the pool the presenter reads.
+            byte[] pointer = session.Machine.Read(RaceDrones.PoolPointerAddress, 4);
+            byte[] countBytes = session.Machine.Read(RaceDrones.PoolCountAddress, 2);
+            Assert.IsNotNull(pointer);
+            Assert.IsNotNull(countBytes);
+            int basis = pointer[0] | (pointer[1] << 8) | (pointer[2] << 16) | (pointer[3] << 24);
+            int count = countBytes[0] | (countBytes[1] << 8);
+            int record = -1;
+            byte[] recordBytes = new byte[EntityRecordTable.Stride];
+            for (int r = 1; r < count && record < 0; r++)
+            {
+                if (!session.Machine.Read((uint)(basis + r * EntityRecordTable.Stride), recordBytes,
+                                          recordBytes.Length)) continue;
+                int live = recordBytes[0] | (recordBytes[1] << 8);
+                uint draw = (uint)(recordBytes[0x3C] | (recordBytes[0x3D] << 8) |
+                                   (recordBytes[0x3E] << 16) | (recordBytes[0x3F] << 24));
+                if (live != 0 && draw == RaceDrones.DroneDrawBody) record = r;
+            }
+            Assert.GreaterOrEqual(record, 0, "the machine's pool holds a live 0x4A399 drone");
+            GameObject droneObject = drones.DroneObject(record);
+            Assert.IsNotNull(droneObject, "the drone record is drawn");
+            Assert.IsTrue(droneObject.activeSelf, "and visible");
+            Assert.Greater(droneObject.GetComponentsInChildren<Renderer>(true).Length, 0,
+                "DRONE.ART's assembly is attached, not an empty node");
+            int x = recordBytes[0x14] | (recordBytes[0x15] << 8) | (recordBytes[0x16] << 16) | (recordBytes[0x17] << 24);
+            int y = recordBytes[0x18] | (recordBytes[0x19] << 8) | (recordBytes[0x1A] << 16) | (recordBytes[0x1B] << 24);
+            int z = recordBytes[0x1C] | (recordBytes[0x1D] << 8) | (recordBytes[0x1E] << 16) | (recordBytes[0x1F] << 24);
+            Vector3 expected = new Vector3(x, y, z) / 65536f;
+            Assert.That((droneObject.transform.position - expected).magnitude, Is.LessThan(0.01f),
+                "the drone object sits on the entity's own position");
+
+            // The attitude is the nine words at +0x48: words 0..2 right, 3..5 up, 6..8 forward
+            // (0x4000 = 1.0); the drawn drone must face and bank with them, not with shifted words.
+            short fx = (short)(recordBytes[0x54] | (recordBytes[0x55] << 8));
+            short fy = (short)(recordBytes[0x56] | (recordBytes[0x57] << 8));
+            short fz = (short)(recordBytes[0x58] | (recordBytes[0x59] << 8));
+            short ux = (short)(recordBytes[0x4E] | (recordBytes[0x4F] << 8));
+            short uy = (short)(recordBytes[0x50] | (recordBytes[0x51] << 8));
+            short uz = (short)(recordBytes[0x52] | (recordBytes[0x53] << 8));
+            Vector3 forward = new Vector3(fx, fy, fz).normalized;
+            Vector3 up = new Vector3(ux, uy, uz).normalized;
+            Assert.That(Vector3.Dot(droneObject.transform.forward, forward), Is.GreaterThan(0.999f),
+                "the drone's forward follows the record's forward row (words 6..8)");
+            Assert.That(Vector3.Dot(droneObject.transform.up, up), Is.GreaterThan(0.999f),
+                "the drone's up/bank follows the record's up row (words 3..5)");
+
+            Object.Destroy(go);
+            yield return null;
+            MachineHost.Stop();
+            ContentRuntime.Shutdown();
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+        }
     }
 }

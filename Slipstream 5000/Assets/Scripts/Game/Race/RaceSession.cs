@@ -51,6 +51,20 @@ namespace Slipstream.Game
         /// <summary>The entity handler recorded for the player's car (docs/formats/records.md).</summary>
         public const uint PlayerHandler = 0x5047Cu;
 
+        /// <summary>
+        /// [0x1FBC8]/[0x1FBCA]: the mouse driver motion counters FUN_00020068 accumulates from
+        /// INT 33h 0Bh on the timer hook, and FUN_000200B0 drains for FUN_00059904's mouse scheme.
+        /// </summary>
+        public const uint MouseMotionAddress = 0x1FBC8u;
+
+        /// <summary>Guest axis state blocks: player 1 at [0x54438], player 2 at [0x5443C].</summary>
+        const uint AxisStatePlayer1 = 0x54438u;
+        const uint AxisStatePlayer2 = 0x5443Cu;
+
+        /// <summary>Guest live axes: player 1 at [0x54420]/[0x54422], player 2 at [0x5442C]/[0x5442E].</summary>
+        const uint AxisLivePlayer1 = 0x54420u;
+        const uint AxisLivePlayer2 = 0x5442Cu;
+
         [Header("Race")]
         [Tooltip("The game's track id (1..10).  6 is Arizona, which the data calls CAN.")]
         [SerializeField] int trackId = DefaultTrackId;
@@ -144,6 +158,10 @@ namespace Slipstream.Game
         bool _configurationFromPause;
         ConfigurationScreen _configuration;
         bool _paused;
+        bool _mouseControlActive;
+        readonly byte[] _mouseMotionBytes = new byte[4];
+        bool _cursorCaptured;
+        bool _mouseMotionWriteWarned;
 
         /// <summary>
         /// True once the spawn frame has become the start of the presentation's timeline
@@ -363,6 +381,9 @@ namespace Slipstream.Game
                 gameObject.AddComponent<RaceLoadingScreen>();
             if (GetComponent<RaceResolutionRenderer>() == null)
                 gameObject.AddComponent<RaceResolutionRenderer>();
+            var drones = GetComponent<RaceDrones>();
+            if (drones == null) drones = gameObject.AddComponent<RaceDrones>();
+            drones.Session = this;
 
             for (int i = 0; i < _frames.Length; i++) _frames[i] = new RaceState();
 
@@ -398,6 +419,12 @@ namespace Slipstream.Game
 
             var bootstrapOwner = GameBootstrap.Instance;
             if (bootstrapOwner != null) _input = bootstrapOwner.Input;
+            if (_input != null)
+            {
+                _input.MouseControlActive = false;
+                _input.ResetAxes();
+            }
+            _mouseControlActive = false;
 
             // The Championship round: the series the front end started at the showroom and the
             // race's own mode.  The points step (FUN_000561cf) runs on the final table in
@@ -457,6 +484,7 @@ namespace Slipstream.Game
 
         void OnDestroy()
         {
+            ReleaseRaceInput();
             if ((_paused || _configurationOpen) && _runner != null) _runner.enabled = true;
             if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
             UnwirePauseMenu();
@@ -520,6 +548,7 @@ namespace Slipstream.Game
         /// </summary>
         void Update()
         {
+            SyncRuntimeState();
             if (_attract)
             {
                 // 0x58D5E..0x58D70: while [0x54414] is set the pause button exits the race loop
@@ -553,6 +582,132 @@ namespace Slipstream.Game
             if (PausePressed()) OpenPauseMenu();
         }
 
+        /// <summary>
+        /// True while the vehicle is actually in the player's control: a live race past its
+        /// start countdown, not frozen by the pause popup or Configuration overlay, and not the
+        /// attract/AI demo or a recorded replay.  The Mouse scheme only takes motion while this
+        /// holds; the original's countdown gate (0x51169) zeroes the axes and the pause stops
+        /// the race loop.
+        /// </summary>
+        public bool PlayerInControl
+        {
+            get
+            {
+                if (State == null || _raceOver || _paused || _configurationOpen || _configurationClosing)
+                    return false;
+                if (_source != RaceSource.Original && _source != RaceSource.Transcribed) return false;
+                if (_attract || aiPlayer || _replaying) return false;
+                return State.Countdown == 0;
+            }
+        }
+
+        /// <summary>
+        /// Gates the Mouse scheme to player control and re-centres it on the way in: while
+        /// <see cref="PlayerInControl"/> is false no motion is accumulated or sampled, and when
+        /// control begins (the countdown reaching zero, or resuming from the pause popup) the
+        /// host mouse axes and the guest's Mouse-scheme axes/counters are cleared, so motion
+        /// made during the countdown or in the menus cannot steer the start.
+        /// </summary>
+        void SyncMouseControl()
+        {
+            bool active = PlayerInControl;
+            if (_input == null)
+            {
+                _mouseControlActive = false;
+                return;
+            }
+            if (active)
+            {
+                if (!_mouseControlActive)
+                {
+                    _input.ResetMouseAxes();
+                    ResetGuestMouseDeflection();
+                    _mouseControlActive = true;
+                }
+            }
+            else
+            {
+                _input.ClearMouseMotion();
+                _mouseControlActive = false;
+            }
+            _input.MouseControlActive = active;
+        }
+
+        /// <summary>
+        /// Clears the Mouse-scheme deflection in the parked guest: the state block
+        /// [0x54438]/[0x5443C], the live axis pair [0x54420]/[0x5442C] and the motion counters
+        /// [0x1FBC8]/[0x1FBCA], for whichever player records use scheme 3.
+        /// </summary>
+        void ResetGuestMouseDeflection()
+        {
+            if (_machine == null) return;
+            var p1 = MachineHost.Player1Controls;
+            var p2 = _splitScreen ? MachineHost.Player2Controls : null;
+            bool p1Mouse = p1 != null && ControlBinding.MachineScheme(p1.scheme) == ControlBinding.SchemeMouse;
+            bool p2Mouse = p2 != null && ControlBinding.MachineScheme(p2.scheme) == ControlBinding.SchemeMouse;
+            if (!p1Mouse && !p2Mouse) return;
+
+            var zero = new byte[4];
+            bool ok = true;
+            if (p1Mouse)
+            {
+                ok &= _machine.Write(AxisStatePlayer1, zero, 4);
+                ok &= _machine.Write(AxisLivePlayer1, zero, 4);
+            }
+            if (p2Mouse)
+            {
+                ok &= _machine.Write(AxisStatePlayer2, zero, 4);
+                ok &= _machine.Write(AxisLivePlayer2, zero, 4);
+            }
+            ok &= _machine.Write(MouseMotionAddress, zero, 4);
+            if (!ok && !_mouseMotionWriteWarned)
+            {
+                _mouseMotionWriteWarned = true;
+                Debug.LogWarning("RaceSession: cannot reset the guest mouse axes", this);
+            }
+        }
+
+        /// <summary>
+        /// The running race owns the pointer: the original hides its software cursor (FUN_00020104
+        /// at 0x58DC4) and its mouse scheme reads relative motion, so the host hides and locks the
+        /// OS pointer while the race is live.  The pause popup, the Configuration overlay, the
+        /// results screen and the front end are pointer-driven, so they get the visible, unlocked
+        /// pointer back (the original's FUN_00020111 bracketing the pause and the menu screens).
+        /// </summary>
+        void SyncRuntimeState()
+        {
+            SyncMouseControl();
+            bool racing = State != null && !_raceOver && !_paused && !_configurationOpen && !_configurationClosing;
+            if (racing)
+            {
+                if (Cursor.lockState != CursorLockMode.Locked) Cursor.lockState = CursorLockMode.Locked;
+                if (Cursor.visible) Cursor.visible = false;
+                _cursorCaptured = true;
+            }
+            else if (_cursorCaptured)
+            {
+                ReleaseCursor();
+            }
+        }
+
+        void ReleaseCursor()
+        {
+            _cursorCaptured = false;
+            if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
+            if (!Cursor.visible) Cursor.visible = true;
+        }
+
+        void ReleaseRaceInput()
+        {
+            ReleaseCursor();
+            _mouseControlActive = false;
+            if (_input != null)
+            {
+                _input.MouseControlActive = false;
+                _input.ResetMouseAxes();
+            }
+        }
+
         bool PausePressed()
         {
             bool pressed = _input != null && _input.Pressed(InputRouter.ActionPause);
@@ -570,6 +725,8 @@ namespace Slipstream.Game
             if (_paused || _configurationOpen || _configurationClosing) return;
             _paused = true;
             if (_runner != null) _runner.enabled = false;
+            SyncMouseControl();
+            SyncRuntimeState();
             WirePauseMenu();
             if (pauseMenu != null) pauseMenu.Open();
         }
@@ -581,8 +738,10 @@ namespace Slipstream.Game
             _paused = false;
             _configurationFromPause = false;
             if (pauseMenu != null) pauseMenu.Close();
+            SyncMouseControl();
             if (!_configurationOpen && !_configurationClosing && _runner != null)
                 _runner.enabled = true;
+            SyncRuntimeState();
         }
 
         void OnContinueRequested() => ClosePauseMenu();
@@ -596,6 +755,7 @@ namespace Slipstream.Game
             _paused = false;
             if (pauseMenu != null) pauseMenu.Close();
             if (_runner != null) _runner.enabled = true;
+            ReleaseRaceInput();
             var bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance : FindFirstObjectByType<GameBootstrap>();
             if (bootMode == RaceBootMode.Championship && bootstrap != null) bootstrap.ClearChampionship();
             if (bootstrap != null) bootstrap.GoTo(MenuSceneName);
@@ -610,6 +770,7 @@ namespace Slipstream.Game
             _paused = false;
             if (pauseMenu != null) pauseMenu.Close();
             if (_runner != null) _runner.enabled = true;
+            ReleaseRaceInput();
             Application.Quit();
         }
 
@@ -624,6 +785,8 @@ namespace Slipstream.Game
             _configurationOpen = true;
             _configurationFromPause = _paused;
             if (_runner != null) _runner.enabled = false;
+            SyncMouseControl();
+            SyncRuntimeState();
             if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
             StartCoroutine(OpenConfigurationRoutine());
         }
@@ -647,14 +810,17 @@ namespace Slipstream.Game
         {
             bool fromPause = _configurationFromPause;
             _configurationFromPause = false;
+            SyncMouseControl();
             if (fromPause && _paused)
             {
                 if (_runner != null) _runner.enabled = false;
                 if (pauseMenu != null) pauseMenu.Open();
+                SyncRuntimeState();
                 return;
             }
             if (!_configurationOpen && !_configurationClosing && _runner != null)
                 _runner.enabled = true;
+            SyncRuntimeState();
         }
 
         void OnConfigurationClosed()
@@ -676,6 +842,7 @@ namespace Slipstream.Game
 
         void OnDisable()
         {
+            ReleaseRaceInput();
             if ((_configurationOpen || _paused) && _runner != null) _runner.enabled = true;
             if (_configuration != null) _configuration.CloseRequested -= OnConfigurationClosed;
             _configuration = null;
@@ -929,6 +1096,10 @@ namespace Slipstream.Game
             _current.Restore(state);
             State = _current;
             _source = RaceSource.Original;
+            // FUN_0005983D clears the axis blocks and drains the motion counters at race setup;
+            // drop any motion accumulated while the machine booted and keep the Mouse scheme
+            // off until the race is past its countdown.
+            SyncMouseControl();
             SyncRaceMusic();
             // A debug replay is a race loop entered in its replay mode: like the results screen's
             // Replay, its return leaves the replayed records in the restored copy at 0x54A68 and
@@ -1122,6 +1293,10 @@ namespace Slipstream.Game
             PlaceCrafts();
         }
 
+        /// <summary>Attaches a model assembly (a ship or the DRONE) under <paramref name="root"/>.</summary>
+        public void AttachModel(GameObject root, string model, out string problem) =>
+            AttachCraft(root, model, out problem);
+
         /// <summary>The ship assembly on a craft root: the baked prefab in the Editor, the archive in a player.</summary>
         void AttachCraft(GameObject root, string model, out string problem)
         {
@@ -1200,6 +1375,7 @@ namespace Slipstream.Game
                 }
             }
             if (State == null) return;
+            SyncMouseControl();
 
             if (_source == RaceSource.Original)
             {
@@ -1227,6 +1403,7 @@ namespace Slipstream.Game
             _race.Step(new RaceInput(sample.Yaw, sample.Pitch, sample.Roll, sample.Buttons), frame);
             if (!ReferenceEquals(_race.State, _current)) _race.State.CopyTo(_current);
             State = _current;
+            SyncMouseControl();
             _simNowMs = frame.Milliseconds;
             RecordFrame(frame.Milliseconds);
         }
@@ -1245,6 +1422,7 @@ namespace Slipstream.Game
         /// </summary>
         void StepOriginal(in SimFrame frame)
         {
+            SyncMouseControl();
             var sample = _input != null ? _input.Sample(frame.DeltaScale) : default;
             _machine.SetControls(ControlsOf(sample, KeysForGuest(MachineHost.Player1Controls)));
             SendFreeCameraKeys();
@@ -1256,6 +1434,7 @@ namespace Slipstream.Game
                 second = _input != null ? _input.SampleSecond(frame.DeltaScale) : default;
                 _machine.SetControls2(ControlsOf(second, KeysForGuest(MachineHost.Player2Controls)));
             }
+            if (_mouseControlActive) FeedMouseMotion(sample, second);
             SendAxes(sample, second);
 
             if (_simBaseMs < 0) _simBaseMs = frame.Milliseconds;
@@ -1272,6 +1451,7 @@ namespace Slipstream.Game
                     break;
                 }
                 PushFrame(_machine.GuestMilliseconds);
+                SyncMouseControl();
 
                 if (!_spawnRebased && NewestPlayerPlaced())
                 {
@@ -1377,6 +1557,8 @@ namespace Slipstream.Game
             if (_runner != null) _runner.enabled = false;
             if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
             _paused = false;
+            if (_input != null) _input.ClearMouseMotion();
+            SyncRuntimeState();
 
             if (_attract)
             {
@@ -1552,6 +1734,8 @@ namespace Slipstream.Game
                     StartFallbackRaceMusic(bootstrap.Music);
             }
             if (_runner != null) _runner.enabled = true;
+            if (_input != null) _input.ClearMouseMotion();
+            SyncRuntimeState();
         }
 
         void StartFallbackRaceMusic(MusicPlayer music)
@@ -1700,6 +1884,7 @@ namespace Slipstream.Game
             if (pauseMenu != null && pauseMenu.IsOpen) pauseMenu.Close();
             if (_runner != null) _runner.enabled = false;
             if (results != null && results.IsOpen) results.Close();
+            ReleaseRaceInput();
             if (_machine != null || _hostStarted)
             {
                 MachineHost.Stop();
@@ -1723,6 +1908,7 @@ namespace Slipstream.Game
 
         void GoToMenu(GameBootstrap bootstrap)
         {
+            ReleaseRaceInput();
             if (bootstrap == null)
                 bootstrap = GameBootstrap.Instance != null ? GameBootstrap.Instance
                                                            : FindFirstObjectByType<GameBootstrap>();
@@ -1804,9 +1990,60 @@ namespace Slipstream.Game
 
         /// <summary>True when the player's guest record runs the keyboard scheme: only that one
         /// turns the directions into keys and ramps them (FUN_00059a05); a joystick scheme reads
-        /// the gameport instead (<see cref="SendAxes"/>).</summary>
+        /// the gameport instead (<see cref="SendAxes"/>), and the mouse scheme reads its own
+        /// motion counters (<see cref="FeedMouseMotion"/>).</summary>
         static bool KeysForGuest(ControlBinding binding) =>
             binding == null || ControlBinding.MachineScheme(binding.scheme) == ControlBinding.SchemeKeyboard;
+
+        /// <summary>
+        /// The mouse scheme's motion counts: FUN_00059904 scheme 3 drains [0x1FBC8]/[0x1FBCA]
+        /// through FUN_000200B0, adds dx &lt;&lt; 5 / dy &lt;&lt; 6 to the axes and clamps them.
+        /// FUN_00020068 adds every timer tick's INT 33h counts into those words, and the race
+        /// frame drains them once every 71-114 ms (five to eight 70 Hz steps), so the host
+        /// <b>adds</b> each step's counts into the parked guest's words rather than overwriting
+        /// them - the motion of all the steps between two race frames must survive until the
+        /// guest's own drain.  The counters go to whichever record uses the scheme (the
+        /// original's first matching record drains them once).  Only called while the vehicle is
+        /// in the player's control (<see cref="PlayerInControl"/>).
+        /// </summary>
+        void FeedMouseMotion(in InputSample first, in InputSample second)
+        {
+            if (!_mouseControlActive) return;
+            var p1 = MachineHost.Player1Controls;
+            var p2 = _splitScreen ? MachineHost.Player2Controls : null;
+            int dx, dy;
+            if (p1 != null && ControlBinding.MachineScheme(p1.scheme) == ControlBinding.SchemeMouse)
+            {
+                dx = first.MouseX;
+                dy = first.MouseY;
+            }
+            else if (p2 != null && ControlBinding.MachineScheme(p2.scheme) == ControlBinding.SchemeMouse)
+            {
+                dx = second.MouseX;
+                dy = second.MouseY;
+            }
+            else return;
+            if (dx == 0 && dy == 0) return;
+
+            byte[] counters = _machine.Read(MouseMotionAddress, 4);
+            int x = 0, y = 0;
+            if (counters != null && counters.Length == 4)
+            {
+                x = counters[0] | (counters[1] << 8);
+                y = counters[2] | (counters[3] << 8);
+            }
+            x = unchecked((short)(x + dx));
+            y = unchecked((short)(y + dy));
+            _mouseMotionBytes[0] = (byte)x;
+            _mouseMotionBytes[1] = (byte)(x >> 8);
+            _mouseMotionBytes[2] = (byte)y;
+            _mouseMotionBytes[3] = (byte)(y >> 8);
+            if (!_machine.Write(MouseMotionAddress, _mouseMotionBytes, 4) && !_mouseMotionWriteWarned)
+            {
+                _mouseMotionWriteWarned = true;
+                Debug.LogWarning("RaceSession: cannot write the mouse motion counters at 0x1FBC8", this);
+            }
+        }
 
         /// <summary>
         /// The gameport sticks: a joystick-scheme record reads its axes through FUN_000207bd,

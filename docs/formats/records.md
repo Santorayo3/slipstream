@@ -86,7 +86,7 @@ column is the `+0x38` word):
 | 0 | - | the list head at `0x8C32F0` (its position is the camera's) |
 | 1 | `0x5047C` | the player's car |
 | 2-15 | `0x42BD5` | **the fourteen pickups of CAN's own list** (`0x55058`), not opponents: their `+0x3C` is `0x42B99`, their `+0x30` is one of `0x13F`..`0x144`, their `+0x60` is the type and their `+0x64` is `-1`.  That is why their positions never change |
-| 16 | `0x4A3B2` | **the damage-smoke emitter** (`+0x30` is a pointer to its model block): its per-frame body `FUN_0004F36C` adds the frame delta and, every 1000 ms, owes four particles (`[0x4F39C]`), which `FUN_0004F3A0` spawns |
+| 16 | `0x4A3B2` | **a timer-spawned `DRONE` target** (`FUN_0004A291` at `0x59011` spawns up to six, model `DRONE.ART` at `0x4A234`; `FUN_0004A306` installs the per-frame body `FUN_0004A3B2`, the model-assembly draw `+0x3C` = `0x4A399` and the shadow body `+0x40` = `FUN_00011EEC`).  Its motion node is created with flags `7` (`0x4A349`), so `FUN_000140BF` accepts it as a sight target; message `0x104` runs the orbiting motion `FUN_0004A4CF`, and `0x202` emits `FUN_0004F3A0(5)` debris and spawns a `0x3A98`-lifetime pickup at its position |
 | 17, 18 | `0x5C481` | a shot, two projectiles (one per barrel) once the trigger is held |
 
 A real Single Race builds a *different* field: entities 1..9 are the nine opponents and entity 10 is

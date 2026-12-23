@@ -48,8 +48,9 @@
 //   * the craft's own track impact (the vehicle body at 0x50A64): FUN_0004FD93 bursts 0x20 SPARK
 //     particles - or SPLASH when the surface under it is the material "WATE" (0x4FE97) - FUN_0004FF2E
 //     adds 0x20 smoke puffs and FUN_0004F3A0(6) six plates;
-//   * the damage smoke: an emitter entity whose body is 0x4A3B2 (FUN_0004F36C adds the frame delta to
-//     [0x4F398] and, every 1000 ms, sets the owed count [0x4F39C] to 4, which FUN_0004F3A0 spawns);
+//   * the timer-spawned DRONE target (RaceDrones): an entity whose body is 0x4A3B2, hit message
+//     0x202 -> FUN_0004F3A0(5) debris before it frees itself; FUN_0004F36C is the race loop's
+//     global refill of the owed debris count (not the entity's body);
 //   * the debris: FUN_0004F81F's FUN_0001F72A creates the fragment record with draw body 0x1FB0C and a
 //     picture picked from the model's own table by FUN_00012183 (+0x5C/+0x5E or +0x9E/+0xA0 of the
 //     emitter's model block: a word picture plus an x/y/z offset per entry).

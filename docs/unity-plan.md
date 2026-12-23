@@ -850,17 +850,31 @@ The Unity side:
   devices are calibrated by the OS);
 * **the machine's controls (2026-12-21)**: `MachineHost.ApplyConfigurationWords` writes the two
   binding records into guest RAM (0x492BA / 0x492CA) from the session's effective bindings
-  (`ControlBinding.MachineRecord`: a joystick binding keeps its joystick scheme, keyboard and mouse
-  run the guest's keyboard scheme; the seven key words are always the scan codes the plugin presses,
-  arrows + Space/Alt/Ctrl for player 1 and O/P/Q/A + M/X/Z for player 2).  The **keyboard scheme**
-  puts its direction keys into the guest key table and the guest itself ramps them with
-  `FUN_00059A05`; no direction keys are sent for a joystick scheme.  The **joystick schemes** read
-  the gameport at port 0x201: `RaceSession.SendAxes` hands the analog sample to `slip_set_axes`, the
-  plugin sets the gameport's axis timers (`runtime32.c`, `gameport_set_stick`: `REST` reads at
-  centre, 0..2*REST over the travel) and `gameport_calibrate` writes the guest's calibration block
-  at 0x1FBE8 (centre `REST+1`, ranges ±REST, both flags set), so the guest's own joystick branch
+  (`ControlBinding.MachineRecord`: each binding keeps its own scheme - Keyboard, Joystick 1/2 or
+  Mouse; the seven key words are always the scan codes the plugin presses, arrows + Space/Alt/Ctrl
+  for player 1 and O/P/Q/A + M/X/Z for player 2).  The **keyboard scheme** puts its direction keys
+  into the guest key table and the guest itself ramps them with `FUN_00059A05`; no direction keys
+  are sent for a joystick or mouse scheme.  The **joystick schemes** read the gameport at port
+  0x201: `RaceSession.SendAxes` hands the analog sample to `slip_set_axes`, the plugin sets the
+  gameport's axis timers (`runtime32.c`, `gameport_set_stick`: `REST` reads at centre, 0..2*REST
+  over the travel) and `gameport_calibrate` writes the guest's calibration block at 0x1FBE8
+  (centre `REST+1`, ranges ±REST, both flags set), so the guest's own joystick branch
   (`FUN_00059904` -> `FUN_000207BD`) normalises the counted reads straight back to the stick value:
-  proportional, with only the original's 0x400 deadzone and no ramp.  See
+  proportional, with only the original's 0x400 deadzone and no ramp.  The **mouse scheme** keeps
+  scheme 3: the guest's own branch (`0x5999C..0x599E3`) drains the motion counters
+  `[0x1FBC8]`/`[0x1FBCA]` (which `FUN_00020068` accumulates from `INT 33h 0Bh`) and moves the axes
+  by `dx << 5` / `dy << 6`, clamped to ±0x4000, with no ramp and the deflection held;
+  `InputRouter` accumulates `Mouse.current.delta` per host frame, inverts Y (the port's one
+  mouse preference) and drains it once per mouse-scheme sample at the original's count scale,
+  `RaceSession.FeedMouseMotion` adds the counts into the guest counters while the machine is
+  parked (all steps between two race frames accumulate, as `FUN_00020068` adds timer ticks), and
+  `OriginalMouseAxis` applies the same formula on the trace/transcribed path.  The Mouse scheme
+  only samples while `RaceSession.PlayerInControl` holds (a live race past its countdown, not
+  paused, not in a menu, not attract/AI/replay): `InputRouter.MouseControlActive` gates both
+  accumulation and sampling so pointer motion in the pause/options screens cannot steer, and on
+  entering control the host and parked guest mouse axes/counters are cleared so countdown or menu
+  motion cannot veer the start.  While the race runs `RaceSession` hides and locks the OS pointer
+  and releases it for the pause popup, Configuration and results.  See
   `docs/formats/configuration.md`;
 * **rebinding**: the Configuration screen's Controls / Player Controls dialogs transcribe the
   original key-code table and records into `slipstream-config.json`; `InputRouter.Rebind` /
@@ -1949,7 +1963,12 @@ tables and the built groups.
    projected pixel, `docs/race-screen.md` section 7.3).  The lock reads the machine's own target word
    (entity `+0x7C`, written by the aim scan `FUN_000140BF`; its cone half-angle is the weapon record's
    `+0x2C` = 1.79 degrees, doubled by `word[vehicle + 0x46]` bit 1, measured 3.57 degrees in a race),
-   so the presentation never re-decides the gameplay question.  The projectiles are drawn (**`RaceProjectiles`, 2026-12-12**): a shot is a record whose body is
+   so the presentation never re-decides the gameplay question.  **The timer-spawned drones are drawn
+   (2026-12-22):** `RaceDrones` presents every live pool record whose draw body is `0x4A399` with the
+   `DRONE.ART` assembly (`RaceSession.AttachModel`), its position and `+0x48` attitude and its
+   bank-2 shadow - the original spawns these targets in Practice as well (`FUN_0004A291` has no mode
+   test, up to six every 10 s), and they are what the cockpit lock can point at when no opponent is
+   in the field.  The projectiles are drawn (**`RaceProjectiles`, 2026-12-12**): a shot is a record whose body is
    `0x5C481` and the original draws it as a tracer line (ink `0xFD00FE`) - and the sim contract now
    carries 64 entity records, so the shots (and all fourteen pickups) are in the state.  The tracer is
    a **stripe of world geometry** (2026-12-12): three rows of the original's 200-row view - red above

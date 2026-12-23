@@ -1,6 +1,7 @@
 ﻿using System.Collections;
 using NUnit.Framework;
 using Slipstream.Game;
+using Slipstream.Sim;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -138,7 +139,45 @@ namespace Slipstream.PlayMode.Tests
             _disabled.Clear();
             if (_root != null) Object.Destroy(_root);
             _root = null;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
             yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator TheRunningRaceLocksThePointerAndThePausePopupReleasesIt()
+        {
+            // The running race hides and locks the OS pointer; the pause popup is mouse-driven,
+            // so opening it (Escape / OpenPauseMenu) shows and unlocks the pointer, and resuming
+            // locks it again; destroying the race scene restores the pointer.
+            var go = new GameObject("race cursor test");
+            go.SetActive(false);
+            var session = go.AddComponent<RaceSession>();
+            session.Configure(RaceSession.DefaultTrackId, "", "racer0.art", "cars.mat", false);
+            session.ConfigureSource(RaceBootMode.Practice, false);
+            go.SetActive(true);
+            yield return null;                                   // the session's Update applies the state
+
+            Assert.IsNotNull(session.State, "the trace gave the session a race state");
+            Assert.AreEqual(CursorLockMode.Locked, Cursor.lockState, "a running race locks the pointer");
+            Assert.IsFalse(Cursor.visible, "a running race hides the pointer");
+
+            session.OpenPauseMenu();
+            Assert.IsTrue(session.Paused);
+            Assert.AreEqual(CursorLockMode.None, Cursor.lockState, "the pause popup shows an unlocked pointer");
+            Assert.IsTrue(Cursor.visible);
+
+            session.ClosePauseMenu();
+            Assert.IsFalse(session.Paused);
+            Assert.AreEqual(CursorLockMode.Locked, Cursor.lockState, "resuming locks the pointer again");
+            Assert.IsFalse(Cursor.visible);
+
+            _root = go;
+            Object.Destroy(go);
+            yield return null;
+            Assert.AreEqual(CursorLockMode.None, Cursor.lockState, "leaving the race restores the pointer");
+            Assert.IsTrue(Cursor.visible);
+            _root = null;
         }
 
         [UnityTest]

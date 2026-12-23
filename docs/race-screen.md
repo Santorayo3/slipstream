@@ -395,7 +395,10 @@ writes it every frame, and the sim contract carries it verbatim at entity `+0x7C
 does **not** repeat the scan in a presentation component - `RaceSight` reads
 `EntityRecordTable.TargetHandle(playerEntity)`, maps the handle back to a record (a handle is the
 record's byte offset, `FUN_00026F95`'s indexing) and draws the lock only while the word is non-zero.
-An idle frame writes 0 and the red sprite disappears, exactly as in the original.
+An idle frame writes 0 and the red sprite disappears, exactly as in the original.  The target is not
+always an opponent: the timer-spawned `DRONE` targets carry motion-node flags 7 (`0x4A349`, bit 2),
+so the same scan returns them - in Practice (where the field holds only the player) a non-zero word
+is a drone, which `RaceDrones` draws (section 7.5).
 
 **The sight belongs to the cockpit view.**  `FUN_000522C0` has exactly one caller - `0x44B22` inside
 the cockpit view routine `FUN_00044AF1` (the table's row 3).  The chase, TV, external, rear, spring
@@ -496,7 +499,7 @@ order, so `0x4F` read `SPARK` in one session and `CAR4_FR1.SPR` in another (docs
   Measured live in the port's machine: `r29 'FRAG.SHP' draw=0x5c316 body=0x5d24b half=0x0` next to a
   `SMKGRY1.SPR`/`FIRE2.SPR` pair, and the same body carries `SEEKER.SHP` for the guided shot.  The
   debris path is the shot body's `0x202` (`0x5C599`) to the struck entity: the car handler (`0x50651`,
-  inside the body `0x5047C`) asks `FUN_0004F3A0(3)` and the destructible handler (`0x4A3FD`, body
+  inside the body `0x5047C`) asks `FUN_0004F3A0(3)` and the drone handler (`0x4A3FD`, body
   `0x4A3B2`) `FUN_0004F3A0(5)`; `FUN_0004F3A0` first clamps the request against the owed count
   `[0x4F39C]` - refilled to **4 every 1000 ms** by `FUN_0004F36C` - so at most four debris plates
   appear per second.  Each debris record's picture comes from the *struck* model's plate table, which
@@ -519,10 +522,26 @@ order, so `0x4F` read `SPARK` in one session and `CAR4_FR1.SPR` in another (docs
   body `0x4F9EC` then spins the fragment (`+0x2..+0x6` of its block), pulls it down at `0x3D50` per
   frame (clamped at `-0x6FB8`), frees it after `0x2711` ms or when `FUN_00034B97` says it has left the
   track (`0x4F9EC`, message `0x104`);
-* **damage smoke** - an emitter entity whose body is `0x4A3B2`: `FUN_0004F36C` adds the frame delta to
-  `[0x4F398]` and, every 1000 ms, sets the owed count `[0x4F39C]` to 4; `FUN_0004F3A0` spawns them.
+* **the timer-spawned `DRONE` target** - `FUN_0004A291` (called from the race loop at `0x59011`)
+  ticks `[0x4A22C]`; while fewer than six are live (`[0x4A228]`, `0x4A29F`) it asks
+  `FUN_00036282` for a track cell ten steps along and `FUN_0004A306` allocates a `DRONE` entity
+  from `DRONE.ART` (`0x4A234`): `+0x38` = `0x4A3B2` (per-frame body, message `0x104` ->
+  `FUN_0004A4CF`), `+0x3C` = `0x4A399` (`FUN_00011E2F`, the model-assembly draw) and `+0x40` =
+  `FUN_00011EEC` (the shadow body).  The timer is reset to `0x2710` ms (or `0x3E8` ms when no cell
+  was found).  The motion node is created with flags `7` (`0x4A349`), so bit 2 of `word[+0x44]`
+  makes it a target for the aim scan `FUN_000140BF`; its `0x202` branch emits
+  `FUN_0004F3A0(5)` debris and spawns a `0x3A98`-lifetime bonus at its position.  The global
+  `FUN_0004F36C` called by the race loop (`0x57D49`, `0x5918A`) is not an entity: it accumulates
+  the frame delta in `[0x4F398]` and refills the debris-owed count `[0x4F39C]` to 4 every 1000 ms.
 
-**What the port implements.**  `RaceEffects` presents all three families from the pool's own records:
+**What the port implements.**  `RaceDrones` draws every live pool record whose draw body is
+`0x4A399` with the `DRONE.ART` assembly on the craft path (`RaceSession.AttachModel`), at the
+record's `+0x14/+0x18/+0x1C` position and `+0x48` attitude, with its bank-2 shadow when the content
+is open.  The drone is therefore a visible target for the cockpit lock (section 7.3) - the original
+spawns these in Practice too (`FUN_0004A291` has no mode test), and the port's missing draw body
+was why the red `TSIGHT` marker could blink on what looked like empty space.
+
+**What the port implements (effects).**  `RaceEffects` presents all three families from the pool's own records:
 the fragment as a mesh (`ShpFile` -> `ShpMeshBuilder`, the race's `CARS.MAT` and track palette, the
 record's position and `+0x48` basis) - **both** model draw bodies belong to this family, `0x1FB0C`
 (debris) and `0x5C316` (the weapon's own model, i.e. the `FRAG.SHP` impact), because they run the same
@@ -554,9 +573,11 @@ the effect set, each at the share of the view the original gives it.
 
 **Still owed.**
 
-* the **smoke emitter** (`0x4A3B2`) and the **impact bursts** are the machine's own code, so the port
-  draws whatever the records say and never spawns one itself (the burst's primitive and turn sense
-  are now measured: two crossed one-pixel lines, positive turn about the camera +Z).  In a ten-car
+* the **DRONE target** is now drawn (`RaceDrones`, 2026-12-22) - the `0x4A3B2` entity is the
+  timer-spawned `DRONE.ART` target, not a smoke emitter, and its `0x4A399` draw body is presented.
+  The **impact bursts** remain the machine's own code, so the port draws whatever the records say
+  and never spawns one itself (the burst's primitive and turn sense are now measured: two crossed
+  one-pixel lines, positive turn about the camera +Z).  In a ten-car
   race the shot-hit path produces debris records only (measured above) plus the fire trace §7.6
   covers, which is not a pool record; the 32-`SPARK` burst needs a craft to touch the track, which
   the replay used for the measurements never does - the sprite square and crossed-line families were
@@ -1245,7 +1266,7 @@ two cases:
 | `+0x3C` | **`0x42B99`**, the draw body |
 | `+0x48`..`+0x59` | the identity basis (`0x4000, 0, 0, 0, 0x4000, 0, 0, 0, 0x4000`) |
 | `+0x60` | the type after the substitutions above |
-| `+0x64` | the lifetime: `-1` from the loader, `0x3A98` for the one the weapon-hit message `0x4A3B2` spawns |
+| `+0x64` | the lifetime: `-1` from the loader, `0x3A98` for the one the drone's hit branch (`0x4A3FD`, handler body `0x4A3B2`) spawns |
 
 The per-frame body `0x42BD5` takes message `0x104` (tick), subtracts `FUN_00012F03` from `+0x64` and
 frees the record when it goes negative (`-1` = never); message `0x106` frees it outright.

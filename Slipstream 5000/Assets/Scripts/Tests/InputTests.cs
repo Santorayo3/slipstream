@@ -120,6 +120,36 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void TheMouseAxisMatchesFun00059904Scheme3()
+        {
+            // FUN_00059904 at 0x5999C..0x599E3: the motion counters (FUN_000200B0's XCHG of
+            // [0x1FBC8]/[0x1FBCA]) move axis 1 by dx << 5 and axis 2 by dy << 6, clamped to
+            // ±0x4000 as signed 16-bit values; there is no ramp and no return to centre.
+            Assert.AreEqual(5, OriginalMouseAxis.YawShift);
+            Assert.AreEqual(6, OriginalMouseAxis.PitchShift);
+            Assert.AreEqual(32, OriginalMouseAxis.Yaw(0, 1));
+            Assert.AreEqual(64, OriginalMouseAxis.Pitch(0, 1));
+            Assert.AreEqual(-320, OriginalMouseAxis.Yaw(0, -10));
+            Assert.AreEqual(0x4000, OriginalMouseAxis.Yaw(0, 600), "the top clamps");
+            Assert.AreEqual(-0x4000, OriginalMouseAxis.Yaw(0, -600), "the bottom clamps");
+            Assert.AreEqual(0x4000, OriginalMouseAxis.Pitch(0, 300));
+            Assert.AreEqual(-0x4000, OriginalMouseAxis.Pitch(0, -300));
+            Assert.AreEqual(320, OriginalMouseAxis.Yaw(320, 0), "a zero count holds the deflection");
+
+            // the original adds into 16-bit registers before the clamp, so the sum wraps first
+            Assert.AreEqual(0, OriginalMouseAxis.Yaw(0, 2048), "dx 2048 << 5 wraps the low word to 0");
+            Assert.AreEqual(-1536, OriginalMouseAxis.Pitch(0, 1000), "dy 1000 << 6 is 0xFA00 = -1536");
+        }
+
+        [Test]
+        public void TheMouseSchemePortPreferenceIsInvertedY()
+        {
+            // Tier B preference for the port's mouse scheme, not the original's own behaviour:
+            // the original leaves Y un-inverted (positive dy down); the axis scale is unchanged.
+            Assert.IsTrue(InputRouter.InvertMouseY);
+        }
+
+        [Test]
         public void TheMouseAndViewActionsAreBound()
         {
             InputActionMap race = Race(Load());

@@ -749,9 +749,9 @@ namespace Slipstream.Tests
         [Test]
         public void TheGuestControlRecordsTakeTheSchemesAndTheMachinesDeliveryKeys()
         {
-            // The guest machine's record (0x492BA / 0x492CA): a joystick binding keeps its
-            // joystick scheme - FUN_00059904 reads that stick from the gameport - while the
-            // seven words stay the scan codes the plugin presses (g_player1_keys/g_player2_keys).
+            // The guest machine's record (0x492BA / 0x492CA): each scheme is the original's own
+            // (FUN_00059904 reads the gameport for Joystick 1/2, its motion counters for Mouse),
+            // while the seven words stay the scan codes the plugin presses (g_player1_keys/g_player2_keys).
             var p1 = ControlBinding.MachineRecord(ControlBinding.Player1Default(), 1);
             Assert.AreEqual(ControlBinding.SchemeJoystick1, p1.scheme);
             Assert.AreEqual(0x4B, p1.left);
@@ -772,8 +772,12 @@ namespace Slipstream.Tests
 
             var mouse = ControlBinding.Player1KeyboardDefault();
             mouse.scheme = ControlBinding.SchemeMouse;
-            Assert.AreEqual(ControlBinding.SchemeKeyboard, ControlBinding.MachineRecord(mouse, 1).scheme,
-                            "the guest's mouse scheme is not driven: its keyboard scheme takes the keys");
+            var mouseRecord = ControlBinding.MachineRecord(mouse, 1);
+            Assert.AreEqual(ControlBinding.SchemeMouse, mouseRecord.scheme,
+                            "the guest's own mouse scheme (FUN_00059904 scheme 3) reads its motion counters");
+            Assert.AreEqual(0x39, mouseRecord.accel, "its buttons are still the keys the plugin presses");
+            Assert.AreEqual(0x38, mouseRecord.fire);
+            Assert.AreEqual(0x1D, mouseRecord.select);
             Assert.AreEqual(ControlBinding.SchemeKeyboard, ControlBinding.MachineRecord(null, 1).scheme);
 
             byte[] bytes = ControlBinding.MachineRecord(ControlBinding.Player1Default(), 1).ToRecordBytes();

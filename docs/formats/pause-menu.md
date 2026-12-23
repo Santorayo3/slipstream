@@ -69,6 +69,17 @@ The option list descriptor at `0x5403C` has count 4, current 0, up `{-1,0,1,2}`,
   `OpenConfiguration`, which loads `12_Configuration` additively over the frozen race and locks
   Difficulty (`SetFromRace(true)`); closing the Configuration scene returns to the paused popup.
   Row 3 loads `11_Menus` (front end); row 4 calls `Application.Quit()`.
+* The running race hides and locks the OS pointer (`Cursor.lockState = Locked`,
+  `Cursor.visible = false`, `RaceSession.SyncRuntimeState`); pausing, the Configuration overlay and
+  the results screen release it visible and unlocked, and resuming or the results' Replay locks it
+  again.  Mouse input is gated to player control as well: `RaceSession.PlayerInControl` is false
+  while paused and during the countdown, so `InputRouter.MouseControlActive` is false and no
+  mouse motion is accumulated or sampled (the popup's pointer motion cannot steer).  On resume
+  `RaceSession.SyncMouseControl` re-centres the mouse (`InputRouter.ResetMouseAxes` and the
+  parked guest's Mouse-scheme block, live axes and motion counters) before the runner runs again;
+  this includes the original's `FUN_000200B0` drain at `0x58D9D`, with clearing the held
+  deflection being the port's rule.  The race's mouse-scheme steering itself is `FUN_00059904`
+  scheme 3; see `docs/formats/configuration.md`.
 
 Tests: `RacePauseMenuTests` pins the hit table, labels, option arrays, palette indices and the
 `PAUSED.ST0/ST1` strings.

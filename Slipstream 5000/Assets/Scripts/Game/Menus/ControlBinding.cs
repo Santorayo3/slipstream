@@ -163,15 +163,15 @@ namespace Slipstream.Game
         };
 
         /// <summary>
-        /// The scheme word the guest machine's record takes for a host binding: the joystick
-        /// schemes are the original ones (the guest then reads that stick from the gameport at
-        /// 0x201, FUN_00059904's joystick branch); Keyboard and Mouse both run the guest's
-        /// keyboard scheme, whose keys the host presses.
+        /// The scheme word the guest machine's record takes for a host binding: the three
+        /// non-keyboard schemes are the original ones (the guest's FUN_00059904 reads the
+        /// gameport for Joystick 1/2 and its own mouse motion counters for Mouse).
         /// </summary>
         public static int MachineScheme(int scheme)
         {
             if (scheme == SchemeJoystick1) return SchemeJoystick1;
             if (scheme == SchemeJoystick2) return SchemeJoystick2;
+            if (scheme == SchemeMouse) return SchemeMouse;
             return SchemeKeyboard;
         }
 
@@ -180,7 +180,9 @@ namespace Slipstream.Game
         /// binding: its scheme through <see cref="MachineScheme"/>, the seven key words
         /// otherwise (arrows and Space/Alt/Ctrl for player 1, O/P/Q/A and M/X/Z for player 2) -
         /// the plugin delivers every player's buttons and direction keys as those scan codes
-        /// (plugin32.c, <c>g_player1_keys</c>/<c>g_player2_keys</c>).
+        /// (plugin32.c, <c>g_player1_keys</c>/<c>g_player2_keys</c>).  A Mouse record keeps the
+        /// keyboard words too: its scheme answers its buttons from them, and its two axes come
+        /// from [0x1FBC8]/[0x1FBCA] instead of the direction words.
         /// </summary>
         public static ControlBinding MachineRecord(ControlBinding binding, int player)
         {
