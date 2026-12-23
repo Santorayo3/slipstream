@@ -7,9 +7,10 @@
 //   CNFFONT.FNT   0x47215  the screen's font (validated by FontPaletteTable's garagea.spr entry)
 //   CONFIG.ST<n>           the root screen's labels (TITL, BUT1..BUT6)
 //   GENERAL.ST<n>          the General panel's labels and Off/On strings
-//   DETAIL.ST<n>           the Detail panel's title and Ok (BUT1, TITL); its two setting rows
-//                          (Resolution, Reflections) are the port's own, with their three-language
-//                          strings in ResolutionLabels/ReflectionLabels and the value tables below
+//   DETAIL.ST<n>           the Detail panel's title and Ok (BUT1, TITL); its three setting rows
+//                          (Resolution, Reflections, Aspect Ratio) are the port's own, with
+//                          their three-language strings in ResolutionLabels/ReflectionLabels/
+//                          AspectLabels and the value tables below
 //   DIFF.ST<n>             the Difficulty panel's labels and values (CAT1, CAT2, BUT1, TITL,
 //                          OFF0/OFF1, LEV0..LEV2)
 //   SOUND.ST<n>            the Sound panel's labels and values (CAT1..CAT4, BUT1, TITL,
@@ -82,13 +83,15 @@ namespace Slipstream.Game
         public const int DialogOriginX = 39;
         public const int DialogOriginY = 53;
 
-        // The Detail panel's two port rows (the original DETAIL.ST tables only carry the six graphics
+        // The Detail panel's three port rows (the original DETAIL.ST tables only carry the six graphics
         // rows' tags, CAT1..CAT6).  English is the table's fallback; French and German follow the
         // original tables' own style (French keeps Off/On, German uses Aus/Ein).
         public const string ResolutionLabel = "Resolution:";
         public const string ReflectionsLabel = "Reflections:";
+        public const string AspectLabel = "Aspect Ratio:";
         public static readonly string[] ResolutionLabels = { "Resolution:", "Résolution:", "Auflösung:" };
         public static readonly string[] ReflectionLabels = { "Reflections:", "Réflexions:", "Reflexionen:" };
+        public static readonly string[] AspectLabels = { "Aspect Ratio:", "Format d'image:", "Seitenverhältnis:" };
         public static readonly string[] ResolutionNames = { "High", "Medium", "Low" };
         public static readonly string[][] ResolutionNamesByLanguage =
         {
@@ -102,6 +105,13 @@ namespace Slipstream.Game
             new[] { "Off", "On" },
             new[] { "Off", "On" },
             new[] { "Aus", "Ein" },
+        };
+        public static readonly string[] AspectNames = { "Wide", "4:3" };
+        public static readonly string[][] AspectNamesByLanguage =
+        {
+            new[] { "Wide", "4:3" },
+            new[] { "Large", "4:3" },
+            new[] { "Breit", "4:3" },
         };
 
         public const int PictureWidth = 320;
@@ -174,6 +184,19 @@ namespace Slipstream.Game
         public static string ReflectionName(bool on, int language) =>
             ReflectionNamesByLanguage[Mathf.Clamp(language, 0, ReflectionNamesByLanguage.Length - 1)]
                                      [on ? 1 : 0];
+
+        /// <summary>The Aspect Ratio value's English string: 0 Wide, 1 4:3.</summary>
+        public static string AspectName(int aspectRatio) =>
+            AspectNames[Mathf.Clamp(aspectRatio, 0, AspectNames.Length - 1)];
+
+        /// <summary>The Aspect Ratio value in one of the three languages.</summary>
+        public static string AspectName(int aspectRatio, int language) =>
+            AspectNamesByLanguage[Mathf.Clamp(language, 0, AspectNamesByLanguage.Length - 1)]
+                                 [Mathf.Clamp(aspectRatio, 0, AspectNames.Length - 1)];
+
+        /// <summary>The Aspect Ratio label in one of the three languages.</summary>
+        public static string AspectLabelFor(int language) =>
+            AspectLabels[Mathf.Clamp(language, 0, AspectLabels.Length - 1)];
 
         public bool TryBuild(out ContentProblem problem)
         {

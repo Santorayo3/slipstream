@@ -120,47 +120,62 @@ namespace Slipstream.Tests
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.General, 5, 0, 1), "Ok is last");
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.General, 0, -1, 0), "no left/right");
 
-            CollectionAssert.AreEqual(new[] { -1, 0, 1 }, ConfigurationScreen.DetailUp);
-            CollectionAssert.AreEqual(new[] { 1, 2, -1 }, ConfigurationScreen.DetailDown);
+            CollectionAssert.AreEqual(new[] { -1, 0, 1, 2 }, ConfigurationScreen.DetailUp);
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, -1 }, ConfigurationScreen.DetailDown);
+            CollectionAssert.AreEqual(new[] { -1, -1, -1, -1 }, ConfigurationScreen.DetailLeft);
+            CollectionAssert.AreEqual(new[] { -1, -1, -1, -1 }, ConfigurationScreen.DetailRight);
             Assert.AreEqual(0, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 1), "Resolution");
             Assert.AreEqual(1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 2), "Reflections");
-            Assert.AreEqual(2, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 3), "Ok");
-            Assert.AreEqual(-1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 4), "the title is not an item");
+            Assert.AreEqual(2, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 3), "Aspect Ratio");
+            Assert.AreEqual(3, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 4), "Ok");
+            Assert.AreEqual(-1, ConfigurationScreen.ItemForRow(ConfigurationScreen.Panel.Detail, 5), "the title is not an item");
             Assert.AreEqual(1, ConfigurationScreen.RowForItem(ConfigurationScreen.Panel.Detail, 0));
             Assert.AreEqual(2, ConfigurationScreen.RowForItem(ConfigurationScreen.Panel.Detail, 1));
+            Assert.AreEqual(3, ConfigurationScreen.RowForItem(ConfigurationScreen.Panel.Detail, 2));
+            Assert.AreEqual(4, ConfigurationScreen.RowForItem(ConfigurationScreen.Panel.Detail, 3));
             Assert.AreEqual(1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 0, 0, 1), "Resolution down = Reflections");
-            Assert.AreEqual(2, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 1, 0, 1), "Reflections down = Ok");
-            Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 2, 0, 1), "Ok is last");
+            Assert.AreEqual(2, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 1, 0, 1), "Reflections down = Aspect Ratio");
+            Assert.AreEqual(3, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 2, 0, 1), "Aspect Ratio down = Ok");
+            Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 3, 0, 1), "Ok is last");
             Assert.AreEqual(-1, ConfigurationScreen.NextItem(ConfigurationScreen.Panel.Detail, 0, -1, 0), "no left/right");
         }
 
         [Test]
-        public void TheDetailPanelHasResolutionAndReflectionsRows()
+        public void TheDetailPanelHasResolutionReflectionsAndAspectRows()
         {
-            Assert.AreEqual(4, ConfigurationScreen.DetailRects.Length);
+            Assert.AreEqual(5, ConfigurationScreen.DetailRects.Length);
             CollectionAssert.AreEqual(new[] { 25, 43, 281, 59 }, ConfigurationScreen.DetailRects[0]);
             CollectionAssert.AreEqual(new[] { 25, 63, 281, 79 }, ConfigurationScreen.DetailRects[1]);
-            CollectionAssert.AreEqual(new[] { 100, 169, 195, 187 }, ConfigurationScreen.DetailRects[2]);
-            CollectionAssert.AreEqual(new[] { 100, 10, 220, 28 }, ConfigurationScreen.DetailRects[3]);
+            CollectionAssert.AreEqual(new[] { 25, 83, 281, 99 }, ConfigurationScreen.DetailRects[2]);
+            CollectionAssert.AreEqual(new[] { 100, 169, 195, 187 }, ConfigurationScreen.DetailRects[3]);
+            CollectionAssert.AreEqual(new[] { 100, 10, 220, 28 }, ConfigurationScreen.DetailRects[4]);
 
             Assert.AreEqual(1, ConfigurationScreen.DetailRowAt(25f, 43f), "Resolution");
             Assert.AreEqual(1, ConfigurationScreen.DetailRowAt(281f, 59f), "Resolution");
             Assert.AreEqual(2, ConfigurationScreen.DetailRowAt(100f, 70f), "Reflections");
             Assert.AreEqual(2, ConfigurationScreen.DetailRowAt(281f, 79f), "Reflections");
-            Assert.AreEqual(3, ConfigurationScreen.DetailRowAt(147f, 178f), "Ok");
-            Assert.AreEqual(4, ConfigurationScreen.DetailRowAt(160f, 20f), "title");
-            Assert.AreEqual(3, ConfigurationScreen.OptionCount(ConfigurationScreen.Panel.Detail));
+            Assert.AreEqual(3, ConfigurationScreen.DetailRowAt(100f, 90f), "Aspect Ratio");
+            Assert.AreEqual(3, ConfigurationScreen.DetailRowAt(281f, 99f), "Aspect Ratio");
+            Assert.AreEqual(4, ConfigurationScreen.DetailRowAt(147f, 178f), "Ok");
+            Assert.AreEqual(5, ConfigurationScreen.DetailRowAt(160f, 20f), "title");
+            Assert.AreEqual(4, ConfigurationScreen.OptionCount(ConfigurationScreen.Panel.Detail));
 
             Assert.AreEqual("Resolution:", ConfigurationArt.ResolutionLabel);
             Assert.AreEqual("Reflections:", ConfigurationArt.ReflectionsLabel);
+            Assert.AreEqual("Aspect Ratio:", ConfigurationArt.AspectLabel);
             Assert.AreEqual("High", ConfigurationArt.ResolutionName(0));
             Assert.AreEqual("Medium", ConfigurationArt.ResolutionName(1));
             Assert.AreEqual("Low", ConfigurationArt.ResolutionName(2));
             Assert.AreEqual("Low", ConfigurationArt.ResolutionName(9), "out-of-range clamps to Low");
+            Assert.AreEqual("Wide", ConfigurationArt.AspectName(0));
+            Assert.AreEqual("4:3", ConfigurationArt.AspectName(1));
+            Assert.AreEqual("4:3", ConfigurationArt.AspectName(7), "out-of-range clamps to 4:3");
 
             Assert.AreEqual(1, ConfigurationSettings.NextResolution(0), "High -> Medium");
             Assert.AreEqual(2, ConfigurationSettings.NextResolution(1), "Medium -> Low");
             Assert.AreEqual(0, ConfigurationSettings.NextResolution(2), "Low -> High");
+            Assert.AreEqual(1, ConfigurationSettings.NextAspectRatio(0), "Wide -> 4:3");
+            Assert.AreEqual(0, ConfigurationSettings.NextAspectRatio(1), "4:3 -> Wide");
         }
 
         [Test]
@@ -172,6 +187,9 @@ namespace Slipstream.Tests
             Assert.AreEqual("Reflections:", ConfigurationArt.ReflectionsLabelFor(0));
             Assert.AreEqual("Réflexions:", ConfigurationArt.ReflectionsLabelFor(1));
             Assert.AreEqual("Reflexionen:", ConfigurationArt.ReflectionsLabelFor(2));
+            Assert.AreEqual("Aspect Ratio:", ConfigurationArt.AspectLabelFor(0));
+            Assert.AreEqual("Format d'image:", ConfigurationArt.AspectLabelFor(1));
+            Assert.AreEqual("Seitenverhältnis:", ConfigurationArt.AspectLabelFor(2));
 
             CollectionAssert.AreEqual(new[] { "High", "Medium", "Low" }, ConfigurationArt.ResolutionNamesByLanguage[0]);
             Assert.AreEqual("Haute", ConfigurationArt.ResolutionName(0, 1));
@@ -188,6 +206,16 @@ namespace Slipstream.Tests
             Assert.AreEqual("On", ConfigurationArt.ReflectionName(true, 1));
             Assert.AreEqual("Aus", ConfigurationArt.ReflectionName(false, 2));
             Assert.AreEqual("Ein", ConfigurationArt.ReflectionName(true, 2));
+
+            CollectionAssert.AreEqual(new[] { "Wide", "4:3" }, ConfigurationArt.AspectNamesByLanguage[0]);
+            CollectionAssert.AreEqual(new[] { "Large", "4:3" }, ConfigurationArt.AspectNamesByLanguage[1]);
+            CollectionAssert.AreEqual(new[] { "Breit", "4:3" }, ConfigurationArt.AspectNamesByLanguage[2]);
+            Assert.AreEqual("Wide", ConfigurationArt.AspectName(0, 0));
+            Assert.AreEqual("4:3", ConfigurationArt.AspectName(1, 0));
+            Assert.AreEqual("Large", ConfigurationArt.AspectName(0, 1));
+            Assert.AreEqual("4:3", ConfigurationArt.AspectName(1, 1));
+            Assert.AreEqual("Breit", ConfigurationArt.AspectName(0, 2));
+            Assert.AreEqual("4:3", ConfigurationArt.AspectName(1, 2));
         }
 
         [Test]
@@ -295,6 +323,7 @@ namespace Slipstream.Tests
             Assert.AreEqual(1, settings.speedDisplay, "[0x492de] = 1 (km/h)");
             Assert.AreEqual(0, settings.resolution, "the port's Resolution defaults to High");
             Assert.IsTrue(settings.reflections, "the port's Reflections default to On");
+            Assert.AreEqual(0, settings.aspectRatio, "the port's Aspect Ratio defaults to Wide");
             Assert.AreEqual(1, settings.difficulty, "[0x492ea] = 1 (Normal)");
             Assert.IsTrue(settings.damage, "[0x492ee] = 1 (On)");
             Assert.IsTrue(settings.soundEffects, "[0x492e0] = 1 (On)");
@@ -390,6 +419,7 @@ namespace Slipstream.Tests
                 Assert.AreEqual(1, missing.speedDisplay);
                 Assert.AreEqual(0, missing.resolution);
                 Assert.IsTrue(missing.reflections);
+                Assert.AreEqual(0, missing.aspectRatio);
                 Assert.AreEqual(1, missing.difficulty);
                 Assert.IsTrue(missing.damage);
                 Assert.IsTrue(missing.soundEffects);
@@ -406,6 +436,7 @@ namespace Slipstream.Tests
                     speedDisplay = 0,
                     resolution = 2,
                     reflections = false,
+                    aspectRatio = 1,
                     difficulty = 2,
                     damage = false,
                     soundEffects = false,
@@ -418,6 +449,7 @@ namespace Slipstream.Tests
                 StringAssert.Contains("\"language\": 2", File.ReadAllText(path));
                 StringAssert.Contains("\"resolution\": 2", File.ReadAllText(path));
                 StringAssert.Contains("\"reflections\": false", File.ReadAllText(path));
+                StringAssert.Contains("\"aspectRatio\": 1", File.ReadAllText(path));
                 StringAssert.Contains("\"difficulty\": 2", File.ReadAllText(path));
                 StringAssert.Contains("\"damage\": false", File.ReadAllText(path));
                 StringAssert.Contains("\"soundEffects\": false", File.ReadAllText(path));
@@ -433,6 +465,7 @@ namespace Slipstream.Tests
                 Assert.AreEqual(0, loaded.speedDisplay);
                 Assert.AreEqual(2, loaded.resolution);
                 Assert.IsFalse(loaded.reflections);
+                Assert.AreEqual(1, loaded.aspectRatio);
                 Assert.AreEqual(2, loaded.difficulty);
                 Assert.IsFalse(loaded.damage);
                 Assert.IsFalse(loaded.soundEffects);
@@ -454,6 +487,7 @@ namespace Slipstream.Tests
                 Assert.IsTrue(partial.weaponsMonitor);
                 Assert.IsTrue(partial.trackMap);
                 Assert.IsTrue(partial.reflections);
+                Assert.AreEqual(0, partial.aspectRatio);
                 Assert.AreEqual(1, partial.difficulty);
                 Assert.IsTrue(partial.damage);
                 Assert.IsTrue(partial.soundEffects);
@@ -468,6 +502,10 @@ namespace Slipstream.Tests
                 // an out-of-range resolution is clamped to High
                 File.WriteAllText(path, "{\"resolution\": 7}");
                 Assert.AreEqual(0, ConfigurationSettings.Load(path).resolution);
+
+                // an out-of-range aspect ratio is clamped to Wide
+                File.WriteAllText(path, "{\"aspectRatio\": 7}");
+                Assert.AreEqual(0, ConfigurationSettings.Load(path).aspectRatio);
 
                 // an out-of-range difficulty is reset to Normal
                 File.WriteAllText(path, "{\"difficulty\": 9}");

@@ -19,10 +19,11 @@
 //   reverseAccel    [0x493E8]  0 = Off, 1 = On       (FUN_00049a40, toggled in FUN_0004827E)
 //   joystick cal.   [0x493CE]  [0x493DA]  the two calibrated device records (FUN_00020546)
 //
-// The port's Detail panel replaces the original's six graphics rows with two settings of its own:
+// The port's Detail panel replaces the original's six graphics rows with three settings of its own:
 //
-//   resolution 0 = High (native display), 1 = Medium (480 px high), 2 = Low (240 px high)
-//   reflections 0 = Off, 1 = On (the water reflection experiment, CAN's river surface)
+//   resolution   0 = High (native display), 1 = Medium (480 px high), 2 = Low (240 px high)
+//   reflections  0 = Off, 1 = On (the water reflection experiment, CAN's river surface)
+//   aspectRatio  0 = Wide, 1 = 4:3 (letterbox the race view and HUD to the original 4:3 frame)
 //
 // This port also writes them to a JSON file.  The file lives beside the executable in a player (the
 // parent of Application.dataPath, which is the `_Data` folder inside it), so the whole build folder
@@ -50,6 +51,9 @@ namespace Slipstream.Game
         public const int DefaultSpeedDisplay = 1;
         public const int DefaultResolution = 0;
         public const bool DefaultReflections = true;
+        public const int DefaultAspectRatio = 0;
+        public const int AspectWide = 0;
+        public const int AspectFourThree = 1;
         public const int DefaultDifficulty = 1;
         public const bool DefaultDamage = true;
         public const bool DefaultSoundEffects = true;
@@ -65,6 +69,7 @@ namespace Slipstream.Game
         public int speedDisplay = DefaultSpeedDisplay;
         public int resolution = DefaultResolution;
         public bool reflections = DefaultReflections;
+        public int aspectRatio = DefaultAspectRatio;
         public int difficulty = DefaultDifficulty;
         public bool damage = DefaultDamage;
         public bool soundEffects = DefaultSoundEffects;
@@ -124,6 +129,9 @@ namespace Slipstream.Game
 
         /// <summary>0 = High, 1 = Medium, 2 = Low; the Detail row cycles in that order.</summary>
         public static int NextResolution(int resolution) => (resolution + 1) % 3;
+
+        /// <summary>0 = Wide, 1 = 4:3; the Detail row toggles between them.</summary>
+        public static int NextAspectRatio(int aspectRatio) => (aspectRatio + 1) % 2;
 
         /// <summary>0 = Easy, 1 = Normal, 2 = Hard; FUN_00049f14 increments and wraps past 2 to 0.</summary>
         public static int NextDifficulty(int difficulty) => (difficulty + 1) % 3;
@@ -215,6 +223,7 @@ namespace Slipstream.Game
             speedDisplay = DefaultSpeedDisplay;
             resolution = DefaultResolution;
             reflections = DefaultReflections;
+            aspectRatio = DefaultAspectRatio;
             difficulty = DefaultDifficulty;
             damage = DefaultDamage;
             soundEffects = DefaultSoundEffects;
@@ -252,6 +261,7 @@ namespace Slipstream.Game
             if (language < 0 || language > 2) language = DefaultLanguage;
             if (speedDisplay != 0) speedDisplay = 1;
             if (resolution < 0 || resolution > 2) resolution = DefaultResolution;
+            if (aspectRatio != AspectFourThree) aspectRatio = DefaultAspectRatio;
             if (difficulty < 0 || difficulty > 2) difficulty = DefaultDifficulty;
             if (engineSounds < 0 || engineSounds > 2) engineSounds = DefaultEngineSounds;
             if (music < 0 || music > 2) music = DefaultMusic;

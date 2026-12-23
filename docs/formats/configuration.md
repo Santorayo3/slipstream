@@ -8,9 +8,10 @@ routine `FUN_0005609f`, and `FUN_0005b84e`'s hit test over a count-prefixed tabl
 
 Status: **decoded and implemented for the root, General, Difficulty, Sound and Controls panels**
 (General 2026-12-16, Difficulty 2026-12-19, Sound 2026-12-19, Controls 2026-12-20); the **Detail
-panel is implemented as the port's Resolution and Reflections options** (Resolution 2026-12-17,
-Reflections 2026-12-22) using `FUN_000475d2`'s layout instead of its six graphics rows.  The port
-omits the two Calibrate Joystick buttons.  The current gaps are listed under "Still owed" below.
+panel is implemented as the port's Resolution, Reflections and Aspect Ratio options** (Resolution
+2026-12-17, Reflections 2026-12-22, Aspect Ratio 2026-12-23) using `FUN_000475d2`'s layout instead
+of its six graphics rows.  The port omits the two Calibrate Joystick buttons.  The current gaps are
+listed under "Still owed" below.
 
 ## What the screen loads
 
@@ -273,6 +274,10 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     race is covered by the configuration overlay:
     * `speedDisplay` (`[0x492DE]`) drives `RaceHud.kilometres` (715/mph or 444/km/h).
     * `resolution` drives `RaceResolutionRenderer` (the Detail section below).
+    * `aspectRatio` (the port's Detail row, default Wide) drives `RaceResolutionRenderer`'s 4:3
+      presentation: 4:3 adds black bars outside a centred 4:3 rectangle, insets the 3D camera
+      viewports into it and moves the HUD's corner-anchored elements inside it (the Detail section
+      below).
     * `reflections` (the port's Detail row, default true) drives `WaterReflection.ReflectionActive`:
       Off stops the mirror pass and drops the water shader's reflection branch, On resumes it.
     * `trackMap` (`[0x492FE]`) gates `RaceMinimap` at the race loop's own test (`0x58B52`); Off
@@ -299,6 +304,7 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     "speedDisplay": 1,
     "resolution": 0,
     "reflections": true,
+    "aspectRatio": 0,
     "difficulty": 1,
     "damage": true,
     "soundEffects": true,
@@ -325,7 +331,7 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
   `trackMap` 1, `speedDisplay` 1, `difficulty` 1 Normal, `damage` 1 On, `soundEffects` 1 On,
   `engineSounds` 1 Quiet, `speech` 1 On, `music` 1 Quiet, `controls2` the record at `0x492CA`
   = Keyboard / O P Q A / M X Z, `reverseAccelerator` 0 Off) plus the port's `resolution` 0
-  (High), `reflections` true (On) and its default Player 1 gamepad buttons: Joystick 1, arrows (as the record at
+  (High), `reflections` true (On), `aspectRatio` 0 (Wide) and its default Player 1 gamepad buttons: Joystick 1, arrows (as the record at
   `0x492BA`), Accelerate 137 = J1RT (right trigger, `ControlBinding.DefaultPlayer1Accel`),
   Shoot 130 = J1B1 (south button, `DefaultPlayer1Fire`), Select 131 = J1B2 (east button,
   `DefaultPlayer1Select`) - the image record's own J1B1/J1B2/S (`ControlBinding.ImagePlayer1*`
@@ -333,15 +339,16 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
   root's `SLIPSTRM.CFG` is separate and uses the keyboard records (`Player1KeyboardDefault`,
   `Player2Default`), not these defaults.
   A missing, malformed or partial file falls back to the defaults field by field; `language` is
-  clamped to 0..2, `speedDisplay` to 0/1, `resolution` to 0..2, `difficulty` to 0..2,
-  `engineSounds` and `music` to 0..2, each record scheme to 0..3, unknown key/button codes to the
-  keyboard defaults, and calibration ranges to `[-1, 1]` (an out-of-range value returns to its
-  default).
-* **Detail panel (port's Resolution and Reflections options, 2026-12-17 / 2026-12-22)**: the
+  clamped to 0..2, `speedDisplay` to 0/1, `resolution` to 0..2, `aspectRatio` to 0/1, `difficulty`
+  to 0..2, `engineSounds` and `music` to 0..2, each record scheme to 0..3, unknown key/button
+  codes to the keyboard defaults, and calibration ranges to `[-1, 1]` (an out-of-range value returns
+  to its default).
+* **Detail panel (port's Resolution, Reflections and Aspect Ratio options, 2026-12-17 / 2026-12-22 /
+  2026-12-23)**: the
   original's `FUN_000475d2` loop and `FUN_000476a5` draw have eight hit rectangles at `0x478d2` and
   six graphics rows with labels `CAT1`..`CAT6` and values from `OFF`/`TEX`/`WIN`/`SHA` tags in
-  `DETAIL.ST<lang>`.  The port keeps the panel's title and Ok button and uses its first two rows
-  (25,43)-(281,59) and (25,63)-(281,79) for two options of our own:
+  `DETAIL.ST<lang>`.  The port keeps the panel's title and Ok button and uses its first three rows
+  (25,43)-(281,59), (25,63)-(281,79) and (25,83)-(281,99) for three options of our own:
   - row 1 label **`Resolution:`** at (31, 46) and value centred in original `FUN_000476a5`'s value
     box 190..281 at y 47: **`High`** (`0`), **`Medium`** (`1`), **`Low`** (`2`); clicking the row
     cycles High -> Medium -> Low -> High;
@@ -351,29 +358,57 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     flat-water tracks (CAN, AMAZON, LONDON, NORWAY, HAWAII): `WaterReflection` reads
     `ConfigurationSettings.reflections` every frame, so the change takes effect live, including
     from the race's pause menu;
-  - the two labels and their values are the port's own strings (the original tables have no such
-    tags) in all three languages - English `Resolution:` / `Reflections:` / `High` `Medium` `Low` /
-    `Off` `On`, French `Résolution:` / `Réflexions:` / `Haute` `Moyenne` `Basse` / `Off` `On`, and
-    German `Auflösung:` / `Reflexionen:` / `Hoch` `Mittel` `Niedrig` / `Aus` `Ein`
-    (`ConfigurationArt.ResolutionLabelFor`, `ReflectionsLabelFor`, `ResolutionName`, `ReflectionName`);
+  - row 3 label **`Aspect Ratio:`** at (31, 86) and value in the same value box at y 87:
+    **`Wide`** (`0`, the default) / **`4:3`** (`1`); clicking the row toggles it.  `Wide` keeps the
+    race presentation as before (Hor+ on a wide display); `4:3` fits the race into the original's
+    centred 4:3 viewport: black bars cover the display outside it, the 3D camera viewports are
+    inset into it, and the HUD canvases' corner-anchored elements are laid out inside it (see
+    `RaceResolutionRenderer` below);
+  - the three labels and their values are the port's own strings (the original tables have no such
+    tags) in all three languages - English `Resolution:` / `Reflections:` / `Aspect Ratio:` /
+    `High` `Medium` `Low` / `Off` `On` / `Wide` `4:3`, French `Résolution:` / `Réflexions:` /
+    `Format d'image:` / `Haute` `Moyenne` `Basse` / `Off` `On` / `Large` `4:3`, and German
+    `Auflösung:` / `Reflexionen:` / `Seitenverhältnis:` / `Hoch` `Mittel` `Niedrig` / `Aus` `Ein` /
+    `Breit` `4:3` (`ConfigurationArt.ResolutionLabelFor`, `ReflectionsLabelFor`, `AspectLabelFor`,
+    `ResolutionName`, `ReflectionName`, `AspectName`);
   - every change saves immediately and raises `ConfigurationSettings.Changed`;
   - Ok is the original (100,169)-(195,187) `BUT1` row and returns to the root; Escape does the same;
   - the title (100,10)-(220,28) and Ok label come from `DETAIL.ST<lang>` (`TITL` = Detail / Détail /
     Details, `BUT1` = Ok / Ok / OK).
-  The other four original rows are not built, so the panel's hit table and option list have four
-  and three entries respectively (`ConfigurationScreen.DetailRects`, `DetailUp`/`DetailDown`).
-  The setting's rendering effect is **virtual resolution only** - the display resolution never
-  changes:
+  The other three original graphics rows are not built, so the panel's hit table and option list
+  have five and four entries respectively (`ConfigurationScreen.DetailRects`,
+  `DetailUp`/`DetailDown`).  The setting's rendering effect is **virtual resolution only** - the
+  display resolution never changes:
   - **High** (0): nothing; the race's 3D cameras render straight to the display as before;
   - **Medium** (1): the race scene's `RaceCamera` 3D cameras render into one `RenderTexture` 480 px
-    high; its width follows the display's aspect ratio;
+    high; its width follows the display's aspect ratio (or is 4:3 when Aspect Ratio is `4:3`);
   - **Low** (2): the same at 240 px high (the original's 240-row screen height).
   `RaceResolutionRenderer` (added by `RaceSession.Awake`, like `RaceLoadingScreen`) owns that
   texture, assigns it as every `RaceCamera`'s `targetTexture` and displays it through a
   full-screen presenter canvas at sorting order -100, behind the HUD (0), pause menu (5) and
-  configuration overlay (10).  Because it is a normal Unity render target the split-screen
-  viewport rectangles map onto the virtual frame; the HUD canvases and the rear-view mirror's own
-  render texture keep the display's resolution.
+  configuration overlay (10).  If Aspect Ratio is **4:3**, `AspectRect` fits the display to the
+  original 16:12 rectangle (side bars on a wider display, top/bottom bars on a narrower one);
+  - with **High** (no RenderTexture) each camera's own rect is inset through
+    `ViewportRect(baseRect, screenAspect, aspectRatio)` so its 3D view sits in the 4:3 rectangle;
+  - with **Medium/Low** the virtual texture is created at 4:3 (e.g. 640x480 / 320x240) and the
+    presenter canvas shows it anchored to the centred 4:3 rectangle instead of stretched full screen;
+  - a `Canvas` with four black `Image` bars at sorting order -50 covers everything outside
+    that rectangle and also the original's four black columns on each side (columns 0..3 and
+    316..319 of the 320-column screen), leaving the 312-column viewport 4..315:
+    `AspectContentRect(fit)` is exactly the console's own width (`ConsoleWidth / ScreenWidth`),
+    so the cockpit sprite at the bottom meets the bars on both sides instead of leaving terrain
+    visible beside it;
+  - each HUD canvas (both `HUD` and the split screen's inactive `HUD 2`) gets a child
+    `RaceAspectFrame` sized to `FitSize(width, height) = 4:3`; every corner-anchored child is
+    parented under that frame, so speed/rank/clock/lap/best lap, the comment face, console and
+    bars, the minimap, the rear-view box and the weapon/sight overlays are laid out inside the 4:3
+    viewport.  In Wide the frame is the full canvas, so nothing moves.  `RaceSight` maps its
+    projection through the camera's base full/split rect and, in 4:3, onto the 312-column
+    content rect (columns 4..315 of the frame), keeping the sight and the target lock on the
+    projected pixels inside the frame.
+  The display resolution, the rear-view mirror's own render texture and the configuration
+  overlay itself stay untouched; `RaceCamera.ViewportRect`'s full/split rectangles still split the
+  same virtual frame.
 * **Difficulty panel (2026-12-19)**: the original `FUN_00047fee` loop and `FUN_000480c7` draw are
   transcribed into `ConfigurationScreen.Panel.Difficulty`, with the four-button table
   `DifficultyRects` / option list `DifficultyUp`/`DifficultyDown` and the two settings
@@ -533,8 +568,8 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
 
 ## Still owed
 
-* `Detail` (`FUN_000475d2`) is built as the port's Resolution and Reflections panel above; the
-  original's six graphics settings are not transcribed.
+* `Detail` (`FUN_000475d2`) is built as the port's Resolution, Reflections and Aspect Ratio panel
+  above; the original's six graphics settings are not transcribed.
 * **Difficulty and Damage reach the original machine; the C# fallback's contact caller is still
   owed.**  `MachineHost` captures `ConfigurationSettings.difficulty`/`damage` on the main thread
   and writes `[0x492EA]`, `[0x492EE]` and both override words (`[0x47234]`/`[0x47238] = -1)

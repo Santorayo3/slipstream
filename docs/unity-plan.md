@@ -776,6 +776,13 @@ most recent *steps* is not the same thing and leaves a 12 Hz staircase (measured
   match = 1, so one canvas unit is one of the original's rows at every screen size and the extra
   width appears beside the anchored elements; they do not stretch.  Each text's `localScale.x` is
   the original column aspect (5/6), so the glyphs keep the shape they had on the 4:3 screen.
+  The Configuration screen's Detail/**Aspect Ratio** row (2026-12-23) exposes a **4:3** mode that
+  opts out of Hor+: `RaceResolutionRenderer` fits the race into a centred 4:3 rectangle (black bars
+  outside on a wider display, top/bottom bars on a narrower one, plus the original's 4-column black
+  margins so the 312-column console meets the bars exactly), insets the `RaceCamera` viewports
+  (or renders the virtual texture at 4:3 and fits the presenter), and wraps each HUD canvas's
+  corner-anchored elements in a `RaceAspectFrame` of that rectangle; **Wide** (the default) keeps
+  the Hor+ layout above.
 * **Cockpit**: do **not** stretch the 4:3 cockpit bitmap.  The elements are anchored where
   the original draws them (docs/race-screen.md section 6): the speed readout in the
   **top-left**, the rank sprite, lap clock, lap line and best lap in the **top-right**, and

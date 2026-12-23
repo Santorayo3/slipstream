@@ -192,9 +192,10 @@ namespace Slipstream.Game
             Show(sight, armed);
             // FUN_0005C28B: the neutral sight is blitted at the projection centre minus (0xE, 0xB).
             // FUN_00018BAD hands that routine [0x1814C]/[0x18150] - the centre of the view the race
-            // screen projects into - which in the port is the camera's own viewport centre.
+            // screen projects into - which in the port is the centre of the camera's full or split
+            // viewport inside the HUD's 4:3 frame.
             if (armed && view != null)
-                Place(sight, SpriteRect(SightWidth, SightHeight, ToPixels(view.rect.center), SightLeft, SightAbove));
+                Place(sight, SpriteRect(SightWidth, SightHeight, ToPixels(ViewBaseRect().center), SightLeft, SightAbove));
 
             // FUN_000522C0 hands FUN_0005C234 word[vehicle + 0x1C]; the lock follows that entity.
             // The word is the machine's own aim-scan verdict (entity +0x7C), so nothing is scanned
@@ -238,11 +239,28 @@ namespace Slipstream.Game
 
         RectTransform CanvasRect()
         {
+            if (sight != null)
+            {
+                var frame = sight.GetComponentInParent<RaceAspectFrame>();
+                if (frame != null) return (RectTransform)frame.transform;
+            }
             Canvas canvas = sight != null ? sight.GetComponentInParent<Canvas>() : null;
             if (canvas == null && target != null) canvas = target.GetComponentInParent<Canvas>();
             if (canvas == null) return null;
             canvas = canvas.rootCanvas;
             return (RectTransform)canvas.transform;
+        }
+
+        /// <summary>
+        /// The camera's full or split viewport inside the race frame, before any 4:3 inset.  The
+        /// HUD frame is the whole 4:3 view, so projection points map through this rect.
+        /// </summary>
+        Rect ViewBaseRect()
+        {
+            RaceCamera raceCamera = ViewCamera();
+            if (raceCamera == null) return new Rect(0f, 0f, 1f, 1f);
+            bool split = session != null && session.IsSplitScreen;
+            return RaceCamera.ViewportRect(split, raceCamera.Player);
         }
 
         void Place(Image element, Vector2 anchored)
@@ -266,10 +284,19 @@ namespace Slipstream.Game
             target.sprite = sprite;
         }
 
+        bool FourThreeFrame()
+        {
+            if (sight == null) return false;
+            RaceAspectFrame frame = sight.GetComponentInParent<RaceAspectFrame>();
+            return frame != null && frame.FourThree;
+        }
+
         /// <summary>
         /// FUN_0001A6BF: the target's pixel in the view, with its carry when the point is off screen.
         /// The pixel is the camera's own projection (the port draws the view with its own camera, so
         /// the lock sits on the craft as it is drawn), expressed in the 320x200 screen the HUD uses.
+        /// In the 4:3 frame the camera's viewport maps to the original's 312-column viewport
+        /// (columns 4..315); its outer four columns are the black margins the bars cover.
         /// </summary>
         bool TryProject(Vector3 world, out Vector2 pixel)
         {
@@ -277,10 +304,19 @@ namespace Slipstream.Game
             if (view == null) return false;
             Vector3 point = view.WorldToViewportPoint(world);
             if (point.z <= 0f || point.x < 0f || point.x > 1f || point.y < 0f || point.y > 1f) return false;
-            // the camera's viewport point is relative to its own rect (the split screen's view is
-            // a sub-rectangle of the screen); the HUD canvas spans the whole screen
-            Rect rect = view.rect;
-            pixel = ToPixels(new Vector2(rect.x + point.x * rect.width, rect.y + point.y * rect.height));
+            // the camera's viewport point is relative to its own full/split rect; the HUD frame
+            // spans the whole 4:3 view the projection maps into
+            Rect rect = ViewBaseRect();
+            float x = rect.x + point.x * rect.width;
+            float y = rect.y + point.y * rect.height;
+            if (FourThreeFrame())
+            {
+                const float columns = RaceResolutionRenderer.ViewportRightColumn -
+                                      RaceResolutionRenderer.ViewportLeftColumn + 1f;
+                x = (RaceResolutionRenderer.ViewportLeftColumn + x * columns) /
+                    RaceResolutionRenderer.ScreenColumns;
+            }
+            pixel = ToPixels(new Vector2(x, y));
             return true;
         }
 
