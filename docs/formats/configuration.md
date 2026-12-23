@@ -277,9 +277,11 @@ Hit table `0x47f7c` (count 6, rectangles from `0x47f7e`); tag list `0x47f60` is 
     * `aspectRatio` (the port's Detail row, default Wide) drives `RaceResolutionRenderer`'s 4:3
       presentation: 4:3 adds black bars outside a centred 4:3 rectangle, insets the 3D camera
       viewports into it and moves the HUD's corner-anchored elements inside it (the Detail section
-      below).
+      below).  The track preview (`TrackPreviewScreen`/`TrackPreviewView`) follows the same
+      setting: Wide fills the display, 4:3 keeps the centred 320x200 preview frame.
     * `reflections` (the port's Detail row, default true) drives `WaterReflection.ReflectionActive`:
       Off stops the mirror pass and drops the water shader's reflection branch, On resumes it.
+      The track preview mounts the same `WaterReflection` component on the flat-water tracks.
     * `trackMap` (`[0x492FE]`) gates `RaceMinimap` at the race loop's own test (`0x58B52`); Off
       clears and hides the map texture and On redraws it.
     * `rearMonitor` (`[0x492DA]`) and `weaponsMonitor` (`[0x492DC]`) drive `RaceMirror`'s shared

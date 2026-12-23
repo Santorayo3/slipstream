@@ -533,7 +533,11 @@ namespace Slipstream.Game
             return frame;
         }
 
-        static bool TryScaledCanvasSize(Canvas canvas, out float width, out float height)
+        /// <summary>
+        /// The logical size the canvas's <see cref="CanvasScaler"/> gives it on the current display.
+        /// Other presentation code (the track preview) uses the same calculation for its frame.
+        /// </summary>
+        public static bool TryScaledCanvasSize(Canvas canvas, out float width, out float height)
         {
             width = height = 0f;
             CanvasScaler scaler = canvas != null ? canvas.GetComponent<CanvasScaler>() : null;

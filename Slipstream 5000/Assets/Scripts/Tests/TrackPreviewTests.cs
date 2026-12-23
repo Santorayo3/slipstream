@@ -80,6 +80,29 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void ThePreviewFrameAndTargetFollowTheAspectRatioSetting()
+        {
+            Vector2 canvas = new Vector2(240f * 16f / 9f, 240f);
+            Vector2 scale = new Vector2(1f, 1.2f);
+            Vector2 wide = TrackPreviewScreen.FrameSize(canvas, scale, ConfigurationSettings.AspectWide);
+            Assert.AreEqual(canvas.x, wide.x, 0.001f, "Wide fills the canvas width (Hor+)");
+            Assert.AreEqual(200f, wide.y, 0.001f, "Wide keeps the original 200 rows high");
+            Vector2 fourThree = TrackPreviewScreen.FrameSize(canvas, scale, ConfigurationSettings.AspectFourThree);
+            Assert.AreEqual(320f, fourThree.x, 0.001f);
+            Assert.AreEqual(200f, fourThree.y, 0.001f);
+            Assert.AreEqual(53.333f, TrackPreviewScreen.CaptionOffset(wide.x), 0.01f,
+                            "the 320-column caption box stays centred in the wide frame");
+
+            Assert.AreEqual(new Vector2Int(1422, 800),
+                            TrackPreviewView.RenderTargetSize(ConfigurationSettings.AspectWide, 1920, 1080));
+            Assert.AreEqual(new Vector2Int(1067, 800),
+                            TrackPreviewView.RenderTargetSize(ConfigurationSettings.AspectFourThree, 1920, 1080));
+            Assert.AreEqual(new Vector2Int(1067, 800),
+                            TrackPreviewView.RenderTargetSize(ConfigurationSettings.AspectWide, 1024, 768),
+                            "a 4:3 display's wide target is 4:3");
+        }
+
+        [Test]
         public void EveryPreviewScriptTilesAndEveryCaptionFitsTheFiveLineBuffer()
         {
             if (Archive() == null) Assert.Ignore("no res/game copy here");

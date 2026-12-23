@@ -103,6 +103,13 @@ screen:
 | `0x4CE42` | `OP21` | 2 | Head to Head, Single Race |
 | `0x4CE06` | `LNK1` | 4 | Split Screen, Serial, Modem, Network |
 
+The port adds a sixth main-menu row, **Quit Game**, after `OPT5`: it uses the archive's unused
+sixth button pair `MAINBT_6`/`MAINBTH6` at `(19,123)` 120×15, tag `QUIT` (not in the original
+`MAINMENU.ST0/1/2`, so `MenuArt.QuitGameLabels` supplies Quit Game / Quitter le jeu /
+Spiel beenden), and `MenuController` dispatches row 5 to `QuitGame` (`Application.Quit`, with a
+`QuitGameRequested` event for the PlayMode test).  `11_Menus.unity` carries the authored `Row 6`
+under `Start Menu`; the other four original rows remain as above.
+
 The tag is passed as an immediate in reverse byte order (`MOV EAX,0x4F505431` is `"1TPO"` in memory,
 i.e. `OPT1`), and `FUN_00028685` walks the `.ST` chunk chain for it (tag `u32`, length `u16`, text,
 closed by `FF FF FF FF`).  Selecting a row writes the mode word `[0x543F0]` from the table at
@@ -120,7 +127,8 @@ closed by `FF FF FF FF`).  Selecting a row writes the mode word `[0x543F0]` from
 
 The widget loads `MAINBT_<n>` with `0x4D045` (the `_` that is already in the name) and `MAINBTH<n>` with
 `0x4D072` (the same name with `H` written over that byte), so the two families differ by one character.
-The archive has six of each; the largest screen uses five.
+The archive has six of each; the original's largest screen uses five, and the port's main menu uses
+the sixth for its Quit Game row.
 
 ## The row rectangle is in the sprite
 

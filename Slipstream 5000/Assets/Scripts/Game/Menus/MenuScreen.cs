@@ -1,8 +1,8 @@
 // One front-end menu screen: a Canvas of its own holding MAINMENU.SPR and one MenuRow per entry
 // (docs/formats/mainmenu.md).  The original's screens are the calls to FUN_0004cf09: the same
 // background and the same MAINBT_<n> bitmaps, differing only in which .ST0 tags the widget was told
-// to draw - "OPT1" with 5 rows for the main menu, "OP11" with 3 for Practice / Single Race /
-// Championship.  That is exactly a screen here: one canvas per menu, its rows named by tags.
+// to draw - "OPT1" with 5 rows for the main menu (the port adds the sixth QUIT Quit Game row),
+// "OP11" with 3 for Practice / Single Race / Championship.  That is exactly a screen here: one canvas per menu, its rows named by tags.
 using Slipstream.Content;
 using TMPro;
 using UnityEngine;
@@ -31,7 +31,7 @@ namespace Slipstream.Game
         [Tooltip("The 320x200 rect the background and rows live in.")]
         [SerializeField] RectTransform screen;
 
-        [Tooltip("The .ST0 tags of the rows, in order - OPT1..OPT5 for the main menu, OP11..OP13 for the race type.")]
+        [Tooltip("The .ST0 tags of the rows, in order - OPT1..OPT5 plus the port's QUIT for the main menu, OP11..OP13 for the race type.")]
         [SerializeField] string[] tags = new string[0];
 
         [Tooltip("The REFINERY cheat confirmation line (FUN_0004D2C5's 0x4D463 string; shown while [0x53FC8] is set).")]

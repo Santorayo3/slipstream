@@ -152,6 +152,40 @@ namespace Slipstream.PlayMode.Tests
             Assert.IsNotNull(preview.View.Cameras);
             Assert.AreEqual(preview.View.Texture, controller.CurrentPreview.View.Texture);
 
+            // the preview's 3D view fills the canvas in Wide and its target follows the display
+            var previewCanvas = preview.transform as RectTransform;
+            Assert.IsNotNull(previewCanvas);
+            Assert.AreEqual(previewCanvas.rect.width, preview.ScreenRect.rect.width, 0.01f,
+                            "Wide fills the canvas width, with no side bars");
+            Assert.AreEqual(previewCanvas.rect.height,
+                            preview.ScreenRect.rect.height * preview.ScreenRect.localScale.y, 0.01f);
+            Assert.AreEqual(TrackPreviewView.RenderTargetSize(ConfigurationSettings.AspectWide,
+                                                              Screen.width, Screen.height),
+                            new Vector2Int(preview.View.Texture.width, preview.View.Texture.height));
+            Assert.IsNotNull(preview.View.Reflection, "the preview carries the race's water reflection");
+            yield return WaitUntil(() => preview.View.Reflection != null &&
+                                        preview.View.Reflection.ReflectionActive &&
+                                        preview.View.Reflection.RenderCount > 0,
+                                   "the preview water reflection pass", 5f);
+
+            // and follows a live Aspect Ratio change to 4:3 and back to Wide
+            var fourThree = ConfigurationSettings.Defaults();
+            fourThree.aspectRatio = ConfigurationSettings.AspectFourThree;
+            ConfigurationSettings.Use(fourThree);
+            ConfigurationSettings.NotifyChanged();
+            Assert.AreEqual(TrackPreview.ScreenWidth, preview.ScreenRect.rect.width, 0.01f,
+                            "4:3 returns to the centred 320-column frame");
+            Assert.AreEqual(TrackPreview.ScreenHeight, preview.ScreenRect.rect.height, 0.01f);
+            Assert.AreEqual(TrackPreviewView.RenderTargetSize(ConfigurationSettings.AspectFourThree,
+                                                              Screen.width, Screen.height),
+                            new Vector2Int(preview.View.Texture.width, preview.View.Texture.height));
+            ConfigurationSettings.Use(ConfigurationSettings.Defaults());
+            ConfigurationSettings.NotifyChanged();
+            Assert.AreEqual(previewCanvas.rect.width, preview.ScreenRect.rect.width, 0.01f);
+            Assert.AreEqual(TrackPreviewView.RenderTargetSize(ConfigurationSettings.AspectWide,
+                                                              Screen.width, Screen.height),
+                            new Vector2Int(preview.View.Texture.width, preview.View.Texture.height));
+
             // the preview's first caption arrives after its 1.9 s wait (COLORADO.ANN); the wait
             // begins once the preview machine is up (the intro usually finishes booting it)
             yield return WaitUntil(() => preview.CaptionTag != null, "the preview's first caption", 25f);

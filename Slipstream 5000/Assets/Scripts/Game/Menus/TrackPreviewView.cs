@@ -7,7 +7,9 @@
 // What is transcribed: the track and craft come from the archive through TrackMeshHydrator and
 // ShipAssemblyHydrator; the camera station is the one the preview machine's own TV camera
 // (FUN_00044654 -> 0x45196) chose and left in [0x430F4], aimed with RaceCamera.FinishedBasis
-// (0x2260a); the sky is the track's own SkyRamp.
+// (0x2260a); the sky is the track's own SkyRamp.  The pass shares the race scene's lighting, the
+// race's WaterReflection on flat-water tracks, and follows the configuration's Aspect Ratio
+// (Wide fills the display; 4:3 keeps the original centred frame).
 //
 // The flight itself is the original's: the preview machine loaded from the preview fixture
 // (MachineHost.StartPreview, frozen at FUN_00057a79's first entry) runs the AI controller
@@ -21,6 +23,7 @@
 using Slipstream.Content;
 using Slipstream.Sim;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Slipstream.Game
 {
@@ -39,7 +42,8 @@ namespace Slipstream.Game
         GameObject _root;
         TrackMeshHydrator _track;
         Transform _craft;
-        Light _light;
+        Light _sun;
+        Light _fill;
         Material _sky;
         Material _previousSky;
         Texture2D _skyPalette;
@@ -47,6 +51,11 @@ namespace Slipstream.Game
         Texture _previousPanel;
         float _previousPanelWidth;
         bool _panelGlobalSet;
+        WaterReflection _reflection;
+        bool _ambientSet;
+        AmbientMode _previousAmbientMode;
+        Color _previousAmbientSky, _previousAmbientEquator, _previousAmbientGround;
+        float _previousAmbientIntensity;
 
         CameraFile _cameras;
         OriginalMachine _machine;
@@ -71,6 +80,7 @@ namespace Slipstream.Game
         public RenderTexture Texture => _texture;
         public bool Visible => _visible;
         public CameraFile Cameras => _cameras;
+        public WaterReflection Reflection => _reflection;
 
         /// <summary>
         /// The .CAM station the preview camera is at: the machine's own pick in [0x430F4]
@@ -193,6 +203,21 @@ namespace Slipstream.Game
                 problem = _track.LastProblem ?? new ContentProblem(ContentError.NotFound, "the track did not build");
                 Problem = problem.Message;
                 return false;
+            }
+
+            // The same flat-water tracks that reflect in a race reflect in the preview.
+            var reflection = trackObject.GetComponent<WaterReflection>();
+            if (WaterReflection.IsEnabledTrack(lower))
+            {
+                if (reflection == null) reflection = trackObject.AddComponent<WaterReflection>();
+                reflection.TrackObject = _track;
+                reflection.ViewCamera = _camera;
+                reflection.enabled = true;
+                _reflection = reflection;
+            }
+            else if (reflection != null)
+            {
+                reflection.enabled = false;
             }
 
             if (!BuildCraft(lower, out problem)) return false;
@@ -379,31 +404,40 @@ namespace Slipstream.Game
             {
                 if (_sky != null)
                 {
-                    _previousSky = RenderSettings.skybox;
+                    if (_previousSky == null) _previousSky = RenderSettings.skybox;
                     RenderSettings.skybox = _sky;
                 }
+                ApplyAmbient();
             }
-            else if (_previousSky != null && RenderSettings.skybox == _sky)
+            else
             {
-                RenderSettings.skybox = _previousSky;
-                _previousSky = null;
+                if (_previousSky != null && RenderSettings.skybox == _sky)
+                {
+                    RenderSettings.skybox = _previousSky;
+                    _previousSky = null;
+                }
+                RestoreAmbient();
             }
         }
 
         public void Teardown()
         {
             Ready = false;
+            _visible = false;
             if (_root != null) Discard(_root);
             _root = null;
             _craft = null;
             _track = null;
-            _light = null;
+            _reflection = null;
+            _sun = null;
+            _fill = null;
             if (_camera != null) Discard(_camera.gameObject);
             _camera = null;
             if (_texture != null) Discard(_texture);
             _texture = null;
             if (_previousSky != null && RenderSettings.skybox == _sky) RenderSettings.skybox = _previousSky;
             _previousSky = null;
+            RestoreAmbient();
             if (_sky != null) Discard(_sky);
             _sky = null;
             if (_skyPalette != null) Discard(_skyPalette);
@@ -465,10 +499,34 @@ namespace Slipstream.Game
             return true;
         }
 
+        /// <summary>
+        /// The off-screen 3D target at <see cref="RenderScale"/> pixels per original pixel:
+        /// 800 px high, its width following the display aspect in Wide or fixed to 4:3 when the
+        /// configuration selects 4:3 (the same policy as RaceResolutionRenderer).
+        /// </summary>
+        public static Vector2Int RenderTargetSize(int aspectRatio, int screenWidth, int screenHeight) =>
+            RaceResolutionRenderer.TextureSize(TrackPreview.ScreenHeight * RenderScale,
+                                               screenWidth, screenHeight, aspectRatio);
+
+        /// <summary>Rebuilds the target when the screen size or Aspect Ratio setting changed.</summary>
+        public bool RefreshRenderTarget()
+        {
+            if (_camera == null) return false;
+            bool wasEnabled = _camera.enabled;
+            int oldWidth = _texture != null ? _texture.width : 0;
+            int oldHeight = _texture != null ? _texture.height : 0;
+            EnsureCamera();
+            _camera.enabled = wasEnabled;
+            return _texture != null && (_texture.width != oldWidth || _texture.height != oldHeight);
+        }
+
         void EnsureCamera()
         {
-            int width = TrackPreview.ScreenWidth * RenderScale;
-            int height = TrackPreview.ScreenHeight * RenderScale;
+            int aspect = ConfigurationSettings.EnsureLoaded().aspectRatio;
+            int screenWidth = Screen.width > 0 ? Screen.width : 16;
+            int screenHeight = Screen.height > 0 ? Screen.height : 9;
+            Vector2Int size = RenderTargetSize(aspect, screenWidth, screenHeight);
+            int width = size.x, height = size.y;
             if (_texture == null || _texture.width != width || _texture.height != height)
             {
                 if (_texture != null) Discard(_texture);
@@ -578,14 +636,54 @@ namespace Slipstream.Game
 
         void BuildLight()
         {
-            var go = new GameObject("Track preview light");
+            // The race scene's two directional lights (20_Race's Sun and Fill), so the preview's
+            // track and craft are shaded the same as the race track.
+            _sun = CreateLight("Track preview sun",
+                new Quaternion(0.38791165f, -0.27470842f, 0.12230807f, 0.8712638f),
+                Color.white, 1.25f);
+            _fill = CreateLight("Track preview fill",
+                new Quaternion(-0.056018703f, 0.9430295f, 0.20906462f, 0.25268403f),
+                new Color(0.7f, 0.8f, 1f, 1f), 0.35f);
+        }
+
+        Light CreateLight(string name, Quaternion rotation, Color color, float intensity)
+        {
+            var go = new GameObject(name);
             go.transform.SetParent(_root.transform, false);
-            go.transform.rotation = Quaternion.Euler(45f, 150f, 0f);
-            _light = go.AddComponent<Light>();
-            _light.type = LightType.Directional;
-            _light.color = Color.white;
-            _light.intensity = 1.15f;
-            _light.shadows = LightShadows.None;
+            go.transform.rotation = rotation;
+            Light light = go.AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.color = color;
+            light.intensity = intensity;
+            light.shadows = LightShadows.None;
+            return light;
+        }
+
+        void ApplyAmbient()
+        {
+            if (_ambientSet) return;
+            _ambientSet = true;
+            _previousAmbientMode = RenderSettings.ambientMode;
+            _previousAmbientSky = RenderSettings.ambientSkyColor;
+            _previousAmbientEquator = RenderSettings.ambientEquatorColor;
+            _previousAmbientGround = RenderSettings.ambientGroundColor;
+            _previousAmbientIntensity = RenderSettings.ambientIntensity;
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.36f, 0.42f, 0.52f, 1f);
+            RenderSettings.ambientEquatorColor = new Color(0.26f, 0.28f, 0.3f, 1f);
+            RenderSettings.ambientGroundColor = new Color(0.14f, 0.13f, 0.12f, 1f);
+            RenderSettings.ambientIntensity = 1f;
+        }
+
+        void RestoreAmbient()
+        {
+            if (!_ambientSet) return;
+            _ambientSet = false;
+            RenderSettings.ambientMode = _previousAmbientMode;
+            RenderSettings.ambientSkyColor = _previousAmbientSky;
+            RenderSettings.ambientEquatorColor = _previousAmbientEquator;
+            RenderSettings.ambientGroundColor = _previousAmbientGround;
+            RenderSettings.ambientIntensity = _previousAmbientIntensity;
         }
 
         void BuildSky(int trackId, PaletteFile palette)

@@ -24,6 +24,8 @@ panels (`config`, `general`).  `TmpFontHydrator` rewrites any scene-authored `.s
 the current language before it reads.  Still the original's own limits: track names in `CHTRACK`,
 weapon/turbo names and the garage panel's English words are not `.ST` content and stay as authored.
 
+`docs/formats/mainmenu.md`'s sixth main-menu row is the port's **Quit Game** (`MenuArt.QuitGameTag`): the label is not in the original `MAINMENU.ST` tables and is supplied in the three languages by `MenuArt.QuitGameLabels`; confirming it calls `Application.Quit`.
+
 **Not implemented:** the four link tables (`2PLAYER`, `LINKSET`, `CONNECT`, `WAITING`) belong to
 the serial/modem/network screens the port omits, and `CWL` is the "Enter Code" screen (also not
 built, see [mainmenu.md](./mainmenu.md)).  `DETAIL.ST<n>` supplies the title and Ok of the port's

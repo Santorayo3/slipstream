@@ -77,6 +77,11 @@ namespace Slipstream.Game
         Color32 _mapFinish = new Color32(255, 255, 255, 255);
         Color32 _mapPlayer = new Color32(255, 255, 0, 255);
         bool _mapColours;
+        float _screenWidth = TrackPreview.ScreenWidth;
+        float _layoutRootWidth = float.NaN;
+        float _layoutRootHeight = float.NaN;
+        bool _layoutFourThree;
+        bool _layoutApplied;
 
         public bool Ready { get; private set; }
         public bool Visible { get; private set; }
@@ -90,6 +95,7 @@ namespace Slipstream.Game
         public int WaitMs => _waitMs;
         public int CaptionLineCount { get; private set; }
         public TrackPreviewView View => _view;
+        public RectTransform ScreenRect => screen;
         public bool MapVisible => _mapImage != null && _mapImage.enabled;
         public Texture MapTexture => _mapTexture;
         public int CountdownNumber => _countdown[0];
@@ -108,6 +114,23 @@ namespace Slipstream.Game
 
         public void Configure(RectTransform screenRect) => screen = screenRect;
 
+        /// <summary>
+        /// The 320x200 screen rect's size for the canvas's logical size: in Wide the frame uses
+        /// the whole canvas (Hor+, extra width beside the original columns); in 4:3 it is the
+        /// original 320x200 frame, centred by the canvas scaler's fitted reference area.
+        /// </summary>
+        public static Vector2 FrameSize(Vector2 canvasSize, Vector2 localScale, int aspectRatio)
+        {
+            if (aspectRatio == ConfigurationSettings.AspectFourThree)
+                return new Vector2(TrackPreview.ScreenWidth, TrackPreview.ScreenHeight);
+            return new Vector2(canvasSize.x / Mathf.Max(0.0001f, localScale.x),
+                               canvasSize.y / Mathf.Max(0.0001f, localScale.y));
+        }
+
+        /// <summary>The x offset that centres the original 320-column caption box in the frame.</summary>
+        public static float CaptionOffset(float frameWidth) =>
+            (frameWidth - TrackPreview.ScreenWidth) * 0.5f;
+
         void Awake()
         {
             _canvas = GetComponent<Canvas>();
@@ -117,6 +140,73 @@ namespace Slipstream.Game
         void OnEnable()
         {
             ConfigurationSettings.Changed += OnConfigurationChanged;
+        }
+
+        void LateUpdate()
+        {
+            ApplyAspectLayout(false);
+        }
+
+        void ApplyAspectLayout(bool force)
+        {
+            if (screen == null) screen = transform as RectTransform;
+            if (screen == null) return;
+            if (_canvas == null) _canvas = GetComponent<Canvas>();
+
+            float rootWidth, rootHeight;
+            RectTransform root = _canvas != null ? _canvas.transform as RectTransform : null;
+            if (root != null && root.rect.width > 0f && root.rect.height > 0f)
+            {
+                rootWidth = root.rect.width;
+                rootHeight = root.rect.height;
+            }
+            else if (_canvas == null || !RaceResolutionRenderer.TryScaledCanvasSize(_canvas, out rootWidth, out rootHeight))
+            {
+                RectTransform parent = screen.parent as RectTransform;
+                if (parent != null && parent.rect.width > 0f && parent.rect.height > 0f)
+                {
+                    rootWidth = parent.rect.width;
+                    rootHeight = parent.rect.height;
+                }
+                else
+                {
+                    rootWidth = Mathf.Max(1, Screen.width);
+                    rootHeight = Mathf.Max(1, Screen.height);
+                }
+            }
+
+            int aspect = ConfigurationSettings.EnsureLoaded().aspectRatio;
+            bool fourThree = aspect == ConfigurationSettings.AspectFourThree;
+            Vector2 size = FrameSize(new Vector2(rootWidth, rootHeight), screen.localScale, aspect);
+            if (!force && _layoutApplied &&
+                Mathf.Abs(rootWidth - _layoutRootWidth) < 0.001f &&
+                Mathf.Abs(rootHeight - _layoutRootHeight) < 0.001f &&
+                fourThree == _layoutFourThree)
+                return;
+
+            _layoutApplied = true;
+            _layoutRootWidth = rootWidth;
+            _layoutRootHeight = rootHeight;
+            _layoutFourThree = fourThree;
+            _screenWidth = size.x;
+            screen.sizeDelta = size;
+
+            if (_viewImage != null)
+            {
+                RectTransform viewRect = _viewImage.rectTransform;
+                viewRect.anchorMin = Vector2.zero;
+                viewRect.anchorMax = Vector2.one;
+                viewRect.offsetMin = Vector2.zero;
+                viewRect.offsetMax = Vector2.zero;
+            }
+
+            if (_view != null && _view.Ready)
+            {
+                _view.RefreshRenderTarget();
+                if (_viewImage != null && _view.Texture != null) _viewImage.texture = _view.Texture;
+            }
+
+            if (!string.IsNullOrEmpty(_captionText)) ApplyCaption();
         }
 
         void OnDisable()
@@ -137,6 +227,7 @@ namespace Slipstream.Game
 
         void OnConfigurationChanged()
         {
+            ApplyAspectLayout(false);
             if (!ConfigurationSettings.EnsureLoaded().speech)
             {
                 _voiceWaiting = false;
@@ -253,6 +344,7 @@ namespace Slipstream.Game
             ClearCaption();
             ConfigureCaptionFonts(trackId);
             if (!_view.SetUp(trackId, out problem)) return false;
+            ApplyAspectLayout(true);
             _viewImage.texture = _view.Texture;
             _viewImage.color = Color.white;
             EnsurePreviewMachine(trackId);
@@ -282,6 +374,13 @@ namespace Slipstream.Game
         {
             if (_canvas == null) _canvas = GetComponent<Canvas>();
             if (_canvas != null) _canvas.enabled = visible;
+            if (visible)
+            {
+                // the CanvasScaler updates the root rect when the canvas enables; do it before
+                // laying out the frame so the first rendered preview frame is not a frame behind
+                Canvas.ForceUpdateCanvases();
+                ApplyAspectLayout(true);
+            }
             if (_view != null) _view.SetVisible(visible);
             Visible = visible;
         }
@@ -506,6 +605,7 @@ namespace Slipstream.Game
             int glyph = font.Height;
 
             CaptionLineCount = Mathf.Min(lines.Length, TrackPreview.CaptionMaxLines);
+            float offset = CaptionOffset(_screenWidth);
             for (int i = 0; i < TrackPreview.CaptionMaxLines; i++)
             {
                 var label = _captionLines[i];
@@ -515,8 +615,8 @@ namespace Slipstream.Game
                 label.text = used ? lines[i] : string.Empty;
                 if (!used) continue;
                 label.color = Color.white;
-                ScreenText.Place(label, TrackPreview.CaptionLeft, top + i * pitch,
-                                 TrackPreview.CaptionRight, glyph, ScreenText.AlignCentre);
+                ScreenText.Place(label, TrackPreview.CaptionLeft + offset, top + i * pitch,
+                                 TrackPreview.CaptionRight + offset, glyph, ScreenText.AlignCentre);
             }
         }
 
@@ -635,7 +735,20 @@ namespace Slipstream.Game
 
         void EnsureFrame()
         {
-            if (_frameImage != null) return;
+            int columns = Mathf.Max(1, Mathf.RoundToInt(_screenWidth));
+            if (_frameImage != null)
+            {
+                if (_frameTexture != null && _frameTexture.width == columns) return;
+                if (_frameTexture != null)
+                {
+                    if (Application.isPlaying) Destroy(_frameTexture);
+                    else DestroyImmediate(_frameTexture);
+                    _frameTexture = null;
+                }
+                BuildFrameTexture(columns);
+                _frameImage.texture = _frameTexture;
+                return;
+            }
 
             var go = new GameObject("Console Frame", typeof(RectTransform));
             go.transform.SetParent(screen, false);
@@ -657,7 +770,14 @@ namespace Slipstream.Game
             image.color = Color.white;
             _frameImage = image;
 
-            int w = TrackPreview.ScreenWidth, h = TrackPreview.ScreenHeight;
+            BuildFrameTexture(columns);
+            image.texture = _frameTexture;
+            go.SetActive(false);
+        }
+
+        void BuildFrameTexture(int columns)
+        {
+            int w = columns, h = TrackPreview.ScreenHeight;
             _frameTexture = new Texture2D(w, h, TextureFormat.RGBA32, false)
             {
                 name = "Track preview console frame",
@@ -669,17 +789,15 @@ namespace Slipstream.Game
             FillFrame(0, 0, w - 1, TrackPreview.ConsoleTopRow, ink);
             FillFrame(0, TrackPreview.ConsoleSideTop, TrackPreview.ConsoleSideLeft,
                       TrackPreview.ConsoleSideBottom, ink);
-            FillFrame(TrackPreview.ConsoleSideRight, TrackPreview.ConsoleSideTop, w - 1,
+            FillFrame(w - 1 - TrackPreview.ConsoleSideLeft, TrackPreview.ConsoleSideTop, w - 1,
                       TrackPreview.ConsoleSideBottom, ink);
             _frameTexture.SetPixels32(_framePixels);      // rows are built bottom-up below
             _frameTexture.Apply(false);
-            image.texture = _frameTexture;
-            go.SetActive(false);
         }
 
         void FillFrame(int x1, int y1, int x2, int y2, Color32 ink)
         {
-            int w = TrackPreview.ScreenWidth, h = TrackPreview.ScreenHeight;
+            int w = _frameTexture.width, h = _frameTexture.height;
             for (int y = y1; y <= y2; y++)
             {
                 int row = (h - 1 - y) * w;

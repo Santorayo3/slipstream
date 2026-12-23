@@ -35,11 +35,22 @@ namespace Slipstream.Game
         /// <summary>The font the labels are drawn with, and whose palette they resolve through.</summary>
         public const string FontId = "menufont.fnt";
 
-        /// <summary>The stem of the table that names all four menus (OPT1..OPT5, OP11..OP13, OP21..OP22, LNK1..LNK4).</summary>
+        /// <summary>The stem of the table that names all four menus (OPT1..OPT5, OP11..OP13, OP21..OP22, LNK1..LNK4); the port's QUIT row is supplied in code.</summary>
         public const string TableStem = "mainmenu";
 
         /// <summary>The English table; the current language's table is <see cref="Localisation.TableId"/>.</summary>
         public const string StringTableId = TableStem + ".st0";
+
+        /// <summary>
+        /// The port-added main menu row's tag: "Quit Game" is not in the original MAINMENU.ST
+        /// tables (the archive stops at OPT5), so its three-language label is supplied here.
+        /// </summary>
+        public const string QuitGameTag = "QUIT";
+
+        public static readonly string[] QuitGameLabels =
+        {
+            "Quit Game", "Quitter le jeu", "Spiel beenden",
+        };
 
         static readonly Dictionary<long, Texture2D> Patterns = new Dictionary<long, Texture2D>();
 
@@ -54,8 +65,16 @@ namespace Slipstream.Game
             TryReadLabel(tag, Localisation.Language, out text, out problem);
 
         /// <summary>The label for one tag in <paramref name="language"/> (0 English, 1 French, 2 German).</summary>
-        public static bool TryReadLabel(string tag, int language, out string text, out ContentProblem problem) =>
-            Localisation.TryReadText(TableStem, language, tag, out text, out problem);
+        public static bool TryReadLabel(string tag, int language, out string text, out ContentProblem problem)
+        {
+            if (string.Equals(tag, QuitGameTag, StringComparison.Ordinal))
+            {
+                text = QuitGameLabels[Localisation.Clamp(language)];
+                problem = null;
+                return true;
+            }
+            return Localisation.TryReadText(TableStem, language, tag, out text, out problem);
+        }
 
         /// <summary>
         /// Row <paramref name="number"/> (1-based, the archive's own MAINBT_1..MAINBT_6).  The bitmaps are

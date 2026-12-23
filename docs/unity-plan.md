@@ -735,7 +735,8 @@ active input handler; uGUI and TextMesh Pro are installed.
   position with a Fresnel weight and a small ripple.  The mirror pass discards the water panels and
   clips surfaces below the plane (`_SlipWaterClip` in `PaletteLit` / `PaletteTexturedLit`).  It is
   enabled on the five flat-water tracks (`CAN`, `AMAZON`, `LONDON`, `NORWAY`, `HAWAII`; the planes
-  are y = 16, 0, 23.71, 0 and 18.10 for the volcano crater), added by `RaceSession.ShowTrackObject`;
+  are y = 16, 0, 23.71, 0 and 18.10 for the volcano crater), added by `RaceSession.ShowTrackObject`
+  in a race and by `TrackPreviewView` in the track preview;
   `WaterReflection` turns a water group off when its panels are more than one unit off the track's
   plane (LONDON's sewer) and the shader drops vertical water panels (NORWAY's waterfall), while the
   other five tracks and the baked Editor materials keep the plain water panels.  The Configuration screen's Detail / **Reflections** row
@@ -782,7 +783,9 @@ most recent *steps* is not the same thing and leaves a 12 Hz staircase (measured
   margins so the 312-column console meets the bars exactly), insets the `RaceCamera` viewports
   (or renders the virtual texture at 4:3 and fits the presenter), and wraps each HUD canvas's
   corner-anchored elements in a `RaceAspectFrame` of that rectangle; **Wide** (the default) keeps
-  the Hor+ layout above.
+  the Hor+ layout above.  The track preview consumes the same setting: in `Wide` its frame and
+  3D target fill the display, in `4:3` they stay the centred original 320x200 frame
+  (`TrackPreviewScreen`/`TrackPreviewView`).
 * **Cockpit**: do **not** stretch the 4:3 cockpit bitmap.  The elements are anchored where
   the original draws them (docs/race-screen.md section 6): the speed readout in the
   **top-left**, the rank sprite, lap clock, lap line and best lap in the **top-right**, and
@@ -2132,11 +2135,12 @@ stamped *into* the button bitmap with `MENUFONT` (`FUN_0005B9A4`, centred, `y = 
 RAM at `0x3FA5CE4`), the hover swap to `MAINBTH<n>`, and the screen change: not a fade but
 `FUN_0003259E`'s 16-bit dissolve (`0x5A4A`, `v ^= 0xB400`) at a level tweened 0 → 0xFFFF over 70
 frames on entry (`0x4D13E`) and back on confirm (`0x4D1CA`).  `11_Menus.unity` holds one uGUI Canvas
-per menu - `Start Menu` (`OPT1`..`OPT5`) and `Race Type` (`OP11`..`OP13`) - over `MAINMENU.SPR`, with
-`MenuArt` compositing the rows from the user's archive, `MenuDissolve.shader` running the original's
-sequence, and `MenuController` walking One Player into the race-type screen (the other four rows show
-and highlight, and a race type records the measured `0x11`/`0x12`/`0x13` word and the ten-record
-field).  The frame is 4:3 with the CRT's pixel aspect - 320x200 stretched to 320x240 design units, one
+per menu - `Start Menu` (`OPT1`..`OPT5`, plus the port's `QUIT` Quit Game row) and `Race Type`
+(`OP11`..`OP13`) - over `MAINMENU.SPR`, with `MenuArt` compositing the rows from the user's archive,
+`MenuDissolve.shader` running the original's sequence, and `MenuController` walking One Player into
+the race-type screen (the other four original rows show and highlight, a race type records the
+measured `0x11`/`0x12`/`0x13` word and the ten-record field, and the port's sixth row calls
+`Application.Quit`).  The frame is 4:3 with the CRT's pixel aspect - 320x200 stretched to 320x240 design units, one
 column 5/6 of a row, the rule `RaceHud.PixelAspect` already states - so the menu is not shown as an
 8:5 box of square pixels.
 

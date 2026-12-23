@@ -223,6 +223,42 @@ namespace Slipstream.Tests
         }
 
         /// <summary>
+        /// The port's sixth main-menu row: "Quit Game" is not in the original MAINMENU.ST tables,
+        /// so the label is supplied in the three languages; the archive's own sixth button pair
+        /// sits at (19,123), 120x15, and its label fits the bitmap's box.
+        /// </summary>
+        [Test]
+        public void ThePortAddedQuitGameRowUsesTheSixthButtonAndThreeLanguageLabel()
+        {
+            if (Archive() == null) Assert.Ignore("res/game/SLIPCD.RES is not present");
+
+            Assert.IsTrue(MenuArt.TryReadLabel(MenuArt.QuitGameTag, 0, out string english, out _));
+            Assert.IsTrue(MenuArt.TryReadLabel(MenuArt.QuitGameTag, 1, out string french, out _));
+            Assert.IsTrue(MenuArt.TryReadLabel(MenuArt.QuitGameTag, 2, out string german, out _));
+            Assert.AreEqual("Quit Game", english);
+            Assert.AreEqual("Quitter le jeu", french);
+            Assert.AreEqual("Spiel beenden", german);
+
+            var settings = OpenContent();
+            try
+            {
+                Assert.IsTrue(MenuArt.TryBuild(6, out var art, out var problem), problem?.ToString());
+                Assert.AreEqual(19, art.X);
+                Assert.AreEqual(123, art.Y, "MAINBT_6 sits below OPT5's row at y=104");
+                Assert.AreEqual(120, art.Width);
+                Assert.AreEqual(15, art.Height);
+
+                var font = ScreenText.FontOf(MenuArt.FontId);
+                Assert.LessOrEqual(font.Measure(english), art.Width, "the label fits the 120-pixel button");
+            }
+            finally
+            {
+                ContentRuntime.Shutdown();
+                UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        /// <summary>
         /// FUN_0004D2C5 draws the row under the pointer with MAINBTH&lt;n&gt; and the others with
         /// MAINBT_&lt;n&gt; - the two bitmaps the widget loads for every row.  Hovering therefore
         /// swaps the sprite and nothing else.

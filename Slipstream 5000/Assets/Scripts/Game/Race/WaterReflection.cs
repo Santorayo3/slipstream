@@ -59,6 +59,9 @@ namespace Slipstream.Game
         [Tooltip("The track being drawn; the river plane is computed from its built panels.")]
         [SerializeField] TrackMeshHydrator trackObject;
 
+        [Tooltip("Another game camera this track's mirror pass serves (the track preview's view camera).")]
+        [SerializeField] Camera viewCamera;
+
         [Tooltip("Height of the mirror camera's render texture, as a fraction of the view.")]
         [SerializeField, Range(0.25f, 1f)] float resolutionScale = DefaultResolutionScale;
 
@@ -98,6 +101,16 @@ namespace Slipstream.Game
         {
             get => trackObject;
             set => trackObject = value;
+        }
+
+        /// <summary>
+        /// A second game camera whose view of this track is reflected (the preview camera), in
+        /// addition to the scene's Main Camera and the cameras carrying <see cref="RaceCamera"/>.
+        /// </summary>
+        public Camera ViewCamera
+        {
+            get => viewCamera;
+            set => viewCamera = value;
         }
 
         /// <summary>The river surface's mirror plane: the median of the water panels' centroid heights.</summary>
@@ -155,6 +168,7 @@ namespace Slipstream.Game
         {
             // the race boots with this track object, so the plane is computed lazily once the
             // hydrator's asynchronous build has filled Built
+            EnsureSubscribed();
         }
 
         void LateUpdate()
@@ -262,10 +276,10 @@ namespace Slipstream.Game
         {
             if (!isActiveAndEnabled || !ReflectionActive || cam == null) return;
             if (_mirrorCamera != null && cam == _mirrorCamera) return;
-            if (!IsRaceViewCamera(cam))
+            if (!IsRaceViewCamera(cam) && cam != viewCamera)
             {
-                // a camera that is not a race view (the rear-view mirror, a preview camera) draws the
-                // water with its plain material rather than the previous view's reflection
+                // a camera that is not this track's view (the rear-view mirror, another view)
+                // draws the water with its plain material rather than the previous reflection
                 Shader.SetGlobalFloat(ActiveId, 0f);
                 return;
             }

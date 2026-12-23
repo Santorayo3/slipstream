@@ -118,14 +118,26 @@ highlight alone would leave the player without a pointer to aim (2026-12-21).
   `RaceCamera.FinishedBasis(craft - station)`, the same `FUN_0002260A` basis; `CameraFile.Nearest` is
   the fallback before the machine writes a station.  Focal 256 pixels (`0x18108`) becomes the vertical
   field of view.
-* The sky is the track's `SkyRamp` through `Slipstream/PaletteSky`; a directional light lights the
-  craft.  The track's materials carry `_UsePanelData`, so the pass publishes an all-visible
-  `_SlipPanelData` table (no `RaceSession`/`RaceAtmosphere` runs in the front end).
+* The sky is the track's `SkyRamp` through `Slipstream/PaletteSky`.  The track and craft use the
+  race scene's lighting: two directional lights (`Sun`, white 1.25; `Fill`, (0.7, 0.8, 1) 0.35)
+  and the same sky/equator/ground trilight ambient, restored when the preview hides.  The track's
+  materials carry `_UsePanelData`, so the pass publishes an all-visible `_SlipPanelData` table (no
+  `RaceSession`/`RaceAtmosphere` runs in the front end).
+* On the five flat-water tracks `TrackPreviewView` mounts the same `WaterReflection` as the race
+  (`CAN`, `AMAZON`, `LONDON`, `NORWAY`, `HAWAII`), handing it the preview camera; the mirror pass
+  reads the configuration's `Reflections` setting live, so the preview's river reflects exactly
+  as the race track does.
 * The craft's shadow is the race's own `CraftShadow` (docs/race-screen.md section 18): the model's
   bank-2 silhouette (`RACER0S`), rotated with the craft and projected onto the road panel under it
   (`TrackModel.TryFindShadowPlane`, parsed from the track's `.TRC`, with the horizontal
   `PlaneDrop` fallback).  It is placed every frame after the craft pose is read from the machine.
-* `RenderTexture` at 4x the 320x200 screen, displayed by the scene-authored `Preview View` RawImage.
+* The `RenderTexture` is at `TrackPreviewView.RenderScale` (4) pixels per original
+  pixel: 800 px high, its width following the display's aspect ratio in `Wide` and fixed to 4:3
+  when Detail/Aspect Ratio is `4:3` (`TrackPreviewView.RenderTargetSize`, the same policy as
+  `RaceResolutionRenderer`).  `TrackPreviewScreen` lays its 320x200 frame the same way: `Wide`
+  fills the canvas width (Hor+, caption block centred in the extra width, map anchored top-left
+  as in the race HUD, console frame spanning the displayed width), while `4:3` keeps the centred
+  original 320x200 frame; changing the Aspect Ratio setting updates both live.
 
 ### Flight: the original preview machine (`MachineHost.StartPreview`)
 

@@ -1,7 +1,7 @@
 // The front end's screen flow, as the original runs it.
 //
 // FUN_0004CD6B is the menu tree: it calls the list widget FUN_0004CF09 with a tag prefix and a row
-// count ("OPT1", 5) for the main menu, then with "OP11", 3 for Practice / Single Race / Championship
+// count ("OPT1", 5) for the main menu (the port adds its sixth Quit Game row), then with "OP11", 3 for Practice / Single Race / Championship
 // (0x4CEAC), "OP21", 2 for the two-player submenu (0x4CE42) and "LNK1", 4 for Split Screen / Serial /
 // Modem / Network (0x4CE06).  The port's Two Players canvas keeps only Split Screen (LNK1): the
 // Serial / Modem / Network rows are removed, not implemented.  Picking a race-type row writes the mode word [0x543F0] from the table at
@@ -39,7 +39,7 @@ namespace Slipstream.Game
         /// </summary>
         public const int IdleTimeoutMs = 0x7530;
 
-        [Tooltip("The main menu: One Player / Two Players / Saved Game / Configuration / Best Drivers.")]
+        [Tooltip("The main menu: One Player / Two Players / Saved Game / Configuration / Best Drivers / Quit Game.")]
         [SerializeField] MenuScreen startMenu;
 
         [Tooltip("The race-type menu: Practice / Single Race / Championship.")]
@@ -95,6 +95,9 @@ namespace Slipstream.Game
 
         [Tooltip("The row of the main menu that opens Best Drivers (4 = OPT5).")]
         [SerializeField] int bestDriversRow = 4;
+
+        [Tooltip("The port-added main menu row that quits the game (5 = the sixth row after OPT5).")]
+        [SerializeField] int quitGameRow = 5;
 
         [Tooltip("The Saved Game screen: FUN_00053318 (main menu OPT3) and FUN_00053536 (Championship Positions).")]
         [SerializeField] SaveGameScreen savedGame;
@@ -273,6 +276,19 @@ namespace Slipstream.Game
         /// <summary>Confirm a row of the current screen - the click the mouse/key handler makes.</summary>
         public void ConfirmRow(int row) => Confirm(row);
 
+        /// <summary>
+        /// Raised when the port-added Quit Game row is confirmed, before Application.Quit - lets
+        /// the PlayMode test observe the dispatch without closing the Editor's test run.
+        /// </summary>
+        public event Action QuitGameRequested;
+
+        /// <summary>The port's main menu Quit Game row: Application.Quit, as Exit To Dos does in the race.</summary>
+        public void QuitGame()
+        {
+            QuitGameRequested?.Invoke();
+            Application.Quit();
+        }
+
         /// <summary>For the scene builder and the tests.</summary>
         public void Configure(MenuScreen start, MenuScreen raceType, int onePlayer = 0,
                               VehicleScreen vehicle = null, int singleRace = 1,
@@ -280,7 +296,7 @@ namespace Slipstream.Game
                               MenuScreen twoPlayers = null, MenuScreen twoPlayerMode = null,
                               int twoPlayersRowIndex = 1, int splitScreenRowIndex = 0,
                               int practice = 0, TrackIntroScreen intro = null, int championship = 2,
-                              TrackPreviewScreen preview = null)
+                              TrackPreviewScreen preview = null, int quitGameRowIndex = 5)
         {
             startMenu = start;
             raceTypeMenu = raceType;
@@ -297,6 +313,7 @@ namespace Slipstream.Game
             introScreen = intro;
             championshipRow = championship;
             previewScreen = preview;
+            quitGameRow = quitGameRowIndex;
         }
 
         void Awake()
@@ -1792,6 +1809,13 @@ namespace Slipstream.Game
                 {
                     // OPT3: 0x5596e calls FUN_00053318's six-slot load screen.
                     OpenSavedGameLoad();
+                    return;
+                }
+
+                if (row == quitGameRow)
+                {
+                    // The port's sixth row, after the original OPT1..OPT5.
+                    QuitGame();
                     return;
                 }
 
