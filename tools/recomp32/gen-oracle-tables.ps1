@@ -18,8 +18,7 @@
         of the body table `g_fns[]`.
 
     Both are read from re\recomp32, i.e. from the same output that build32.ps1 compiles,
-    so the tables cannot drift from the translation.  This is the 32-bit counterpart of
-    tools\oracle\gen-poll-sites.ps1 (which derived `guest_poll_sites[]` from recomp.c).
+    so the tables cannot drift from the translation.
 
     Output: build32\oracle_tables.c (included by the build, not checked in).
 

@@ -4,7 +4,7 @@
  * Slipstream 5000 is a Watcom C/C++32 program loaded by DOS/4GW into one flat 32-bit
  * address space: every stored pointer is a linear address, there is no segment
  * operator and calls use the Watcom register convention.  The generated C therefore
- * needs what the 16-bit project's cpu16.h provided, minus segmentation:
+ * needs what the 16-bit cpu16.h provided, minus segmentation:
  *
  *   - one flat memory image (g_mem) addressed by linear address;
  *   - the register file, addressed the way Ghidra numbers the x86 registers, so that

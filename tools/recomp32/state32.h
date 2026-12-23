@@ -7,7 +7,7 @@
  * so a replay in the translation and a replay in the interpreter start from the same
  * bytes - which is what makes a byte difference between their results a translation bug.
  *
- * The container is the 32-bit counterpart of the 16-bit project's src/recomp/state.c.
+ * The container is the 32-bit counterpart of the 16-bit state.c.
  * Two things it deliberately leaves out, exactly as there: the run counters that only
  * feed the reports (polls/entries), and the latched picture (there is none - the
  * framebuffer is guest RAM).

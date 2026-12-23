@@ -4,7 +4,7 @@
  * The generated code turns every INT into dos_int(vector) with the argument registers
  * already loaded, so a service here is a function of g_regs and g_mem: it reads the
  * arguments, writes the results (and CF) back, and returns.  That is the same shape as
- * the interrupt handlers of the 16-bit project's dos.c/bios.c, minus real mode.
+ * the interrupt handlers of the 16-bit dos.c/bios.c, minus real mode.
  *
  * Addresses inside the guest are linear.  A DOS call that takes a pointer takes a
  * *flat* one: the Watcom runtime loads a linear address into EDX and the extender

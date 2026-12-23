@@ -8,10 +8,9 @@
 // no-op.
 //
 // So the picture is placed on the guest's own clock, one original frame behind the newest one,
-// and interpolates between the two frames that bracket that moment - the rule
-// reference/tubular-recomp/docs/enhancements.md states for its camera ("the camera is
-// interpolated on the guest clock ... the game produced it evenly, while the pacing that keeps
-// the guest on the wall clock corrects in milliseconds").
+// and interpolates between the two frames that bracket that moment - the camera is interpolated
+// on the guest clock: the game produced it evenly, while the pacing that keeps the guest on the
+// wall clock corrects in milliseconds.
 //
 // This type is only the bracket arithmetic; the frames themselves live in the caller, so the
 // search can be tested without a machine (Slipstream.Tests, FrameTimelineTests).

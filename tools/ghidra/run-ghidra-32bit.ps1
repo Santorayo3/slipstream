@@ -145,7 +145,7 @@ try {
         if ($script:lastCode -ne 0) { throw "LeClean pass failed with exit code $script:lastCode" }
 
         # Code that is only reachable through a pointer table or a code address loaded as
-        # an immediate never gets a function from the flow analysis.  The 16-bit project
+        # an immediate never gets a function from the flow analysis.  The 16-bit pipeline
         # used a hand-maintained entry list; here the tables are found by scanning the
         # image (386 callbacks, 288 dispatch entries, ...), and the analysis is then re-run
         # so those seeds get proper bodies and their own callees.

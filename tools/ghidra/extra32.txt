@@ -208,8 +208,8 @@
 # neither holds here.  ExtraEntries32 refuses to make it a function because the bytes before it are
 # the E8 4C 0F 00 00 of "CALL 0x36E57", not a terminator or alignment padding, so the run still
 # reports: guest: body fell off the end at 0x00035f0b (polls=45274102).  The real fix is to give
-# the orphan run at 0x35ED0 a body extent that reaches the real function end - what FixOrphans.java
-# does in the 16-bit pipeline (run-ghidra-16bit.ps1); the 32-bit model does not run it yet.
+# the orphan run at 0x35ED0 a body extent that reaches the real function end; the 32-bit model
+# does not do that yet.
 
 # 0x5D24B: the entity handler the Single Race start-lights install.  The trigger code at
 # 0x5CBF0..0x5D248 creates an entity with EDI = 0x5D24B as its +0x38 handler and

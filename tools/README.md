@@ -1,15 +1,13 @@
-# Slipstream 5000 â€” recompilation toolchain (starting point)
+# Slipstream 5000 — recompilation toolchain
 
-This tree is the toolchain of the **Tubular Worlds** recompilation
-([`../reference/tubular-recomp/`](../reference/tubular-recomp/), MIT) copied into the
-Slipstream 5000 project as a starting point.  That project recompiled a **16-bit
-real-mode** MS-DOS game to native C; Slipstream 5000 is a **32-bit protected-mode**
-Watcom/DOS/4GW game and the target front end is Unity, so the pipeline has to be
-adapted.  This file records what was copied, what applies as-is, what does not, and
-what the first new pieces are.
+This tree is the Slipstream 5000 recompilation toolchain: the Ghidra pipeline for the
+DOS/4GW LE executables, the 32-bit p-code emitter, the headless runtime and state-parity
+harness, the plugin that runs the translation in Unity, and the simulation-state tools.
+Slipstream 5000 is a **32-bit protected-mode** Watcom/DOS/4GW game and the target front
+end is Unity.  This file records the verified facts about the target, what is here, how
+the pieces fit together and the design of the emitter.
 
-The copied code is MIT-licensed â€” see
-[`../reference/tubular-recomp/LICENSE`](../reference/tubular-recomp/LICENSE).
+The tooling is MIT-licensed — see [`LICENSE`](LICENSE).
 
 ## The target (verified from the binaries)
 
@@ -176,10 +174,9 @@ ground truth, an interpretation of it is not.
 * **VESA/VGA** â€” `VesaInstall`; assume banked/linear framebuffer modes in addition to
   mode 13h/mode X.
 * **Watcom calling convention** â€” `__watcall` (register arguments EAX/EDX/EBX/ECX,
-  return EAX/EDX, caller-saved); set this in Ghidra so the decompiler and `EmitC`
+  return EAX/EDX, caller-saved); set this in Ghidra so the decompiler and `EmitC32`
   see the right argument locations.
-* Sound: AdLib/OPL2, Sound Blaster (IRQ/DMA strings), Roland â€” the old `opl.c` model is
-  a useful starting point.
+* Sound: AdLib/OPL2, Sound Blaster (IRQ/DMA strings), Roland.
 
 ## What is here
 
@@ -188,8 +185,7 @@ ground truth, an interpretation of it is not.
 | `formats/res-read.ps1`, `formats/track-read.ps1`, `formats/records.ps1` | readers for the `.RES` container, a track's `.TRD`/`.TRC` pair and the driver/entity record arrays; byte maps and the proofs are in [../docs/formats/](../docs/formats/README.md) |
 | `simdiff/simdiff.c`, `simdiff/build-simdiff.ps1` | `build32\simdiff.exe`: compares two simulation-state streams field by field by name; the contract is [../docs/sim-contract.md](../docs/sim-contract.md) |
 | `simstub/` | the worked example of that contract: a C# stub that links `Slipstream 5000\Assets\Scripts\Sim\SimulationState.cs` and reproduces a known step, `dotnet run --project tools\simstub -- out.simrec` |
-| `ghidra/scripts/` | the 18 Ghidra Java scripts, copied verbatim |
-| `ghidra/mz-image.ps1` | MZ load-image splitter (16-bit; works for LOADPATS/INSTALL) |
+| `ghidra/scripts/` | the Ghidra Java scripts |
 | `ghidra/le-info.ps1` | reports the LE header, object table and page map of the DOS/4GW exes (verified on all three) |
 | `ghidra/le-image.ps1` | builds the flat image (objects at their run-time base, page area located and verified through the fixup records, fixups applied) plus the layout file the pre-script reads |
 | `ghidra/verify-image.ps1` | compares a built image with a memory dump of the running game (relocated slots vs. run-time changes) |
@@ -211,7 +207,7 @@ ground truth, an interpretation of it is not.
 | `recomp32/sb16.c` | Sound Blaster 16 DSP + mixer model: the documented SB16 command lengths (0x41 takes 2 bytes and carries the rate itself, 0xB0..0xCF take 3), the transfer the driver starts (length from the command, source from the 8237), completion on the poll clock and the terminal-count IRQ; `sb16_dma_consumed()` reports how much of the block the card has played, which is what the driver polls |
 | `recomp32/dma32.c` | the 8237 DMA controller: per-channel address/count (two bytes through the shared flip-flop), page, mode and mask; `dma_source()` resolves the armed transfer so the card model - and the harness - can name the block the guest is playing; a read of a channel register answers the **live** position while the card is playing (`dma_current_registers`), because the SOS driver mixes from it |
 | `recomp32/vga.c` | the VGA: the status register at 0x3DA (vertical retrace) on a poll-driven raster, the mode state (INT 10h 00h/0Fh/13h), the DAC at 0x3C7..0x3C9, and the mode 13h framebuffer - the guest's own bytes in guest RAM, dumpable through the DAC it programmed |
-| `recomp32/pit.c` | the 8253's channel 0 (0x40/0x43), the counter the guest's delay loops latch and read - ported from the 16-bit project's timer, on the poll clock |
+| `recomp32/pit.c` | the 8253's channel 0 (0x40/0x43), the counter the guest's delay loops latch and read, on the poll clock |
 | `recomp32/intr.c` | the 8259A pair (mask/request/in-service, EOI, 0x20/0x21/0xA0/0xA1) and the vector table the guest installs, so the timer tick reaches its handler |
 | `recomp32/oracle32.c` | the oracle's plumbing: the poll-site/body tables (gen-oracle-tables.ps1 regenerates uild32\oracle_tables.c from the emitted C on every build), --state*/--diff-state option parsing, fixture recording |
 | `recomp32/state32.c` | the fixture container and the state diff: registers, x87 stack, RLE-packed 64 MiB RAM, every device model, the clock |
@@ -224,10 +220,7 @@ ground truth, an interpretation of it is not.
 | `replayrec/` | records the debug replay (docs/formats/results.md §1.3): a race flown by the program's own AI (`[0x5440E]` = 1, `[0x50254]` = 1), saved with `slip_replay_save` to `build32\debug-replay.slipreplay`, then played back on a fresh fixture through `slip_replay_load` and compared frame for frame with the race (`--baseline` also runs the results screen's own Replay on the machine that ran it, for comparison).  The Unity Editor's F9 key loads that file (`Slipstream.Game.DebugReplay`) |
 | `ghidra/scripts/DisasmBlob.java` | disassembles a loaded driver blob the binary loader left as data |
 | `ghidra/scripts/ProbeAddr.java` | "which function body covers this address, and is it a decoded instruction?" - the two facts the emitter needs when a computed call finds nothing to enter |
-| `ghidra/run-ghidra-16bit.ps1` | the old 16-bit runner â€” the template for the new one |
-| `ghidra/entries/example-part2.txt` | example of the extra-entry-point list format |
-| `oracle/*.ps1` | differential-oracle harness: `function-diff.ps1` (16-bit) and `function-diff32.ps1` (this port - per-function replay, synthetic entries, state diff) |
-| `recomp/*.ps1`, `recomp/*.py` | code-emission/build/package helpers |
+| `oracle/function-diff32.ps1` | differential-oracle harness: per-function replay, synthetic entries, state diff |
 
 ## The machine as the player's plugin (2026-12-09)
 
@@ -509,10 +502,10 @@ Measured after the change: import+analysis **2.0 GB peak**, entries 1.1 GB, anal
 
 ## The 32-bit code emitter (`EmitC32.java`)
 
-The 16-bit `EmitC.java` is kept next to it as the reference; `EmitC32` translates the
+`EmitC32` translates the
 whole program (3 285 bodies, 120 097 instructions, 856 051 p-code ops) into C.  C rather
 than C# on purpose: the runtime that has to answer for these
-addresses is the *machine* (VGA/VESA, PIT/PIC, OPL2, DOS/DPMI), the 16-bit project's
+addresses is the *machine* (VGA/VESA, PIT/PIC, OPL2, DOS/DPMI), the 16-bit
 models for it are C, and the differential oracle has to be able to run the original bytes
 against the same objects.  The Unity side consumes this translation later - the same
 `recomp32.h` contract can be implemented natively and P/Invoked, or the C transliterated
@@ -520,7 +513,7 @@ once the state parity is clean.
 
 What changes from the 16-bit emitter, and why:
 
-| topic | 16-bit `EmitC` | 32-bit `EmitC32` |
+| topic | 16-bit emitter | 32-bit `EmitC32` |
 |---|---|---|
 | addressing | `segment*16 + offset` at run time | one flat space; a `ram` varnode in an operand position *is* memory (`COPY out=ram:0x71882`, `FLOAT2FLOAT in=ram:0x23534`), so it becomes `MEMn`/`MEMWn`, never a segment operator |
 | memory widths | 8/16 | 8/16/32 plus 48-bit (the far pointer a `CALLF` reads) through `mem_read_n` |
@@ -1727,12 +1720,11 @@ What building them corrected or proved:
 
 ### The differential oracle for *this* port (`i386.c` as the ground truth)
 
-The 16-bit project settled this question and the answer carries over unchanged: **ground truth is
-the original bytes running on the same machine model**, not DOSBox.  A custom oracle shares
-`g_mem`, the port hooks, the virtual clock and every video/PIT/SB16/OPL model with the generated
-C, so *any* difference between the two is a translation or analysis bug.  A DOSBox comparison
-shares nothing, so every difference is first a *model* difference - the one thing
-`reference/tubular-recomp/docs/status.md` forbids debugging from.
+**Ground truth is the original bytes running on the same machine model**, not DOSBox.  A custom
+oracle shares `g_mem`, the port hooks, the virtual clock and every video/PIT/SB16/OPL model with
+the generated C, so *any* difference between the two is a translation or analysis bug.  A DOSBox
+comparison shares nothing, so every difference is first a *model* difference, which is not
+something to debug from.
 
 **It is built and it reaches parity.**  [`i386.c`](recomp32/i386.c) now runs the *whole program*
 from the same bytes on the same machine (`--oracle`), and after 2 097 152 polls the two builds
@@ -1807,7 +1799,7 @@ The four steps, as they closed:
 | 1. runner | `run_begin`/`run_loop`/`body_enter`: boot the same machine (`dos32_init`, image, ESP `0x7A6A0`, flat CS, `EIP = 0x63978`), poll at exactly the addresses the emitted `host_poll()` sites name (`gen-oracle-tables.ps1` derives the address set *and* the 3 833 body ranges from the emitted C into `build32\oracle_tables.c` on every build), and reproduce the four facts the translation has: `ENTRY(body start)`, a call is an entry, a jump out of the body is an entry, a RET returns | the entry trace agreed line for line, then the RAM hash agreed poll for poll |
 | 2. instruction completeness | the families the program uses (x87 D8-DF through the `fpu_*` helpers, `0F 8x`, `MOVZX/MOVSX`, `SHRD/SHLD`, `IMUL`, `BSR/BSF`, `BT*`, `SETcc`, `LGS/LFS/LSS`, `PUSH/POP FS/GS`, BCD, `ARPL`, `BOUND`, `LAR/LSL/LTR/SLDT/STR`, `CPU` flag composition, `PUSHFD/POPFD`, REP strings with `host_rep_charge`) | a full run prints **zero** `unsupported opcode` lines, and the remaining text is data |
 | 3. frame parity | `--mem-hash`, `--dump-mem`, `GUEST_WATCH[_READ]`, `SLIP_TRACE_REP`/`_POLL`/`_FAR`/`_ENTER`/`_VEC`, `--dump-regs`; the first differing *poll* names the window, the first differing *byte* names the variable, a watch names the instruction | RAM identical to the end of the run (see above) |
-| 4. per-function differential | `--state-dir` records the whole machine state (registers, x87, RLE-packed 64 MiB RAM, every device model, the clock) the first time the run enters each body; `--state F` replays one in either build, `--state-out` writes the result, `--diff-state A B` diffs two states byte by byte ([`state32.c`](recomp32/state32.c)); [`tools/oracle/function-diff32.ps1`](oracle/function-diff32.ps1) is the 16-bit harness's flow, ported | `function-diff32.ps1 -ReplayOnly` replays every fixture in both builds and names the functions that differ |
+| 4. per-function differential | `--state-dir` records the whole machine state (registers, x87, RLE-packed 64 MiB RAM, every device model, the clock) the first time the run enters each body; `--state F` replays one in either build, `--state-out` writes the result, `--diff-state A B` diffs two states byte by byte ([`state32.c`](recomp32/state32.c)); [`tools/oracle/function-diff32.ps1`](oracle/function-diff32.ps1) drives the per-function harness | `function-diff32.ps1 -ReplayOnly` replays every fixture in both builds and names the functions that differ |
 
 What the oracle found, in the order it named them (each line is the evidence, not the symptom):
 
@@ -2481,8 +2473,7 @@ timer live):
 The 8237 pair is the next machine model the guest asks for: the SB16 driver programs a DMA
 transfer and then waits for IRQ5, which `intr.c` can raise but nothing does yet.
 
-`tools/recomp32/pit.c` is that timer, ported from the 16-bit project's `machine.c` with the
-poll counter as its clock (there is no real-time source yet): channels 0..2 register writes
+`tools/recomp32/pit.c` is that timer, with the poll counter as its clock (there is no real-time source yet): channels 0..2 register writes
 with their low/high byte phases, the latch command a read-the-counter sequence issues, and the
 live count.  With it the delay loops terminate by counting polls instead of spinning on open
 bus, and the 0x201 reads the guest used to do 131 070 times collapse to 14.
@@ -2500,8 +2491,8 @@ stores the vectors (DPMI 0204h/0205h and the DOS 25h/35h calls share one table).
 vector 08h is installed.  That is DOS/4GW's arrangement: the extender keeps the 8259 masked,
 hooks the real-mode tick itself and reflects it to the protected-mode vector the client set.
 So the model delivers vector 08h from the PIT wrap, independent of the IMR, and everything else
-through the PIC - which is also what the 16-bit project's `machine.c` does (it calls the
-handler at the real-mode IVT entry and never touches the mask).
+through the PIC - the timer handler is called at the real-mode IVT entry and the mask is
+never touched.
 
 Delivery itself is a *call into the translated program*: the translation has no single EIP, so
 delivery pushes the guest's frame (EFLAGS, CS, EIP as **three dwords** - a 16-bit CS slot made
@@ -3086,33 +3077,6 @@ that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
 * The tag word is only touched by `FFREE`; the p-code does not maintain it, so
   `FSTENV`/`FNSAVE` (1 site, in untranslated code) would be wrong.
 
-## Reuse matrix
-
-
-| piece | verdict |
-|-------|---------|
-| `DecompileAll`, `DumpListing`, `ExportModel`, `ProgramStats`, `PcodeStats`, `Evidence`, `SanitizeSymbols`, `DumpPcode`, `DumpRegs`, `DumpOptions`, `DisassembleRest`, `FixOrphans`, `ApplyNames` | **reuse as-is**; they only use Ghidra's API |
-| `ExtraEntries` | 16-bit version; the 32-bit game needs its own, and has plenty of pointer tables/vtables - done as `ExtraEntries32.java` (unaligned dword tables, code addresses loaded as immediates, transfer-target fixpoint) |
-| `NameInterrupts` | adapt: add DPMI `INT 31h` and the Watcom runtime services |
-| `MzPrep` | 16-bit only (DGROUP, entry 0x10, `DS`/`SS` context).  Reuse for LOADPATS/INSTALL after parameterizing the layout; replace with a `LePrep` for the LE exes |
-| `NarrowRet` | 16-bit (functions return in `AX`, not `DX:AX`); irrelevant for 32-bit returns |
-| `EmitC` | the 16-bit emitter; kept as the reference.  **Ported**: `EmitC32.java` (see "The 32-bit code emitter") |
-| `mz-image.ps1` | reuse for the two 16-bit installers; the LE exes need an `le-image.ps1` |
-| `oracle/cpu86.c` | an 8086/186 **16-bit** interpreter.  For this port the ISA side is `tools/recomp32/i386.c` (386, real segment bases, same `g_mem`/hooks/models); what is *reused* from `cpu86.c` is the structure and the fixture flow - see "The differential oracle for *this* port" |
-| `oracle/function-diff.ps1` | the template for the port's per-function differential (record entry states, replay in both builds, diff byte for byte); it needs the `--state-dir`/`--state`/`--diff-state` modes described above |
-| `oracle/function-diff.ps1` | the harness flow is reusable; the CLI and fixture format follow the new machine |
-| `oracle/build-oracle.ps1`, `recomp/build.ps1`, `recomp/gen-c.ps1` | build wiring is reusable |
-| `recomp/make-pack.py`, `recomp/make-icon.py` | packaging helpers; Unity has its own packaging, but `make-icon.py` is useful for the window icon |
-| `recomp/patch-wide.py` | Tubular-specific (16:9/widescreen guest patches); not applicable |
-| `../reference/tubular-recomp/src/recomp/vga.c` | **port to C#/Unity** â€” register-level VGA: modes 12h/13h/mode X, write modes 0â€“3 and latches, CRTC start/line-compare, palette, retrace latch |
-| `../reference/tubular-recomp/src/recomp/opl.c` | **ported in part** â€” `tools/recomp32/opl.c` has the chip's machine side (latch, register file, status, timers); the synthesiser (9 channels, envelopes, waveforms, feedback) is not ported yet |
-| `../reference/tubular-recomp/src/recomp/machine.c` | **port/adapt** â€” memory map, PIT/PIC, port I/O, virtual clock, input queue, interrupt delivery |
-| `../reference/tubular-recomp/src/recomp/dos.c`, `bios.c` | **port/adapt** â€” INT 21h/10h/16h service table; add INT 31h (DPMI) and Watcom runtime behaviour |
-| `../reference/tubular-recomp/src/recomp/state.c` | **port/adapt** â€” machine-state fixture format and byte diff |
-| `../reference/tubular-recomp/src/oracle/cpu86.c` | **read** as the structure to follow for the 386 oracle (fixtures, state diff, `host_poll` placement); the interpreter itself is this port's `i386.c` |
-| `../reference/tubular-recomp/src/recomp/{overlay,shield,lives,cheat,wide,settings,music}.c`, `frontend_win.c` | Tubular-specific enhancements/front end; read for patterns only |
-| `../reference/tubular-recomp/docs/status.md`, `oracle.md` | **read first** â€” the debugging methodology and the pitfalls that cost days |
-
 ## First steps for the new pipeline
 
 1. **`ghidra/le-image.ps1`** â€” scan for `LE\0\0`, parse the header/object table/page map,
@@ -3124,10 +3088,10 @@ that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
    at `0x7A6A0`.  Import with `BinaryLoader` (Ghidra 12.2 has **no LE loader**).  Done.
 3. Run the generic scripts (`DecompileAll`, `DumpListing`, `ExportModel`, `ProgramStats`,
    `Survey32`, `PcodeSurvey32`) and inspect for x87 instructions and jump tables before
-   touching `EmitC`.  Done - see "The 32-bit code emitter" above for the numbers.
-4. **Port `EmitC` to 32-bit** (or write an `EmitCSharp`): flat addresses, no
+   touching `EmitC32`.  Done - see "The 32-bit code emitter" above for the numbers.
+4. **Port the emitter to 32-bit** (or write an `EmitCSharp`): flat addresses, no
    `segment` operator, Watcom argument registers, 32-bit `CALL`/`RET` stack
-   adjustment, `INT 31h`, and x87.  Keep the old emitter next to it as the reference.
+   adjustment, `INT 31h`, and x87.
    Done: `ghidra/scripts/EmitC32.java` emits the whole program, `tools/recomp32` builds it
    and it runs until it reaches a service or a body that is not covered yet.
 5. **Cover the code that is outside every function** (108 KB in 652 runs, reached through
@@ -3148,7 +3112,7 @@ that `--mem-hash` covers 64 MiB (use `--hash-range` to narrow it on long runs).
    above ("The state-parity harness").
 9. **The port's differential oracle**: promote `tools\recomp32\i386.c` to run the whole
    program on the shared machine, complete its instruction set, and add per-function
-   state record/replay (`function-diff.ps1`'s flow).  This is what turns "the state looks
+   state record/replay.  This is what turns "the state looks
    wrong" into "function X's first differing byte is Y" without a DOSBox in the loop - see
    "The differential oracle for *this* port".  Planned; steps 1-4 and their acceptance
    tests are in that section.
@@ -3163,7 +3127,7 @@ coverage (354 KB), 1,639 functions, 1,574 decompiled, 216 strings, 2,054 data sy
 the entry is a thunk to the Watcom startup at `0x639F0`, which decompiles to recognisable
 `_cstart` code (INT 21h/31h, command-line parsing, calls into the runtime).
 
-Step 4 (`EmitC` 32-bit) and step 5 (the pointer-table code) are done: `EmitC32.java`
+Step 4 (the 32-bit emitter, `EmitC32`) and step 5 (the pointer-table code) are done: `EmitC32.java`
 translates 2,527 functions into 14 C files (692 093 p-code ops, no unsupported ops),
 `tools\recomp32\build32.ps1` compiles and links them with MSVC x86 in under 30 s without
 warnings, and `build32\slipstrm32.exe` boots the flat image and runs the Watcom startup
@@ -3173,10 +3137,10 @@ Blaster 16, derives its resource path from the DOS environment block and opens
 `SLIPSTRM.RES`.  Step 6 (the services and the machine) is what stands between that and a
 picture.
 
-## Pitfalls carried over from the 16-bit project
+## Pitfalls carried over from the 16-bit emitter
 
-These are the ones that cost the most time there; they apply unchanged to a 32-bit
-emitter:
+These are the ones that cost the most time in the 16-bit emitter; they apply unchanged to a
+32-bit emitter:
 
 * **A cast binds tighter than a binary operator.**  Parenthesise an expression that has
   to be computed before truncating (`SUBPIECE`, `INT_SRIGHT`, `INT_CARRY`).

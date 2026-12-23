@@ -1,4 +1,4 @@
-// Tubular Worlds: export the decompiled C of every function plus an index of the program.
+// Slipstream: export the decompiled C of every function plus an index of the program.
 //
 // Output (arg 0 = output directory):
 //   ALL.c              every function, address order, one block per function
@@ -8,7 +8,7 @@
 // Ghidra derives symbol names from string contents ("s_>>1234..."), which are not
 // valid C identifiers; the export sanitizes those names so ALL.c is real C.
 //
-//@category Tubular
+//@category Slipstream
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileOptions;
 import ghidra.app.decompiler.DecompileResults;

@@ -3,12 +3,8 @@
 - `README.md` — what the project is and the repository layout.
 - `PLAN.md` — the agreed plan for what must be true before the Unity reimplementation
   starts (seven steps with exit criteria); read it before any reimplementation work.
-- `tools/README.md` — verified facts about the executables, what was copied from the
-  Tubular Worlds recompilation, and the adaptation plan for the 32-bit/Unity port.
-- `reference/tubular-recomp/docs/status.md` — the debugging methodology and the bugs
-  that took the longest to find; this port keeps the same discipline.
-- `reference/tubular-recomp/docs/oracle.md` — the differential oracle (state, never
-  pictures) and its invariants.
+- `tools/README.md` — the toolchain: verified facts about the executables, the Ghidra
+  pipeline, the 32-bit code emitter, the state-parity harness and the Unity plugin.
 - `Slipstream 5000/` — the Unity project (Unity 6000.3.23f1).
 
 # How to debug (non-negotiable)

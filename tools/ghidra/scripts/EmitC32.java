@@ -1,7 +1,6 @@
 // Slipstream: translate the whole 32-bit DOS/4GW program from Ghidra p-code to C.
 //
-// The 32-bit sibling of EmitC.java (kept next to it as the 16-bit reference).  What
-// differs, and why:
+// What it does differently from the 16-bit emitter, and why:
 //
 //   * one flat address space.  Every pointer is a linear address; Ghidra hands loads
 //     and stores over the "ram" space (id 0x1a1) and uses ram-space varnodes as

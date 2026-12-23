@@ -25,7 +25,6 @@ Refinery / Gremlin Interactive, 1995) into Unity.
 | `Slipstream 5000/` | the Unity project (6000.3.23f1) |
 | `res/game/` | the GOG release (git-ignored): `SLIPSTRM.EXE`, `PLAYGDV.EXE`, `LOGO.EXE`, `*.RES`, `*.GDV`, … |
 | `tools/` | the Ghidra pipeline, the 32-bit code emitter and the headless runtime harness — see [tools/README.md](tools/README.md) |
-| `reference/tubular-recomp/` | frozen copy of the 16-bit Tubular Worlds project (MIT) the toolchain came from: its C runtime, oracle and docs — see [reference/README.md](reference/README.md) |
 
 ## Status
 
@@ -62,8 +61,8 @@ format docs under [docs/](docs/).
 ## Legal
 
 *Slipstream 5000* is © The Software Refinery Ltd / Gremlin Interactive.  The game data in
-`res/game/` is not part of this repository.  The copied tooling and reference code are
-MIT-licensed; see [reference/tubular-recomp/LICENSE](reference/tubular-recomp/LICENSE).
+`res/game/` is not part of this repository.  The tooling in `tools/` is MIT-licensed; see
+[tools/LICENSE](tools/LICENSE).
 
 The soundtrack is played from the user's own `.HMP` entries, never from a copy of it.  The two
 pieces that render it are MIT-licensed and carry their notices in the repository: MeltySynth

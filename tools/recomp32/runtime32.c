@@ -13,7 +13,7 @@
  *         image defaults to ../import/slipstrm.img relative to the working directory.
  *
  * Everything the guest observably changes lives in g_mem / g_regs / g_st, so the
- * state-parity harness of the 16-bit project (--mem-hash, --dump-mem) applies
+ * state-parity harness of the 16-bit port (--mem-hash, --dump-mem) applies
  * unchanged once the device models exist.
  */
 #include "recomp32.h"
@@ -138,7 +138,7 @@ static unsigned         g_dump_seq;
 static int              g_dump_verbose;          /* SLIP_DUMP_LOG: one line per sequence dump */
 
 /* GUEST_WATCH=a:len reports writes, GUEST_WATCH_READ=a:len reads, in the 16-bit
- * project's format: the address, the value and the function that did it. */
+ * format: the address, the value and the function that did it. */
 static int      g_watch_w, g_watch_r;
 static uint32_t g_watch_w_lo, g_watch_w_hi, g_watch_r_lo, g_watch_r_hi;
 static unsigned long long g_watch_n;

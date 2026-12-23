@@ -6,8 +6,8 @@
  * the Watcom delay loop latches the counter and reads it until enough counts have gone
  * by.  With 0x40 unmodelled (open bus, 0xFF) that loop either spins or exits at once.
  *
- * Ported from reference/tubular-recomp/src/recomp/machine.c (the 16-bit project's timer),
- * with one difference: its clock is the host's, ours is the harness's poll counter,
+ * The 16-bit timer is its template, with one difference: its clock is the host's, ours is
+ * the harness's poll counter,
  * because there is no real-time source in this machine yet - the same time base the OPL2
  * timers and the VGA raster use.  One poll is one 8253 input tick (1.193182 MHz on real
  * hardware); a bare divide-by-65536 channel therefore takes 65 536 polls to wrap, which is

@@ -49,7 +49,7 @@ public class LePrep extends GhidraScript {
         { "Data Reference.Switch Table References", "true" },
         { "Reference.Switch Table References", "true" },
         // The image is flat: a stored 32-bit value is a linear address, so pointer
-        // analysis is wanted here (the opposite of the 16-bit project).
+        // analysis is wanted here (the opposite of the 16-bit pipeline).
         { "Data Reference.References to Pointers", "true" },
         { "Reference.References to Pointers", "true" },
         { "x86 Constant Reference Analyzer.Stored Value Pointer analysis", "true" },
