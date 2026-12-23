@@ -150,11 +150,15 @@ namespace Slipstream.Game
         {
             get
             {
+                // RecompLauncher's {data} folder holds everything the game writes.
+                string data = DataPaths.Root;
+                if (!string.IsNullOrEmpty(data)) return Path.Combine(data, FileName);
+
                 string folder = null;
                 try
                 {
-                    string data = Application.dataPath;
-                    if (!string.IsNullOrEmpty(data)) folder = Path.GetDirectoryName(data);
+                    string dataPath = Application.dataPath;
+                    if (!string.IsNullOrEmpty(dataPath)) folder = Path.GetDirectoryName(dataPath);
                 }
                 catch (Exception e) when (e is ArgumentException || e is NotSupportedException)
                 {

@@ -261,6 +261,8 @@ namespace Slipstream.Game
             if (!string.IsNullOrEmpty(named)) return named;
             try
             {
+                string data = DataPaths.PreviewFixturePath;
+                if (!string.IsNullOrEmpty(data)) return data;
                 return Path.Combine(UnityEngine.Application.persistentDataPath, "preview.slips32");
             }
             catch (Exception)
@@ -272,11 +274,14 @@ namespace Slipstream.Game
         /// <summary>
         /// One file per session for the guest's own diagnoses.  The paths here are read on the
         /// main thread: Application.persistentDataPath cannot be touched from the boot thread.
+        /// Under RecompLauncher it goes in its {data} folder.
         /// </summary>
         static string LogPath()
         {
             try
             {
+                string data = DataPaths.MachineLogPath;
+                if (!string.IsNullOrEmpty(data)) return data;
                 return Path.Combine(UnityEngine.Application.persistentDataPath, "slipstream-machine.log");
             }
             catch (Exception)

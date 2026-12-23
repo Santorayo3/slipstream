@@ -171,5 +171,47 @@ namespace Slipstream.Tests
                 Environment.SetEnvironmentVariable(ContentPaths.CacheRootVariable, previousEnv);
             }
         }
+
+        [Test]
+        public void RecompLauncherDataRootsTheCacheUnderItsDataFolder()
+        {
+            string previousRoot = ContentPaths.GameRoot;
+            string previousEnv = Environment.GetEnvironmentVariable(ContentPaths.CacheRootVariable);
+            string previousData = Environment.GetEnvironmentVariable(ContentPaths.RecompLauncherDataVariable);
+            try
+            {
+                string data = Path.Combine(Path.GetTempPath(), "slipstream-recompdata-cache");
+                ContentPaths.GameRoot = Path.Combine(Path.GetTempPath(), "slipstream-portable-content");
+                Environment.SetEnvironmentVariable(ContentPaths.CacheRootVariable, null);
+                Environment.SetEnvironmentVariable(ContentPaths.RecompLauncherDataVariable, data);
+                Assert.AreEqual(Path.Combine(Path.GetFullPath(data), "cache", "content"),
+                                ContentPaths.DefaultRoot(), "RecompLauncher's {data} holds the cache");
+
+                string env = Path.Combine(Path.GetTempPath(), "slipstream-env-content");
+                Environment.SetEnvironmentVariable(ContentPaths.CacheRootVariable, env);
+                Assert.AreEqual(env, ContentPaths.DefaultRoot(), "SLIP_CONTENT still wins over {data}");
+            }
+            finally
+            {
+                ContentPaths.GameRoot = previousRoot;
+                Environment.SetEnvironmentVariable(ContentPaths.CacheRootVariable, previousEnv);
+                Environment.SetEnvironmentVariable(ContentPaths.RecompLauncherDataVariable, previousData);
+            }
+        }
+
+        [Test]
+        public void TheGameArgumentNamesThePlayersCopy()
+        {
+            Assert.AreEqual(@"C:\Games\Slipstream", ContentPreview.SourceFromArguments(
+                new[] { "Slipstream.exe", @"--game=C:\Games\Slipstream" }));
+            Assert.AreEqual(@"C:\Games\Slipstream", ContentPreview.SourceFromArguments(
+                new[] { "Slipstream.exe", "--game", @"C:\Games\Slipstream" }));
+            Assert.AreEqual(@"C:\Games\Slipstream", ContentPreview.SourceFromArguments(
+                new[] { "Slipstream.exe", "--game=", @"--game=C:\Games\Slipstream" }));
+            Assert.IsNull(ContentPreview.SourceFromArguments(new[] { "Slipstream.exe" }));
+            Assert.IsNull(ContentPreview.SourceFromArguments(new[] { "Slipstream.exe", "--game" }));
+            Assert.IsNull(ContentPreview.SourceFromArguments(new[] { "Slipstream.exe", "--game=" }));
+            Assert.IsNull(ContentPreview.SourceFromArguments(null));
+        }
     }
 }

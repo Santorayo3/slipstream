@@ -532,6 +532,32 @@ namespace Slipstream.Tests
         }
 
         [Test]
+        public void RecompLauncherDataHoldsSettingsSavesRecordsAndLogs()
+        {
+            string previous = Environment.GetEnvironmentVariable(DataPaths.Variable);
+            try
+            {
+                string root = Path.Combine(Path.GetTempPath(), "slipstream-recompdata-settings");
+                Environment.SetEnvironmentVariable(DataPaths.Variable, root);
+                string data = Path.GetFullPath(root);
+                Assert.AreEqual(Path.Combine(data, ConfigurationSettings.FileName), ConfigurationSettings.DefaultPath);
+                Assert.AreEqual(Path.Combine(data, SaveGameFile.FileName), SaveGameFile.DefaultPath);
+                Assert.AreEqual(Path.Combine(data, FastLapBook.FileName), FastLapBook.DefaultPath);
+                Assert.AreEqual(Path.Combine(data, DataPaths.MachineLogFile), DataPaths.MachineLogPath);
+                Assert.AreEqual(Path.Combine(data, "cache", DataPaths.PreviewFixtureFile), DataPaths.PreviewFixturePath);
+
+                Environment.SetEnvironmentVariable(DataPaths.Variable, null);
+                Assert.IsNull(DataPaths.MachineLogPath);
+                Assert.AreEqual(Path.Combine(Path.GetDirectoryName(Application.dataPath), ConfigurationSettings.FileName),
+                                ConfigurationSettings.DefaultPath, "without the launcher the portable file is unchanged");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(DataPaths.Variable, previous);
+            }
+        }
+
+        [Test]
         public void TheControlsHitTablesAndOptionListsAreTheMeasuredTables()
         {
             // The two Calibrate Joystick buttons are omitted in this port; Reverse Accelerator

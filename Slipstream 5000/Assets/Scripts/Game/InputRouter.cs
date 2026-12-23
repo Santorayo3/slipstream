@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using Slipstream.Sim;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -430,7 +432,24 @@ namespace Slipstream.Game
         public void SaveOverrides()
         {
             if (_asset == null) return;
-            PlayerPrefs.SetString(OverridesKey, _asset.SaveBindingOverridesAsJson());
+            string json = _asset.SaveBindingOverridesAsJson();
+            string path = DataPaths.InputOverridesPath;
+            if (!string.IsNullOrEmpty(path))
+            {
+                try
+                {
+                    string folder = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+                    File.WriteAllText(path, json);
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException ||
+                                          e is ArgumentException || e is NotSupportedException)
+                {
+                    Debug.LogWarning("InputRouter: could not save the overrides: " + e.Message);
+                }
+                return;
+            }
+            PlayerPrefs.SetString(OverridesKey, json);
             PlayerPrefs.Save();
         }
 
@@ -438,13 +457,37 @@ namespace Slipstream.Game
         public void ResetOverrides()
         {
             _asset?.RemoveAllBindingOverrides();
+            string path = DataPaths.InputOverridesPath;
+            if (!string.IsNullOrEmpty(path))
+            {
+                try { if (File.Exists(path)) File.Delete(path); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    Debug.LogWarning("InputRouter: could not reset the overrides: " + e.Message);
+                }
+                return;
+            }
             PlayerPrefs.DeleteKey(OverridesKey);
             PlayerPrefs.Save();
         }
 
         void LoadOverrides()
         {
-            string json = PlayerPrefs.GetString(OverridesKey, "");
+            string path = DataPaths.InputOverridesPath;
+            string json;
+            if (!string.IsNullOrEmpty(path))
+            {
+                try { json = File.Exists(path) ? File.ReadAllText(path) : ""; }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    Debug.LogWarning("InputRouter: could not read the overrides: " + e.Message);
+                    json = "";
+                }
+            }
+            else
+            {
+                json = PlayerPrefs.GetString(OverridesKey, "");
+            }
             if (!string.IsNullOrEmpty(json)) _asset.LoadBindingOverridesFromJson(json);
         }
 

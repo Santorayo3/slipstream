@@ -14,6 +14,39 @@ namespace Slipstream.Game
     {
         public const string SettingsAssetPath = "Assets/Scripts/Content/ContentSettings.asset";
 
+        /// <summary>The player's copy option a launcher passes: <c>--game &lt;path&gt;</c> or <c>--game=&lt;path&gt;</c>.</summary>
+        public const string GameArgument = "--game";
+
+        /// <summary>
+        /// The path named by <see cref="GameArgument"/> in <paramref name="args"/> (as
+        /// <see cref="Environment.GetCommandLineArgs"/> returns them), or null when there is none.
+        /// </summary>
+        public static string SourceFromArguments(string[] args)
+        {
+            if (args == null) return null;
+            for (int i = 1; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (arg == null) continue;
+                if (arg == GameArgument)
+                {
+                    if (i + 1 < args.Length && !string.IsNullOrEmpty(args[i + 1])) return args[i + 1];
+                }
+                else if (arg.StartsWith(GameArgument + "=", StringComparison.Ordinal))
+                {
+                    string value = arg.Substring(GameArgument.Length + 1);
+                    if (!string.IsNullOrEmpty(value)) return value;
+                }
+            }
+            return null;
+        }
+
+        static string CommandLineSource()
+        {
+            try { return SourceFromArguments(Environment.GetCommandLineArgs()); }
+            catch (Exception) { return null; }
+        }
+
         /// <summary>Starts ContentRuntime from the given settings (or the project's settings asset).</summary>
         public static bool EnsureStarted(ContentSettings settings) => EnsureStarted(settings, null);
 
@@ -47,8 +80,11 @@ namespace Slipstream.Game
         public static string ResolveSourcePath(ContentSettings settings = null) =>
             ResolveSettings(settings)?.ResolveSourcePath() ?? "";
 
-        /// <summary>The settings the game opens: explicit, the settings asset, the environment, the
-        /// folder the original data was dropped into.  Null when none of them names a source.</summary>
+        /// <summary>
+        /// The settings the game opens: explicit, a launcher's <c>--game &lt;path&gt;</c>, the settings
+        /// asset, the environment, the folder the original data was dropped into.  Null when none of
+        /// them names a source.
+        /// </summary>
         public static ContentSettings ResolveSettings(ContentSettings settings = null)
         {
             EnsurePortableCacheRoot();
@@ -65,6 +101,16 @@ namespace Slipstream.Game
             // instance is enough.
             if (resolved == null && !string.IsNullOrEmpty(ContentPaths.SourceOverride()))
                 resolved = ScriptableObject.CreateInstance<ContentSettings>();
+
+            // RecompLauncher's Easy Setup passes the player's copy as --game=<folder>; an explicit
+            // pick wins over the dropped `game` folder and the environment.
+            string game = CommandLineSource();
+            if (!string.IsNullOrEmpty(game))
+            {
+                var picked = ScriptableObject.CreateInstance<ContentSettings>();
+                picked.SetPaths(game, resolved != null ? resolved.CacheRootOverride : "");
+                return picked;
+            }
 
             if (resolved == null || string.IsNullOrEmpty(resolved.ResolveSourcePath()))
             {
@@ -91,7 +137,8 @@ namespace Slipstream.Game
         /// <summary>
         /// Where a player keeps what it extracted: the <c>content</c> folder beside the executable, next
         /// to the <c>game</c> folder the original files were dropped into, so the whole build stays
-        /// portable (ContentPaths.GameRoot).  Null in the Editor, which keeps the cache under
+        /// portable (ContentPaths.GameRoot).  Under RecompLauncher the cache is <c>{data}/cache/content</c>
+        /// instead (ContentPaths.DefaultRoot).  Null in the Editor, which keeps the cache under
         /// %LOCALAPPDATA%, and when the executable's folder is unknown; SLIP_CONTENT still wins over it.
         /// </summary>
         public static string PortableCacheRoot()

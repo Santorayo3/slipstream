@@ -60,9 +60,12 @@ namespace Slipstream.Content
         public const string CacheRootVariable = "SLIP_CONTENT";
         /// <summary>Points a test or a tool at the user's copy without changing the cache root.</summary>
         public const string SourceVariable = "SLIP_CONTENT_SOURCE";
+        /// <summary>RecompLauncher's {data} folder (docs: "Where your game writes").</summary>
+        public const string RecompLauncherDataVariable = "RECOMPLAUNCHER_DATA";
 
         public const string FolderName = "Slipstream 5000";
         public const string ContentFolder = "content";
+        public const string CacheFolder = "cache";
         public const string EntriesFolder = "entries";
         public const string ManifestFileName = "manifest.txt";
 
@@ -80,6 +83,12 @@ namespace Slipstream.Content
             if (!string.IsNullOrEmpty(overridden))
             {
                 try { return Path.GetFullPath(overridden); }
+                catch (Exception) { /* fall through to the default */ }
+            }
+            string data = Environment.GetEnvironmentVariable(RecompLauncherDataVariable);
+            if (!string.IsNullOrEmpty(data))
+            {
+                try { return Path.Combine(Path.GetFullPath(data), CacheFolder, ContentFolder); }
                 catch (Exception) { /* fall through to the default */ }
             }
             if (!string.IsNullOrEmpty(GameRoot)) return GameRoot;
