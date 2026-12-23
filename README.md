@@ -1,7 +1,18 @@
 # Slipstream 5000 Unity recompilation
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A from-scratch recompilation of the MS-DOS game *Slipstream 5000* (The Software
 Refinery / Gremlin Interactive, 1995) into Unity.
+
+## Play
+
+RecompLauncher sets the game up from your own copy: pick the folder that holds the
+original game's files - `SLIPCD.RES`, `SLIPSTRM.EXE`, `HMIDRV.386` and `HMIMDRV.386`
+(a GOG install folder works as it is). `INTRO.GDV` in the same folder plays the original intro.
+
+Without a launcher, copy those files into the `game` folder next to `Slipstream.exe`
+and start it. No original game files are in this repository.
 
 ## Layout
 
